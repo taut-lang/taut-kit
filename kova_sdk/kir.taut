@@ -1,16 +1,26 @@
 // kova_sdk/kir.taut — Strongly-Typed Pure-Taut Kova KIR Builder (`KirModuleBuilder`, `KirFuncBuilder`, SSA & Blocks).
 
+import std.ffi
 import std.text
 
+/// Zero-cost nominal handle for a KIR SSA virtual register (`%vN`).
+@distinct @derive(Eq, Ord, Hash, Display)
+pub type VRegId = Int where self >= 0
+
+/// Zero-cost nominal handle for a basic block inside a `KirFuncBuilder`.
+@distinct @derive(Eq, Ord, Hash, Display)
+pub type BlockId = Int where self >= 0
+
+@ffi.repr(UInt8)
 pub enum KirType {
-    I8
-    I16
-    I32
-    I64
-    F32
-    F64
-    Ptr
-    Void
+    I8 = 0
+    I16 = 1
+    I32 = 2
+    I64 = 3
+    F32 = 4
+    F64 = 5
+    Ptr = 6
+    Void = 7
 }
 
 impl KirType {
@@ -66,6 +76,10 @@ impl KirVal {
         KirVal { id, ty }
     }
 
+    pub pure fn vreg_id(self) VRegId {
+        VRegId.from(self.id)
+    }
+
     pub pure fn reg(self) Text {
         f"%v{self.id}"
     }
@@ -107,12 +121,8 @@ pub record KirFuncBuilder {
 impl KirFuncBuilder {
     pub pure fn new(name Text, param_tys List[KirType], ret_ty KirType) KirFuncBuilder {
         var params List[KirVal] = []
-        var i = 0
-        while i < len(param_tys) {
-            if i >= 0 {
-                params.push(KirVal.new(i, param_tys[i]))
-            }
-            if i < 100000 { i += 1 } else { break }
+        for i, ty in param_tys {
+            params.push(KirVal.new(i, ty))
         }
         let entry = KirBlock { label = "entry", insts = [], terminated = false }
         KirFuncBuilder {
@@ -202,6 +212,14 @@ impl KirFuncBuilder {
         }
     }
 
+    pub pure fn current_block_id(self) BlockId {
+        if self.current_block >= 0 { BlockId.from(self.current_block) } else { BlockId.from(0) }
+    }
+
+    pub fn select_block_id(inout self, bid BlockId) Bool {
+        self.select_block(bid.raw())
+    }
+
     fn emit_raw(inout self, line Text) {
         let b = self.current_block
         if b >= 0 && b < len(self.blocks) {
@@ -240,11 +258,9 @@ impl KirFuncBuilder {
 
     pub fn emit_call(inout self, callee Text, ret_ty KirType, args List[KirVal]) Option[KirVal] {
         let tb = text.TextBuilder.new()
-        var i = 0
-        while i < len(args) {
+        for i, arg in args {
             if i > 0 { tb.push(", ") }
-            tb.push(args[i].reg())
-            if i < 100000 { i += 1 } else { break }
+            tb.push(arg.reg())
         }
         let arg_str = tb.finish()
         match ret_ty {
@@ -288,25 +304,17 @@ impl KirFuncBuilder {
             tb.push("export ")
         }
         tb.push(f"fn @{self.name}(")
-        var pi = 0
-        while pi < len(self.param_vals) {
+        for pi, p in self.param_vals {
             if pi > 0 { tb.push(", ") }
-            let p = self.param_vals[pi]
             tb.push(f"{p.reg()}: {p.ty.label()}")
-            if pi < 100000 { pi += 1 } else { break }
         }
         tb.push(f") -> {self.ret_ty.label()} {{ ; frame={self.frame_size_bytes()}B\n")
-        var bi = 0
-        while bi < len(self.blocks) {
-            let blk = self.blocks[bi]
+        for _, blk in self.blocks {
             tb.push(f"^{blk.label}:\n")
-            var ii = 0
-            while ii < len(blk.insts) {
-                tb.push(blk.insts[ii])
+            for _, inst in blk.insts {
+                tb.push(inst)
                 tb.push("\n")
-                if ii < 1000000 { ii += 1 } else { break }
             }
-            if bi < 100000 { bi += 1 } else { break }
         }
         tb.push("}\n")
         tb.finish()
@@ -347,29 +355,22 @@ impl KirModuleBuilder {
         let tb = text.TextBuilder.new()
         tb.push(f"; Kova KIR Module `{self.name}` target={self.target.name()} format={self.target.object_format().label()}\n")
         tb.push(f"module \"{self.name}\" target \"{self.target.name()}\"\n\n")
-        var ei = 0
-        while ei < len(self.externs) {
-            let ex = self.externs[ei]
+        for _, ex in self.externs {
             tb.push(f"extern fn @{ex.name}(")
-            var pi = 0
-            while pi < len(ex.param_tys) {
+            for pi, pty in ex.param_tys {
                 if pi > 0 { tb.push(", ") }
-                tb.push(ex.param_tys[pi].label())
-                if pi < 100000 { pi += 1 } else { break }
+                tb.push(pty.label())
             }
             tb.push(f") -> {ex.ret_ty.label()}\n")
-            if ei < 100000 { ei += 1 } else { break }
         }
         if len(self.externs) > 0 {
             tb.push("\n")
         }
-        var fi = 0
-        while fi < len(self.functions) {
-            tb.push(self.functions[fi].render())
+        for fi, func in self.functions {
+            tb.push(func.render())
             if fi + 1 < len(self.functions) {
                 tb.push("\n")
             }
-            if fi < 100000 { fi += 1 } else { break }
         }
         tb.finish()
     }

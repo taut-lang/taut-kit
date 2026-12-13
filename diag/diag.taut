@@ -1,17 +1,20 @@
 // diag/diag.taut — Diagnostic, Label, Severity & Multi-Label Terminal Caret Renderer (Plain + ANSI).
 
+import std.ffi
 import std.text
 
+@ffi.repr(UInt8)
 pub enum Severity {
-    Error
-    Warning
-    Note
-    Help
+    Error = 1
+    Warning = 2
+    Note = 3
+    Help = 4
 }
 
 pure fn ansi_sgr(seq Text) Text {
     let tb = text.TextBuilder.new()
-    tb.push_byte(27)
+    let esc = b"\x1b"
+    tb.push_byte(esc[0] as Int)
     tb.push(seq)
     tb.finish()
 }
@@ -36,7 +39,9 @@ impl Severity {
     }
 
     /// LSP DiagnosticSeverity: 1 = Error, 2 = Warning, 3 = Information, 4 = Hint.
-    pub pure fn lsp_code(self) Int {
+    pub pure fn lsp_code(self) Int
+        ensures result >= 1 && result <= 4
+    {
         match self {
             Severity.Error => 1
             Severity.Warning => 2
@@ -129,12 +134,10 @@ impl Diagnostic {
     }
 
     pub pure fn primary_label(self) Option[Label] {
-        var i = 0
-        while i < len(self.labels) {
-            if self.labels[i].primary {
-                return Some(self.labels[i])
+        for _, lbl in self.labels {
+            if lbl.primary {
+                return Some(lbl)
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         if len(self.labels) > 0 {
             Some(self.labels[0])
@@ -165,20 +168,16 @@ impl Diagnostic {
 
         // Compute gutter width from largest line number across labels.
         var max_line = 1
-        var li = 0
-        while li < len(self.labels) {
-            let lc = sm.lookup_span_start(self.labels[li].span)
+        for _, lbl in self.labels {
+            let lc = sm.lookup_span_start(lbl.span)
             if lc.line > max_line {
                 max_line = lc.line
             }
-            if li < 1000000000 { li += 1 } else { break }
         }
         let gutter_w = decimal_digits(max_line)
 
         // Render every attached label with file:line:col pointer and caret/dash underline.
-        var idx = 0
-        while idx < len(self.labels) {
-            let lbl = self.labels[idx]
+        for _, lbl in self.labels {
             let st_lc = sm.lookup_span_start(lbl.span)
             let ed_lc = sm.lookup_span_end(lbl.span)
             match sm.get_file(lbl.span.file_id) {
@@ -218,15 +217,12 @@ impl Diagnostic {
                 }
                 None => {}
             }
-            if idx < 1000000000 { idx += 1 } else { break }
         }
 
         // Trailing notes
-        var ni = 0
-        while ni < len(self.notes) {
+        for _, note in self.notes {
             let pad = repeat_char(" ", gutter_w)
-            tb.push(f"{pad} {blue}={reset} note: {self.notes[ni]}\n")
-            if ni < 1000000000 { ni += 1 } else { break }
+            tb.push(f"{pad} {blue}={reset} note: {note}\n")
         }
         tb.finish()
     }

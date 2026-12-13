@@ -1,12 +1,14 @@
 // cli_kit/parser.taut — Declarative CLI Parser, Subcommand Router & Auto-Help Generator.
 
 import std.collections
+import std.ffi
 import std.text
 
+@ffi.repr(UInt8)
 pub enum FlagKind {
-    Bool
-    Value
-    Repeatable
+    Bool = 0
+    Value = 1
+    Repeatable = 2
 }
 
 pub record FlagSpec {
@@ -197,23 +199,19 @@ pub record CliApp {
 }
 
 pure fn find_flag_long(flags List[FlagSpec], name Text) Option[FlagSpec] {
-    var i = 0
-    while i < len(flags) {
-        if flags[i].long_name == name {
-            return Some(flags[i])
+    for _, f in flags {
+        if f.long_name == name {
+            return Some(f)
         }
-        if i < 1000000000 { i += 1 } else { break }
     }
     None
 }
 
 pure fn find_flag_short(flags List[FlagSpec], name Text) Option[FlagSpec] {
-    var i = 0
-    while i < len(flags) {
-        if !flags[i].short_name.is_empty() && flags[i].short_name == name {
-            return Some(flags[i])
+    for _, f in flags {
+        if !f.short_name.is_empty() && f.short_name == name {
+            return Some(f)
         }
-        if i < 1000000000 { i += 1 } else { break }
     }
     None
 }
@@ -279,12 +277,10 @@ impl CliApp {
     }
 
     pub pure fn find_command(self, name Text) Option[Command] {
-        var i = 0
-        while i < len(self.commands) {
-            if self.commands[i].name == name {
-                return Some(self.commands[i])
+        for _, c in self.commands {
+            if c.name == name {
+                return Some(c)
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         None
     }
@@ -307,20 +303,15 @@ impl CliApp {
         }
         if len(self.commands) > 0 {
             tb.push("\nCOMMANDS:\n")
-            var i = 0
-            while i < len(self.commands) {
-                let c = self.commands[i]
+            for _, c in self.commands {
                 tb.push("  ")
                 tb.push(pad_right(c.name, 16))
                 tb.push(c.summary)
                 tb.push("\n")
-                if i < 1000000000 { i += 1 } else { break }
             }
         }
         tb.push("\nOPTIONS:\n")
-        var fi = 0
-        while fi < len(self.global_flags) {
-            let f = self.global_flags[fi]
+        for _, f in self.global_flags {
             tb.push("  ")
             tb.push(pad_right(f.format_usage(), 26))
             tb.push(f.help)
@@ -328,7 +319,6 @@ impl CliApp {
                 tb.push(f" [default: {f.default_value}]")
             }
             tb.push("\n")
-            if fi < 1000000000 { fi += 1 } else { break }
         }
         tb.push("  ")
         tb.push(pad_right("-h, --help", 26))
@@ -355,9 +345,7 @@ impl CliApp {
                     tb.push(f"  {self.name} {c.name} [OPTIONS] {c.arg_hint}\n")
                 }
                 tb.push("\nOPTIONS:\n")
-                var i = 0
-                while i < len(c.flags) {
-                    let f = c.flags[i]
+                for _, f in c.flags {
                     tb.push("  ")
                     tb.push(pad_right(f.format_usage(), 26))
                     tb.push(f.help)
@@ -365,16 +353,12 @@ impl CliApp {
                         tb.push(f" [default: {f.default_value}]")
                     }
                     tb.push("\n")
-                    if i < 1000000000 { i += 1 } else { break }
                 }
-                var gi = 0
-                while gi < len(self.global_flags) {
-                    let f = self.global_flags[gi]
+                for _, f in self.global_flags {
                     tb.push("  ")
                     tb.push(pad_right(f.format_usage(), 26))
                     tb.push(f.help)
                     tb.push("\n")
-                    if gi < 1000000000 { gi += 1 } else { break }
                 }
                 tb.push("  ")
                 tb.push(pad_right("-h, --help", 26))

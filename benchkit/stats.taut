@@ -1,5 +1,6 @@
 // benchkit/stats.taut — Deterministic Benchmark Statistics (min, median, mean, IQR, max, RSS, checksum).
 
+import std.mem
 import std.text
 
 pub record BenchSample {
@@ -74,9 +75,7 @@ impl BenchStats {
         var max_rss = 0
         let first_ck = samples[0].checksum
         var ck_ok = true
-        var i = 0
-        while i < n {
-            let s = samples[i]
+        for _, s in samples {
             times.push(s.elapsed_us)
             if sum <= 4000000000000000000 && s.elapsed_us <= 1000000000000 {
                 sum += s.elapsed_us
@@ -87,7 +86,6 @@ impl BenchStats {
             if s.checksum != first_ck {
                 ck_ok = false
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         let sorted = sort_ints(times)
         let sn = len(sorted)
@@ -179,4 +177,53 @@ pub pure fn format_speedup_x100(x100 Int) Text {
     let frac = x100 % 100
     let frac_str = if frac < 10 { f"0{frac}" } else { f"{frac}" }
     f"{whole}.{frac_str}x"
+}
+
+/// Deterministic 64-bit FNV-1a checksum over a zero-copy byte `Span[UInt8]` using wrapping modular arithmetic.
+pub pure fn fnv1a_64_bytes(data mem.Span[UInt8]) UInt64 {
+    let hi = (0xcbf29ce4 as UInt64) << 32
+    let lo = 0x84222325 as UInt64
+    var h UInt64 = hi | lo
+    let prime UInt64 = 1099511628211 as UInt64
+    let n = data.len()
+    var i = 0
+    while i < n {
+        let b = data[i] as UInt64
+        wrapping {
+            h = (h ^ b) * prime
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    h
+}
+
+/// Formats a `UInt64` value as a 16-character lowercase hexadecimal digest via `.rodata` lookup.
+pub pure fn format_u64_hex(v UInt64) Text {
+    let hex = b"0123456789abcdef"
+    let tb = text.TextBuilder.new()
+    var shift = 60
+    while shift >= 0 {
+        let nib = ((v >> (shift as UInt64)) & (15 as UInt64)) as Int
+        tb.push_byte(hex[nib] as Int)
+        shift -= 4
+    }
+    tb.finish()
+}
+
+/// Computes a deterministic 16-char lowercase FNV-1a 64-bit hex checksum over a `Text` workload output.
+pub pure fn fnv1a_64_hex(s Text) Text {
+    let hi = (0xcbf29ce4 as UInt64) << 32
+    let lo = 0x84222325 as UInt64
+    var h UInt64 = hi | lo
+    let prime UInt64 = 1099511628211 as UInt64
+    let n = s.len()
+    var i = 0
+    while i < n {
+        let b = (s.byte_at(i) as Int) as UInt64
+        wrapping {
+            h = (h ^ b) * prime
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    format_u64_hex(h)
 }

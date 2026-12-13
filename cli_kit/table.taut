@@ -46,14 +46,10 @@ impl Table {
     pure fn col_widths(self) List[Int] {
         let ncols = len(self.headers)
         var widths List[Int] = []
-        var c = 0
-        while c < ncols {
-            widths.push(self.headers[c].len())
-            if c < 1000000 { c += 1 } else { break }
+        for _, h in self.headers {
+            widths.push(h.len())
         }
-        var r = 0
-        while r < len(self.rows) {
-            let row = self.rows[r]
+        for _, row in self.rows {
             var k = 0
             while k < ncols && k < len(row) {
                 let l = row[k].len()
@@ -62,7 +58,6 @@ impl Table {
                 }
                 if k < 1000000 { k += 1 } else { break }
             }
-            if r < 1000000 { r += 1 } else { break }
         }
         widths
     }
@@ -70,13 +65,11 @@ impl Table {
     pure fn render_border(widths List[Int], left Text, mid Text, right Text, fill Text) Text {
         let tb = text.TextBuilder.new()
         tb.push(left)
-        var i = 0
-        while i < len(widths) {
+        for i, w in widths {
             if i > 0 {
                 tb.push(mid)
             }
-            tb.push(repeat_str(fill, widths[i] + 2))
-            if i < 1000000 { i += 1 } else { break }
+            tb.push(repeat_str(fill, w + 2))
         }
         tb.push(right)
         tb.push("\n")
@@ -86,18 +79,16 @@ impl Table {
     pure fn render_row(cells List[Text], widths List[Int], vbar Text) Text {
         let tb = text.TextBuilder.new()
         tb.push(vbar)
-        var i = 0
-        while i < len(widths) {
+        for i, w in widths {
             let cell = if i < len(cells) { cells[i] } else { "" }
             tb.push(" ")
             tb.push(cell)
-            let pad = widths[i] - cell.len()
+            let pad = w - cell.len()
             if pad > 0 {
                 tb.push(repeat_str(" ", pad))
             }
             tb.push(" ")
             tb.push(vbar)
-            if i < 1000000 { i += 1 } else { break }
         }
         tb.push("\n")
         tb.finish()
@@ -124,10 +115,8 @@ impl Table {
         tb.push(Table.render_border(widths, tl, tm, tr, hbar))
         tb.push(Table.render_row(self.headers, widths, vbar))
         tb.push(Table.render_border(widths, ml, mm, mr, hbar))
-        var r = 0
-        while r < len(self.rows) {
-            tb.push(Table.render_row(self.rows[r], widths, vbar))
-            if r < 1000000 { r += 1 } else { break }
+        for _, row in self.rows {
+            tb.push(Table.render_row(row, widths, vbar))
         }
         tb.push(Table.render_border(widths, bl, bm, br, hbar))
         tb.finish()

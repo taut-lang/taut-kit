@@ -51,18 +51,14 @@ impl ServerCapabilities {
         tb.push(f"\"codeActionProvider\":{self.code_action_provider},")
         tb.push(f"\"inlayHintProvider\":{self.inlay_hint_provider},")
         tb.push("\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[")
-        var ti = 0
-        while ti < len(self.semantic_token_types) {
+        for ti, tt in self.semantic_token_types {
             if ti > 0 { tb.push(",") }
-            tb.push(diag.json_str(self.semantic_token_types[ti]))
-            if ti < 100000 { ti += 1 } else { break }
+            tb.push(diag.json_str(tt))
         }
         tb.push("],\"tokenModifiers\":[")
-        var mi = 0
-        while mi < len(self.semantic_token_modifiers) {
+        for mi, tm in self.semantic_token_modifiers {
             if mi > 0 { tb.push(",") }
-            tb.push(diag.json_str(self.semantic_token_modifiers[mi]))
-            if mi < 100000 { mi += 1 } else { break }
+            tb.push(diag.json_str(tm))
         }
         tb.push("]},\"full\":true}")
         tb.push("},\"serverInfo\":{\"name\":")
@@ -86,11 +82,9 @@ pub pure fn build_publish_diagnostics(
     params.push("{\"uri\":")
     params.push(diag.json_str(uri))
     params.push(f",\"version\":{version},\"diagnostics\":[")
-    var i = 0
-    while i < len(diags) {
+    for i, d in diags {
         if i > 0 { params.push(",") }
-        params.push(diag.to_lsp_diagnostic_json(diags[i], sm, source_name))
-        if i < 1000000 { i += 1 } else { break }
+        params.push(diag.to_lsp_diagnostic_json(d, sm, source_name))
     }
     params.push("]}")
     JsonRpcCodec.build_notification("textDocument/publishDiagnostics", params.finish())
@@ -170,11 +164,9 @@ impl CompletionItem {
 pub pure fn encode_completion_list(items List[CompletionItem], is_incomplete Bool) Text {
     let tb = text.TextBuilder.new()
     tb.push(f"{{\"isIncomplete\":{is_incomplete},\"items\":[")
-    var i = 0
-    while i < len(items) {
+    for i, item in items {
         if i > 0 { tb.push(",") }
-        tb.push(items[i].to_json())
-        if i < 1000000 { i += 1 } else { break }
+        tb.push(item.to_json())
     }
     tb.push("]}")
     tb.finish()
@@ -216,11 +208,9 @@ impl CodeAction {
         tb.push(",\"edit\":{\"changes\":{")
         tb.push(diag.json_str(self.uri))
         tb.push(":[")
-        var i = 0
-        while i < len(self.edits) {
+        for i, ed in self.edits {
             if i > 0 { tb.push(",") }
-            tb.push(self.edits[i].to_json())
-            if i < 1000000 { i += 1 } else { break }
+            tb.push(ed.to_json())
         }
         tb.push("]}}}")
         tb.finish()
@@ -271,9 +261,7 @@ pub pure fn encode_semantic_tokens_delta(tokens List[SemanticToken]) List[Int] {
     var data List[Int] = []
     var prev_line = 0
     var prev_start = 0
-    var i = 0
-    while i < len(tokens) {
-        let t = tokens[i]
+    for _, t in tokens {
         let d_line = if t.line >= prev_line { t.line - prev_line } else { 0 }
         let d_start = if d_line == 0 {
             if t.start_char >= prev_start { t.start_char - prev_start } else { 0 }
@@ -287,7 +275,6 @@ pub pure fn encode_semantic_tokens_delta(tokens List[SemanticToken]) List[Int] {
         data.push(t.modifiers)
         prev_line = t.line
         prev_start = t.start_char
-        if i < 1000000 { i += 1 } else { break }
     }
     data
 }
@@ -296,11 +283,9 @@ pub pure fn encode_semantic_tokens_json(tokens List[SemanticToken]) Text {
     let data = encode_semantic_tokens_delta(tokens)
     let tb = text.TextBuilder.new()
     tb.push("{\"data\":[")
-    var i = 0
-    while i < len(data) {
+    for i, v in data {
         if i > 0 { tb.push(",") }
-        tb.push(f"{data[i]}")
-        if i < 5000000 { i += 1 } else { break }
+        tb.push(f"{v}")
     }
     tb.push("]}")
     tb.finish()
@@ -355,11 +340,9 @@ pub pure fn build_proof_goals_notification(uri Text, fn_name Text, goals List[Pr
     params.push(",\"function\":")
     params.push(diag.json_str(fn_name))
     params.push(",\"goals\":[")
-    var i = 0
-    while i < len(goals) {
+    for i, g in goals {
         if i > 0 { params.push(",") }
-        params.push(goals[i].to_json())
-        if i < 1000000 { i += 1 } else { break }
+        params.push(g.to_json())
     }
     params.push("]}")
     JsonRpcCodec.build_notification("taut/proofGoals", params.finish())

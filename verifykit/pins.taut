@@ -68,9 +68,7 @@ impl PinManifest {
     /// Computes live SHA-256 canonical token hashes for every registered `PinTarget`.
     pub fn compute_all(self) Result[List[(PinTarget, Text)], Text] {
         var out List[(PinTarget, Text)] = []
-        var i = 0
-        while i < len(self.targets) {
-            let pt = self.targets[i]
+        for _, pt in self.targets {
             let src = match fs.read(pt.file_path) {
                 Ok(s) => s
                 Err(e) => { return Err(f"cannot read `{pt.file_path}`: {e.message()}") }
@@ -80,7 +78,6 @@ impl PinManifest {
                 Err(msg) => { return Err(f"`{pt.key()}`: {msg}") }
             }
             out.push((pt, digest))
-            if i < 1000000000 { i += 1 } else { break }
         }
         Ok(out)
     }
@@ -91,11 +88,9 @@ impl PinManifest {
         let tb = text.TextBuilder.new()
         tb.push(f"# {header}\n")
         tb.push("# Format: <file_path>::<fn_name> <sha256_canonical_tokens> <proof_ref>\n")
-        var i = 0
-        while i < len(computed) {
-            let (pt, h) = computed[i]
+        for _, entry in computed {
+            let (pt, h) = entry
             tb.push(f"{pt.key()} {h} {pt.proof_ref}\n")
-            if i < 1000000000 { i += 1 } else { break }
         }
         match fs.write(self.pins_file, tb.finish()) {
             Ok(_) => Ok(len(computed))
@@ -112,24 +107,21 @@ impl PinManifest {
         }
         var expected = collections.Map[Text, Text].new()
         let lines = raw_pins.split("\n")
-        var li = 0
-        while li < len(lines) {
-            let ln = lines[li].trim()
+        for _, raw_ln in lines {
+            let ln = raw_ln.trim()
             if !ln.is_empty() && !ln.starts_with("#") {
                 let parts = ln.split(" ")
                 if len(parts) >= 2 {
                     expected.set(parts[0], parts[1])
                 }
             }
-            if li < 1000000000 { li += 1 } else { break }
         }
 
         var matched = 0
         var mismatched = 0
         var drifts List[PinDrift] = []
-        var ci = 0
-        while ci < len(computed) {
-            let (pt, actual_h) = computed[ci]
+        for _, entry in computed {
+            let (pt, actual_h) = entry
             let key = pt.key()
             match expected.get(key) {
                 Some(exp_h) => {
@@ -157,7 +149,6 @@ impl PinManifest {
                     })
                 }
             }
-            if ci < 1000000000 { ci += 1 } else { break }
         }
         Ok(PinAuditReport {
                 total = len(computed),
@@ -199,9 +190,7 @@ impl PinManifest {
             }
             Ok(rep) => {
                 if !rep.is_ok() {
-                    var i = 0
-                    while i < len(rep.drifts) {
-                        let d = rep.drifts[i]
+                    for _, d in rep.drifts {
                         if d.missing {
                             io.eprintln(f"PIN MISSING (FAIL-CLOSED): {d.key} [{d.proof_ref}]")
                         } else {
@@ -209,7 +198,6 @@ impl PinManifest {
                             io.eprintln(f"  expected: {d.expected}")
                             io.eprintln(f"  actual  : {d.actual}")
                         }
-                        if i < 1000000000 { i += 1 } else { break }
                     }
                     io.eprintln(f"PIN AUDIT FAILED: {rep.mismatched}/{rep.total} pinned function(s) drifted")
                     return 1

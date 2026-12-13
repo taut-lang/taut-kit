@@ -187,10 +187,8 @@ impl DocumentStore {
                 return Err(f"cannot apply change to unopened document `{uri}`")
             }
         }
-        var i = 0
-        while i < len(changes) {
-            doc = doc.apply_change(version, changes[i])
-            if i < 1000000 { i += 1 } else { break }
+        for _, ch in changes {
+            doc = doc.apply_change(version, ch)
         }
         self.docs.set(uri, doc)
         Ok(true)
@@ -206,12 +204,10 @@ impl DocumentStore {
         }
         discard self.docs.remove(uri)
         var next_uris List[Text] = []
-        var i = 0
-        while i < len(self.uris) {
-            if self.uris[i] != uri {
-                next_uris.push(self.uris[i])
+        for _, u in self.uris {
+            if u != uri {
+                next_uris.push(u)
             }
-            if i < 1000000 { i += 1 } else { break }
         }
         self.uris = next_uris
         true
@@ -225,9 +221,7 @@ impl DocumentStore {
     pub fn to_source_map(self) (diag.SourceMap, collections.Map[Text, Int]) {
         var sm = diag.SourceMap.new()
         var ids = collections.Map[Text, Int].new()
-        var i = 0
-        while i < len(self.uris) {
-            let u = self.uris[i]
+        for _, u in self.uris {
             match self.docs.get(u) {
                 Some(doc) => {
                     let fid = sm.add_file(u, doc.content())
@@ -235,7 +229,6 @@ impl DocumentStore {
                 }
                 None => {}
             }
-            if i < 1000000 { i += 1 } else { break }
         }
         (sm, ids)
     }

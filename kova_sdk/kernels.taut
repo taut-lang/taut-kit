@@ -20,6 +20,7 @@ pub pure fn jit_tier_valid(tier Int) Bool
 /// 4. Exhausted deopt budget (`deopt_count >= max_deopts`) blocks `Tier1 -> Tier2Queued` promotion.
 /// 5. Any deopt guard failure in `Tier2Ready` (`3`) transitions immediately to `DeoptFallback` (`4`).
 @verify.checkfree
+@verify.pin("proofs/lean4/TautKitMetatheory.lean#jit_next_tier_in_bounds")
 pub pure fn jit_next_tier(
     cur_tier Int,
     call_count Int,
@@ -126,6 +127,7 @@ pub pure fn kir_stack_slot_align(off Int, align Int) Int
 
 /// Aligns total KIR function stack frame size up to the universal 16-byte ABI stack alignment.
 @verify.checkfree
+@verify.pin("proofs/lean4/TautKitMetatheory.lean#kir_frame16_align_divisible")
 pub pure fn kir_frame_total_bytes(local_bytes Int) Int
     requires local_bytes >= 0 && local_bytes <= 1073741824
     ensures result >= local_bytes && result % 16 == 0 && result < local_bytes + 16

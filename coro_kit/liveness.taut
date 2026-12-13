@@ -160,15 +160,11 @@ impl CoroMirFn {
     /// - If segment `s` ends with suspend state `k` AND `live_out[s]` is true, bit `1 << k` is set!
     pub pure fn compute_liveness(self) LivenessResult {
         let nsegs = len(self.segments)
-        let nvals = len(self.vals)
         var max_state = -1
-        var si = 0
-        while si < nsegs {
-            let seg = self.segments[si]
+        for _, seg in self.segments {
             if seg.ends_with_suspend && seg.suspend_state_id > max_state {
                 max_state = seg.suspend_state_id
             }
-            if si < 1000000000 { si += 1 } else { break }
         }
         let state_count = if max_state >= 0 && max_state < 60 { max_state + 1 } else { 0 }
 
@@ -176,9 +172,7 @@ impl CoroMirFn {
         var spilled List[Int] = []
         var stack_only List[Int] = []
 
-        var vi = 0
-        while vi < nvals {
-            let v = self.vals[vi]
+        for vi, v in self.vals {
             var live_in List[Bool] = []
             var live_out List[Bool] = []
             var z = 0
@@ -189,13 +183,10 @@ impl CoroMirFn {
             }
 
             // Seed `live_in[u] = true` for every use segment `u != v.def_seg`.
-            var ui = 0
-            while ui < len(v.use_segs) {
-                let u = v.use_segs[ui]
+            for _, u in v.use_segs {
                 if u >= 0 && u < nsegs && u != v.def_seg {
                     live_in[u] = true
                 }
-                if ui < 1000000000 { ui += 1 } else { break }
             }
 
             // Backward fixed point across CFG edges (monotone boolean lattice).
@@ -204,18 +195,13 @@ impl CoroMirFn {
             let max_it = if nsegs < 100000 { nsegs + 2 } else { 100002 }
             while changed && iter < max_it {
                 changed = false
-                var bi = 0
-                while bi < nsegs {
-                    let seg = self.segments[bi]
+                for bi, seg in self.segments {
                     var out_needed = false
-                    var ei = 0
-                    while ei < len(seg.succs) {
-                        let succ = seg.succs[ei]
+                    for _, succ in seg.succs {
                         if succ >= 0 && succ < nsegs && live_in[succ] {
                             out_needed = true
                             break
                         }
-                        if ei < 1000000000 { ei += 1 } else { break }
                     }
                     if out_needed && !live_out[bi] {
                         live_out[bi] = true
@@ -225,23 +211,19 @@ impl CoroMirFn {
                         live_in[bi] = true
                         changed = true
                     }
-                    if bi < 1000000000 { bi += 1 } else { break }
                 }
                 if iter < 1000000000 { iter += 1 } else { break }
             }
 
             // Collect bitmask of every suspend state where `live_out[s]` is true.
             var mask = 0
-            var k = 0
-            while k < nsegs {
-                let seg = self.segments[k]
+            for k, seg in self.segments {
                 if seg.ends_with_suspend && live_out[k] {
                     let st_id = seg.suspend_state_id
                     if st_id >= 0 && st_id < 60 {
                         mask = mask | coro_state_bit(st_id)
                     }
                 }
-                if k < 1000000000 { k += 1 } else { break }
             }
 
             masks.push(mask)
@@ -250,7 +232,6 @@ impl CoroMirFn {
             } else {
                 stack_only.push(vi)
             }
-            if vi < 1000000000 { vi += 1 } else { break }
         }
 
         LivenessResult {

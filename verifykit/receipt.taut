@@ -110,11 +110,9 @@ impl VerificationReceipt {
         tb.push(f"    \"unknown_obligations\": {self.unknown_obligations}\n")
         tb.push("  },\n")
         tb.push("  \"trust_boundaries\": [")
-        var i = 0
-        while i < len(self.trust_boundaries) {
+        for i, boundary in self.trust_boundaries {
             if i > 0 { tb.push(", ") }
-            tb.push(diag.json_str(self.trust_boundaries[i]))
-            if i < 1000000000 { i += 1 } else { break }
+            tb.push(diag.json_str(boundary))
         }
         tb.push("]\n")
         tb.push("}\n")

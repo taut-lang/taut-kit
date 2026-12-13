@@ -57,7 +57,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   linux-x86_64:
-    name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 74 Thms, 4-Layer Coverage SARIF/LCOV)
+    name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 86 Thms, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -101,7 +101,7 @@ jobs:
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (34 Direct + 40 Metatheory = 74 Thms, 0 sorry) & Pins (33/33)
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (46 Direct + 40 Metatheory = 86 Thms, 0 sorry) & Pins (33/33)
         run: |
           mkdir -p build
           taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4

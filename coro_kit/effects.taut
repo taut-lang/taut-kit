@@ -3,14 +3,19 @@
 // Proves which functions remain `Plain` (zero coroutine frame allocation!) and prevents async
 // contagion through higher-order `StaticParam` functions invoked with `Plain` callbacks.
 
+import std.ffi
+
+@ffi.repr(UInt8)
 pub enum SuspendEffect {
-    Plain
-    StaticParam
-    MaySuspend
+    Plain = 0
+    StaticParam = 1
+    MaySuspend = 2
 }
 
 impl SuspendEffect {
-    pub pure fn to_int(self) Int {
+    pub pure fn to_int(self) Int
+        ensures result >= 0 && result <= 2
+    {
         match self {
             SuspendEffect.Plain => 0
             SuspendEffect.StaticParam => 1
@@ -21,10 +26,10 @@ impl SuspendEffect {
     pub pure fn from_int(v Int) SuspendEffect {
         if v <= 0 {
             SuspendEffect.Plain
-        } else if v == 1 {
-            SuspendEffect.StaticParam
-        } else {
+        } else if v >= 2 {
             SuspendEffect.MaySuspend
+        } else {
+            SuspendEffect.from_tag(v as UInt8).unwrap_or(SuspendEffect.StaticParam)
         }
     }
 
@@ -71,24 +76,20 @@ impl EffectAnalysis {
 
     pub pure fn plain_count(self) Int {
         var c = 0
-        var i = 0
-        while i < len(self.effects) {
-            if self.effects[i] == 0 {
+        for _, eff in self.effects {
+            if eff == 0 {
                 if c < 1000000000 { c += 1 }
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         c
     }
 
     pub pure fn suspending_count(self) Int {
         var c = 0
-        var i = 0
-        while i < len(self.effects) {
-            if self.effects[i] == 2 {
+        for _, eff in self.effects {
+            if eff == 2 {
                 if c < 1000000000 { c += 1 }
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         c
     }
@@ -145,9 +146,7 @@ impl CallGraph {
 
         while changed && iter < max_iters {
             changed = false
-            var ei = 0
-            while ei < len(self.edges) {
-                let e = self.edges[ei]
+            for _, e in self.edges {
                 if e.caller_id >= 0 && e.caller_id < n && e.callee_id >= 0 && e.callee_id < n {
                     let cur_caller = effs[e.caller_id]
                     let callee_eff = effs[e.callee_id]
@@ -172,7 +171,6 @@ impl CallGraph {
                         changed = true
                     }
                 }
-                if ei < 1000000000 { ei += 1 } else { break }
             }
             if iter < 1000000000 { iter += 1 } else { break }
         }

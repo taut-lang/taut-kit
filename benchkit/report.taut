@@ -85,9 +85,7 @@ impl MetricsReport {
         tb.push(f"## {self.project} Benchmarks (`{self.version}`, `{self.platform}`)\n\n")
         tb.push("| Workload | Candidate (median / IQR) | Baseline (median / IQR) | Speedup | Peak RSS (KB) | Checksum |\n")
         tb.push("|---|---:|---:|---:|---:|---|\n")
-        var i = 0
-        while i < len(self.rows) {
-            let r = self.rows[i]
+        for _, r in self.rows {
             let c_med = format_us_as_ms(r.candidate.median_us)
             let c_iqr = format_us_as_ms(r.candidate.iqr_us)
             let b_med = format_us_as_ms(r.baseline.median_us)
@@ -95,7 +93,6 @@ impl MetricsReport {
             let spd = format_speedup_x100(r.speedup_x100())
             let ck = if r.checksums_match() { "MATCH" } else { "MISMATCH" }
             tb.push(f"| `{r.workload}` | {c_med} ({c_iqr}) | {b_med} ({b_iqr}) | **{spd}** | {r.candidate.peak_rss_kb} | {ck} |\n")
-            if i < 1000000000 { i += 1 } else { break }
         }
         tb.finish()
     }
@@ -118,9 +115,7 @@ impl MetricsReport {
         tb.push(diag.json_str(self.platform))
         tb.push(",\n")
         tb.push("  \"benchmarks\": [")
-        var i = 0
-        while i < len(self.rows) {
-            let r = self.rows[i]
+        for i, r in self.rows {
             if i > 0 { tb.push(",") }
             let spd = r.speedup_x100()
             let ck_ok = if r.checksums_match() { "true" } else { "false" }
@@ -147,7 +142,6 @@ impl MetricsReport {
             tb.push(",\n")
             tb.push(f"      \"checksum_match\": {ck_ok}\n")
             tb.push("    }")
-            if i < 1000000000 { i += 1 } else { break }
         }
         if len(self.rows) > 0 { tb.push("\n  ") }
         tb.push("]")

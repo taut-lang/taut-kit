@@ -33,13 +33,14 @@ pure fn parse_nonneg_int_ascii(s Text) Option[Int] {
 }
 
 pure fn find_crlfcrlf(buf Text) Int {
+    let sep = b"\r\n\r\n"
     let n = buf.len()
     var i = 0
     while i + 3 < n {
-        if (buf.byte_at(i) as Int) == 13
-            && (buf.byte_at(i + 1) as Int) == 10
-            && (buf.byte_at(i + 2) as Int) == 13
-            && (buf.byte_at(i + 3) as Int) == 10 {
+        if (buf.byte_at(i) as Int) == (sep[0] as Int)
+            && (buf.byte_at(i + 1) as Int) == (sep[1] as Int)
+            && (buf.byte_at(i + 2) as Int) == (sep[2] as Int)
+            && (buf.byte_at(i + 3) as Int) == (sep[3] as Int) {
             return i
         }
         if i < 100000000 { i += 1 } else { break }

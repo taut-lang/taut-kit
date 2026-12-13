@@ -1,9 +1,9 @@
 # taut-kit
 
-**100% Pure-Taut, zero-dependency, formally verified foundation libraries** shared across the `taut-lang` compiler and runtime ecosystem (`taut`, `kova`, `p9ir`, `plumb`, `anvil`, `spindle`, `wasmvm`).
+**100% Pure-Taut, zero-dependency, formally verified foundation libraries** shared across the `taut-lang` compiler, runtime, and microkernel ecosystem (`taut`, `kova`, `p9ir`, `carve`, `gantry`, `pivot`, `wasmvm`, `keel`).
 
 - **0 C / 0 Python / 0 Rust**: all **9 unified libraries**, CLI tools, DocTest runner, and Lean 4 kernel auditor are written in Pure Taut.
-- **Direct-Production Formal Verification**: `coro_kit/kernels.taut`, `fmt_lint/kernels.taut`, and `kova_sdk/kernels.taut` are exported directly to Lean 4 (`34/34` zero-`sorry` certificates), backed by `40/40` universal theorems in `proofs/lean4/TautKitMetatheory.lean` (`74` live Lean 4 theorems total, `0 sorry`, standard Lean axioms only) and `33/33` Marmot-style SHA-256 token pins in `verify/pins.txt`.
+- **Direct-Production Formal Verification**: `coro_kit/kernels.taut`, `fmt_lint/kernels.taut`, and `kova_sdk/kernels.taut` are exported directly to Lean 4 (`46/46` zero-`sorry` certificates), backed by `40/40` universal theorems in `proofs/lean4/TautKitMetatheory.lean` (`86` live Lean 4 theorems total, `0 sorry`, standard Lean axioms only), `33/33` Marmot-style SHA-256 token pins in `verify/pins.txt`, and `15/15` native `@verify.pin` annotations.
 - **Strict `D-53` Receipt Transparency**: every verification report keeps `L0Fast`, `L1-Z3`, `L2 ModelCheck`, `L3 Lean 4 Direct`, `L3 Lean 4 Metatheory`, and source pins strictly separated — heterogeneous proof layers are never summed.
 
 ---
@@ -12,15 +12,15 @@
 
 | Package | Role | Key Types & APIs |
 |---|---|---|
-| [`diag/`](diag/) | Unified Compiler Diagnostics, SARIF v2.1.0 & LSP | `SourceMap`, `SourceFile`, `Span`, `Diagnostic`, `Label`, `Severity`, `SarifReport`, `to_lsp_diagnostic_json`, `json_escape` |
+| [`diag/`](diag/) | Unified Compiler Diagnostics, SARIF v2.1.0 & LSP | `FileId`, `SourceMap`, `SourceFile`, `Span`, `Diagnostic`, `Label`, `Severity`, `SarifReport`, `to_lsp_diagnostic_json`, `json_escape` |
 | [`verifykit/`](verifykit/) | Marmot Token Pins, Direct-Production Lean 4 Auditor & `D-53` Receipt | `PinManifest`, `hash_fn_tokens`, `verify_pins`, `run_pin_self_test`, `Lean4AuditConfig`, `run_lean4_audit`, `VerificationReceipt` |
 | [`testkit/`](testkit/) | E2E, Differential & Pure-Taut **DocTest** Runner | `TestRunner`, `TestCase`, `TestOutcome`, `first_diff_line`, `DocTestRunner`, `extract_markdown_doctests`, `extract_taut_comment_doctests` |
-| [`benchkit/`](benchkit/) | Benchmark Harness, Markdown Tables & `site/metrics.json` | `BenchSample`, `BenchStats`, `BenchRow`, `MetricsReport`, `format_us_as_ms`, `format_speedup_x100` |
+| [`benchkit/`](benchkit/) | Benchmark Harness, FNV-1a Checksums, Markdown Tables & `site/metrics.json` | `BenchSample`, `BenchStats`, `BenchRow`, `MetricsReport`, `fnv1a_64_bytes`, `fnv1a_64_hex`, `format_us_as_ms`, `format_speedup_x100` |
 | [`coro_kit/`](coro_kit/) | Formally Verified 4-Stage Stackless Coroutine MIR Engine | `CallGraph` (`MaySuspend` + `StaticParam`), `CoroMirFn` (backward liveness), `pack_coro_frame` (disjoint-state union + GC `ptrdata` prefix), `@verify.checkfree` `kernels.taut` |
 | [`cli_kit/`](cli_kit/) | Declarative CLI Parser, Subcommands & Terminal Tables | `CliApp`, `Command`, `FlagSpec`, `ParsedArgs`, `Table` (Unicode/ASCII), `ProgressBar` |
 | [`lsp_kit/`](lsp_kit/) | Reusable LSP 3.17 JSON-RPC 2.0 & VFS Server Skeleton | `JsonRpcCodec`, `JsonRpcStream`, `DocumentStore`, `ServerCapabilities`, `Hover`, `Location`, `CompletionItem`, `CodeAction`, `InlayHint`, `SemanticToken`, `build_proof_goals_notification` |
 | [`fmt_lint/`](fmt_lint/) | Wadler-Lindig Pretty-Printer & Declarative Lint/Auto-Fix Engine | `Doc` (`text`/`line`/`softline`/`hardline`/`nest`/`group`/`sep_by`/`render`), `LintRule`, `LintFinding`, `TextEdit`, `FixEngine` (+ SARIF), `@verify.checkfree` `kernels.taut` |
-| [`kova_sdk/`](kova_sdk/) | Typed Kova KIR Builder, Target Triples & Tiered JIT/OSR Scheduler | `TargetTriple`, `KirModuleBuilder`, `KirFuncBuilder`, `TieredJitScheduler` (`Cold -> Tier1 -> Tier2Queued -> Tier2Ready -> DeoptFallback` + OSR + `.twc` cache), `@verify.checkfree` `kernels.taut` |
+| [`kova_sdk/`](kova_sdk/) | Typed Kova KIR Builder, Target Triples & Tiered JIT/OSR Scheduler | `TargetTriple`, `VRegId`, `BlockId`, `KirModuleBuilder`, `KirFuncBuilder`, `TieredJitScheduler` (`Cold -> Tier1 -> Tier2Queued -> Tier2Ready -> DeoptFallback` + OSR + `.twc` cache), `@verify.checkfree` `kernels.taut` |
 
 ---
 
