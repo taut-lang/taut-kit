@@ -1,8 +1,12 @@
 // tests/unit_test.taut — Comprehensive Pure-Taut Unit & Integration Suite for all 5 `taut-kit` Modules.
 
 import benchkit
+import cli_kit
 import coro_kit
 import diag
+import fmt_lint
+import kova_sdk
+import lsp_kit
 import std.os.env
 import std.os.fs
 import std.text
@@ -23,6 +27,7 @@ fn test_diag_sourcemap_caret_sarif_and_lsp() {
 
     let s1 = diag.Span.new(fid, 39, 44)
     let s2 = diag.Span.new(fid, 42, 48)
+    assert s1.file_id == s2.file_id
     let merged = s1.merge(s2)
     assert merged.start == 39 && merged.end == 48 && merged.len() == 9
 
@@ -328,4 +333,340 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     assert lay_pull.verify_invariants()
     assert lay_pull.model.label() == "pull"
     assert !lay_pull.is_trivially_movable
+}
+
+@test
+fn test_cli_kit_parser_subcommands_table_and_progress() {
+    let app = cli_kit.CliApp.new("forge", "0.2.0", "Pure-Taut ecosystem tool")
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("verbose", "v", "Verbose logs"))
+    .with_command(
+        cli_kit.Command.new("build", "Compile a target")
+        .with_arg_hint("<FILE>")
+        .with_flag(cli_kit.FlagSpec.value_flag("opt", "O", "LEVEL", "Optimization level").with_default("O2"))
+        .with_flag(cli_kit.FlagSpec.repeatable_flag("include", "I", "DIR", "Include search path"))
+    )
+
+    assert app.render_version() == "forge 0.2.0"
+    let help = app.render_help()
+    assert help.contains("COMMANDS:") && help.contains("build") && help.contains("--verbose")
+    let chelp = app.render_command_help("build")
+    assert chelp.contains("forge build") && chelp.contains("[default: O2]")
+
+    match app.parse(["-v", "build", "--opt=O3", "-I", "inc1", "--include", "inc2", "--", "--literal-file"]) {
+        Ok(pa) => {
+            assert pa.command == "build"
+            assert pa.has_flag("verbose")
+            assert pa.get_value("opt").unwrap_or("") == "O3"
+            let incs = pa.get_values("include")
+            assert len(incs) == 2 && incs[0] == "inc1" && incs[1] == "inc2"
+            assert pa.positional(0).unwrap_or("") == "--literal-file"
+        }
+        Err(_) => { assert false }
+    }
+
+    // Default flag propagation & --help / --version flags
+    match app.parse(["build", "app.taut"]) {
+        Ok(pa) => { assert pa.get_value("opt").unwrap_or("") == "O2" }
+        Err(_) => { assert false }
+    }
+    match app.parse(["--version"]) {
+        Ok(pa) => { assert pa.version_requested }
+        Err(_) => { assert false }
+    }
+
+    // Fail-closed unknown flag / unknown command / missing value / bool-with-value
+    match app.parse(["--bogus"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unknown flag") }
+    }
+    match app.parse(["unknown_subcmd"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unknown command") }
+    }
+    match app.parse(["build", "--opt"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("requires a value") }
+    }
+    match app.parse(["--verbose=1", "build"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("does not accept a value") }
+    }
+
+    // Unicode & ASCII Tables + ProgressBar
+    var tbl = cli_kit.Table.new(["Pkg", "LOC"])
+    tbl.add_row(["diag", "704"])
+    tbl.add_row(["cli_kit", "680"])
+    assert tbl.row_count() == 2
+    let ut = tbl.render()
+    assert ut.contains("┌") && ut.contains("│ diag") && ut.contains("┘")
+    let at = tbl.with_unicode(false).render()
+    assert at.contains("+---") && at.contains("| cli_kit")
+
+    let pb = cli_kit.ProgressBar.new(10, 10)
+    assert pb.render(5, "verifying").contains("50% (5/10) verifying")
+    assert pb.with_unicode(false).render(10, "").contains("[##########] 100% (10/10)")
+}
+
+@test
+fn test_lsp_kit_jsonrpc_vfs_and_protocol_317() {
+    // 1. JSON-RPC 2.0 Content-Length framing & chunked incremental stream decoding
+    let req = lsp_kit.JsonRpcCodec.build_request(1, "initialize", "{\"processId\":null}")
+    let resp = lsp_kit.JsonRpcCodec.build_response(1, "{\"ok\":true}")
+    let err = lsp_kit.JsonRpcCodec.build_error(2, -32601, "method \"bad\"")
+    assert err.contains("\\\"bad\\\"")
+    let wire = f"{lsp_kit.JsonRpcCodec.frame(req)}{lsp_kit.JsonRpcCodec.frame(resp)}"
+
+    var stream = lsp_kit.JsonRpcStream.new()
+    // Feed in fragmented slices splitting header and body!
+    stream.feed(wire[0..12])
+    match stream.try_pop() {
+        Ok(None) => {}
+        _ => { assert false }
+    }
+    stream.feed(wire[12..wire.len()])
+    match stream.try_pop() {
+        Ok(Some(p1)) => { assert p1 == req }
+        _ => { assert false }
+    }
+    match stream.try_pop() {
+        Ok(Some(p2)) => { assert p2 == resp }
+        _ => { assert false }
+    }
+    assert stream.buffered_len() == 0
+
+    // Fail-closed malformed / missing Content-Length
+    match lsp_kit.JsonRpcCodec.parse_content_length("Content-Type: application/json") {
+        Ok(_) => { assert false }
+        Err(e) => { assert e.contains("missing") }
+    }
+    match lsp_kit.JsonRpcCodec.parse_content_length("Content-Length: -5") {
+        Ok(_) => { assert false }
+        Err(e) => { assert e.contains("malformed") }
+    }
+
+    // 2. DocumentStore VFS incremental range edit + SourceMap bridge
+    var vfs = lsp_kit.DocumentStore.new()
+    vfs.open("file:///main.taut", "taut", 1, "fn f() Int {\n    let x = 1\n    x\n}\n")
+    assert vfs.len() == 1
+    let edit_range = lsp_kit.LspRange.new(lsp_kit.LspPos.new(1, 12), lsp_kit.LspPos.new(1, 13))
+    match vfs.change("file:///main.taut", 2, [lsp_kit.TextChange.incremental(edit_range, "42")]) {
+        Ok(ok) => { assert ok }
+        Err(_) => { assert false }
+    }
+    match vfs.get("file:///main.taut") {
+        Some(doc) => {
+            assert doc.version == 2
+            assert doc.content().contains("let x = 42")
+            let off = doc.offset_of(lsp_kit.LspPos.new(1, 4))
+            let back = doc.pos_of(off)
+            assert back.line == 1 && back.character == 4
+        }
+        None => { assert false }
+    }
+    let (sm, ids) = vfs.to_source_map()
+    let fid = ids.get("file:///main.taut").unwrap_or(0)
+    assert fid >= 0
+
+    // 3. LSP 3.17 builders (Initialize, PublishDiagnostics, Hover, Location, Completion, CodeAction, InlayHint, SemanticTokens, taut/proofGoals)
+    let init_json = lsp_kit.ServerCapabilities.full_default().to_initialize_result_json("taut-lsp", "0.2.0")
+    assert init_json.contains("\"textDocumentSync\":2") && init_json.contains("taut-lsp")
+
+    let d = diag.Diagnostic.error("E0402", "postcondition failed")
+    .with_label(diag.Label.primary(diag.Span.new(fid, 17, 27), "here"))
+    let pub_diag = lsp_kit.build_publish_diagnostics("file:///main.taut", 2, [d], sm, "taut")
+    assert pub_diag.contains("textDocument/publishDiagnostics") && pub_diag.contains("E0402")
+
+    let hov = lsp_kit.Hover.markdown("`x : Int`").with_range(edit_range).to_json()
+    assert hov.contains("\"kind\":\"markdown\"") && hov.contains("\"range\"")
+    let loc = lsp_kit.Location.new("file:///main.taut", edit_range).to_json()
+    assert loc.contains("file:///main.taut")
+    let comp = lsp_kit.encode_completion_list([lsp_kit.CompletionItem.new("coro_align_up", 3, "pure fn", "coro_align_up($1)")], false)
+    assert comp.contains("coro_align_up")
+    let ca = lsp_kit.CodeAction.quickfix(
+        "Fix value",
+        "file:///main.taut",
+        [lsp_kit.LspTextEdit.new(edit_range, "99")]
+    ).to_json()
+    assert ca.contains("\"kind\":\"quickfix\"") && ca.contains("Fix value")
+    let ih = lsp_kit.InlayHint.type_hint(lsp_kit.LspPos.new(1, 9), ": Int").to_json()
+    assert ih.contains("\"kind\":1")
+
+    let toks = [
+        lsp_kit.SemanticToken.new(0, 0, 2, 0, 0),
+        lsp_kit.SemanticToken.new(0, 3, 1, 1, 1),
+        lsp_kit.SemanticToken.new(1, 4, 3, 0, 0),
+    ]
+    let delta = lsp_kit.encode_semantic_tokens_delta(toks)
+    assert len(delta) == 15
+    assert delta[0] == 0 && delta[1] == 0 && delta[5] == 0 && delta[6] == 3 && delta[10] == 1 && delta[11] == 4
+    assert lsp_kit.encode_semantic_tokens_json(toks).contains("\"data\":[0,0,2,0,0,0,3,1,1,1,1,4,3,0,0]")
+
+    let pg = lsp_kit.build_proof_goals_notification(
+        "file:///main.taut",
+        "f",
+        [lsp_kit.ProofGoal.new("g0", "L0Fast", "proved", 2, "x == 42", "x >= 0")],
+    )
+    assert pg.contains("taut/proofGoals") && pg.contains("L0Fast")
+    assert vfs.close("file:///main.taut") && vfs.len() == 0
+}
+
+@test
+fn test_fmt_lint_wadler_lindig_and_disjoint_fix_engine() {
+    // 1. Wadler-Lindig Doc combinators: fits flat at width=80, breaks cleanly at width=18
+    let args = fmt_lint.Doc.sep_by(
+        fmt_lint.Doc.text(",").then(fmt_lint.Doc.line()),
+        [fmt_lint.Doc.text("alpha"), fmt_lint.Doc.text("beta"), fmt_lint.Doc.text("gamma")],
+    )
+    let call_doc = fmt_lint.Doc.group(
+        fmt_lint.Doc.text("compute(")
+        .then(fmt_lint.Doc.nest(4, fmt_lint.Doc.softline().then(args)))
+        .then(fmt_lint.Doc.softline())
+        .then(fmt_lint.Doc.text(")"))
+    )
+    assert call_doc.render(80) == "compute(alpha, beta, gamma)"
+    assert call_doc.render(18) == "compute(\n    alpha,\n    beta,\n    gamma\n)"
+
+    // Hardline forces break even when max_width is generous
+    let forced = fmt_lint.Doc.group(
+        fmt_lint.Doc.text("a").then(fmt_lint.Doc.hardline()).then(fmt_lint.Doc.text("b"))
+    )
+    assert forced.render(100) == "a\nb"
+
+    // 2. FixEngine deterministic sorting, disjointness verification, patch application & SARIF
+    var sm = diag.SourceMap.new()
+    let src = "let a = 1 + 2; let b = 3;"
+    let fid = sm.add_file("lint.taut", src)
+
+    var eng = fmt_lint.FixEngine.new()
+    eng.register_rule(fmt_lint.LintRule.new("L001", "prefer descriptive names", diag.Severity.Warning))
+    // Add edits intentionally out-of-order to verify deterministic sorting!
+    eng.add_finding(
+        fmt_lint.LintFinding.new("L001", diag.Severity.Warning, "rename `b`", diag.Span.new(fid, 19, 20), "short name")
+        .with_fix(fmt_lint.TextEdit.new(19, 20, "second"))
+    )
+    eng.add_finding(
+        fmt_lint.LintFinding.new("L001", diag.Severity.Warning, "rename `a`", diag.Span.new(fid, 4, 5), "short name")
+        .with_fix(fmt_lint.TextEdit.new(4, 5, "first"))
+    )
+    assert eng.finding_count() == 2 && eng.edit_count() == 2
+    match eng.apply(src) {
+        Ok(patched) => {
+            assert patched == "let first = 1 + 2; let second = 3;"
+            let slen = src.len()
+            assert slen >= 20 && slen <= 268435456
+            let expected_len = fmt_lint.edit_two_applied_len(slen, 4, 5, 5, 19, 20, 6)
+            assert patched.len() == expected_len
+        }
+        Err(_) => { assert false }
+    }
+    let sarif = eng.to_sarif("taut-lint", "0.2.0", "https://github.com/taut-lang/taut-kit")
+    assert sarif.to_json(sm).contains("\"ruleId\": \"L001\"")
+
+    // Negative control: overlapping edits rejected fail-closed!
+    var bad = fmt_lint.FixEngine.new()
+    bad.add_edit(fmt_lint.TextEdit.new(2, 8, "x"))
+    bad.add_edit(fmt_lint.TextEdit.new(5, 10, "y"))
+    match bad.apply(src) {
+        Ok(_) => { assert false }
+        Err(e) => { assert e.contains("overlapping edits") }
+    }
+    // Negative control: out-of-bounds edit rejected fail-closed!
+    var oob = fmt_lint.FixEngine.new()
+    oob.add_edit(fmt_lint.TextEdit.new(0, 999, "z"))
+    match oob.apply(src) {
+        Ok(_) => { assert false }
+        Err(e) => { assert e.contains("out of bounds") }
+    }
+}
+
+@test
+fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
+    // 1. TargetTriple matrix
+    let targets = kova_sdk.TargetTriple.all_supported()
+    assert len(targets) == 7
+    match kova_sdk.TargetTriple.from_name("macos-arm64") {
+        Ok(t) => {
+            assert t.name() == "aarch64-macos"
+            assert t.pointer_bytes() == 8 && t.stack_align() == 16
+            assert t.object_format().label() == "Mach-O"
+            assert t.shared_lib_suffix() == ".dylib"
+        }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.TargetTriple.from_name("windows-x86_64") {
+        Ok(t) => {
+            assert t.object_format().label() == "PE-COFF" && t.exe_suffix() == ".exe" && t.static_lib_suffix() == ".lib"
+        }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.TargetTriple.from_name("wasm32") {
+        Ok(t) => { assert t.pointer_bytes() == 4 && t.exe_suffix() == ".wasm" }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.TargetTriple.from_name("pdp11-bsd") {
+        Ok(_) => { assert false }
+        Err(e) => { assert e.contains("unsupported") }
+    }
+
+    // 2. Typed KirModuleBuilder & KirFuncBuilder (with verified 16-byte ABI frame alignment!)
+    var modb = kova_sdk.KirModuleBuilder.new("demo_jit", kova_sdk.TargetTriple.macos_arm64())
+    modb.add_extern("puts", [kova_sdk.KirType.Ptr], kova_sdk.KirType.I32)
+    var fb = kova_sdk.KirFuncBuilder.new("add_one", [kova_sdk.KirType.I64], kova_sdk.KirType.I64)
+    let slot0 = fb.alloc_stack_slot("tmp", 12, 8)
+    assert slot0.offset == 0 && fb.frame_size_bytes() == 16
+    let p0 = fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.I64))
+    let one = fb.emit_const_i64(1)
+    let sum = fb.emit_binop("add", kova_sdk.KirType.I64, p0, one)
+    fb.emit_ret(Some(sum))
+    modb.add_function(fb)
+    let kir = modb.render()
+    assert modb.function_count() == 1
+    assert kir.contains("module \"demo_jit\" target \"aarch64-macos\"")
+    assert kir.contains("extern fn @puts(ptr) -> i32")
+    assert kir.contains("export fn @add_one(%v0: i64) -> i64 { ; frame=16B")
+    assert kir.contains("add.i64 %v0, %v1") && kir.contains("ret.i64 %v2")
+
+    // 3. Shared Tier-1 -> Background Kova Tier-2 OSR JIT Scheduler & `.twc` cache
+    let pol = kova_sdk.TieredJitPolicy.default().with_thresholds(2, 4, 3).with_max_deopts(2)
+    var sched = kova_sdk.TieredJitScheduler.new(kova_sdk.TargetTriple.linux_x86_64(), pol)
+    let f0 = sched.register_fn("hot_kernel", "sha256_body_v1")
+    assert sched.tier_of(f0).label() == "Cold"
+    // Calls 1..2 -> Tier1 (never skips Tier1!)
+    assert sched.record_call(f0).label() == "Cold"
+    assert sched.record_call(f0).label() == "Tier1"
+    // Calls 3..4 -> Tier2Queued & pushed onto background worker queue
+    assert sched.record_call(f0).label() == "Tier1"
+    assert sched.record_call(f0).label() == "Tier2Queued"
+    assert sched.queue_len() == 1
+    match sched.pop_tier2_queue() {
+        Some(qid) => { assert qid == f0 }
+        None => { assert false }
+    }
+    assert sched.complete_tier2_compile(f0, 512, "blob_abc").label() == "Tier2Ready"
+    // Second function with identical code_hash hits `.twc` cache straight to `Tier2Ready`!
+    let f1 = sched.register_fn("hot_kernel_dup", "sha256_body_v1")
+    discard sched.record_call(f1)
+    discard sched.record_call(f1)
+    discard sched.record_call(f1)
+    assert sched.record_call(f1).label() == "Tier2Ready"
+    assert sched.queue_len() == 0
+
+    // Runtime deopt guard failure transitions fail-closed to absorbing `DeoptFallback`!
+    assert sched.record_deopt(f0).label() == "DeoptFallback"
+    assert sched.record_call(f0).label() == "DeoptFallback"
+
+    // OSR hot-loop backedge promotion
+    let f2 = sched.register_fn("tight_loop", "sha256_loop_v1")
+    discard sched.record_call(f2)
+    discard sched.record_call(f2)
+    assert !sched.record_loop_backedge(f2)
+    assert !sched.record_loop_backedge(f2)
+    assert sched.record_loop_backedge(f2)
+    assert sched.tier_of(f2).label() == "Tier2Queued"
+
+    // Direct kernel sanity
+    assert kova_sdk.jit_tier_valid(3) && !kova_sdk.jit_tier_valid(5)
+    assert kova_sdk.kir_stack_slot_align(9, 8) == 16
+    assert kova_sdk.kir_frame_total_bytes(17) == 32
+    assert kova_sdk.kir_vreg_id_valid(2, 5)
 }

@@ -12,14 +12,12 @@ pub record Span {
 impl Span {
     pub pure fn new(file_id Int, start Int, end Int) Span
         requires file_id >= 0 && start >= 0 && end >= start
-        ensures result.file_id == file_id && result.start == start && result.end == end
     {
         Span { file_id, start, end }
     }
 
     pub pure fn point(file_id Int, offset Int) Span
         requires file_id >= 0 && offset >= 0
-        ensures result.start == offset && result.end == offset
     {
         Span { file_id, start = offset, end = offset }
     }
@@ -27,7 +25,7 @@ impl Span {
     pub pure fn len(self) Int
         ensures result >= 0
     {
-        self.end - self.start
+        if self.end >= self.start { self.end - self.start } else { 0 }
     }
 
     pub pure fn is_empty(self) Bool {

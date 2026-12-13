@@ -1,0 +1,291 @@
+// fmt_lint/doc.taut — Linear-Time Wadler-Lindig Pretty-Printer (`Doc` Combinators & Layout Engine).
+
+import std.text
+
+enum DocKind {
+    Nil
+    Text
+    Line
+    Softline
+    Hardline
+    Concat
+    Nest
+    Group
+}
+
+record DocNode {
+    kind  DocKind
+    text  Text
+    arg   Int
+    left  Int
+    right Int
+}
+
+record LayoutCmd {
+    indent  Int
+    is_flat Bool
+    node_id Int
+}
+
+/// Value-semantic Wadler-Lindig document IR supporting O(N) optimal line-breaking.
+pub record Doc {
+    nodes List[DocNode]
+    root  Int
+}
+
+pure fn shift_node(n DocNode, offset Int) DocNode {
+    let l = if n.left >= 0 && offset >= 0 && n.left <= 100000000 && offset <= 100000000 {
+        n.left + offset
+    } else {
+        n.left
+    }
+    let r = if n.right >= 0 && offset >= 0 && n.right <= 100000000 && offset <= 100000000 {
+        n.right + offset
+    } else {
+        n.right
+    }
+    DocNode {
+        kind = n.kind,
+        text = n.text,
+        arg = n.arg,
+        left = l,
+        right = r,
+    }
+}
+
+pure fn push_spaces(tb text.TextBuilder, count Int) {
+    var i = 0
+    while i < count {
+        tb.push(" ")
+        if i < 4096 { i += 1 } else { break }
+    }
+}
+
+pure fn fits_remaining(nodes List[DocNode], rem_in Int, stack_in List[LayoutCmd]) Bool {
+    var rem = rem_in
+    var stack = stack_in
+    var steps = 0
+    while rem >= 0 && len(stack) > 0 && steps < 1000000 {
+        steps += 1
+        let top_idx = len(stack) - 1
+        let cmd = stack[top_idx]
+        discard stack.pop()
+        if cmd.node_id < 0 || cmd.node_id >= len(nodes) {
+            continue
+        }
+        let nd = nodes[cmd.node_id]
+        match nd.kind {
+            DocKind.Nil => {}
+            DocKind.Text => {
+                rem -= nd.text.len()
+            }
+            DocKind.Line => {
+                if cmd.is_flat {
+                    rem -= 1
+                } else {
+                    return true
+                }
+            }
+            DocKind.Softline => {
+                if !cmd.is_flat {
+                    return true
+                }
+            }
+            DocKind.Hardline => {
+                return false
+            }
+            DocKind.Concat => {
+                stack.push(LayoutCmd { indent = cmd.indent, is_flat = cmd.is_flat, node_id = nd.right })
+                stack.push(LayoutCmd { indent = cmd.indent, is_flat = cmd.is_flat, node_id = nd.left })
+            }
+            DocKind.Nest => {
+                let next_ind = if cmd.indent >= 0 && cmd.indent <= 4096 && nd.arg >= 0 && nd.arg <= 256 {
+                    fmt_indent_advance(cmd.indent, nd.arg)
+                } else {
+                    cmd.indent
+                }
+                stack.push(LayoutCmd { indent = next_ind, is_flat = cmd.is_flat, node_id = nd.left })
+            }
+            DocKind.Group => {
+                stack.push(LayoutCmd { indent = cmd.indent, is_flat = true, node_id = nd.left })
+            }
+        }
+    }
+    rem >= 0
+}
+
+impl Doc {
+    pub pure fn nil() Doc {
+        Doc {
+            nodes = [DocNode { kind = DocKind.Nil, text = "", arg = 0, left = -1, right = -1 }],
+            root = 0,
+        }
+    }
+
+    pub pure fn text(s Text) Doc {
+        Doc {
+            nodes = [DocNode { kind = DocKind.Text, text = s, arg = 0, left = -1, right = -1 }],
+            root = 0,
+        }
+    }
+
+    /// Space (`" "`) when flattened inside a `group`, otherwise newline + current indentation.
+    pub pure fn line() Doc {
+        Doc {
+            nodes = [DocNode { kind = DocKind.Line, text = "", arg = 0, left = -1, right = -1 }],
+            root = 0,
+        }
+    }
+
+    /// Empty (`""`) when flattened inside a `group`, otherwise newline + current indentation.
+    pub pure fn softline() Doc {
+        Doc {
+            nodes = [DocNode { kind = DocKind.Softline, text = "", arg = 0, left = -1, right = -1 }],
+            root = 0,
+        }
+    }
+
+    /// Mandatory newline + indentation (forces any enclosing `group` to break).
+    pub pure fn hardline() Doc {
+        Doc {
+            nodes = [DocNode { kind = DocKind.Hardline, text = "", arg = 0, left = -1, right = -1 }],
+            root = 0,
+        }
+    }
+
+    pub pure fn concat(a Doc, b Doc) Doc {
+        var nodes = a.nodes
+        let offset = len(nodes)
+        var i = 0
+        while i < len(b.nodes) {
+            nodes.push(shift_node(b.nodes[i], offset))
+            if i < 1000000 { i += 1 } else { break }
+        }
+        let b_root = if b.root >= 0 && offset >= 0 && b.root <= 100000000 && offset <= 100000000 {
+            b.root + offset
+        } else {
+            0
+        }
+        let root = len(nodes)
+        nodes.push(DocNode { kind = DocKind.Concat, text = "", arg = 0, left = a.root, right = b_root })
+        Doc { nodes, root }
+    }
+
+    pub pure fn then(self, other Doc) Doc {
+        Doc.concat(self, other)
+    }
+
+    pub pure fn nest(indent Int, inner Doc) Doc
+        requires indent >= 0 && indent <= 256
+    {
+        var nodes = inner.nodes
+        let root = len(nodes)
+        nodes.push(DocNode { kind = DocKind.Nest, text = "", arg = indent, left = inner.root, right = -1 })
+        Doc { nodes, root }
+    }
+
+    pub pure fn nested(self, indent Int) Doc
+        requires indent >= 0 && indent <= 256
+    {
+        Doc.nest(indent, self)
+    }
+
+    pub pure fn group(inner Doc) Doc {
+        var nodes = inner.nodes
+        let root = len(nodes)
+        nodes.push(DocNode { kind = DocKind.Group, text = "", arg = 0, left = inner.root, right = -1 })
+        Doc { nodes, root }
+    }
+
+    pub pure fn grouped(self) Doc {
+        Doc.group(self)
+    }
+
+    pub pure fn sep_by(sep Doc, items List[Doc]) Doc {
+        if len(items) == 0 {
+            return Doc.nil()
+        }
+        var acc = items[0]
+        var i = 1
+        while i < len(items) {
+            acc = Doc.concat(Doc.concat(acc, sep), items[i])
+            if i < 1000000 { i += 1 } else { break }
+        }
+        acc
+    }
+
+    /// Renders this `Doc` using Wadler-Lindig layout within `max_width` columns.
+    pub pure fn render(self, max_width Int) Text
+        requires max_width >= 0 && max_width <= 65536
+    {
+        let tb = text.TextBuilder.new()
+        var stack List[LayoutCmd] = [LayoutCmd { indent = 0, is_flat = false, node_id = self.root }]
+        var col = 0
+        var steps = 0
+        while len(stack) > 0 && steps < 2000000 {
+            steps += 1
+            let top_idx = len(stack) - 1
+            let cmd = stack[top_idx]
+            discard stack.pop()
+            if cmd.node_id < 0 || cmd.node_id >= len(self.nodes) {
+                continue
+            }
+            let nd = self.nodes[cmd.node_id]
+            match nd.kind {
+                DocKind.Nil => {}
+                DocKind.Text => {
+                    tb.push(nd.text)
+                    if col <= 65536 && nd.text.len() <= 65536 {
+                        col += nd.text.len()
+                    }
+                }
+                DocKind.Line => {
+                    if cmd.is_flat {
+                        tb.push(" ")
+                        if col < 65536 { col += 1 }
+                    } else {
+                        tb.push("\n")
+                        push_spaces(tb, cmd.indent)
+                        col = cmd.indent
+                    }
+                }
+                DocKind.Softline => {
+                    if !cmd.is_flat {
+                        tb.push("\n")
+                        push_spaces(tb, cmd.indent)
+                        col = cmd.indent
+                    }
+                }
+                DocKind.Hardline => {
+                    tb.push("\n")
+                    push_spaces(tb, cmd.indent)
+                    col = cmd.indent
+                }
+                DocKind.Concat => {
+                    stack.push(LayoutCmd { indent = cmd.indent, is_flat = cmd.is_flat, node_id = nd.right })
+                    stack.push(LayoutCmd { indent = cmd.indent, is_flat = cmd.is_flat, node_id = nd.left })
+                }
+                DocKind.Nest => {
+                    let next_ind = if cmd.indent >= 0 && cmd.indent <= 4096 && nd.arg >= 0 && nd.arg <= 256 {
+                        fmt_indent_advance(cmd.indent, nd.arg)
+                    } else {
+                        cmd.indent
+                    }
+                    stack.push(LayoutCmd { indent = next_ind, is_flat = cmd.is_flat, node_id = nd.left })
+                }
+                DocKind.Group => {
+                    if cmd.is_flat {
+                        stack.push(LayoutCmd { indent = cmd.indent, is_flat = true, node_id = nd.left })
+                    } else {
+                        var probe = stack
+                        probe.push(LayoutCmd { indent = cmd.indent, is_flat = true, node_id = nd.left })
+                        let rem = if col <= max_width { max_width - col } else { 0 }
+                        let use_flat = fits_remaining(self.nodes, rem, probe)
+                        stack.push(LayoutCmd { indent = cmd.indent, is_flat = use_flat, node_id = nd.left })
+                    }
+                }
+            }
+        }
+        tb.finish()
+    }
+}

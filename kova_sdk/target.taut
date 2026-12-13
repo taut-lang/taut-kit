@@ -1,0 +1,174 @@
+// kova_sdk/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm × ARM64 / x86_64 / RV64 / Wasm32).
+
+import std.text
+
+pub enum TargetOs {
+    MacOs
+    Linux
+    Windows
+    Wasm
+}
+
+pub enum TargetArch {
+    Arm64
+    X86_64
+    Riscv64
+    Wasm32
+}
+
+pub enum ObjectFormat {
+    MachO
+    Elf
+    PeCoff
+    Wasm
+}
+
+impl ObjectFormat {
+    pub pure fn label(self) Text {
+        match self {
+            ObjectFormat.MachO => "Mach-O"
+            ObjectFormat.Elf => "ELF"
+            ObjectFormat.PeCoff => "PE-COFF"
+            ObjectFormat.Wasm => "Wasm"
+        }
+    }
+}
+
+pub record TargetTriple {
+    os   TargetOs
+    arch TargetArch
+}
+
+impl TargetTriple {
+    pub pure fn macos_arm64() TargetTriple {
+        TargetTriple { os = TargetOs.MacOs, arch = TargetArch.Arm64 }
+    }
+
+    pub pure fn linux_x86_64() TargetTriple {
+        TargetTriple { os = TargetOs.Linux, arch = TargetArch.X86_64 }
+    }
+
+    pub pure fn linux_arm64() TargetTriple {
+        TargetTriple { os = TargetOs.Linux, arch = TargetArch.Arm64 }
+    }
+
+    pub pure fn linux_riscv64() TargetTriple {
+        TargetTriple { os = TargetOs.Linux, arch = TargetArch.Riscv64 }
+    }
+
+    pub pure fn windows_x86_64() TargetTriple {
+        TargetTriple { os = TargetOs.Windows, arch = TargetArch.X86_64 }
+    }
+
+    pub pure fn windows_arm64() TargetTriple {
+        TargetTriple { os = TargetOs.Windows, arch = TargetArch.Arm64 }
+    }
+
+    pub pure fn wasm32() TargetTriple {
+        TargetTriple { os = TargetOs.Wasm, arch = TargetArch.Wasm32 }
+    }
+
+    pub pure fn all_supported() List[TargetTriple] {
+        [
+            TargetTriple.macos_arm64(),
+            TargetTriple.linux_x86_64(),
+            TargetTriple.linux_arm64(),
+            TargetTriple.linux_riscv64(),
+            TargetTriple.windows_x86_64(),
+            TargetTriple.windows_arm64(),
+            TargetTriple.wasm32(),
+        ]
+    }
+
+    pub pure fn from_name(name Text) Result[TargetTriple, Text] {
+        let s = name.trim()
+        if s == "macos-arm64" || s == "aarch64-macos" || s == "arm64-apple-darwin" {
+            Ok(TargetTriple.macos_arm64())
+        } else if s == "linux-x86_64" || s == "x86_64-linux" || s == "x86_64-unknown-linux-gnu" {
+            Ok(TargetTriple.linux_x86_64())
+        } else if s == "linux-arm64" || s == "aarch64-linux" || s == "aarch64-unknown-linux-gnu" {
+            Ok(TargetTriple.linux_arm64())
+        } else if s == "linux-riscv64" || s == "riscv64-linux" || s == "riscv64gc-unknown-linux-gnu" {
+            Ok(TargetTriple.linux_riscv64())
+        } else if s == "windows-x86_64" || s == "windows-amd64" || s == "x86_64-windows" {
+            Ok(TargetTriple.windows_x86_64())
+        } else if s == "windows-arm64" || s == "aarch64-windows" {
+            Ok(TargetTriple.windows_arm64())
+        } else if s == "wasm32" || s == "wasm32-unknown-unknown" || s == "wasm32-wasi" {
+            Ok(TargetTriple.wasm32())
+        } else {
+            Err(f"unsupported Kova target triple `{s}`")
+        }
+    }
+
+    pub pure fn arch_name(self) Text {
+        match self.arch {
+            TargetArch.Arm64 => "aarch64"
+            TargetArch.X86_64 => "x86_64"
+            TargetArch.Riscv64 => "riscv64"
+            TargetArch.Wasm32 => "wasm32"
+        }
+    }
+
+    pub pure fn os_name(self) Text {
+        match self.os {
+            TargetOs.MacOs => "macos"
+            TargetOs.Linux => "linux"
+            TargetOs.Windows => "windows"
+            TargetOs.Wasm => "wasm"
+        }
+    }
+
+    pub pure fn name(self) Text {
+        match self.os {
+            TargetOs.Wasm => "wasm32"
+            _ => f"{self.arch_name()}-{self.os_name()}"
+        }
+    }
+
+    pub pure fn pointer_bytes(self) Int {
+        match self.arch {
+            TargetArch.Wasm32 => 4
+            _ => 8
+        }
+    }
+
+    pub pure fn stack_align(self) Int
+        ensures result == 16
+    {
+        16
+    }
+
+    pub pure fn object_format(self) ObjectFormat {
+        match self.os {
+            TargetOs.MacOs => ObjectFormat.MachO
+            TargetOs.Linux => ObjectFormat.Elf
+            TargetOs.Windows => ObjectFormat.PeCoff
+            TargetOs.Wasm => ObjectFormat.Wasm
+        }
+    }
+
+    pub pure fn exe_suffix(self) Text {
+        match self.os {
+            TargetOs.Windows => ".exe"
+            TargetOs.Wasm => ".wasm"
+            _ => ""
+        }
+    }
+
+    pub pure fn static_lib_suffix(self) Text {
+        match self.os {
+            TargetOs.Windows => ".lib"
+            _ => ".a"
+        }
+    }
+
+    pub pure fn shared_lib_suffix(self) Text {
+        match self.os {
+            TargetOs.MacOs => ".dylib"
+            TargetOs.Windows => ".dll"
+            TargetOs.Wasm => ".wasm"
+            TargetOs.Linux => ".so"
+        }
+    }
+}

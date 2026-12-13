@@ -1,0 +1,203 @@
+// lsp_kit/jsonrpc.taut — LSP 3.17 JSON-RPC 2.0 Content-Length Framing, Incremental Stream & Builders.
+
+import diag
+import std.text
+
+const MAX_RPC_CONTENT_LENGTH Int = 33554432
+
+pure fn ascii_lower_byte(b Int) Int {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+pure fn parse_nonneg_int_ascii(s Text) Option[Int] {
+    let trimmed = s.trim()
+    let n = trimmed.len()
+    if n == 0 || n > 10 {
+        return None
+    }
+    var acc = 0
+    var i = 0
+    while i < n {
+        let b = trimmed.byte_at(i) as Int
+        if b < 48 || b > 57 {
+            return None
+        }
+        if acc <= 100000000 {
+            acc = acc * 10 + (b - 48)
+        } else {
+            return None
+        }
+        if i < 100 { i += 1 } else { break }
+    }
+    Some(acc)
+}
+
+pure fn find_crlfcrlf(buf Text) Int {
+    let n = buf.len()
+    var i = 0
+    while i + 3 < n {
+        if (buf.byte_at(i) as Int) == 13
+            && (buf.byte_at(i + 1) as Int) == 10
+            && (buf.byte_at(i + 2) as Int) == 13
+            && (buf.byte_at(i + 3) as Int) == 10 {
+            return i
+        }
+        if i < 100000000 { i += 1 } else { break }
+    }
+    -1
+}
+
+pure fn to_ascii_lower(s Text) Text {
+    let tb = text.TextBuilder.new()
+    let n = s.len()
+    var i = 0
+    while i < n {
+        tb.push_byte(ascii_lower_byte(s.byte_at(i) as Int))
+        if i < 100000000 { i += 1 } else { break }
+    }
+    tb.finish()
+}
+
+/// Stateless JSON-RPC 2.0 wire framing and message envelope builder.
+pub record JsonRpcCodec {
+    protocol_version Text
+}
+
+impl JsonRpcCodec {
+    pub pure fn new() JsonRpcCodec {
+        JsonRpcCodec { protocol_version = "2.0" }
+    }
+
+    /// Wraps a raw JSON payload with an exact `Content-Length: <bytes>\r\n\r\n` LSP header.
+    pub pure fn frame(payload Text) Text {
+        f"Content-Length: {payload.len()}\r\n\r\n{payload}"
+    }
+
+    pub pure fn build_request(id Int, method Text, params_json Text) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("{\"jsonrpc\":\"2.0\",\"id\":")
+        tb.push(f"{id}")
+        tb.push(",\"method\":")
+        tb.push(diag.json_str(method))
+        tb.push(",\"params\":")
+        tb.push(params_json)
+        tb.push("}")
+        tb.finish()
+    }
+
+    pub pure fn build_response(id Int, result_json Text) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("{\"jsonrpc\":\"2.0\",\"id\":")
+        tb.push(f"{id}")
+        tb.push(",\"result\":")
+        tb.push(result_json)
+        tb.push("}")
+        tb.finish()
+    }
+
+    pub pure fn build_error(id Int, code Int, message Text) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("{\"jsonrpc\":\"2.0\",\"id\":")
+        tb.push(f"{id}")
+        tb.push(",\"error\":{\"code\":")
+        tb.push(f"{code}")
+        tb.push(",\"message\":")
+        tb.push(diag.json_str(message))
+        tb.push("}}")
+        tb.finish()
+    }
+
+    pub pure fn build_notification(method Text, params_json Text) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("{\"jsonrpc\":\"2.0\",\"method\":")
+        tb.push(diag.json_str(method))
+        tb.push(",\"params\":")
+        tb.push(params_json)
+        tb.push("}")
+        tb.finish()
+    }
+
+    /// Parses the `Content-Length` header value from a header section (case-insensitive, fail-closed).
+    pub pure fn parse_content_length(header_block Text) Result[Int, Text] {
+        let lines = header_block.split("\r\n")
+        var found = false
+        var length = 0
+        var i = 0
+        while i < len(lines) {
+            let ln = lines[i].trim()
+            if !ln.is_empty() {
+                let lower = to_ascii_lower(ln)
+                if lower.starts_with("content-length:") {
+                    let raw_val = if ln.len() >= 15 { ln[15..ln.len()] } else { "" }
+                    match parse_nonneg_int_ascii(raw_val) {
+                        Some(v) => {
+                            if v > MAX_RPC_CONTENT_LENGTH {
+                                return Err(f"Content-Length {v} exceeds maximum allowed {MAX_RPC_CONTENT_LENGTH}")
+                            }
+                            found = true
+                            length = v
+                        }
+                        None => {
+                            return Err(f"malformed Content-Length header `{ln}`")
+                        }
+                    }
+                }
+            }
+            if i < 100000 { i += 1 } else { break }
+        }
+        if !found {
+            return Err("missing required `Content-Length` header")
+        }
+        Ok(length)
+    }
+}
+
+/// Incremental byte stream decoder handling arbitrarily chunked LSP JSON-RPC frames.
+pub record JsonRpcStream {
+    buffer Text
+}
+
+impl JsonRpcStream {
+    pub pure fn new() JsonRpcStream {
+        JsonRpcStream { buffer = "" }
+    }
+
+    pub pure fn buffered_len(self) Int {
+        self.buffer.len()
+    }
+
+    pub fn feed(inout self, chunk Text) {
+        self.buffer = f"{self.buffer}{chunk}"
+    }
+
+    /// Pops the next complete JSON payload if available, returning `Ok(None)` when more bytes are needed.
+    pub fn try_pop(inout self) Result[Option[Text], Text] {
+        let hdr_end = find_crlfcrlf(self.buffer)
+        if hdr_end < 0 {
+            return Ok(None)
+        }
+        let header_block = if hdr_end <= self.buffer.len() {
+            self.buffer[0..hdr_end]
+        } else {
+            ""
+        }
+        let content_len = match JsonRpcCodec.parse_content_length(header_block) {
+            Ok(n) => n
+            Err(e) => {
+                return Err(e)
+            }
+        }
+        let body_start = hdr_end + 4
+        if body_start < 0 || content_len < 0 || body_start > 100000000 || content_len > MAX_RPC_CONTENT_LENGTH {
+            return Err("frame offset overflow")
+        }
+        let body_end = body_start + content_len
+        if body_end > self.buffer.len() {
+            return Ok(None)
+        }
+        let payload = self.buffer[body_start..body_end]
+        let rem_len = self.buffer.len()
+        self.buffer = if body_end < rem_len { self.buffer[body_end..rem_len] } else { "" }
+        Ok(Some(payload))
+    }
+}

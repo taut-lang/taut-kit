@@ -1,0 +1,376 @@
+// kova_sdk/kir.taut — Strongly-Typed Pure-Taut Kova KIR Builder (`KirModuleBuilder`, `KirFuncBuilder`, SSA & Blocks).
+
+import std.text
+
+pub enum KirType {
+    I8
+    I16
+    I32
+    I64
+    F32
+    F64
+    Ptr
+    Void
+}
+
+impl KirType {
+    pub pure fn label(self) Text {
+        match self {
+            KirType.I8 => "i8"
+            KirType.I16 => "i16"
+            KirType.I32 => "i32"
+            KirType.I64 => "i64"
+            KirType.F32 => "f32"
+            KirType.F64 => "f64"
+            KirType.Ptr => "ptr"
+            KirType.Void => "void"
+        }
+    }
+
+    pub pure fn byte_size(self) Int {
+        match self {
+            KirType.Void => 0
+            KirType.I8 => 1
+            KirType.I16 => 2
+            KirType.I32 => 4
+            KirType.F32 => 4
+            KirType.I64 => 8
+            KirType.F64 => 8
+            KirType.Ptr => 8
+        }
+    }
+
+    pub pure fn byte_align(self) Int {
+        match self {
+            KirType.Void => 1
+            KirType.I8 => 1
+            KirType.I16 => 2
+            KirType.I32 => 4
+            KirType.F32 => 4
+            KirType.I64 => 8
+            KirType.F64 => 8
+            KirType.Ptr => 8
+        }
+    }
+}
+
+pub record KirVal {
+    id Int
+    ty KirType
+} where id >= 0
+
+impl KirVal {
+    pub pure fn new(id Int, ty KirType) KirVal
+        requires id >= 0
+    {
+        KirVal { id, ty }
+    }
+
+    pub pure fn reg(self) Text {
+        f"%v{self.id}"
+    }
+}
+
+pub record KirStackSlot {
+    id     Int
+    name   Text
+    offset Int
+    size   Int
+    align  Int
+} where id >= 0 && offset >= 0 && size >= 0
+
+pub record KirBlock {
+    label      Text
+    insts      List[Text]
+    terminated Bool
+}
+
+pub record KirExternDecl {
+    name      Text
+    param_tys List[KirType]
+    ret_ty    KirType
+}
+
+/// Strongly-typed SSA function builder emitting deterministic Kova KIR text.
+pub record KirFuncBuilder {
+    name          Text
+    is_exported   Bool
+    param_vals    List[KirVal]
+    ret_ty        KirType
+    next_vreg     Int
+    stack_cursor  Int
+    stack_slots   List[KirStackSlot]
+    blocks        List[KirBlock]
+    current_block Int
+}
+
+impl KirFuncBuilder {
+    pub pure fn new(name Text, param_tys List[KirType], ret_ty KirType) KirFuncBuilder {
+        var params List[KirVal] = []
+        var i = 0
+        while i < len(param_tys) {
+            if i >= 0 {
+                params.push(KirVal.new(i, param_tys[i]))
+            }
+            if i < 100000 { i += 1 } else { break }
+        }
+        let entry = KirBlock { label = "entry", insts = [], terminated = false }
+        KirFuncBuilder {
+            name,
+            is_exported = true,
+            param_vals = params,
+            ret_ty,
+            next_vreg = len(params),
+            stack_cursor = 0,
+            stack_slots = [],
+            blocks = [entry],
+            current_block = 0,
+        }
+    }
+
+    pub pure fn with_export(self, exported Bool) KirFuncBuilder {
+        KirFuncBuilder {
+            name = self.name,
+            is_exported = exported,
+            param_vals = self.param_vals,
+            ret_ty = self.ret_ty,
+            next_vreg = self.next_vreg,
+            stack_cursor = self.stack_cursor,
+            stack_slots = self.stack_slots,
+            blocks = self.blocks,
+            current_block = self.current_block,
+        }
+    }
+
+    pub pure fn param(self, idx Int) Option[KirVal] {
+        if idx >= 0 && idx < len(self.param_vals) {
+            Some(self.param_vals[idx])
+        } else {
+            None
+        }
+    }
+
+    pub fn fresh_val(inout self, ty KirType) KirVal {
+        let id = if self.next_vreg >= 0 { self.next_vreg } else { 0 }
+        if self.next_vreg < 1000000000 {
+            self.next_vreg += 1
+        }
+        KirVal.new(id, ty)
+    }
+
+    /// Allocates an aligned stack slot using verified `kir_stack_slot_align`.
+    pub fn alloc_stack_slot(inout self, name Text, size Int, align Int) KirStackSlot
+        requires size >= 0 && size <= 1048576
+        requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16
+    {
+        let cur = if self.stack_cursor >= 0 && self.stack_cursor <= 1073741824 {
+            self.stack_cursor
+        } else {
+            0
+        }
+        let off = kir_stack_slot_align(cur, align)
+        let next_cur = if off <= 1000000000 { off + size } else { off }
+        self.stack_cursor = next_cur
+        let id = len(self.stack_slots)
+        let slot = KirStackSlot { id, name, offset = off, size, align }
+        self.stack_slots.push(slot)
+        self.emit_raw(f"  stack_slot.noescape %{name} = align {align}, size {size} ; off={off}")
+        slot
+    }
+
+    pub pure fn frame_size_bytes(self) Int {
+        let cur = if self.stack_cursor >= 0 && self.stack_cursor <= 1073741824 {
+            self.stack_cursor
+        } else {
+            0
+        }
+        kir_frame_total_bytes(cur)
+    }
+
+    pub fn new_block(inout self, label Text) Int {
+        let idx = len(self.blocks)
+        self.blocks.push(KirBlock { label, insts = [], terminated = false })
+        idx
+    }
+
+    pub fn select_block(inout self, idx Int) Bool {
+        if idx >= 0 && idx < len(self.blocks) {
+            self.current_block = idx
+            true
+        } else {
+            false
+        }
+    }
+
+    fn emit_raw(inout self, line Text) {
+        let b = self.current_block
+        if b >= 0 && b < len(self.blocks) {
+            var blk = self.blocks[b]
+            blk.insts.push(line)
+            self.blocks[b] = blk
+        }
+    }
+
+    fn mark_terminated(inout self) {
+        let b = self.current_block
+        if b >= 0 && b < len(self.blocks) {
+            var blk = self.blocks[b]
+            blk.terminated = true
+            self.blocks[b] = blk
+        }
+    }
+
+    pub fn emit_const_i64(inout self, value Int) KirVal {
+        let v = self.fresh_val(KirType.I64)
+        self.emit_raw(f"  {v.reg()} = const.i64 {value}")
+        v
+    }
+
+    pub fn emit_binop(inout self, op Text, ty KirType, lhs KirVal, rhs KirVal) KirVal {
+        let v = self.fresh_val(ty)
+        self.emit_raw(f"  {v.reg()} = {op}.{ty.label()} {lhs.reg()}, {rhs.reg()}")
+        v
+    }
+
+    pub fn emit_cmp(inout self, pred Text, ty KirType, lhs KirVal, rhs KirVal) KirVal {
+        let v = self.fresh_val(KirType.I64)
+        self.emit_raw(f"  {v.reg()} = cmp.{pred}.{ty.label()} {lhs.reg()}, {rhs.reg()}")
+        v
+    }
+
+    pub fn emit_call(inout self, callee Text, ret_ty KirType, args List[KirVal]) Option[KirVal] {
+        let tb = text.TextBuilder.new()
+        var i = 0
+        while i < len(args) {
+            if i > 0 { tb.push(", ") }
+            tb.push(args[i].reg())
+            if i < 100000 { i += 1 } else { break }
+        }
+        let arg_str = tb.finish()
+        match ret_ty {
+            KirType.Void => {
+                self.emit_raw(f"  call.void @{callee}({arg_str})")
+                None
+            }
+            _ => {
+                let v = self.fresh_val(ret_ty)
+                self.emit_raw(f"  {v.reg()} = call.{ret_ty.label()} @{callee}({arg_str})")
+                Some(v)
+            }
+        }
+    }
+
+    pub fn emit_br(inout self, target_label Text) {
+        self.emit_raw(f"  br ^{target_label}")
+        self.mark_terminated()
+    }
+
+    pub fn emit_cond_br(inout self, cond KirVal, then_label Text, else_label Text) {
+        self.emit_raw(f"  br_if {cond.reg()}, ^{then_label}, ^{else_label}")
+        self.mark_terminated()
+    }
+
+    pub fn emit_ret(inout self, value Option[KirVal]) {
+        match value {
+            Some(v) => {
+                self.emit_raw(f"  ret.{v.ty.label()} {v.reg()}")
+            }
+            None => {
+                self.emit_raw("  ret.void")
+            }
+        }
+        self.mark_terminated()
+    }
+
+    pub pure fn render(self) Text {
+        let tb = text.TextBuilder.new()
+        if self.is_exported {
+            tb.push("export ")
+        }
+        tb.push(f"fn @{self.name}(")
+        var pi = 0
+        while pi < len(self.param_vals) {
+            if pi > 0 { tb.push(", ") }
+            let p = self.param_vals[pi]
+            tb.push(f"{p.reg()}: {p.ty.label()}")
+            if pi < 100000 { pi += 1 } else { break }
+        }
+        tb.push(f") -> {self.ret_ty.label()} {{ ; frame={self.frame_size_bytes()}B\n")
+        var bi = 0
+        while bi < len(self.blocks) {
+            let blk = self.blocks[bi]
+            tb.push(f"^{blk.label}:\n")
+            var ii = 0
+            while ii < len(blk.insts) {
+                tb.push(blk.insts[ii])
+                tb.push("\n")
+                if ii < 1000000 { ii += 1 } else { break }
+            }
+            if bi < 100000 { bi += 1 } else { break }
+        }
+        tb.push("}\n")
+        tb.finish()
+    }
+}
+
+/// Top-level Kova KIR module emitter combining target metadata, extern declarations, and functions.
+pub record KirModuleBuilder {
+    name      Text
+    target    TargetTriple
+    externs   List[KirExternDecl]
+    functions List[KirFuncBuilder]
+}
+
+impl KirModuleBuilder {
+    pub pure fn new(name Text, target TargetTriple) KirModuleBuilder {
+        KirModuleBuilder {
+            name,
+            target,
+            externs = [],
+            functions = [],
+        }
+    }
+
+    pub fn add_extern(inout self, name Text, param_tys List[KirType], ret_ty KirType) {
+        self.externs.push(KirExternDecl { name, param_tys, ret_ty })
+    }
+
+    pub fn add_function(inout self, func KirFuncBuilder) {
+        self.functions.push(func)
+    }
+
+    pub pure fn function_count(self) Int {
+        len(self.functions)
+    }
+
+    pub pure fn render(self) Text {
+        let tb = text.TextBuilder.new()
+        tb.push(f"; Kova KIR Module `{self.name}` target={self.target.name()} format={self.target.object_format().label()}\n")
+        tb.push(f"module \"{self.name}\" target \"{self.target.name()}\"\n\n")
+        var ei = 0
+        while ei < len(self.externs) {
+            let ex = self.externs[ei]
+            tb.push(f"extern fn @{ex.name}(")
+            var pi = 0
+            while pi < len(ex.param_tys) {
+                if pi > 0 { tb.push(", ") }
+                tb.push(ex.param_tys[pi].label())
+                if pi < 100000 { pi += 1 } else { break }
+            }
+            tb.push(f") -> {ex.ret_ty.label()}\n")
+            if ei < 100000 { ei += 1 } else { break }
+        }
+        if len(self.externs) > 0 {
+            tb.push("\n")
+        }
+        var fi = 0
+        while fi < len(self.functions) {
+            tb.push(self.functions[fi].render())
+            if fi + 1 < len(self.functions) {
+                tb.push("\n")
+            }
+            if fi < 100000 { fi += 1 } else { break }
+        }
+        tb.finish()
+    }
+}

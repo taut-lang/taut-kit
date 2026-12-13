@@ -14,6 +14,7 @@ import std.text
 pub record Lean4AuditConfig {
     root_dir              Text
     prod_targets          List[Text]
+    prod_target_strict    List[Bool]
     export_dir            Text
     metatheory_files      List[Text]
     min_exported_modules  Int
@@ -37,6 +38,7 @@ impl Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir,
             prod_targets = [],
+            prod_target_strict = [],
             export_dir,
             metatheory_files = [],
             min_exported_modules = 0,
@@ -49,6 +51,12 @@ impl Lean4AuditConfig {
 
     pub fn add_prod_target(inout self, path Text) {
         self.prod_targets.push(path)
+        self.prod_target_strict.push(self.strict_overflow)
+    }
+
+    pub fn add_prod_target_with_strict(inout self, path Text, strict_overflow Bool) {
+        self.prod_targets.push(path)
+        self.prod_target_strict.push(strict_overflow)
     }
 
     pub fn add_metatheory_file(inout self, path Text) {
@@ -66,10 +74,15 @@ impl Lean4AuditConfig {
         var pi = 0
         while pi < len(self.prod_targets) {
             let tgt = self.prod_targets[pi]
+            let use_strict = if pi < len(self.prod_target_strict) {
+                self.prod_target_strict[pi]
+            } else {
+                self.strict_overflow
+            }
             let sub_dir = f"{self.export_dir}/mod_{pi}"
             discard fs.mkdir_all(sub_dir)
             var check_args List[Text] = ["check", tgt]
-            if self.strict_overflow {
+            if use_strict {
                 check_args.push("--strict-overflow")
             }
             check_args.push("--export-lean4")

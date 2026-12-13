@@ -9,6 +9,13 @@ pub enum Severity {
     Help
 }
 
+pure fn ansi_sgr(seq Text) Text {
+    let tb = text.TextBuilder.new()
+    tb.push_byte(27)
+    tb.push(seq)
+    tb.finish()
+}
+
 impl Severity {
     pub pure fn label(self) Text {
         match self {
@@ -40,10 +47,10 @@ impl Severity {
 
     pub pure fn ansi_prefix(self) Text {
         match self {
-            Severity.Error => "\x1b[1;31m"
-            Severity.Warning => "\x1b[1;33m"
-            Severity.Note => "\x1b[1;36m"
-            Severity.Help => "\x1b[1;32m"
+            Severity.Error => ansi_sgr("[1;31m")
+            Severity.Warning => ansi_sgr("[1;33m")
+            Severity.Note => ansi_sgr("[1;36m")
+            Severity.Help => ansi_sgr("[1;32m")
         }
     }
 }
@@ -139,9 +146,9 @@ impl Diagnostic {
     /// Renders multi-label caret diagnostic for terminal display (`use_color = true` enables ANSI).
     pub pure fn render(self, sm SourceMap, use_color Bool) Text {
         let tb = text.TextBuilder.new()
-        let reset = if use_color { "\x1b[0m" } else { "" }
-        let bold = if use_color { "\x1b[1m" } else { "" }
-        let blue = if use_color { "\x1b[1;34m" } else { "" }
+        let reset = if use_color { ansi_sgr("[0m") } else { "" }
+        let bold = if use_color { ansi_sgr("[1m") } else { "" }
+        let blue = if use_color { ansi_sgr("[1;34m") } else { "" }
         let sev_col = if use_color { self.severity.ansi_prefix() } else { "" }
 
         // Header line: `error[E0402]: message`

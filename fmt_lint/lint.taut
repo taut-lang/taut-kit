@@ -1,0 +1,236 @@
+// fmt_lint/lint.taut — Declarative Lint Rules, Verified Non-Overlapping TextEdit Patch Engine & SARIF Export.
+
+import diag
+import std.text
+
+/// Half-open byte-range replacement `[start, end) -> replacement`.
+pub record TextEdit {
+    start       Int
+    end         Int
+    replacement Text
+} where start >= 0 && end >= start
+
+impl TextEdit {
+    pub pure fn new(start Int, end Int, replacement Text) TextEdit
+        requires start >= 0 && end >= start
+    {
+        TextEdit { start, end, replacement }
+    }
+
+    pub pure fn insert(offset Int, text Text) TextEdit
+        requires offset >= 0
+    {
+        TextEdit { start = offset, end = offset, replacement = text }
+    }
+
+    pub pure fn delete(start Int, end Int) TextEdit
+        requires start >= 0 && end >= start
+    {
+        TextEdit { start, end, replacement = "" }
+    }
+}
+
+pub record LintRule {
+    id              Text
+    summary         Text
+    severity        diag.Severity
+    default_enabled Bool
+}
+
+impl LintRule {
+    pub pure fn new(id Text, summary Text, severity diag.Severity) LintRule {
+        LintRule {
+            id,
+            summary,
+            severity,
+            default_enabled = true,
+        }
+    }
+
+    pub pure fn with_enabled(self, enabled Bool) LintRule {
+        LintRule {
+            id = self.id,
+            summary = self.summary,
+            severity = self.severity,
+            default_enabled = enabled,
+        }
+    }
+}
+
+pub record LintFinding {
+    rule_id   Text
+    severity  diag.Severity
+    message   Text
+    span      diag.Span
+    label_msg Text
+    fix       Option[TextEdit]
+}
+
+impl LintFinding {
+    pub pure fn new(
+        rule_id Text,
+        severity diag.Severity,
+        message Text,
+        span diag.Span,
+        label_msg Text,
+    ) LintFinding {
+        LintFinding {
+            rule_id,
+            severity,
+            message,
+            span,
+            label_msg,
+            fix = None,
+        }
+    }
+
+    pub pure fn with_fix(self, edit TextEdit) LintFinding {
+        LintFinding {
+            rule_id = self.rule_id,
+            severity = self.severity,
+            message = self.message,
+            span = self.span,
+            label_msg = self.label_msg,
+            fix = Some(edit),
+        }
+    }
+
+    pub pure fn to_diagnostic(self) diag.Diagnostic {
+        diag.Diagnostic.new(self.severity, self.rule_id, self.message)
+        .with_label(diag.Label.primary(self.span, self.label_msg))
+    }
+}
+
+pure fn sort_edits(edits List[TextEdit]) List[TextEdit] {
+    var out = edits
+    let n = len(out)
+    var i = 1
+    while i < n {
+        let key = out[i]
+        var j = i
+        while j > 0 {
+            let prev = out[j - 1]
+            let swap_needed = prev.start > key.start || (prev.start == key.start && prev.end > key.end)
+            if swap_needed {
+                out[j] = prev
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[j] = key
+        if i < 1000000 { i += 1 } else { break }
+    }
+    out
+}
+
+/// Deterministic, fail-closed auto-fix patch engine + SARIF exporter.
+pub record FixEngine {
+    rules    List[LintRule]
+    findings List[LintFinding]
+    edits    List[TextEdit]
+}
+
+impl FixEngine {
+    pub pure fn new() FixEngine {
+        FixEngine {
+            rules = [],
+            findings = [],
+            edits = [],
+        }
+    }
+
+    pub fn register_rule(inout self, rule LintRule) {
+        self.rules.push(rule)
+    }
+
+    pub fn add_edit(inout self, edit TextEdit) {
+        self.edits.push(edit)
+    }
+
+    pub fn add_finding(inout self, finding LintFinding) {
+        match finding.fix {
+            Some(e) => { self.edits.push(e) }
+            None => {}
+        }
+        self.findings.push(finding)
+    }
+
+    pub pure fn finding_count(self) Int {
+        len(self.findings)
+    }
+
+    pub pure fn edit_count(self) Int {
+        len(self.edits)
+    }
+
+    /// Deterministically sorts edits and verifies strict bounds + non-overlapping disjointness fail-closed.
+    pub pure fn validate_and_sort(self, doc_len Int) Result[List[TextEdit], Text]
+        requires doc_len >= 0 && doc_len <= 536870912
+    {
+        let sorted = sort_edits(self.edits)
+        var i = 0
+        while i < len(sorted) {
+            let e = sorted[i]
+            if e.start > 536870912 || e.end > 536870912 || !edit_span_valid(e.start, e.end, doc_len) {
+                return Err(f"edit [{e.start}..{e.end}) out of bounds for document length {doc_len}")
+            }
+            if i > 0 {
+                let prev = sorted[i - 1]
+                if prev.end > 1073741824 || e.start > 1073741824 || !edits_non_overlapping(prev.end, e.start) {
+                    return Err(
+                        f"overlapping edits rejected fail-closed: [{prev.start}..{prev.end}) overlaps [{e.start}..{e.end})"
+                    )
+                }
+            }
+            if i < 1000000 { i += 1 } else { break }
+        }
+        Ok(sorted)
+    }
+
+    /// Applies all registered edits to `src` in a single verified linear pass.
+    pub pure fn apply(self, src Text) Result[Text, Text] {
+        let doc_len = src.len()
+        if doc_len > 536870912 {
+            return Err("document exceeds maximum supported patch size")
+        }
+        let sorted = match self.validate_and_sort(doc_len) {
+            Ok(xs) => xs
+            Err(e) => { return Err(e) }
+        }
+        let tb = text.TextBuilder.new()
+        var cursor = 0
+        var expected_len = doc_len
+        var i = 0
+        while i < len(sorted) {
+            let e = sorted[i]
+            if cursor >= 0 && e.start >= cursor && e.start <= doc_len {
+                if e.start > cursor {
+                    tb.push(src[cursor..e.start])
+                }
+            }
+            tb.push(e.replacement)
+            let rlen = e.replacement.len()
+            if expected_len >= 0 && expected_len <= 536870912 && e.end <= expected_len && rlen <= 536870912 {
+                expected_len = edit_applied_len(expected_len, e.start, e.end, rlen)
+            }
+            cursor = e.end
+            if i < 1000000 { i += 1 } else { break }
+        }
+        if cursor >= 0 && cursor < doc_len {
+            tb.push(src[cursor..doc_len])
+        }
+        Ok(tb.finish())
+    }
+
+    /// Exports all collected lint findings directly into a SARIF v2.1.0 report via `diag.SarifReport`.
+    pub fn to_sarif(self, tool_name Text, tool_version Text, info_uri Text) diag.SarifReport {
+        var rep = diag.SarifReport.new(tool_name, tool_version, info_uri)
+        var i = 0
+        while i < len(self.findings) {
+            rep.push(self.findings[i].to_diagnostic())
+            if i < 1000000 { i += 1 } else { break }
+        }
+        rep
+    }
+}

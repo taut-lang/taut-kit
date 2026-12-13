@@ -1,0 +1,194 @@
+// cli_kit/table.taut — Deterministic Unicode/ASCII Terminal Table & Progress Bar Renderers.
+
+import std.text
+
+pure fn repeat_str(s Text, count Int) Text {
+    let tb = text.TextBuilder.new()
+    var i = 0
+    while i < count {
+        tb.push(s)
+        if i < 1000000 { i += 1 } else { break }
+    }
+    tb.finish()
+}
+
+pub record Table {
+    headers     List[Text]
+    rows        List[List[Text]]
+    use_unicode Bool
+}
+
+impl Table {
+    pub pure fn new(headers List[Text]) Table {
+        Table {
+            headers,
+            rows = [],
+            use_unicode = true,
+        }
+    }
+
+    pub pure fn with_unicode(self, enabled Bool) Table {
+        Table {
+            headers = self.headers,
+            rows = self.rows,
+            use_unicode = enabled,
+        }
+    }
+
+    pub fn add_row(inout self, cells List[Text]) {
+        self.rows.push(cells)
+    }
+
+    pub pure fn row_count(self) Int {
+        len(self.rows)
+    }
+
+    pure fn col_widths(self) List[Int] {
+        let ncols = len(self.headers)
+        var widths List[Int] = []
+        var c = 0
+        while c < ncols {
+            widths.push(self.headers[c].len())
+            if c < 1000000 { c += 1 } else { break }
+        }
+        var r = 0
+        while r < len(self.rows) {
+            let row = self.rows[r]
+            var k = 0
+            while k < ncols && k < len(row) {
+                let l = row[k].len()
+                if k < len(widths) && l > widths[k] {
+                    widths[k] = l
+                }
+                if k < 1000000 { k += 1 } else { break }
+            }
+            if r < 1000000 { r += 1 } else { break }
+        }
+        widths
+    }
+
+    pure fn render_border(widths List[Int], left Text, mid Text, right Text, fill Text) Text {
+        let tb = text.TextBuilder.new()
+        tb.push(left)
+        var i = 0
+        while i < len(widths) {
+            if i > 0 {
+                tb.push(mid)
+            }
+            tb.push(repeat_str(fill, widths[i] + 2))
+            if i < 1000000 { i += 1 } else { break }
+        }
+        tb.push(right)
+        tb.push("\n")
+        tb.finish()
+    }
+
+    pure fn render_row(cells List[Text], widths List[Int], vbar Text) Text {
+        let tb = text.TextBuilder.new()
+        tb.push(vbar)
+        var i = 0
+        while i < len(widths) {
+            let cell = if i < len(cells) { cells[i] } else { "" }
+            tb.push(" ")
+            tb.push(cell)
+            let pad = widths[i] - cell.len()
+            if pad > 0 {
+                tb.push(repeat_str(" ", pad))
+            }
+            tb.push(" ")
+            tb.push(vbar)
+            if i < 1000000 { i += 1 } else { break }
+        }
+        tb.push("\n")
+        tb.finish()
+    }
+
+    pub pure fn render(self) Text {
+        if len(self.headers) == 0 {
+            return ""
+        }
+        let widths = self.col_widths()
+        let vbar = if self.use_unicode { "│" } else { "|" }
+        let hbar = if self.use_unicode { "─" } else { "-" }
+        let tl = if self.use_unicode { "┌" } else { "+" }
+        let tm = if self.use_unicode { "┬" } else { "+" }
+        let tr = if self.use_unicode { "┐" } else { "+" }
+        let ml = if self.use_unicode { "├" } else { "+" }
+        let mm = if self.use_unicode { "┼" } else { "+" }
+        let mr = if self.use_unicode { "┤" } else { "+" }
+        let bl = if self.use_unicode { "└" } else { "+" }
+        let bm = if self.use_unicode { "┴" } else { "+" }
+        let br = if self.use_unicode { "┘" } else { "+" }
+
+        let tb = text.TextBuilder.new()
+        tb.push(Table.render_border(widths, tl, tm, tr, hbar))
+        tb.push(Table.render_row(self.headers, widths, vbar))
+        tb.push(Table.render_border(widths, ml, mm, mr, hbar))
+        var r = 0
+        while r < len(self.rows) {
+            tb.push(Table.render_row(self.rows[r], widths, vbar))
+            if r < 1000000 { r += 1 } else { break }
+        }
+        tb.push(Table.render_border(widths, bl, bm, br, hbar))
+        tb.finish()
+    }
+}
+
+pub record ProgressBar {
+    total       Int
+    width       Int
+    use_unicode Bool
+} where total >= 0 && width >= 1 && width <= 200
+
+impl ProgressBar {
+    pub pure fn new(total Int, width Int) ProgressBar
+        requires total >= 0 && width >= 1 && width <= 200
+    {
+        ProgressBar {
+            total,
+            width,
+            use_unicode = true,
+        }
+    }
+
+    pub pure fn with_unicode(self, enabled Bool) ProgressBar {
+        ProgressBar {
+            total = self.total,
+            width = self.width,
+            use_unicode = enabled,
+        }
+    }
+
+    pub pure fn render(self, done Int, label Text) Text {
+        let clamped_done = if done < 0 {
+            0
+        } else if done > self.total {
+            self.total
+        } else {
+            done
+        }
+        let pct = if self.total == 0 {
+            100
+        } else if clamped_done <= 10000000 {
+            (clamped_done * 100) / self.total
+        } else {
+            100
+        }
+        let filled = if self.total == 0 {
+            self.width
+        } else if clamped_done <= 10000000 {
+            (clamped_done * self.width) / self.total
+        } else {
+            self.width
+        }
+        let empty = if filled <= self.width { self.width - filled } else { 0 }
+        let full_ch = if self.use_unicode { "█" } else { "#" }
+        let empty_ch = if self.use_unicode { "░" } else { "-" }
+        let bar = f"[{repeat_str(full_ch, filled)}{repeat_str(empty_ch, empty)}] {pct}% ({clamped_done}/{self.total})"
+        if label.is_empty() {
+            bar
+        } else {
+            f"{bar} {label}"
+        }
+    }
+}

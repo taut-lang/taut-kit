@@ -1,0 +1,78 @@
+// fmt_lint/kernels.taut — Direct-Production @verify.checkfree Kernels for Wadler-Lindig Layout & Disjoint Patch Application.
+// Exported directly to Lean 4 (`--export-lean4`) with 0 sorry!
+
+import std.verify
+
+/// Monotone bounded indentation increment for Wadler-Lindig `Nest(delta, doc)`.
+@verify.checkfree
+pub pure fn fmt_indent_advance(cur_indent Int, delta Int) Int
+    requires cur_indent >= 0 && cur_indent <= 4096 && delta >= 0 && delta <= 256
+    ensures result == cur_indent + delta && result >= cur_indent && result <= 4352
+{
+    cur_indent + delta
+}
+
+/// Checks whether a candidate flat segment of width `seg_len` fits in remaining budget `max_width - col`.
+@verify.checkfree
+pub pure fn fmt_fits_width(col Int, seg_len Int, max_width Int) Bool
+    requires col >= 0 && col <= 65536 && seg_len >= 0 && seg_len <= 65536 && max_width >= 0 && max_width <= 65536
+    ensures result == (col + seg_len <= max_width)
+{
+    col + seg_len <= max_width
+}
+
+/// Verifies that a byte-range edit `[start, end)` lies within `[0, doc_len]`.
+@verify.checkfree
+pub pure fn edit_span_valid(start Int, end Int, doc_len Int) Bool
+    requires start >= 0 && start <= 1073741824 && end >= 0 && end <= 1073741824 && doc_len >= 0 && doc_len <= 1073741824
+    ensures result == (start <= end && end <= doc_len)
+{
+    start <= end && end <= doc_len
+}
+
+/// Verifies strict sorted non-overlap between two consecutive byte-range edits `[s1, e1)` and `[s2, e2)`.
+@verify.checkfree
+pub pure fn edits_non_overlapping(end_a Int, start_b Int) Bool
+    requires end_a >= 0 && end_a <= 1073741824 && start_b >= 0 && start_b <= 1073741824
+    ensures result == (end_a <= start_b)
+{
+    end_a <= start_b
+}
+
+/// Exact output document length after replacing `[start, end)` with `repl_len` bytes.
+@verify.checkfree
+pub pure fn edit_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
+    requires doc_len >= 0 && doc_len <= 536870912
+    requires start >= 0 && start <= 536870912 && end >= 0 && end <= 536870912
+    requires start <= end && end <= doc_len
+    requires repl_len >= 0 && repl_len <= 536870912
+    ensures result == doc_len - (end - start) + repl_len
+    ensures result >= repl_len
+{
+    doc_len - (end - start) + repl_len
+}
+
+/// Exact output document length after applying two sorted disjoint edits `[s1, e1)` and `[s2, e2)`.
+@verify.checkfree
+pub pure fn edit_two_applied_len(
+    doc_len Int,
+    s1 Int,
+    e1 Int,
+    r1 Int,
+    s2 Int,
+    e2 Int,
+    r2 Int,
+) Int
+    requires doc_len >= 0 && doc_len <= 268435456
+    requires s1 >= 0 && s1 <= 268435456 && e1 >= 0 && e1 <= 268435456
+    requires s2 >= 0 && s2 <= 268435456 && e2 >= 0 && e2 <= 268435456
+    requires s1 <= e1 && e1 <= s2 && s2 <= e2 && e2 <= doc_len
+    requires r1 >= 0 && r1 <= 268435456 && r2 >= 0 && r2 <= 268435456
+    ensures result == doc_len - (e1 - s1) - (e2 - s2) + r1 + r2
+    ensures result >= r1 + r2
+{
+    let del1 = e1 - s1
+    let del2 = e2 - s2
+    let after_first = doc_len - del1 + r1
+    after_first - del2 + r2
+}
