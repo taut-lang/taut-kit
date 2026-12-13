@@ -14,24 +14,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Taut & Kova Toolchain (cached)
-        uses: ./.github/actions/setup-taut-kova
+      - name: Restore Taut incremental verification & build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/taut-cache
+          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          restore-keys: |
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Install Z3 (macOS)
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install z3 || true
+      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
+        uses: ./.github/actions/setup-taut-kova
 
       - name: Check Taut Formatting
         run: taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
 
-      - name: Tier-1 Formal Verification (All 9 Packages + `--strict-overflow`)
+      - name: Tier-1 Formal Verification (All 9 Packages + 3 Tools + `--strict-overflow`)
         run: |
           taut check coro_kit/kernels.taut --strict-overflow
-          for pkg in diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk; do
-            taut check "$pkg"
-          done
+          # `tests/unit_test.taut` transitively imports and verifies all 9 packages
+          # (`diag`, `verifykit`, `testkit`, `benchkit`, `coro_kit`, `cli_kit`, `lsp_kit`, `fmt_lint`, `kova_sdk`).
+          taut check tests/unit_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
@@ -60,14 +63,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Taut & Kova Toolchain (cached)
+      - name: Restore Taut incremental verification & build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/taut-cache
+          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          restore-keys: |
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
         uses: ./.github/actions/setup-taut-kova
 
-      - name: Install Z3, Clang & Lean 4 v4.36.0 (`elan`)
+      - name: Restore cached Lean 4 v4.36.0 (`elan`) toolchain
+        id: elan_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-linux-x86_64-leanprover-lean4-v4.36.0
+
+      - name: Install Lean 4 v4.36.0 (`elan`, cached)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq z3 clang lld curl
-          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          if [ ! -x "$HOME/.elan/bin/lean" ]; then
+            if ! command -v curl >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq curl
+            fi
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/lean" --version
 
@@ -75,9 +98,8 @@ jobs:
         run: |
           taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
           taut check coro_kit/kernels.taut --strict-overflow
-          for pkg in diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk; do
-            taut check "$pkg"
-          done
+          # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
+          taut check tests/unit_test.taut
 
       - name: Tier-3 Direct-Production Lean 4 Proof Audit (34 Direct + 40 Metatheory = 74 Thms, 0 sorry) & Pins (33/33)
         run: |
@@ -112,21 +134,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Taut & Kova Toolchain (cached)
-        uses: ./.github/actions/setup-taut-kova
+      - name: Restore Taut incremental verification & build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/taut-cache
+          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          restore-keys: |
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Install Z3 & Clang
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq z3 clang lld
+      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
+        uses: ./.github/actions/setup-taut-kova
 
       - name: Verify, Pins, Unit Tests & DocTests
         run: |
           mkdir -p build
           taut check coro_kit/kernels.taut --strict-overflow
-          for pkg in diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk; do
-            taut check "$pkg"
-          done
+          # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
+          taut check tests/unit_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
           taut test tests/unit_test.taut --backend kova
@@ -141,7 +166,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Taut & Kova Toolchain (cached)
+      - name: Restore Taut incremental verification & build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/taut-cache
+          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          restore-keys: |
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
         uses: ./.github/actions/setup-taut-kova
 
       - name: Verify, Pins & Native Windows x86_64 Unit Tests
@@ -152,9 +186,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$label failed with exit code $LASTEXITCODE" }
           }
           taut check coro_kit/kernels.taut --strict-overflow; Check-Exit "check coro_kit kernels"
-          foreach ($pkg in @("diag", "verifykit", "testkit", "benchkit", "coro_kit", "cli_kit", "lsp_kit", "fmt_lint", "kova_sdk")) {
-            taut check $pkg; Check-Exit "check $pkg"
-          }
+          # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
+          taut check tests/unit_test.taut; Check-Exit "check all 9 packages via unit_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"
