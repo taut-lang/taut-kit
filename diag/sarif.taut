@@ -1,0 +1,244 @@
+// diag/sarif.taut — Strictly RFC 8259 Escaped SARIF v2.1.0 & LSP Diagnostic JSON Emitters.
+
+import std.text
+
+pure fn hex_digit(n Int) Text {
+    match n & 15 {
+        0 => "0"
+        1 => "1"
+        2 => "2"
+        3 => "3"
+        4 => "4"
+        5 => "5"
+        6 => "6"
+        7 => "7"
+        8 => "8"
+        9 => "9"
+        10 => "a"
+        11 => "b"
+        12 => "c"
+        13 => "d"
+        14 => "e"
+        _ => "f"
+    }
+}
+
+/// Strictly RFC 8259 compliant JSON string escaper (handles quotes, backslashes, and all control bytes < 0x20).
+pub pure fn json_escape(s Text) Text {
+    let tb = text.TextBuilder.new()
+    let n = s.len()
+    var i = 0
+    while i < n {
+        let b = s.byte_at(i) as Int
+        if b == 34 {
+            tb.push("\\\"")
+        } else if b == 92 {
+            tb.push("\\\\")
+        } else if b == 8 {
+            tb.push("\\b")
+        } else if b == 12 {
+            tb.push("\\f")
+        } else if b == 10 {
+            tb.push("\\n")
+        } else if b == 13 {
+            tb.push("\\r")
+        } else if b == 9 {
+            tb.push("\\t")
+        } else if b >= 0 && b < 32 {
+            let hi = (b >> 4) & 15
+            let lo = b & 15
+            tb.push("\\u00")
+            tb.push(hex_digit(hi))
+            tb.push(hex_digit(lo))
+        } else {
+            tb.push_byte(b)
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    tb.finish()
+}
+
+pub pure fn json_str(s Text) Text {
+    let esc = json_escape(s)
+    f"\"{esc}\""
+}
+
+/// Emits an LSP `Diagnostic` JSON object (0-indexed line/character range per LSP 3.17).
+pub pure fn to_lsp_diagnostic_json(d Diagnostic, sm SourceMap, source Text) Text {
+    var st_line = 0
+    var st_col = 0
+    var ed_line = 0
+    var ed_col = 0
+    match d.primary_label() {
+        Some(lbl) => {
+            let st = sm.lookup_span_start(lbl.span)
+            let ed = sm.lookup_span_end(lbl.span)
+            st_line = st.line - 1
+            st_col = st.col - 1
+            ed_line = ed.line - 1
+            ed_col = ed.col - 1
+        }
+        None => {}
+    }
+    let tb = text.TextBuilder.new()
+    tb.push("{")
+    tb.push("\"range\":{\"start\":{\"line\":")
+    tb.push(f"{st_line}")
+    tb.push(",\"character\":")
+    tb.push(f"{st_col}")
+    tb.push("},\"end\":{\"line\":")
+    tb.push(f"{ed_line}")
+    tb.push(",\"character\":")
+    tb.push(f"{ed_col}")
+    tb.push("}},")
+    tb.push("\"severity\":")
+    tb.push(f"{d.severity.lsp_code()}")
+    tb.push(",\"code\":")
+    tb.push(json_str(d.code))
+    tb.push(",\"source\":")
+    tb.push(json_str(source))
+    tb.push(",\"message\":")
+    tb.push(json_str(d.message))
+    tb.push("}")
+    tb.finish()
+}
+
+/// SARIF v2.1.0 report builder compatible with GitHub Code Scanning & PR inline annotations.
+pub record SarifReport {
+    tool_name    Text
+    tool_version Text
+    info_uri     Text
+    diagnostics  List[Diagnostic]
+}
+
+impl SarifReport {
+    pub pure fn new(tool_name Text, tool_version Text, info_uri Text) SarifReport {
+        SarifReport {
+            tool_name,
+            tool_version,
+            info_uri,
+            diagnostics = [],
+        }
+    }
+
+    pub fn push(inout self, diag Diagnostic) {
+        self.diagnostics.push(diag)
+    }
+
+    pub pure fn len(self) Int {
+        len(self.diagnostics)
+    }
+
+    pub pure fn to_json(self, sm SourceMap) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("{\n")
+        tb.push("  \"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n")
+        tb.push("  \"version\": \"2.1.0\",\n")
+        tb.push("  \"runs\": [\n")
+        tb.push("    {\n")
+        tb.push("      \"tool\": {\n")
+        tb.push("        \"driver\": {\n")
+        tb.push("          \"name\": ")
+        tb.push(json_str(self.tool_name))
+        tb.push(",\n")
+        tb.push("          \"version\": ")
+        tb.push(json_str(self.tool_version))
+        tb.push(",\n")
+        tb.push("          \"informationUri\": ")
+        tb.push(json_str(self.info_uri))
+        tb.push(",\n")
+        tb.push("          \"rules\": [")
+
+        // Emit unique rule entries for every distinct diagnostic code.
+        var emitted_codes List[Text] = []
+        var ri = 0
+        while ri < len(self.diagnostics) {
+            let code = self.diagnostics[ri].code
+            if !code.is_empty() && !list_contains_text(emitted_codes, code) {
+                if len(emitted_codes) > 0 {
+                    tb.push(",")
+                }
+                emitted_codes.push(code)
+                tb.push("\n            {\"id\": ")
+                tb.push(json_str(code))
+                tb.push(", \"shortDescription\": {\"text\": ")
+                tb.push(json_str(self.diagnostics[ri].message))
+                tb.push("}}")
+            }
+            if ri < 1000000000 { ri += 1 } else { break }
+        }
+        if len(emitted_codes) > 0 {
+            tb.push("\n          ")
+        }
+        tb.push("]\n")
+        tb.push("        }\n")
+        tb.push("      },\n")
+        tb.push("      \"results\": [")
+
+        var di = 0
+        while di < len(self.diagnostics) {
+            let d = self.diagnostics[di]
+            if di > 0 {
+                tb.push(",")
+            }
+            tb.push("\n        {\n")
+            tb.push("          \"ruleId\": ")
+            tb.push(json_str(d.code))
+            tb.push(",\n")
+            tb.push("          \"level\": ")
+            tb.push(json_str(d.severity.sarif_level()))
+            tb.push(",\n")
+            tb.push("          \"message\": {\"text\": ")
+            tb.push(json_str(d.message))
+            tb.push("}")
+            match d.primary_label() {
+                Some(lbl) => {
+                    let st = sm.lookup_span_start(lbl.span)
+                    let ed = sm.lookup_span_end(lbl.span)
+                    let uri = match sm.get_file(lbl.span.file_id) {
+                        Some(sf) => sf.path
+                        None => "<unknown>"
+                    }
+                    tb.push(",\n          \"locations\": [{\n")
+                    tb.push("            \"physicalLocation\": {\n")
+                    tb.push("              \"artifactLocation\": {\"uri\": ")
+                    tb.push(json_str(uri))
+                    tb.push("},\n")
+                    tb.push("              \"region\": {\"startLine\": ")
+                    tb.push(f"{st.line}")
+                    tb.push(", \"startColumn\": ")
+                    tb.push(f"{st.col}")
+                    tb.push(", \"endLine\": ")
+                    tb.push(f"{ed.line}")
+                    tb.push(", \"endColumn\": ")
+                    tb.push(f"{ed.col}")
+                    tb.push("}\n")
+                    tb.push("            }\n")
+                    tb.push("          }]")
+                }
+                None => {}
+            }
+            tb.push("\n        }")
+            if di < 1000000000 { di += 1 } else { break }
+        }
+        if len(self.diagnostics) > 0 {
+            tb.push("\n      ")
+        }
+        tb.push("]\n")
+        tb.push("    }\n")
+        tb.push("  ]\n")
+        tb.push("}\n")
+        tb.finish()
+    }
+}
+
+pure fn list_contains_text(xs List[Text], target Text) Bool {
+    var i = 0
+    while i < len(xs) {
+        if xs[i] == target {
+            return true
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    false
+}

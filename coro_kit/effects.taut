@@ -1,0 +1,186 @@
+// coro_kit/effects.taut — Stage 1: `MaySuspend` + `StaticParam` Call-Graph Fixed-Point Analyzer.
+//
+// Proves which functions remain `Plain` (zero coroutine frame allocation!) and prevents async
+// contagion through higher-order `StaticParam` functions invoked with `Plain` callbacks.
+
+pub enum SuspendEffect {
+    Plain
+    StaticParam
+    MaySuspend
+}
+
+impl SuspendEffect {
+    pub pure fn to_int(self) Int {
+        match self {
+            SuspendEffect.Plain => 0
+            SuspendEffect.StaticParam => 1
+            SuspendEffect.MaySuspend => 2
+        }
+    }
+
+    pub pure fn from_int(v Int) SuspendEffect {
+        if v <= 0 {
+            SuspendEffect.Plain
+        } else if v == 1 {
+            SuspendEffect.StaticParam
+        } else {
+            SuspendEffect.MaySuspend
+        }
+    }
+
+    pub pure fn label(self) Text {
+        match self {
+            SuspendEffect.Plain => "Plain"
+            SuspendEffect.StaticParam => "StaticParam"
+            SuspendEffect.MaySuspend => "MaySuspend"
+        }
+    }
+}
+
+/// Directed call edge in the interprocedural call graph.
+/// When `callback_id >= 0`, `caller_id` passes `callback_id` to `callee_id` (HOF call).
+pub record CallEdge {
+    caller_id   Int
+    callee_id   Int
+    callback_id Int
+}
+
+pub record EffectAnalysis {
+    effects    List[Int]
+    iterations Int
+    converged  Bool
+}
+
+impl EffectAnalysis {
+    pub pure fn effect_of(self, fn_id Int) SuspendEffect {
+        if fn_id >= 0 && fn_id < len(self.effects) {
+            SuspendEffect.from_int(self.effects[fn_id])
+        } else {
+            SuspendEffect.Plain
+        }
+    }
+
+    /// Returns `true` iff `fn_id` may suspend and therefore requires a coroutine state frame.
+    pub pure fn needs_frame(self, fn_id Int) Bool {
+        if fn_id >= 0 && fn_id < len(self.effects) {
+            self.effects[fn_id] == 2
+        } else {
+            false
+        }
+    }
+
+    pub pure fn plain_count(self) Int {
+        var c = 0
+        var i = 0
+        while i < len(self.effects) {
+            if self.effects[i] == 0 {
+                if c < 1000000000 { c += 1 }
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        c
+    }
+
+    pub pure fn suspending_count(self) Int {
+        var c = 0
+        var i = 0
+        while i < len(self.effects) {
+            if self.effects[i] == 2 {
+                if c < 1000000000 { c += 1 }
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        c
+    }
+}
+
+/// Interprocedural call graph for Stage 1 `MaySuspend` fixed-point inference.
+pub record CallGraph {
+    fn_names        List[Text]
+    initial_effects List[Int]
+    edges           List[CallEdge]
+}
+
+impl CallGraph {
+    pub pure fn new() CallGraph {
+        CallGraph {
+            fn_names = [],
+            initial_effects = [],
+            edges = [],
+        }
+    }
+
+    pub fn add_fn(inout self, name Text, base_effect SuspendEffect) Int {
+        let id = len(self.fn_names)
+        self.fn_names.push(name)
+        self.initial_effects.push(base_effect.to_int())
+        id
+    }
+
+    pub fn add_call(inout self, caller_id Int, callee_id Int) {
+        self.edges.push(CallEdge {
+                caller_id,
+                callee_id,
+                callback_id = -1,
+        })
+    }
+
+    /// Registers a higher-order call `caller` -> `callee(callback)` where a `StaticParam` callee
+    /// propagates `callback`'s effect rather than unconditionally infecting `caller`.
+    pub fn add_hof_call(inout self, caller_id Int, callee_id Int, callback_id Int) {
+        self.edges.push(CallEdge {
+                caller_id,
+                callee_id,
+                callback_id,
+        })
+    }
+
+    /// Runs monotone fixed-point propagation bounded by `2 * N + 2` iterations (exact lattice height = 2).
+    pub pure fn solve_fixed_point(self) EffectAnalysis {
+        let n = len(self.initial_effects)
+        var effs = self.initial_effects
+        let max_iters = if n < 1000000 { n * 2 + 2 } else { 2000002 }
+        var iter = 0
+        var changed = true
+
+        while changed && iter < max_iters {
+            changed = false
+            var ei = 0
+            while ei < len(self.edges) {
+                let e = self.edges[ei]
+                if e.caller_id >= 0 && e.caller_id < n && e.callee_id >= 0 && e.callee_id < n {
+                    let cur_caller = effs[e.caller_id]
+                    let callee_eff = effs[e.callee_id]
+                    let propagated = if e.callback_id >= 0 && e.callback_id < n {
+                        let cb_eff = effs[e.callback_id]
+                        if callee_eff >= 0 && callee_eff <= 2 && cb_eff >= 0 && cb_eff <= 2 {
+                            coro_static_param_barrier(callee_eff, cb_eff)
+                        } else {
+                            2
+                        }
+                    } else if callee_eff == 1 {
+                        // Calling a StaticParam function with no suspending callback does not suspend.
+                        0
+                    } else {
+                        callee_eff
+                    }
+                    let cur_c = if cur_caller >= 0 && cur_caller <= 2 { cur_caller } else { 2 }
+                    let prop_c = if propagated >= 0 && propagated <= 2 { propagated } else { 2 }
+                    let next_eff = coro_suspend_lattice_join(cur_c, prop_c)
+                    if next_eff != cur_caller {
+                        effs[e.caller_id] = next_eff
+                        changed = true
+                    }
+                }
+                if ei < 1000000000 { ei += 1 } else { break }
+            }
+            if iter < 1000000000 { iter += 1 } else { break }
+        }
+
+        EffectAnalysis {
+            effects = effs,
+            iterations = iter,
+            converged = !changed,
+        }
+    }
+}

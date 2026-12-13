@@ -1,0 +1,31 @@
+// tools/check_pins/main.taut — Dogfoods `verifykit.PinManifest` for `taut-kit` itself (~25 LOC!).
+
+import std.os.env
+import verifykit
+
+pub fn main() Int {
+    var manifest = verifykit.PinManifest.new("verify/pins.txt")
+    // Direct-production `@verify.checkfree` Lean 4 exported kernels (`coro_kit/kernels.taut`)
+    manifest.add("coro_kit/kernels.taut", "coro_is_pow2_align", "Lean4:DirectExport+Align")
+    manifest.add("coro_kit/kernels.taut", "coro_align_up", "Lean4:DirectExport+Align")
+    manifest.add("coro_kit/kernels.taut", "coro_align8", "Lean4:DirectExport+PtrPrefix")
+    manifest.add("coro_kit/kernels.taut", "coro_ptr_prefix_advance", "Lean4:DirectExport+PtrPrefix")
+    manifest.add("coro_kit/kernels.taut", "coro_nonptr_offset", "Lean4:DirectExport+PtrPrefix")
+    manifest.add("coro_kit/kernels.taut", "coro_slots_disjoint", "Lean4:Metatheory+DisjointSlot")
+    manifest.add("coro_kit/kernels.taut", "coro_ranges_disjoint", "Lean4:Metatheory+DisjointSlot")
+    manifest.add("coro_kit/kernels.taut", "coro_ptr_prefix_valid", "Lean4:Metatheory+PtrPrefix")
+    manifest.add("coro_kit/kernels.taut", "coro_ptr_slot_in_prefix", "Lean4:Metatheory+PtrPrefix")
+    manifest.add("coro_kit/kernels.taut", "coro_nonptr_slot_after_prefix", "Lean4:Metatheory+PtrPrefix")
+    manifest.add("coro_kit/kernels.taut", "coro_suspend_lattice_join", "Lean4:DirectExport+Lattice")
+    manifest.add("coro_kit/kernels.taut", "coro_static_param_barrier", "Lean4:DirectExport+StaticParam")
+    manifest.add("coro_kit/kernels.taut", "coro_pack_frame_header", "Lean4:DirectExport+BitPack")
+    manifest.add("coro_kit/kernels.taut", "coro_state_bit", "Lean4:Metatheory+StateBit")
+    manifest.add("coro_kit/kernels.taut", "coro_frame_savings_pct", "Lean4:Metatheory+Savings")
+    manifest.add("coro_kit/kernels.taut", "coro_mvs_trivially_movable", "Lean4:DirectExport+MVSMovable")
+    // Core diag / verifykit / benchkit pinned invariants
+    manifest.add("diag/source_map.taut", "merge", "Lean4:Metatheory+SpanAlgebra")
+    manifest.add("verifykit/pins.taut", "hash_fn_tokens", "SelfTest:TamperControl")
+
+    let update_mode = env.Env.get("TAUT_KIT_PINS_UPDATE").unwrap_or("0") == "1"
+    manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", true, update_mode)
+}

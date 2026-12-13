@@ -1,0 +1,22 @@
+// tools/doctest/main.taut — Dogfoods `testkit.DocTestRunner` on `taut-kit`'s own `README.md` (~20 LOC!).
+
+import std.os.env
+import std.os.io
+import testkit
+
+pub fn main() Int {
+    let cwd = env.Env.cwd()
+    let backend = env.Env.get("TAUT_DOCTEST_BACKEND").unwrap_or("kova")
+    let runner = testkit.DocTestRunner.new(f"{cwd}/build/doctest_tmp").with_backend(backend)
+    let summary = runner.run_files([f"{cwd}/README.md"])
+    io.println(summary.render())
+    if !summary.is_ok() {
+        var i = 0
+        while i < len(summary.failures) {
+            io.eprintln(f"  FAIL: {summary.failures[i]}")
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        return 1
+    }
+    0
+}

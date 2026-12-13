@@ -1,0 +1,377 @@
+// verifykit/lean4_audit.taut — Pure-Taut Direct-Production Lean 4 Kernel Auditor (ZERO Python!).
+//
+// Drives `taut check <prod_file> --export-lean4 <dir>` directly on production `.taut` modules
+// (zero detached proof mirrors!), audits exported + metatheory `.lean` files with `lean`
+// (`0 sorry`, `0 admit`, `#print axioms` allowlist `{propext, Classical.choice, Quot.sound}` only).
+
+import std.collections
+import std.os.env
+import std.os.fs
+import std.os.io
+import std.os.process
+import std.text
+
+pub record Lean4AuditConfig {
+    root_dir              Text
+    prod_targets          List[Text]
+    export_dir            Text
+    metatheory_files      List[Text]
+    min_exported_modules  Int
+    min_metatheory_thms   Int
+    strict_overflow       Bool
+    taut_bin              Text
+    lean_bin              Text
+}
+
+pub record Lean4AuditReport {
+    exported_modules     Int
+    exported_obligations Int
+    metatheory_theorems  Int
+    axioms_used          List[Text]
+    passed               Bool
+    summary              Text
+}
+
+impl Lean4AuditConfig {
+    pub fn new(root_dir Text, export_dir Text) Lean4AuditConfig {
+        Lean4AuditConfig {
+            root_dir,
+            prod_targets = [],
+            export_dir,
+            metatheory_files = [],
+            min_exported_modules = 0,
+            min_metatheory_thms = 0,
+            strict_overflow = true,
+            taut_bin = discover_tool_bin("taut"),
+            lean_bin = discover_tool_bin("lean"),
+        }
+    }
+
+    pub fn add_prod_target(inout self, path Text) {
+        self.prod_targets.push(path)
+    }
+
+    pub fn add_metatheory_file(inout self, path Text) {
+        self.metatheory_files.push(path)
+    }
+
+    pub fn run(self) Result[Lean4AuditReport, Text] {
+        var exported_mods = 0
+        var exported_obs = 0
+        var metatheory_thms = 0
+        var axioms_set = collections.Set[Text].new()
+        var axioms_list List[Text] = []
+
+        // Step 1: Direct-production `--export-lean4` + `taut verify-proofs --solver lean4`
+        var pi = 0
+        while pi < len(self.prod_targets) {
+            let tgt = self.prod_targets[pi]
+            let sub_dir = f"{self.export_dir}/mod_{pi}"
+            discard fs.mkdir_all(sub_dir)
+            var check_args List[Text] = ["check", tgt]
+            if self.strict_overflow {
+                check_args.push("--strict-overflow")
+            }
+            check_args.push("--export-lean4")
+            check_args.push(sub_dir)
+
+            let r_exp = process.Process.spawn_capture(self.taut_bin, check_args)
+            if r_exp.exit_code != 0 {
+                return Err(f"FAIL: `taut check {tgt} --export-lean4` failed:\n{r_exp.stderr}")
+            }
+
+            let r_ver = process.Process.spawn_capture(
+                self.taut_bin,
+                ["verify-proofs", sub_dir, "--solver", "lean4"],
+            )
+            if r_ver.exit_code != 0 || !r_ver.stdout.contains("PASS") {
+                return Err(
+                    f"FAIL: `taut verify-proofs {sub_dir} --solver lean4` rejected `{tgt}`:\n{r_ver.stdout}\n{r_ver.stderr}"
+                )
+            }
+            if exported_mods < 1000000 { exported_mods += 1 }
+            let obs_delta = count_exported_obligations(sub_dir)
+            if exported_obs < 1000000 && obs_delta >= 0 {
+                exported_obs += obs_delta
+            }
+            if pi < 1000000000 { pi += 1 } else { break }
+        }
+
+        if exported_mods < self.min_exported_modules {
+            return Err(
+                f"FAIL: expected >= {self.min_exported_modules} direct-exported modules, got {exported_mods}"
+            )
+        }
+
+        // Step 2: Static forbidden-token scan + live `lean` kernel `#print axioms` audit on metatheory files
+        var mi = 0
+        while mi < len(self.metatheory_files) {
+            let mf = self.metatheory_files[mi]
+            let raw = match fs.read(mf) {
+                Ok(s) => s
+                Err(e) => { return Err(f"FAIL: cannot read `{mf}`: {e.message()}") }
+            }
+            let clean = strip_lean_comments(raw)
+            match find_forbidden_lean_token(clean) {
+                Some(tok) => {
+                    return Err(f"FAIL: forbidden Lean 4 token `{tok}` found in `{mf}`")
+                }
+                None => {}
+            }
+            let r_lean = process.Process.spawn_capture(self.lean_bin, [mf])
+            if r_lean.exit_code != 0 {
+                return Err(f"FAIL: `lean {mf}` rejected proof:\n{r_lean.stdout}\n{r_lean.stderr}")
+            }
+            let (cnt, file_axioms) = audit_lean_axioms_output(r_lean.stdout)?
+            if metatheory_thms < 1000000 && cnt >= 0 {
+                metatheory_thms += cnt
+            }
+            var ai = 0
+            while ai < len(file_axioms) {
+                let ax = file_axioms[ai]
+                if !axioms_set.contains(ax) {
+                    axioms_set.insert(ax)
+                    axioms_list.push(ax)
+                }
+                if ai < 1000000000 { ai += 1 } else { break }
+            }
+            if mi < 1000000000 { mi += 1 } else { break }
+        }
+
+        if metatheory_thms < self.min_metatheory_thms {
+            return Err(
+                f"FAIL: expected >= {self.min_metatheory_thms} audited metatheory theorems, found {metatheory_thms}"
+            )
+        }
+
+        let summary = f"LEAN 4 AUDIT PASS: {exported_mods} direct-exported module(s) ({exported_obs} exported theorem(s)), {metatheory_thms} metatheory theorem(s), axioms={format_csv(axioms_list)}, 0 sorry"
+        io.println(summary)
+        Ok(Lean4AuditReport {
+                exported_modules = exported_mods,
+                exported_obligations = exported_obs,
+                metatheory_theorems = metatheory_thms,
+                axioms_used = axioms_list,
+                passed = true,
+                summary,
+        })
+    }
+}
+
+pub fn run_lean4_audit(cfg Lean4AuditConfig) Result[Lean4AuditReport, Text] {
+    cfg.run()
+}
+
+fn count_exported_obligations(export_dir Text) Int {
+    let manifest_path = f"{export_dir}/lean4_manifest.json"
+    match fs.read(manifest_path) {
+        Err(_) => 0
+        Ok(raw) => {
+            let parts = raw.split("\"lean_theorem_name\"")
+            if len(parts) > 1 { len(parts) - 1 } else { 0 }
+        }
+    }
+}
+
+pub fn discover_tool_bin(name Text) Text {
+    let home = env.Env.get("HOME").unwrap_or("")
+    var cands List[Text] = []
+    if name == "taut" {
+        if !home.is_empty() {
+            cands.push(f"{home}/.local/bin/taut")
+        }
+        cands.push("/usr/local/bin/taut")
+        cands.push("/opt/homebrew/bin/taut")
+    } else if name == "lean" {
+        if !home.is_empty() {
+            cands.push(f"{home}/.elan/bin/lean")
+        }
+        cands.push("/opt/homebrew/bin/lean")
+        cands.push("/usr/local/bin/lean")
+    }
+    var i = 0
+    while i < len(cands) {
+        if fs.is_file(cands[i]) {
+            return cands[i]
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    name
+}
+
+pure fn is_lean_ident_byte(b Int) Bool {
+    (b >= 65 && b <= 90)
+        || (b >= 97 && b <= 122)
+        || (b >= 48 && b <= 57)
+        || b == 95
+        || b == 39
+}
+
+/// Strips Lean 4 `--` line comments, nested `/- ... -/` block comments, and string literals.
+pub pure fn strip_lean_comments(src Text) Text {
+    let n = src.len()
+    let out = text.TextBuilder.new()
+    var i = 0
+    var block_depth = 0
+    var in_line = false
+    var in_str = false
+
+    while i < n {
+        let b = src.byte_at(i) as Int
+        let nb = if i + 1 < n { src.byte_at(i + 1) as Int } else { 0 }
+
+        if in_line {
+            if b == 10 {
+                in_line = false
+                out.push("\n")
+            }
+            if i < 1000000000 { i += 1 } else { break }
+            continue
+        }
+        if block_depth > 0 {
+            if b == 47 && nb == 45 {
+                if block_depth < 1000000 { block_depth += 1 }
+                if i < 1000000000 { i += 2 } else { break }
+                continue
+            }
+            if b == 45 && nb == 47 {
+                block_depth -= 1
+                out.push(" ")
+                if i < 1000000000 { i += 2 } else { break }
+                continue
+            }
+            if b == 10 { out.push("\n") }
+            if i < 1000000000 { i += 1 } else { break }
+            continue
+        }
+        if in_str {
+            if b == 92 && i + 1 < n {
+                out.push("  ")
+                if i < 1000000000 { i += 2 } else { break }
+                continue
+            }
+            if b == 34 { in_str = false }
+            out.push(" ")
+            if i < 1000000000 { i += 1 } else { break }
+            continue
+        }
+        if b == 47 && nb == 45 {
+            block_depth = 1
+            out.push(" ")
+            if i < 1000000000 { i += 2 } else { break }
+            continue
+        }
+        if b == 45 && nb == 45 {
+            in_line = true
+            out.push(" ")
+            if i < 1000000000 { i += 2 } else { break }
+            continue
+        }
+        if b == 34 {
+            in_str = true
+            out.push(" ")
+            if i < 1000000000 { i += 1 } else { break }
+            continue
+        }
+        out.push(src[i..i + 1])
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    out.finish()
+}
+
+pub pure fn is_forbidden_lean_ident(tok Text) Bool {
+    tok == "sorry"
+        || tok == "admit"
+        || tok == "axiom"
+        || tok == "unsafe"
+        || tok == "native_decide"
+        || tok == "implemented_by"
+        || tok == "sorryAx"
+        || tok == "Lean.trustCompiler"
+        || tok == "Lean.ofReduceBool"
+}
+
+pub pure fn find_forbidden_lean_token(clean_src Text) Option[Text] {
+    let n = clean_src.len()
+    var i = 0
+    while i < n {
+        if is_lean_ident_byte(clean_src.byte_at(i) as Int) {
+            let start = i
+            while i < n && is_lean_ident_byte(clean_src.byte_at(i) as Int) {
+                if i < 1000000000 { i += 1 } else { break }
+            }
+            if start >= 0 && i >= start && i <= n {
+                let tok = clean_src[start..i]
+                if is_forbidden_lean_ident(tok) {
+                    return Some(tok)
+                }
+            }
+        } else {
+            if i < 1000000000 { i += 1 } else { break }
+        }
+    }
+    None
+}
+
+pub pure fn is_allowed_lean_axiom(ax Text) Bool {
+    ax == "propext" || ax == "Classical.choice" || ax == "Quot.sound"
+}
+
+/// Parses `#print axioms` lines from `lean` stdout, rejecting ANY axiom outside
+/// `{propext, Classical.choice, Quot.sound}` fail-closed.
+pub pure fn audit_lean_axioms_output(stdout Text) Result[(Int, List[Text]), Text] {
+    let lines = stdout.split("\n")
+    var theorem_count = 0
+    var seen_axioms = collections.Set[Text].new()
+    var seen_list List[Text] = []
+
+    var i = 0
+    while i < len(lines) {
+        let line = lines[i].trim()
+        if line.contains("does not depend on any axioms") {
+            if theorem_count < 1000000 { theorem_count += 1 }
+        } else if line.contains("depends on axioms: [") {
+            if theorem_count < 1000000 { theorem_count += 1 }
+            let parts = line.split("depends on axioms: [")
+            if len(parts) < 2 {
+                return Err(f"malformed Lean axiom line: `{line}`")
+            }
+            let bracket_parts = parts[1].split("]")
+            if len(bracket_parts) < 1 {
+                return Err(f"missing closing `]` in Lean axiom line: `{line}`")
+            }
+            let inside = bracket_parts[0].trim()
+            if !inside.is_empty() {
+                let raw_axs = inside.split(",")
+                var ai = 0
+                while ai < len(raw_axs) {
+                    let ax = raw_axs[ai].trim()
+                    if !ax.is_empty() {
+                        if !is_allowed_lean_axiom(ax) {
+                            return Err(f"disallowed Lean 4 axiom `{ax}` in `{line}`")
+                        }
+                        if !seen_axioms.contains(ax) {
+                            seen_axioms.insert(ax)
+                            seen_list.push(ax)
+                        }
+                    }
+                    if ai < 1000000000 { ai += 1 } else { break }
+                }
+            }
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    Ok((theorem_count, seen_list))
+}
+
+pure fn format_csv(xs List[Text]) Text {
+    let tb = text.TextBuilder.new()
+    tb.push("[")
+    var i = 0
+    while i < len(xs) {
+        if i > 0 { tb.push(", ") }
+        tb.push(xs[i])
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    tb.push("]")
+    tb.finish()
+}

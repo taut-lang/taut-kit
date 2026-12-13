@@ -1,0 +1,165 @@
+name: Taut-Kit CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  macos-arm64:
+    name: macOS ARM64 (Fmt, Verify, Pins, DocTests, Kova + AOT live=0)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Taut & Kova Toolchain (cached)
+        uses: ./.github/actions/setup-taut-kova
+
+      - name: Install Z3 (macOS)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install z3 || true
+
+      - name: Check Taut Formatting
+        run: taut fmt --check diag verifykit testkit benchkit coro_kit tests tools
+
+      - name: Tier-1 Formal Verification (`--strict-overflow` + Cross-Target Check)
+        run: |
+          taut check coro_kit/kernels.taut --strict-overflow
+          taut check diag
+          taut check verifykit
+          taut check testkit
+          taut check benchkit
+          taut check coro_kit
+          taut check tools/check_pins/main.taut
+          taut check tools/verify_lean4/main.taut
+          taut check tools/doctest/main.taut
+
+      - name: Marmot Source Token-Hash Pins (18/18 + --self-test)
+        run: |
+          mkdir -p build
+          taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
+          ./build/check_pins
+
+      - name: Pure-Taut Unit Tests (Kova + LLVM AOT Perceus live=0)
+        run: |
+          taut test tests/unit_test.taut --backend kova
+          taut test tests/unit_test.taut --backend aot
+
+      - name: Dogfood Pure-Taut DocTests on README.md
+        run: |
+          mkdir -p build
+          taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
+          TAUT_DOCTEST_BACKEND=kova ./build/doctest
+
+  linux-x86_64:
+    name: Linux x86_64 (Verify, Lean 4 v4.36.0 Direct + Metatheory, 4-Layer Coverage SARIF/LCOV)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Taut & Kova Toolchain (cached)
+        uses: ./.github/actions/setup-taut-kova
+
+      - name: Install Z3, Clang & Lean 4 v4.36.0 (`elan`)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq z3 clang lld curl
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: Check Formatting & Tier-1 Verification
+        run: |
+          taut fmt --check diag verifykit testkit benchkit coro_kit tests tools
+          taut check coro_kit/kernels.taut --strict-overflow
+          taut check diag
+          taut check verifykit
+          taut check testkit
+          taut check benchkit
+          taut check coro_kit
+
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (13 Direct + 26 Metatheory, 0 sorry) & Pins
+        run: |
+          mkdir -p build
+          taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4
+          ./build/verify_lean4
+          taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
+          ./build/check_pins
+
+      - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
+        run: |
+          taut test tests/unit_test.taut --backend kova
+          taut test tests/unit_test.taut --backend aot
+          taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
+          TAUT_DOCTEST_BACKEND=kova ./build/doctest
+
+      - name: 4-Layer Dynamic + D-53 Formal Coverage (LCOV + SARIF + Markdown)
+        run: |
+          mkdir -p build/coverage
+          taut coverage tests/unit_test.taut --backend kova \
+            --lcov-out build/coverage/taut_kit.lcov \
+            --sarif-out build/coverage/taut_kit.sarif \
+            --md-out build/coverage/summary.md \
+            --badge-out build/coverage/formal_badge.json \
+            --max-unknown 0
+          cat build/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+  linux-arm64:
+    name: Linux AArch64 (Verify, Pins, Unit Tests, DocTests)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Taut & Kova Toolchain (cached)
+        uses: ./.github/actions/setup-taut-kova
+
+      - name: Install Z3 & Clang
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq z3 clang lld
+
+      - name: Verify, Pins, Unit Tests & DocTests
+        run: |
+          mkdir -p build
+          taut check coro_kit/kernels.taut --strict-overflow
+          taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
+          ./build/check_pins
+          taut test tests/unit_test.taut --backend kova
+          taut test tests/unit_test.taut --backend aot
+          taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
+          TAUT_DOCTEST_BACKEND=kova ./build/doctest
+
+  windows-x86_64:
+    name: Windows x86_64 (PE-COFF Verify, Pins & Unit Tests)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Taut & Kova Toolchain (cached)
+        uses: ./.github/actions/setup-taut-kova
+
+      - name: Verify, Pins & Native Windows x86_64 Unit Tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Check-Exit([string]$label) {
+            if ($LASTEXITCODE -ne 0) { throw "$label failed with exit code $LASTEXITCODE" }
+          }
+          taut check coro_kit/kernels.taut --strict-overflow; Check-Exit "check coro_kit kernels"
+          taut check diag; Check-Exit "check diag"
+          taut check verifykit; Check-Exit "check verifykit"
+          taut check testkit; Check-Exit "check testkit"
+          taut check benchkit; Check-Exit "check benchkit"
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
+          .\build\check_pins.exe; Check-Exit "run check_pins"
+          taut test tests/unit_test.taut --backend kova; Check-Exit "unit_test kova"
+          Write-Host "ALL WINDOWS X86_64 TAUT-KIT CHECKS PASSED"
+          exit 0

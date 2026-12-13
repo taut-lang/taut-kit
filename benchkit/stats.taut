@@ -1,0 +1,182 @@
+// benchkit/stats.taut — Deterministic Benchmark Statistics (min, median, mean, IQR, max, RSS, checksum).
+
+import std.text
+
+pub record BenchSample {
+    elapsed_us  Int
+    peak_rss_kb Int
+    checksum    Text
+} where elapsed_us >= 0 && peak_rss_kb >= 0
+
+impl BenchSample {
+    pub pure fn new(elapsed_us Int, peak_rss_kb Int, checksum Text) BenchSample
+        requires elapsed_us >= 0 && peak_rss_kb >= 0
+    {
+        BenchSample { elapsed_us, peak_rss_kb, checksum }
+    }
+}
+
+pub record BenchStats {
+    count               Int
+    min_us              Int
+    p25_us              Int
+    median_us           Int
+    mean_us             Int
+    p75_us              Int
+    iqr_us              Int
+    max_us              Int
+    peak_rss_kb         Int
+    checksum            Text
+    checksum_consistent Bool
+}
+
+pure fn sort_ints(vals List[Int]) List[Int] {
+    var out = vals
+    let n = len(out)
+    var i = 1
+    while i < n {
+        let key = out[i]
+        var j = i
+        while j > 0 {
+            if out[j - 1] > key {
+                out[j] = out[j - 1]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[j] = key
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    out
+}
+
+impl BenchStats {
+    pub pure fn from_samples(samples List[BenchSample]) BenchStats {
+        let n = len(samples)
+        if n <= 0 {
+            return BenchStats {
+                count = 0,
+                min_us = 0,
+                p25_us = 0,
+                median_us = 0,
+                mean_us = 0,
+                p75_us = 0,
+                iqr_us = 0,
+                max_us = 0,
+                peak_rss_kb = 0,
+                checksum = "",
+                checksum_consistent = true,
+            }
+        }
+        var times List[Int] = []
+        var sum = 0
+        var max_rss = 0
+        let first_ck = samples[0].checksum
+        var ck_ok = true
+        var i = 0
+        while i < n {
+            let s = samples[i]
+            times.push(s.elapsed_us)
+            if sum <= 4000000000000000000 && s.elapsed_us <= 1000000000000 {
+                sum += s.elapsed_us
+            }
+            if s.peak_rss_kb > max_rss {
+                max_rss = s.peak_rss_kb
+            }
+            if s.checksum != first_ck {
+                ck_ok = false
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        let sorted = sort_ints(times)
+        let sn = len(sorted)
+        if sn <= 0 {
+            return BenchStats {
+                count = 0,
+                min_us = 0,
+                p25_us = 0,
+                median_us = 0,
+                mean_us = 0,
+                p75_us = 0,
+                iqr_us = 0,
+                max_us = 0,
+                peak_rss_kb = max_rss,
+                checksum = first_ck,
+                checksum_consistent = ck_ok,
+            }
+        }
+        let min_v = sorted[0]
+        let max_v = sorted[sn - 1]
+        let mid_idx = sn / 2
+        let med_v = if (sn % 2) == 1 {
+            sorted[mid_idx]
+        } else if mid_idx > 0 {
+            let a = sorted[mid_idx - 1]
+            let b = sorted[mid_idx]
+            if a >= 0 && b >= 0 && a <= 4000000000000000000 && b <= 4000000000000000000 {
+                (a + b) / 2
+            } else {
+                a
+            }
+        } else {
+            sorted[0]
+        }
+        let p25_idx = sn / 4
+        let p75_idx = if sn > 3 { (sn * 3) / 4 } else { sn - 1 }
+        let p25_v = if p25_idx >= 0 && p25_idx < sn { sorted[p25_idx] } else { min_v }
+        let p75_v = if p75_idx >= 0 && p75_idx < sn { sorted[p75_idx] } else { max_v }
+        let iqr_v = if p75_v >= p25_v { p75_v - p25_v } else { 0 }
+        let mean_v = sum / n
+
+        BenchStats {
+            count = n,
+            min_us = min_v,
+            p25_us = p25_v,
+            median_us = med_v,
+            mean_us = mean_v,
+            p75_us = p75_v,
+            iqr_us = iqr_v,
+            max_us = max_v,
+            peak_rss_kb = max_rss,
+            checksum = first_ck,
+            checksum_consistent = ck_ok,
+        }
+    }
+
+    /// Computes fixed-point `100x` speedup ratio (`baseline.median_us * 100 / self.median_us`).
+    /// E.g., `150` means `1.50x` faster than baseline (`0` if candidate median is `0`).
+    pub pure fn speedup_x100(self, baseline BenchStats) Int {
+        if self.median_us <= 0 || baseline.median_us < 0 || baseline.median_us > 100000000000000 {
+            return 0
+        }
+        (baseline.median_us * 100) / self.median_us
+    }
+
+    /// Verifies both internal consistency and exact equality against `expected_checksum`.
+    pub pure fn verify_checksum(self, expected_checksum Text) Bool {
+        self.checksum_consistent && self.checksum == expected_checksum
+    }
+}
+
+/// Formats microseconds as `X.XX ms` deterministically without floating-point rounding drift.
+pub pure fn format_us_as_ms(us Int) Text {
+    if us < 0 {
+        return "0.00 ms"
+    }
+    let ms_whole = us / 1000
+    let ms_frac = (us % 1000) / 10
+    let frac_str = if ms_frac < 10 { f"0{ms_frac}" } else { f"{ms_frac}" }
+    f"{ms_whole}.{frac_str} ms"
+}
+
+/// Formats fixed-point `100x` speedup as `X.XXx`.
+pub pure fn format_speedup_x100(x100 Int) Text {
+    if x100 <= 0 {
+        return "n/a"
+    }
+    let whole = x100 / 100
+    let frac = x100 % 100
+    let frac_str = if frac < 10 { f"0{frac}" } else { f"{frac}" }
+    f"{whole}.{frac_str}x"
+}
