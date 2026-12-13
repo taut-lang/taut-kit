@@ -1,0 +1,199 @@
+// coro_kit/kernels.taut — Direct-Production `@verify.checkfree` Coroutine Layout & Effect Kernels.
+//
+// Zero external/text imports so `taut check coro_kit/kernels.taut --strict-overflow --export-lean4`
+// exports 100% directly to Lean 4 (`TautSpec.lean`) with ZERO detached proof mirrors and ZERO `sorry`.
+
+import std.verify
+
+/// Validates supported coroutine slot power-of-two alignments (1..=64 bytes).
+@verify.checkfree
+pub pure fn coro_is_pow2_align(align Int) Bool {
+    align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64
+}
+
+/// Aligns byte offset `off` upward to `align` (power of two in 1..=64).
+@verify.checkfree
+pub pure fn coro_align_up(
+    off Int where 0 <= self && self <= 1000000000,
+    align Int where 1 <= self && self <= 64
+) Int
+    requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64
+    ensures result >= off && result < off + align && (result % align) == 0
+{
+    if align == 1 {
+        off
+    } else if align == 2 {
+        let r = off % 2
+        if r == 0 { off } else { off + (2 - r) }
+    } else if align == 4 {
+        let r = off % 4
+        if r == 0 { off } else { off + (4 - r) }
+    } else if align == 8 {
+        let r = off % 8
+        if r == 0 { off } else { off + (8 - r) }
+    } else if align == 16 {
+        let r = off % 16
+        if r == 0 { off } else { off + (16 - r) }
+    } else if align == 32 {
+        let r = off % 32
+        if r == 0 { off } else { off + (32 - r) }
+    } else {
+        let r = off % 64
+        if r == 0 { off } else { off + (64 - r) }
+    }
+}
+
+/// Aligns `off` upward to 8-byte GC `ptrdata` prefix boundary.
+@verify.checkfree
+pub pure fn coro_align8(off Int) Int
+    requires off >= 0 && off <= 1000000000
+    ensures result >= off && result < off + 8 && (result % 8) == 0
+{
+    let r = off % 8
+    if r == 0 { off } else { off + (8 - r) }
+}
+
+/// Advances GC `ptrdata` cursor monotonically while preserving 8-byte alignment.
+@verify.checkfree
+pub pure fn coro_ptr_prefix_advance(cursor Int, slot_size Int) Int
+    requires cursor >= 0 && cursor <= 1000000000 && slot_size >= 1 && slot_size <= 1000000
+    ensures result >= cursor + slot_size && result < cursor + slot_size + 8 && (result % 8) == 0
+{
+    let next = cursor + slot_size
+    let r = next % 8
+    if r == 0 { next } else { next + (8 - r) }
+}
+
+/// Computes non-pointer slot offset strictly after the GC `ptrdata` prefix.
+@verify.checkfree
+pub pure fn coro_nonptr_offset(ptrdata_bytes Int, rel_off Int) Int
+    requires ptrdata_bytes >= 0 && ptrdata_bytes <= 1000000000
+    && rel_off >= 0 && rel_off <= 1000000000
+    ensures result >= ptrdata_bytes && result == ptrdata_bytes + rel_off
+{
+    ptrdata_bytes + rel_off
+}
+
+/// Two spilled values may share a coroutine frame slot iff their active suspend-state bitmasks are disjoint.
+@verify.checkfree
+pub pure fn coro_slots_disjoint(mask_a Int, mask_b Int) Bool
+    requires mask_a >= 0 && mask_b >= 0
+{
+    (mask_a & mask_b) == 0
+}
+
+/// Byte intervals `[off_a, off_a + size_a)` and `[off_b, off_b + size_b)` are non-overlapping.
+@verify.checkfree
+pub pure fn coro_ranges_disjoint(off_a Int, size_a Int, off_b Int, size_b Int) Bool
+    requires off_a >= 0 && size_a > 0 && off_b >= 0 && size_b > 0
+    && off_a <= 1000000000 && size_a <= 1000000000
+    && off_b <= 1000000000 && size_b <= 1000000000
+{
+    (off_a + size_a <= off_b) || (off_b + size_b <= off_a)
+}
+
+/// Validates GC `ptrdata` contiguous prefix invariant: `0 <= ptrdata_bytes <= total_bytes` and 8-byte aligned.
+@verify.checkfree
+pub pure fn coro_ptr_prefix_valid(ptrdata_bytes Int, total_bytes Int) Bool
+    requires ptrdata_bytes >= 0 && total_bytes >= 0
+{
+    ptrdata_bytes <= total_bytes && (ptrdata_bytes % 8) == 0
+}
+
+/// Verifies that a GC-traced pointer slot lies strictly inside `[0, ptrdata_bytes)`.
+@verify.checkfree
+pub pure fn coro_ptr_slot_in_prefix(off Int, size Int, ptrdata_bytes Int) Bool
+    requires off >= 0 && size > 0 && ptrdata_bytes >= 0
+    && off <= 1000000000 && size <= 1000000000
+{
+    off + size <= ptrdata_bytes
+}
+
+/// Verifies that a non-pointer scalar slot starts at or after `ptrdata_bytes`.
+@verify.checkfree
+pub pure fn coro_nonptr_slot_after_prefix(off Int, ptrdata_bytes Int) Bool
+    requires off >= 0 && ptrdata_bytes >= 0
+{
+    off >= ptrdata_bytes
+}
+
+/// Monotone join on the 3-point suspension effect lattice: `Plain (0) < StaticParam (1) < MaySuspend (2)`.
+@verify.checkfree
+pub pure fn coro_suspend_lattice_join(a Int, b Int) Int
+    requires a >= 0 && a <= 2 && b >= 0 && b <= 2
+    ensures result >= a && result >= b && result <= 2
+{
+    if a >= b { a } else { b }
+}
+
+/// Static-parameter barrier: calling a `StaticParam (1)` HOF with a `Plain (0)` callback stays `Plain (0)`,
+/// blocking async contagion! Calling with a `MaySuspend (2)` callback propagates `MaySuspend (2)`.
+@verify.checkfree
+pub pure fn coro_static_param_barrier(callee_eff Int, callback_eff Int) Int
+    requires callee_eff >= 0 && callee_eff <= 2 && callback_eff >= 0 && callback_eff <= 2
+    ensures result >= 0 && result <= 2
+    ensures callee_eff == 1 => result == callback_eff
+{
+    if callee_eff == 1 {
+        callback_eff
+    } else if callee_eff >= callback_eff {
+        callee_eff
+    } else {
+        callback_eff
+    }
+}
+
+/// Packs a 32-bit coroutine frame descriptor word with proved bit-exact roundtrip invertibility:
+///   bits 0..15:  `state_id` (0..65535)
+///   bit  16:     `is_mvs_push` (0 = pull-based, 1 = MVS push-based)
+///   bit  17:     `is_movable`  (1 = trivially movable, zero self-refs)
+///   bit  18:     `try_sync`    (1 = inline sync fast-path eligible)
+///   bits 19..30: `ptr_slots`   (0..4095 GC pointer slot count)
+@verify.checkfree
+pub pure fn coro_pack_frame_header(
+    state_id Int where 0 <= self && self <= 65535,
+    is_mvs_push Int where 0 <= self && self <= 1,
+    is_movable Int where 0 <= self && self <= 1,
+    try_sync Int where 0 <= self && self <= 1,
+    ptr_slots Int where 0 <= self && self <= 4095,
+) UInt32
+    ensures ((result as Int) & 65535) == state_id
+    ensures (((result as Int) >> 16) & 1) == is_mvs_push
+    ensures (((result as Int) >> 17) & 1) == is_movable
+    ensures (((result as Int) >> 18) & 1) == try_sync
+    ensures (((result as Int) >> 19) & 4095) == ptr_slots
+{
+    pack_bits[UInt32](
+        31: 0,
+        30..19: ptr_slots,
+        18: try_sync,
+        17: is_movable,
+        16: is_mvs_push,
+        15..0: state_id,
+    )
+}
+
+/// Computes single-state bitmask `1 << state_id` for suspend state `0 <= state_id < 60`.
+@verify.checkfree
+pub pure fn coro_state_bit(state_id Int) Int
+    requires state_id >= 0 && state_id < 60
+{
+    1 << state_id
+}
+
+/// Computes integer percentage frame-size reduction from naive layout to disjoint-state union packed layout.
+@verify.checkfree
+pub pure fn coro_frame_savings_pct(naive_bytes Int, packed_bytes Int) Int
+    requires naive_bytes > 0 && naive_bytes <= 1000000000
+    && packed_bytes >= 0 && packed_bytes <= naive_bytes
+{
+    ((naive_bytes - packed_bytes) * 100) / naive_bytes
+}
+
+/// MVS push-based coroutine frame movability invariant: trivially movable iff zero self-references & no pinned borrows.
+@verify.checkfree
+pub pure fn coro_mvs_trivially_movable(has_self_ref Bool, has_pinned_borrow Bool) Bool
+    ensures result == (!has_self_ref && !has_pinned_borrow)
+{
+    !has_self_ref && !has_pinned_borrow
+}

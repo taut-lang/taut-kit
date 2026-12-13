@@ -1,0 +1,379 @@
+// coro_kit/packer.taut — Stages 3 & 4: Disjoint-State Union Frame Slot Packer, Exact `ptrdata`
+// Contiguous GC Prefix & Pull-Based / MVS Push-Based Coroutine Descriptor Generator.
+
+pub enum CoroModel {
+    PullBased
+    MvsPushBased
+}
+
+impl CoroModel {
+    pub pure fn label(self) Text {
+        match self {
+            CoroModel.PullBased => "pull"
+            CoroModel.MvsPushBased => "mvs_push"
+        }
+    }
+}
+
+pub record PackedSlot {
+    val_id        Int
+    name          Text
+    offset        Int
+    size_bytes    Int
+    align_bytes   Int
+    is_gc_ptr     Bool
+    state_mask    Int
+    shared_bucket Int
+}
+
+pub record StateGcMap {
+    state_id       Int
+    gc_ptr_offsets List[Int]
+}
+
+pub record CoroFrameLayout {
+    fn_name              Text
+    model                CoroModel
+    header_bytes         Int
+    ptrdata_bytes        Int
+    total_bytes          Int
+    naive_bytes          Int
+    savings_pct          Int
+    slots                List[PackedSlot]
+    stack_only_count     Int
+    state_gc_maps        List[StateGcMap]
+    is_trivially_movable Bool
+    try_sync_eligible    Bool
+}
+
+record SlotBucket {
+    offset      Int
+    size_bytes  Int
+    align_bytes Int
+    union_mask  Int
+    is_gc_ptr   Bool
+}
+
+impl CoroFrameLayout {
+    /// Checks all layout safety invariants using the verified `@verify.checkfree` kernels:
+    ///   - `ptrdata` prefix validity (`0 <= ptrdata_bytes <= total_bytes && ptrdata_bytes % 8 == 0`)
+    ///   - Every GC pointer slot lies strictly inside `[0, ptrdata_bytes)`
+    ///   - Every non-pointer slot lies at or after `ptrdata_bytes`
+    ///   - Every pair of overlapping byte-range slots has disjoint state masks (`(m1 & m2) == 0`)!
+    pub pure fn verify_invariants(self) Bool {
+        if self.ptrdata_bytes < 0 || self.total_bytes < 0 {
+            return false
+        }
+        if !coro_ptr_prefix_valid(self.ptrdata_bytes, self.total_bytes) {
+            return false
+        }
+        let n = len(self.slots)
+        var i = 0
+        while i < n {
+            let a = self.slots[i]
+            if a.offset < 0 || a.size_bytes <= 0 || a.offset > 1000000000 || a.size_bytes > 1000000000 {
+                return false
+            }
+            if a.is_gc_ptr {
+                if !coro_ptr_slot_in_prefix(a.offset, a.size_bytes, self.ptrdata_bytes) {
+                    return false
+                }
+            } else {
+                if !coro_nonptr_slot_after_prefix(a.offset, self.ptrdata_bytes) {
+                    return false
+                }
+            }
+            if a.offset + a.size_bytes > self.total_bytes {
+                return false
+            }
+            var j = i + 1
+            while j < n {
+                let b = self.slots[j]
+                if b.offset < 0 || b.size_bytes <= 0 || b.offset > 1000000000 || b.size_bytes > 1000000000 {
+                    return false
+                }
+                let byte_disjoint = coro_ranges_disjoint(a.offset, a.size_bytes, b.offset, b.size_bytes)
+                if !byte_disjoint {
+                    if a.state_mask < 0 || b.state_mask < 0 {
+                        return false
+                    }
+                    if !coro_slots_disjoint(a.state_mask, b.state_mask) {
+                        return false
+                    }
+                }
+                if j < 1000000000 { j += 1 } else { break }
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        true
+    }
+}
+
+/// Packs spilled values into disjoint-state union buckets (GC pointers first in `[header..ptrdata)`,
+/// non-pointers after `ptrdata`), emitting Stage 3 & Stage 4 `CoroFrameLayout`.
+pub pure fn pack_coro_frame(f CoroMirFn, liveness LivenessResult, header_bytes Int) CoroFrameLayout {
+    let safe_hdr = if header_bytes >= 0 && header_bytes <= 1000000 {
+        coro_align_up(header_bytes, 8)
+    } else {
+        16
+    }
+
+    // Separate spilled values into GC-traced pointers vs non-pointers, and compute naive total size.
+    var ptr_vals List[(Int, CoroVal, Int)] = []
+    var nonptr_vals List[(Int, CoroVal, Int)] = []
+    var naive_cursor = safe_hdr
+    var any_self_ref = false
+
+    var si = 0
+    while si < len(liveness.spilled_val_ids) {
+        let vid = liveness.spilled_val_ids[si]
+        if vid >= 0 && vid < len(f.vals) {
+            let v = f.vals[vid]
+            let mask = liveness.mask_of(vid)
+            if v.has_self_ref {
+                any_self_ref = true
+            }
+            let al = if v.align_bytes == 1 || v.align_bytes == 2 || v.align_bytes == 4 || v.align_bytes == 8
+                || v.align_bytes == 16 || v.align_bytes == 32 || v.align_bytes == 64 { v.align_bytes } else { 8 }
+            let sz = if v.size_bytes > 0 && v.size_bytes <= 1000000 { v.size_bytes } else { 8 }
+            if naive_cursor >= 0 && naive_cursor <= 1000000000 {
+                let aligned_n = coro_align_up(naive_cursor, al)
+                if aligned_n >= 0 && aligned_n <= 1000000000 - sz {
+                    naive_cursor = aligned_n + sz
+                }
+            }
+            if v.is_gc_ptr {
+                ptr_vals.push((vid, v, mask))
+            } else {
+                nonptr_vals.push((vid, v, mask))
+            }
+        }
+        if si < 1000000000 { si += 1 } else { break }
+    }
+    let naive_bytes = if naive_cursor >= 0
+        && naive_cursor <= 1000000000 { coro_align_up(naive_cursor, 8) } else { naive_cursor }
+
+    // Stage 3a: Pack GC pointer buckets FIRST (greedy graph coloring over disjoint state masks).
+    var ptr_buckets List[SlotBucket] = []
+    var ptr_assigns List[(Int, CoroVal, Int, Int)] = []
+    var pi = 0
+    while pi < len(ptr_vals) {
+        let (vid, v, mask) = ptr_vals[pi]
+        let sz = if v.size_bytes > 0 && v.size_bytes <= 1000000 { v.size_bytes } else { 8 }
+        let al = if coro_is_pow2_align(v.align_bytes) && v.align_bytes >= 8 { v.align_bytes } else { 8 }
+        var chosen = -1
+        var bi = 0
+        while bi < len(ptr_buckets) {
+            let bk = ptr_buckets[bi]
+            if bk.union_mask >= 0 && mask >= 0 && coro_slots_disjoint(bk.union_mask, mask) {
+                chosen = bi
+                break
+            }
+            if bi < 1000000000 { bi += 1 } else { break }
+        }
+        if chosen >= 0 && chosen < len(ptr_buckets) {
+            let bk = ptr_buckets[chosen]
+            let new_sz = if sz > bk.size_bytes { sz } else { bk.size_bytes }
+            let new_al = if al > bk.align_bytes { al } else { bk.align_bytes }
+            ptr_buckets[chosen] = SlotBucket {
+                offset = 0,
+                size_bytes = new_sz,
+                align_bytes = new_al,
+                union_mask = bk.union_mask | mask,
+                is_gc_ptr = true,
+            }
+            ptr_assigns.push((vid, v, mask, chosen))
+        } else {
+            let new_idx = len(ptr_buckets)
+            ptr_buckets.push(SlotBucket {
+                    offset = 0,
+                    size_bytes = sz,
+                    align_bytes = al,
+                    union_mask = mask,
+                    is_gc_ptr = true,
+            })
+            ptr_assigns.push((vid, v, mask, new_idx))
+        }
+        if pi < 1000000000 { pi += 1 } else { break }
+    }
+
+    // Assign concrete byte offsets to GC pointer buckets -> defines exact `ptrdata_bytes`.
+    var cursor = safe_hdr
+    var pbi = 0
+    while pbi < len(ptr_buckets) {
+        let bk = ptr_buckets[pbi]
+        let al = if bk.align_bytes == 1 || bk.align_bytes == 2 || bk.align_bytes == 4 || bk.align_bytes == 8
+            || bk.align_bytes == 16 || bk.align_bytes == 32 || bk.align_bytes == 64 { bk.align_bytes } else { 8 }
+        let off = if cursor >= 0 && cursor <= 1000000000 { coro_align_up(cursor, al) } else { cursor }
+        ptr_buckets[pbi] = SlotBucket {
+            offset = off,
+            size_bytes = bk.size_bytes,
+            align_bytes = al,
+            union_mask = bk.union_mask,
+            is_gc_ptr = true,
+        }
+        if off >= 0 && off <= 1000000000 && bk.size_bytes >= 0 && bk.size_bytes <= 1000000 {
+            cursor = off + bk.size_bytes
+        }
+        if pbi < 1000000000 { pbi += 1 } else { break }
+    }
+    let ptrdata_bytes = if len(ptr_buckets) == 0 {
+        0
+    } else if cursor >= 0 && cursor <= 1000000000 {
+        coro_align_up(cursor, 8)
+    } else {
+        cursor
+    }
+    let nonptr_start = if ptrdata_bytes > safe_hdr { ptrdata_bytes } else { safe_hdr }
+
+    // Stage 3b: Pack non-pointer buckets AFTER `ptrdata_bytes` using Disjoint-State Union coloring.
+    var np_buckets List[SlotBucket] = []
+    var np_assigns List[(Int, CoroVal, Int, Int)] = []
+    var ni = 0
+    while ni < len(nonptr_vals) {
+        let (vid, v, mask) = nonptr_vals[ni]
+        let sz = if v.size_bytes > 0 && v.size_bytes <= 1000000 { v.size_bytes } else { 8 }
+        let al = if coro_is_pow2_align(v.align_bytes) { v.align_bytes } else { 8 }
+        var chosen = -1
+        var bi = 0
+        while bi < len(np_buckets) {
+            let bk = np_buckets[bi]
+            if bk.union_mask >= 0 && mask >= 0 && coro_slots_disjoint(bk.union_mask, mask) {
+                chosen = bi
+                break
+            }
+            if bi < 1000000000 { bi += 1 } else { break }
+        }
+        if chosen >= 0 && chosen < len(np_buckets) {
+            let bk = np_buckets[chosen]
+            let new_sz = if sz > bk.size_bytes { sz } else { bk.size_bytes }
+            let new_al = if al > bk.align_bytes { al } else { bk.align_bytes }
+            np_buckets[chosen] = SlotBucket {
+                offset = 0,
+                size_bytes = new_sz,
+                align_bytes = new_al,
+                union_mask = bk.union_mask | mask,
+                is_gc_ptr = false,
+            }
+            np_assigns.push((vid, v, mask, chosen))
+        } else {
+            let new_idx = len(np_buckets)
+            np_buckets.push(SlotBucket {
+                    offset = 0,
+                    size_bytes = sz,
+                    align_bytes = al,
+                    union_mask = mask,
+                    is_gc_ptr = false,
+            })
+            np_assigns.push((vid, v, mask, new_idx))
+        }
+        if ni < 1000000000 { ni += 1 } else { break }
+    }
+
+    var np_cursor = nonptr_start
+    var npbi = 0
+    while npbi < len(np_buckets) {
+        let bk = np_buckets[npbi]
+        let al = if bk.align_bytes == 1 || bk.align_bytes == 2 || bk.align_bytes == 4 || bk.align_bytes == 8
+            || bk.align_bytes == 16 || bk.align_bytes == 32 || bk.align_bytes == 64 { bk.align_bytes } else { 8 }
+        let off = if np_cursor >= 0 && np_cursor <= 1000000000 { coro_align_up(np_cursor, al) } else { np_cursor }
+        np_buckets[npbi] = SlotBucket {
+            offset = off,
+            size_bytes = bk.size_bytes,
+            align_bytes = al,
+            union_mask = bk.union_mask,
+            is_gc_ptr = false,
+        }
+        if off >= 0 && off <= 1000000000 && bk.size_bytes >= 0 && bk.size_bytes <= 1000000 {
+            np_cursor = off + bk.size_bytes
+        }
+        if npbi < 1000000000 { npbi += 1 } else { break }
+    }
+    let total_bytes = if np_cursor >= 0 && np_cursor <= 1000000000 { coro_align_up(np_cursor, 8) } else { np_cursor }
+
+    // Materialize `PackedSlot` records.
+    var slots List[PackedSlot] = []
+    var pai = 0
+    while pai < len(ptr_assigns) {
+        let (vid, v, mask, bk_idx) = ptr_assigns[pai]
+        if bk_idx >= 0 && bk_idx < len(ptr_buckets) {
+            let bk = ptr_buckets[bk_idx]
+            slots.push(PackedSlot {
+                    val_id = vid,
+                    name = v.name,
+                    offset = bk.offset,
+                    size_bytes = v.size_bytes,
+                    align_bytes = bk.align_bytes,
+                    is_gc_ptr = true,
+                    state_mask = mask,
+                    shared_bucket = bk_idx,
+            })
+        }
+        if pai < 1000000000 { pai += 1 } else { break }
+    }
+    let ptr_bk_count = len(ptr_buckets)
+    var npai = 0
+    while npai < len(np_assigns) {
+        let (vid, v, mask, bk_idx) = np_assigns[npai]
+        if bk_idx >= 0 && bk_idx < len(np_buckets) {
+            let bk = np_buckets[bk_idx]
+            let global_bk = if ptr_bk_count < 1000000 && bk_idx < 1000000 { ptr_bk_count + bk_idx } else { bk_idx }
+            slots.push(PackedSlot {
+                    val_id = vid,
+                    name = v.name,
+                    offset = bk.offset,
+                    size_bytes = v.size_bytes,
+                    align_bytes = bk.align_bytes,
+                    is_gc_ptr = false,
+                    state_mask = mask,
+                    shared_bucket = global_bk,
+            })
+        }
+        if npai < 1000000000 { npai += 1 } else { break }
+    }
+
+    // Stage 4: Build per-state exact GC pointer offset maps + Pull/MVS-Push descriptor metadata.
+    var gc_maps List[StateGcMap] = []
+    var st = 0
+    while st < liveness.suspend_state_count && st < 60 {
+        let sbit = coro_state_bit(st)
+        var offs List[Int] = []
+        var sl_i = 0
+        while sl_i < len(slots) {
+            let sl = slots[sl_i]
+            if sl.is_gc_ptr && (sl.state_mask & sbit) != 0 {
+                offs.push(sl.offset)
+            }
+            if sl_i < 1000000000 { sl_i += 1 } else { break }
+        }
+        gc_maps.push(StateGcMap {
+                state_id = st,
+                gc_ptr_offsets = offs,
+        })
+        if st < 60 { st += 1 } else { break }
+    }
+
+    let savings = if naive_bytes > 0 && naive_bytes <= 1000000000 && total_bytes >= 0 && total_bytes <= naive_bytes {
+        coro_frame_savings_pct(naive_bytes, total_bytes)
+    } else {
+        0
+    }
+    let movable = coro_mvs_trivially_movable(any_self_ref, f.has_pinned_borrow)
+    let model = if f.is_push_mvs { CoroModel.MvsPushBased } else { CoroModel.PullBased }
+    let try_sync = movable && total_bytes <= 4096
+
+    CoroFrameLayout {
+        fn_name = f.name,
+        model,
+        header_bytes = safe_hdr,
+        ptrdata_bytes,
+        total_bytes,
+        naive_bytes,
+        savings_pct = savings,
+        slots,
+        stack_only_count = len(liveness.stack_only_val_ids),
+        state_gc_maps = gc_maps,
+        is_trivially_movable = movable,
+        try_sync_eligible = try_sync,
+    }
+}

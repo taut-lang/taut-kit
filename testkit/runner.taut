@@ -1,0 +1,276 @@
+// testkit/runner.taut — Unified E2E & Differential Test Runner (100% Pure Taut).
+
+import std.os.io
+import std.os.process
+import std.text
+import std.time
+
+pub enum TestOutcome {
+    Pass
+    Fail(Text)
+    Skip(Text)
+}
+
+impl TestOutcome {
+    pub pure fn is_pass(self) Bool {
+        match self {
+            TestOutcome.Pass => true
+            _ => false
+        }
+    }
+
+    pub pure fn is_fail(self) Bool {
+        match self {
+            TestOutcome.Fail(_) => true
+            _ => false
+        }
+    }
+}
+
+/// Returns the first 1-indexed line where `expected` and `actual` differ, or `None` if identical.
+pub pure fn first_diff_line(expected Text, actual Text) Option[(Int, Text, Text)] {
+    if expected == actual {
+        return None
+    }
+    let exp_lines = expected.split("\n")
+    let act_lines = actual.split("\n")
+    let ne = len(exp_lines)
+    let na = len(act_lines)
+    let lim = if ne > na { ne } else { na }
+    var i = 0
+    while i < lim {
+        let el = if i < ne { exp_lines[i] } else { "<EOF>" }
+        let al = if i < na { act_lines[i] } else { "<EOF>" }
+        if el != al {
+            let line_no = if i < 1000000000 { i + 1 } else { 1 }
+            return Some((line_no, el, al))
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    None
+}
+
+/// Formats a compact human-readable first-line diff summary.
+pub pure fn format_diff_summary(expected Text, actual Text) Text {
+    match first_diff_line(expected, actual) {
+        None => "identical"
+        Some(diff) => {
+            let (ln, el, al) = diff
+            f"line {ln} differs:\n  expected: {el}\n  actual  : {al}"
+        }
+    }
+}
+
+pub record TestCase {
+    name            Text
+    bin             Text
+    args            List[Text]
+    expected_exit   Int
+    expected_stdout Text
+    exact_stdout    Bool
+}
+
+impl TestCase {
+    pub pure fn new(name Text, bin Text, args List[Text]) TestCase {
+        TestCase {
+            name,
+            bin,
+            args,
+            expected_exit = 0,
+            expected_stdout = "",
+            exact_stdout = false,
+        }
+    }
+
+    pub pure fn expect_exit(self, code Int) TestCase {
+        TestCase {
+            name = self.name,
+            bin = self.bin,
+            args = self.args,
+            expected_exit = code,
+            expected_stdout = self.expected_stdout,
+            exact_stdout = self.exact_stdout,
+        }
+    }
+
+    pub pure fn expect_stdout_contains(self, needle Text) TestCase {
+        TestCase {
+            name = self.name,
+            bin = self.bin,
+            args = self.args,
+            expected_exit = self.expected_exit,
+            expected_stdout = needle,
+            exact_stdout = false,
+        }
+    }
+
+    pub pure fn expect_stdout_exact(self, expected Text) TestCase {
+        TestCase {
+            name = self.name,
+            bin = self.bin,
+            args = self.args,
+            expected_exit = self.expected_exit,
+            expected_stdout = expected,
+            exact_stdout = true,
+        }
+    }
+}
+
+pub record TestResult {
+    name       Text
+    outcome    TestOutcome
+    elapsed_ms Int
+    exit_code  Int
+    stdout     Text
+    stderr     Text
+}
+
+/// Cross-platform E2E & differential test suite runner.
+pub record TestRunner {
+    suite_name Text
+    cases      List[TestCase]
+    results    List[TestResult]
+    passed     Int
+    failed     Int
+    skipped    Int
+}
+
+impl TestRunner {
+    pub pure fn new(suite_name Text) TestRunner {
+        TestRunner {
+            suite_name,
+            cases = [],
+            results = [],
+            passed = 0,
+            failed = 0,
+            skipped = 0,
+        }
+    }
+
+    pub fn add_case(inout self, tc TestCase) {
+        self.cases.push(tc)
+    }
+
+    /// Executes an external binary cross-platform (macOS/Linux/Windows) capturing exit code & stdout/stderr.
+    pub fn exec_capture(self, bin Text, args List[Text]) process.CommandOutput {
+        process.Process.spawn_capture(bin, args)
+    }
+
+    pub fn run_case(inout self, tc TestCase) Bool {
+        let t0 = time.monotonic_ms()
+        let out = process.Process.spawn_capture(tc.bin, tc.args)
+        let t1 = time.monotonic_ms()
+        let elapsed = if t1 >= t0 { t1 - t0 } else { 0 }
+
+        var outcome = TestOutcome.Pass
+        if out.exit_code != tc.expected_exit {
+            outcome = TestOutcome.Fail(
+                f"exit code {out.exit_code} != expected {tc.expected_exit} (stderr: {out.stderr.trim()})"
+            )
+        } else if tc.exact_stdout {
+            match first_diff_line(tc.expected_stdout, out.stdout) {
+                Some(_) => {
+                    outcome = TestOutcome.Fail(format_diff_summary(tc.expected_stdout, out.stdout))
+                }
+                None => {}
+            }
+        } else if !tc.expected_stdout.is_empty() && !out.stdout.contains(tc.expected_stdout) {
+            outcome = TestOutcome.Fail(f"stdout missing expected substring `{tc.expected_stdout}`")
+        }
+
+        let ok = outcome.is_pass()
+        if ok {
+            if self.passed < 1000000 { self.passed += 1 }
+        } else {
+            if self.failed < 1000000 { self.failed += 1 }
+        }
+        self.results.push(TestResult {
+                name = tc.name,
+                outcome,
+                elapsed_ms = elapsed,
+                exit_code = out.exit_code,
+                stdout = out.stdout,
+                stderr = out.stderr,
+        })
+        ok
+    }
+
+    pub fn run_all(inout self) Bool {
+        var i = 0
+        var all_ok = true
+        while i < len(self.cases) {
+            let tc = self.cases[i]
+            if !self.run_case(tc) {
+                all_ok = false
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        all_ok
+    }
+
+    /// Runs two commands (e.g. reference compiler vs Taut compiler) and asserts identical exit code & stdout.
+    pub fn run_differential(
+        inout self,
+        name Text,
+        left_bin Text,
+        left_args List[Text],
+        right_bin Text,
+        right_args List[Text],
+    ) Bool {
+        let t0 = time.monotonic_ms()
+        let lo = process.Process.spawn_capture(left_bin, left_args)
+        let ro = process.Process.spawn_capture(right_bin, right_args)
+        let t1 = time.monotonic_ms()
+        let elapsed = if t1 >= t0 { t1 - t0 } else { 0 }
+
+        var outcome = TestOutcome.Pass
+        if lo.exit_code != ro.exit_code {
+            outcome = TestOutcome.Fail(
+                f"differential exit code mismatch: left={lo.exit_code}, right={ro.exit_code}"
+            )
+        } else if lo.stdout != ro.stdout {
+            outcome = TestOutcome.Fail(format_diff_summary(lo.stdout, ro.stdout))
+        }
+
+        let ok = outcome.is_pass()
+        if ok {
+            if self.passed < 1000000 { self.passed += 1 }
+        } else {
+            if self.failed < 1000000 { self.failed += 1 }
+        }
+        self.results.push(TestResult {
+                name,
+                outcome,
+                elapsed_ms = elapsed,
+                exit_code = ro.exit_code,
+                stdout = ro.stdout,
+                stderr = ro.stderr,
+        })
+        ok
+    }
+
+    pub pure fn summary(self) Text {
+        let status = if self.failed == 0 { "PASS" } else { "FAIL" }
+        f"[{self.suite_name}] {status}: {self.passed} passed, {self.failed} failed, {self.skipped} skipped"
+    }
+
+    pub fn print_report(self) {
+        io.println(self.summary())
+        var i = 0
+        while i < len(self.results) {
+            let r = self.results[i]
+            match r.outcome {
+                TestOutcome.Pass => {
+                    io.println(f"  PASS {r.name} ({r.elapsed_ms}ms)")
+                }
+                TestOutcome.Fail(reason) => {
+                    io.eprintln(f"  FAIL {r.name} ({r.elapsed_ms}ms): {reason}")
+                }
+                TestOutcome.Skip(reason) => {
+                    io.println(f"  SKIP {r.name}: {reason}")
+                }
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+    }
+}

@@ -1,0 +1,138 @@
+// verifykit/receipt.taut — Strict D-53 Non-Conflating Verification Receipt.
+//
+// Strictly separates heterogeneous proof layers:
+//   `l0_fast`, `l1_z3`, `l2_modelcheck`, `l3_lean4_direct`, `l3_lean4_metatheory`, `pins_verified`
+// NEVER sums heterogeneous proof layers into a single conflated number (`docs/DECISIONS.md` D-53).
+
+import diag
+import std.text
+
+pub record VerificationReceipt {
+    project             Text
+    version             Text
+    commit_sha          Text
+    l0_fast             Int
+    l1_z3               Int
+    l2_modelcheck       Int
+    l3_lean4_direct     Int
+    l3_lean4_metatheory Int
+    pins_verified       Int
+    unknown_obligations Int
+    trust_boundaries    List[Text]
+} where l0_fast >= 0
+    && l1_z3 >= 0
+    && l2_modelcheck >= 0
+    && l3_lean4_direct >= 0
+    && l3_lean4_metatheory >= 0
+    && pins_verified >= 0
+    && unknown_obligations >= 0
+
+impl VerificationReceipt {
+    pub pure fn new(project Text, version Text, commit_sha Text) VerificationReceipt {
+        VerificationReceipt {
+            project,
+            version,
+            commit_sha,
+            l0_fast = 0,
+            l1_z3 = 0,
+            l2_modelcheck = 0,
+            l3_lean4_direct = 0,
+            l3_lean4_metatheory = 0,
+            pins_verified = 0,
+            unknown_obligations = 0,
+            trust_boundaries = [],
+        }
+    }
+
+    pub pure fn with_layers(
+        self,
+        l0_fast Int,
+        l1_z3 Int,
+        l2_modelcheck Int,
+        l3_lean4_direct Int,
+        l3_lean4_metatheory Int,
+        pins_verified Int,
+        unknown_obligations Int,
+    ) VerificationReceipt
+        requires l0_fast >= 0
+        && l1_z3 >= 0
+        && l2_modelcheck >= 0
+        && l3_lean4_direct >= 0
+        && l3_lean4_metatheory >= 0
+        && pins_verified >= 0
+        && unknown_obligations >= 0
+    {
+        VerificationReceipt {
+            project = self.project,
+            version = self.version,
+            commit_sha = self.commit_sha,
+            l0_fast,
+            l1_z3,
+            l2_modelcheck,
+            l3_lean4_direct,
+            l3_lean4_metatheory,
+            pins_verified,
+            unknown_obligations,
+            trust_boundaries = self.trust_boundaries,
+        }
+    }
+
+    pub fn add_trust_boundary(inout self, boundary Text) {
+        self.trust_boundaries.push(boundary)
+    }
+
+    pub pure fn is_clean(self) Bool {
+        self.unknown_obligations == 0 && len(self.trust_boundaries) == 0
+    }
+
+    /// Emits strict D-53 JSON with every verification layer separated (zero `total_proved` field).
+    pub pure fn to_json(self) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("{\n")
+        tb.push("  \"format\": \"taut-kit-receipt-v1\",\n")
+        tb.push("  \"d53_non_conflating\": true,\n")
+        tb.push("  \"project\": ")
+        tb.push(diag.json_str(self.project))
+        tb.push(",\n")
+        tb.push("  \"version\": ")
+        tb.push(diag.json_str(self.version))
+        tb.push(",\n")
+        tb.push("  \"commit_sha\": ")
+        tb.push(diag.json_str(self.commit_sha))
+        tb.push(",\n")
+        tb.push("  \"layers\": {\n")
+        tb.push(f"    \"l0_fast\": {self.l0_fast},\n")
+        tb.push(f"    \"l1_z3\": {self.l1_z3},\n")
+        tb.push(f"    \"l2_modelcheck\": {self.l2_modelcheck},\n")
+        tb.push(f"    \"l3_lean4_direct\": {self.l3_lean4_direct},\n")
+        tb.push(f"    \"l3_lean4_metatheory\": {self.l3_lean4_metatheory},\n")
+        tb.push(f"    \"pins_verified\": {self.pins_verified},\n")
+        tb.push(f"    \"unknown_obligations\": {self.unknown_obligations}\n")
+        tb.push("  },\n")
+        tb.push("  \"trust_boundaries\": [")
+        var i = 0
+        while i < len(self.trust_boundaries) {
+            if i > 0 { tb.push(", ") }
+            tb.push(diag.json_str(self.trust_boundaries[i]))
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        tb.push("]\n")
+        tb.push("}\n")
+        tb.finish()
+    }
+
+    pub pure fn to_markdown(self) Text {
+        let tb = text.TextBuilder.new()
+        tb.push(f"### Verification Receipt — `{self.project}` (`{self.version}`)\n\n")
+        tb.push("> Strictly complies with `D-53`: proof layers are reported orthogonally and never summed.\n\n")
+        tb.push("| Layer | Verified Count |\n|---|---:|\n")
+        tb.push(f"| L0Fast (Zero-Dep Kernel) | {self.l0_fast} |\n")
+        tb.push(f"| L1-Z3 (SMT Obligations) | {self.l1_z3} |\n")
+        tb.push(f"| L2 Model Check (Protocols) | {self.l2_modelcheck} |\n")
+        tb.push(f"| L3 Lean 4 Direct Production Export | {self.l3_lean4_direct} |\n")
+        tb.push(f"| L3 Lean 4 Universal Metatheory | {self.l3_lean4_metatheory} |\n")
+        tb.push(f"| Source Token-Hash Pins | {self.pins_verified} |\n")
+        tb.push(f"| Unknown Obligations | {self.unknown_obligations} |\n")
+        tb.finish()
+    }
+}

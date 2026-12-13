@@ -1,0 +1,263 @@
+// coro_kit/liveness.taut — Stage 2: Backward Liveness Across Suspend Points.
+//
+// Computes exact SSA values live across each suspension boundary (`live_state_masks[v]`) and
+// separates zero-cost intra-segment stack temporaries (`mask == 0`) from frame-spilled slots.
+
+/// Frontend MIR SSA value candidate for coroutine frame packing.
+pub record CoroVal {
+    id           Int
+    name         Text
+    size_bytes   Int
+    align_bytes  Int
+    is_gc_ptr    Bool
+    has_self_ref Bool
+    def_seg      Int
+    use_segs     List[Int]
+}
+
+impl CoroVal {
+    pub pure fn new(
+        id Int,
+        name Text,
+        size_bytes Int,
+        align_bytes Int,
+        is_gc_ptr Bool,
+        def_seg Int,
+    ) CoroVal {
+        CoroVal {
+            id,
+            name,
+            size_bytes = if size_bytes > 0 { size_bytes } else { 8 },
+            align_bytes = if coro_is_pow2_align(align_bytes) { align_bytes } else { 8 },
+            is_gc_ptr,
+            has_self_ref = false,
+            def_seg,
+            use_segs = [],
+        }
+    }
+
+    pub pure fn with_use(self, seg_id Int) CoroVal {
+        var uses = self.use_segs
+        uses.push(seg_id)
+        CoroVal {
+            id = self.id,
+            name = self.name,
+            size_bytes = self.size_bytes,
+            align_bytes = self.align_bytes,
+            is_gc_ptr = self.is_gc_ptr,
+            has_self_ref = self.has_self_ref,
+            def_seg = self.def_seg,
+            use_segs = uses,
+        }
+    }
+
+    pub pure fn with_self_ref(self, has_self_ref Bool) CoroVal {
+        CoroVal {
+            id = self.id,
+            name = self.name,
+            size_bytes = self.size_bytes,
+            align_bytes = self.align_bytes,
+            is_gc_ptr = self.is_gc_ptr,
+            has_self_ref,
+            def_seg = self.def_seg,
+            use_segs = self.use_segs,
+        }
+    }
+}
+
+/// Basic-block / suspension segment in a coroutine CFG.
+/// If `ends_with_suspend == true`, control yields at `suspend_state_id` before resuming in `succs`.
+pub record CfgSegment {
+    id                Int
+    succs             List[Int]
+    ends_with_suspend Bool
+    suspend_state_id  Int
+}
+
+impl CfgSegment {
+    pub pure fn new(id Int, ends_with_suspend Bool, suspend_state_id Int) CfgSegment {
+        CfgSegment {
+            id,
+            succs = [],
+            ends_with_suspend,
+            suspend_state_id,
+        }
+    }
+
+    pub pure fn with_succ(self, succ_id Int) CfgSegment {
+        var next = self.succs
+        next.push(succ_id)
+        CfgSegment {
+            id = self.id,
+            succs = next,
+            ends_with_suspend = self.ends_with_suspend,
+            suspend_state_id = self.suspend_state_id,
+        }
+    }
+}
+
+pub record LivenessResult {
+    /// Bitmask of suspend states (`1 << state_id`) across which value `val_idx` is live.
+    live_state_masks    List[Int]
+    /// Indices into `CoroMirFn.vals` that cross >= 1 suspend point (must live in frame).
+    spilled_val_ids     List[Int]
+    /// Indices into `CoroMirFn.vals` that never cross a suspend point (stay on native stack!).
+    stack_only_val_ids  List[Int]
+    suspend_state_count Int
+}
+
+impl LivenessResult {
+    pub pure fn mask_of(self, val_idx Int) Int {
+        if val_idx >= 0 && val_idx < len(self.live_state_masks) {
+            self.live_state_masks[val_idx]
+        } else {
+            0
+        }
+    }
+}
+
+/// Language-agnostic frontend MIR coroutine function description.
+pub record CoroMirFn {
+    name              Text
+    vals              List[CoroVal]
+    segments          List[CfgSegment]
+    is_push_mvs       Bool
+    has_pinned_borrow Bool
+}
+
+impl CoroMirFn {
+    pub pure fn new(name Text, is_push_mvs Bool) CoroMirFn {
+        CoroMirFn {
+            name,
+            vals = [],
+            segments = [],
+            is_push_mvs,
+            has_pinned_borrow = false,
+        }
+    }
+
+    pub fn add_segment(inout self, seg CfgSegment) Int {
+        let id = len(self.segments)
+        self.segments.push(seg)
+        id
+    }
+
+    pub fn add_val(inout self, val CoroVal) Int {
+        let id = len(self.vals)
+        self.vals.push(val)
+        id
+    }
+
+    pub fn set_pinned_borrow(inout self, pinned Bool) {
+        self.has_pinned_borrow = pinned
+    }
+
+    /// Stage 2 backward dataflow liveness analysis across all CFG suspension boundaries.
+    ///
+    /// For each SSA value `v`, runs backward reachability from `v.use_segs` stopping at `v.def_seg`:
+    /// - `live_in[s]` is true if `v` is needed upon entering segment `s`.
+    /// - `live_out[s]` is true if any successor `t` of `s` has `live_in[t] == true`.
+    /// - If segment `s` ends with suspend state `k` AND `live_out[s]` is true, bit `1 << k` is set!
+    pub pure fn compute_liveness(self) LivenessResult {
+        let nsegs = len(self.segments)
+        let nvals = len(self.vals)
+        var max_state = -1
+        var si = 0
+        while si < nsegs {
+            let seg = self.segments[si]
+            if seg.ends_with_suspend && seg.suspend_state_id > max_state {
+                max_state = seg.suspend_state_id
+            }
+            if si < 1000000000 { si += 1 } else { break }
+        }
+        let state_count = if max_state >= 0 && max_state < 60 { max_state + 1 } else { 0 }
+
+        var masks List[Int] = []
+        var spilled List[Int] = []
+        var stack_only List[Int] = []
+
+        var vi = 0
+        while vi < nvals {
+            let v = self.vals[vi]
+            var live_in List[Bool] = []
+            var live_out List[Bool] = []
+            var z = 0
+            while z < nsegs {
+                live_in.push(false)
+                live_out.push(false)
+                if z < 1000000000 { z += 1 } else { break }
+            }
+
+            // Seed `live_in[u] = true` for every use segment `u != v.def_seg`.
+            var ui = 0
+            while ui < len(v.use_segs) {
+                let u = v.use_segs[ui]
+                if u >= 0 && u < nsegs && u != v.def_seg {
+                    live_in[u] = true
+                }
+                if ui < 1000000000 { ui += 1 } else { break }
+            }
+
+            // Backward fixed point across CFG edges (monotone boolean lattice).
+            var changed = true
+            var iter = 0
+            let max_it = if nsegs < 100000 { nsegs + 2 } else { 100002 }
+            while changed && iter < max_it {
+                changed = false
+                var bi = 0
+                while bi < nsegs {
+                    let seg = self.segments[bi]
+                    var out_needed = false
+                    var ei = 0
+                    while ei < len(seg.succs) {
+                        let succ = seg.succs[ei]
+                        if succ >= 0 && succ < nsegs && live_in[succ] {
+                            out_needed = true
+                            break
+                        }
+                        if ei < 1000000000 { ei += 1 } else { break }
+                    }
+                    if out_needed && !live_out[bi] {
+                        live_out[bi] = true
+                        changed = true
+                    }
+                    if out_needed && bi != v.def_seg && !live_in[bi] {
+                        live_in[bi] = true
+                        changed = true
+                    }
+                    if bi < 1000000000 { bi += 1 } else { break }
+                }
+                if iter < 1000000000 { iter += 1 } else { break }
+            }
+
+            // Collect bitmask of every suspend state where `live_out[s]` is true.
+            var mask = 0
+            var k = 0
+            while k < nsegs {
+                let seg = self.segments[k]
+                if seg.ends_with_suspend && live_out[k] {
+                    let st_id = seg.suspend_state_id
+                    if st_id >= 0 && st_id < 60 {
+                        mask = mask | coro_state_bit(st_id)
+                    }
+                }
+                if k < 1000000000 { k += 1 } else { break }
+            }
+
+            masks.push(mask)
+            if mask != 0 {
+                spilled.push(vi)
+            } else {
+                stack_only.push(vi)
+            }
+            if vi < 1000000000 { vi += 1 } else { break }
+        }
+
+        LivenessResult {
+            live_state_masks = masks,
+            spilled_val_ids = spilled,
+            stack_only_val_ids = stack_only,
+            suspend_state_count = state_count,
+        }
+    }
+}

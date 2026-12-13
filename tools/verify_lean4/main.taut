@@ -1,0 +1,22 @@
+// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` for `taut-kit` (~20 LOC!).
+
+import std.os.env
+import std.os.io
+import verifykit
+
+pub fn main() Int {
+    let cwd = env.Env.cwd()
+    var cfg = verifykit.Lean4AuditConfig.new(cwd, f"{cwd}/build/lean4_export")
+    cfg.add_prod_target("coro_kit/kernels.taut")
+    cfg.add_metatheory_file(f"{cwd}/proofs/lean4/TautKitMetatheory.lean")
+    cfg.min_exported_modules = 1
+    cfg.min_metatheory_thms = 26
+
+    match verifykit.run_lean4_audit(cfg) {
+        Ok(_) => 0
+        Err(msg) => {
+            io.eprintln(msg)
+            1
+        }
+    }
+}

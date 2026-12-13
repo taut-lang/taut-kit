@@ -1,0 +1,204 @@
+// diag/source_map.taut — Verified SourceMap, SourceFile & Span with binary-search line/col lookup.
+
+import std.text
+
+/// Half-open byte span `[start, end)` within a registered `SourceFile`.
+pub record Span {
+    file_id Int
+    start   Int
+    end     Int
+} where start >= 0 && end >= start
+
+impl Span {
+    pub pure fn new(file_id Int, start Int, end Int) Span
+        requires file_id >= 0 && start >= 0 && end >= start
+        ensures result.file_id == file_id && result.start == start && result.end == end
+    {
+        Span { file_id, start, end }
+    }
+
+    pub pure fn point(file_id Int, offset Int) Span
+        requires file_id >= 0 && offset >= 0
+        ensures result.start == offset && result.end == offset
+    {
+        Span { file_id, start = offset, end = offset }
+    }
+
+    pub pure fn len(self) Int
+        ensures result >= 0
+    {
+        self.end - self.start
+    }
+
+    pub pure fn is_empty(self) Bool {
+        self.start == self.end
+    }
+
+    pub pure fn merge(self, other Span) Span
+        requires self.file_id == other.file_id
+    {
+        let lo = if self.start < other.start { self.start } else { other.start }
+        let hi = if self.end > other.end { self.end } else { other.end }
+        Span { file_id = self.file_id, start = lo, end = hi }
+    }
+}
+
+/// 1-indexed human-readable line & column location derived from a byte offset.
+pub record LineCol {
+    line Int
+    col  Int
+} where line >= 1 && col >= 1
+
+/// Registered source file with precomputed 0-based byte offsets for every line start.
+pub record SourceFile {
+    id          Int
+    path        Text
+    content     Text
+    line_starts List[Int]
+}
+
+pure fn compute_line_starts(src Text) List[Int] {
+    var starts List[Int] = [0]
+    let n = src.len()
+    var i = 0
+    while i < n {
+        if (src.byte_at(i) as Int) == 10 {
+            if i < 1000000000 {
+                starts.push(i + 1)
+            }
+        }
+        if i < 1000000000 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    starts
+}
+
+impl SourceFile {
+    pub pure fn new(id Int, path Text, content Text) SourceFile
+        requires id >= 0
+    {
+        SourceFile {
+            id,
+            path,
+            content,
+            line_starts = compute_line_starts(content),
+        }
+    }
+
+    pub pure fn line_count(self) Int {
+        len(self.line_starts)
+    }
+
+    /// Binary-searches `line_starts` to map byte `offset` to 1-indexed `LineCol`.
+    pub pure fn lookup_line_col(self, offset Int) LineCol {
+        let clamped = if offset < 0 {
+            0
+        } else if offset > self.content.len() {
+            self.content.len()
+        } else {
+            offset
+        }
+        let n = len(self.line_starts)
+        if n <= 0 || n > 1000000000 {
+            return LineCol { line = 1, col = 1 }
+        }
+        var lo = 0
+        var hi = n - 1
+        while lo < hi {
+            if lo < 0 || hi >= n || hi - lo > 1000000000 {
+                break
+            }
+            let step = (hi - lo + 1) / 2
+            let mid = lo + step
+            if mid >= 0 && mid < n {
+                if self.line_starts[mid] <= clamped {
+                    lo = mid
+                } else {
+                    hi = mid - 1
+                }
+            } else {
+                break
+            }
+        }
+        let line_start = if lo >= 0 && lo < n { self.line_starts[lo] } else { 0 }
+        let line_no = if lo >= 0 && lo < 1000000000 { lo + 1 } else { 1 }
+        let col_no = if clamped >= line_start && line_start >= 0 && clamped <= 1000000000 {
+            clamped - line_start + 1
+        } else {
+            1
+        }
+        LineCol { line = line_no, col = col_no }
+    }
+
+    /// Extracts the 1-indexed source line text (without trailing `\r` or `\n`).
+    pub pure fn line_text(self, line_no Int) Text {
+        let n = len(self.line_starts)
+        if line_no < 1 || line_no > n {
+            return ""
+        }
+        let idx = line_no - 1
+        let st = self.line_starts[idx]
+        var ed = if idx + 1 < n { self.line_starts[idx + 1] } else { self.content.len() }
+        if ed > st && ed <= self.content.len() && (self.content.byte_at(ed - 1) as Int) == 10 {
+            ed -= 1
+        }
+        if ed > st && ed <= self.content.len() && (self.content.byte_at(ed - 1) as Int) == 13 {
+            ed -= 1
+        }
+        if st >= 0 && ed >= st && ed <= self.content.len() {
+            self.content[st..ed]
+        } else {
+            ""
+        }
+    }
+}
+
+/// Multi-file source registry mapping `file_id` -> `SourceFile`.
+pub record SourceMap {
+    files List[SourceFile]
+}
+
+impl SourceMap {
+    pub pure fn new() SourceMap {
+        SourceMap { files = [] }
+    }
+
+    pub fn add_file(inout self, path Text, content Text) Int
+        ensures result >= 0
+    {
+        let id = len(self.files)
+        if id >= 0 {
+            self.files.push(SourceFile.new(id, path, content))
+        }
+        id
+    }
+
+    pub pure fn file_count(self) Int {
+        len(self.files)
+    }
+
+    pub pure fn get_file(self, file_id Int) Option[SourceFile] {
+        if file_id >= 0 && file_id < len(self.files) {
+            Some(self.files[file_id])
+        } else {
+            None
+        }
+    }
+
+    pub pure fn lookup_span_start(self, span Span) LineCol {
+        match self.get_file(span.file_id) {
+            Some(f) => f.lookup_line_col(span.start)
+            None => LineCol { line = 1, col = 1 }
+        }
+    }
+
+    pub pure fn lookup_span_end(self, span Span) LineCol {
+        match self.get_file(span.file_id) {
+            Some(f) => f.lookup_line_col(span.end)
+            None => LineCol { line = 1, col = 1 }
+        }
+    }
+}
