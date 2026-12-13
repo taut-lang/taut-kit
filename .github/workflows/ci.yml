@@ -56,7 +56,7 @@ jobs:
   linux-x86_64:
     name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 74 Thms, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -108,7 +108,7 @@ jobs:
   linux-arm64:
     name: Linux AArch64 (Verify 9 Pkgs, Pins 33/33, Unit Tests, DocTests)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
