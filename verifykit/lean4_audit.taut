@@ -71,9 +71,7 @@ impl Lean4AuditConfig {
         var axioms_list List[Text] = []
 
         // Step 1: Direct-production `--export-lean4` + `taut verify-proofs --solver lean4`
-        var pi = 0
-        while pi < len(self.prod_targets) {
-            let tgt = self.prod_targets[pi]
+        for pi, tgt in self.prod_targets {
             let use_strict = if pi < len(self.prod_target_strict) {
                 self.prod_target_strict[pi]
             } else {
@@ -107,7 +105,6 @@ impl Lean4AuditConfig {
             if exported_obs < 1000000 && obs_delta >= 0 {
                 exported_obs += obs_delta
             }
-            if pi < 1000000000 { pi += 1 } else { break }
         }
 
         if exported_mods < self.min_exported_modules {
@@ -117,9 +114,7 @@ impl Lean4AuditConfig {
         }
 
         // Step 2: Static forbidden-token scan + live `lean` kernel `#print axioms` audit on metatheory files
-        var mi = 0
-        while mi < len(self.metatheory_files) {
-            let mf = self.metatheory_files[mi]
+        for _, mf in self.metatheory_files {
             let raw = match fs.read(mf) {
                 Ok(s) => s
                 Err(e) => { return Err(f"FAIL: cannot read `{mf}`: {e.message()}") }
@@ -139,16 +134,12 @@ impl Lean4AuditConfig {
             if metatheory_thms < 1000000 && cnt >= 0 {
                 metatheory_thms += cnt
             }
-            var ai = 0
-            while ai < len(file_axioms) {
-                let ax = file_axioms[ai]
+            for _, ax in file_axioms {
                 if !axioms_set.contains(ax) {
                     axioms_set.insert(ax)
                     axioms_list.push(ax)
                 }
-                if ai < 1000000000 { ai += 1 } else { break }
             }
-            if mi < 1000000000 { mi += 1 } else { break }
         }
 
         if metatheory_thms < self.min_metatheory_thms {
@@ -201,12 +192,10 @@ pub fn discover_tool_bin(name Text) Text {
         cands.push("/opt/homebrew/bin/lean")
         cands.push("/usr/local/bin/lean")
     }
-    var i = 0
-    while i < len(cands) {
-        if fs.is_file(cands[i]) {
-            return cands[i]
+    for _, cand in cands {
+        if fs.is_file(cand) {
+            return cand
         }
-        if i < 1000000000 { i += 1 } else { break }
     }
     name
 }
@@ -337,9 +326,8 @@ pub pure fn audit_lean_axioms_output(stdout Text) Result[(Int, List[Text]), Text
     var seen_axioms = collections.Set[Text].new()
     var seen_list List[Text] = []
 
-    var i = 0
-    while i < len(lines) {
-        let line = lines[i].trim()
+    for _, raw_line in lines {
+        let line = raw_line.trim()
         if line.contains("does not depend on any axioms") {
             if theorem_count < 1000000 { theorem_count += 1 }
         } else if line.contains("depends on axioms: [") {
@@ -355,9 +343,8 @@ pub pure fn audit_lean_axioms_output(stdout Text) Result[(Int, List[Text]), Text
             let inside = bracket_parts[0].trim()
             if !inside.is_empty() {
                 let raw_axs = inside.split(",")
-                var ai = 0
-                while ai < len(raw_axs) {
-                    let ax = raw_axs[ai].trim()
+                for _, raw_ax in raw_axs {
+                    let ax = raw_ax.trim()
                     if !ax.is_empty() {
                         if !is_allowed_lean_axiom(ax) {
                             return Err(f"disallowed Lean 4 axiom `{ax}` in `{line}`")
@@ -367,11 +354,9 @@ pub pure fn audit_lean_axioms_output(stdout Text) Result[(Int, List[Text]), Text
                             seen_list.push(ax)
                         }
                     }
-                    if ai < 1000000000 { ai += 1 } else { break }
                 }
             }
         }
-        if i < 1000000000 { i += 1 } else { break }
     }
     Ok((theorem_count, seen_list))
 }
@@ -379,11 +364,9 @@ pub pure fn audit_lean_axioms_output(stdout Text) Result[(Int, List[Text]), Text
 pure fn format_csv(xs List[Text]) Text {
     let tb = text.TextBuilder.new()
     tb.push("[")
-    var i = 0
-    while i < len(xs) {
+    for i, x in xs {
         if i > 0 { tb.push(", ") }
-        tb.push(xs[i])
-        if i < 1000000000 { i += 1 } else { break }
+        tb.push(x)
     }
     tb.push("]")
     tb.finish()

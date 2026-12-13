@@ -1,13 +1,18 @@
 // diag/source_map.taut — Verified SourceMap, SourceFile & Span with binary-search line/col lookup.
 
 import std.text
+import std.verify
+
+/// Zero-cost nominal handle identifying a file registered in a `SourceMap`.
+@distinct @derive(Eq, Ord, Hash, Display)
+pub type FileId = Int where self >= 0
 
 /// Half-open byte span `[start, end)` within a registered `SourceFile`.
 pub record Span {
     file_id Int
     start   Int
     end     Int
-} where start >= 0 && end >= start
+} where file_id >= 0 && start >= 0 && end >= start
 
 impl Span {
     pub pure fn new(file_id Int, start Int, end Int) Span
@@ -32,6 +37,11 @@ impl Span {
         self.start == self.end
     }
 
+    pub pure fn typed_file_id(self) FileId {
+        FileId.from(self.file_id)
+    }
+
+    @verify.pin("proofs/lean4/TautKitMetatheory.lean#diag_span_merge_covers_left")
     pub pure fn merge(self, other Span) Span
         requires self.file_id == other.file_id
     {
@@ -184,6 +194,10 @@ impl SourceMap {
         } else {
             None
         }
+    }
+
+    pub pure fn get_file_by_id(self, id FileId) Option[SourceFile] {
+        self.get_file(id.raw())
     }
 
     pub pure fn lookup_span_start(self, span Span) LineCol {

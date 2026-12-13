@@ -1,20 +1,24 @@
 // kova_sdk/tiered_jit.taut — Shared Tier-1 -> Background Kova Tier-2 OSR JIT Scheduler & `.twc` Disk-Cache Policy.
-// Designed for reuse by WasmVM, Spindle (Python JIT), and future Kova-hosted dynamic runtimes.
+// Designed for reuse by WasmVM, Pivot (Python 3.14t NoGIL JIT), and future Kova-hosted dynamic runtimes.
 
 import std.collections
 import std.crypto
+import std.ffi
 import std.text
 
+@ffi.repr(UInt8)
 pub enum JitTier {
-    Cold
-    Tier1
-    Tier2Queued
-    Tier2Ready
-    DeoptFallback
+    Cold = 0
+    Tier1 = 1
+    Tier2Queued = 2
+    Tier2Ready = 3
+    DeoptFallback = 4
 }
 
 impl JitTier {
-    pub pure fn to_int(self) Int {
+    pub pure fn to_int(self) Int
+        ensures result >= 0 && result <= 4
+    {
         match self {
             JitTier.Cold => 0
             JitTier.Tier1 => 1
@@ -27,14 +31,10 @@ impl JitTier {
     pub pure fn from_int(v Int) JitTier {
         if v <= 0 {
             JitTier.Cold
-        } else if v == 1 {
-            JitTier.Tier1
-        } else if v == 2 {
-            JitTier.Tier2Queued
-        } else if v == 3 {
-            JitTier.Tier2Ready
-        } else {
+        } else if v >= 4 {
             JitTier.DeoptFallback
+        } else {
+            JitTier.from_tag(v as UInt8).unwrap_or(JitTier.DeoptFallback)
         }
     }
 
@@ -212,8 +212,7 @@ impl TieredJitScheduler {
             prof.calls += 1
         }
         let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
-        let raw_cur = prof.tier.to_int()
-        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let cur_i = prof.tier.tag() as Int
         let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
         let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
@@ -252,8 +251,7 @@ impl TieredJitScheduler {
         } else {
             1073741824
         }
-        let raw_cur = prof.tier.to_int()
-        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let cur_i = prof.tier.tag() as Int
         let osr_t = if self.policy.osr_threshold <= 1073741824 { self.policy.osr_threshold } else { 1073741824 }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
         var triggered = false
@@ -289,8 +287,7 @@ impl TieredJitScheduler {
             return JitTier.Cold
         }
         var prof = self.profiles[fn_id]
-        let raw_cur = prof.tier.to_int()
-        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let cur_i = prof.tier.tag() as Int
         let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
         let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
@@ -324,8 +321,7 @@ impl TieredJitScheduler {
             prof.deopts += 1
         }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
-        let raw_cur = prof.tier.to_int()
-        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let cur_i = prof.tier.tag() as Int
         let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
         let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
         let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }

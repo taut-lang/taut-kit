@@ -1,9 +1,12 @@
 // coro_kit/packer.taut — Stages 3 & 4: Disjoint-State Union Frame Slot Packer, Exact `ptrdata`
 // Contiguous GC Prefix & Pull-Based / MVS Push-Based Coroutine Descriptor Generator.
 
+import std.ffi
+
+@ffi.repr(UInt8)
 pub enum CoroModel {
-    PullBased
-    MvsPushBased
+    PullBased = 0
+    MvsPushBased = 1
 }
 
 impl CoroModel {
@@ -124,9 +127,7 @@ pub pure fn pack_coro_frame(f CoroMirFn, liveness LivenessResult, header_bytes I
     var naive_cursor = safe_hdr
     var any_self_ref = false
 
-    var si = 0
-    while si < len(liveness.spilled_val_ids) {
-        let vid = liveness.spilled_val_ids[si]
+    for _, vid in liveness.spilled_val_ids {
         if vid >= 0 && vid < len(f.vals) {
             let v = f.vals[vid]
             let mask = liveness.mask_of(vid)
@@ -148,7 +149,6 @@ pub pure fn pack_coro_frame(f CoroMirFn, liveness LivenessResult, header_bytes I
                 nonptr_vals.push((vid, v, mask))
             }
         }
-        if si < 1000000000 { si += 1 } else { break }
     }
     let naive_bytes = if naive_cursor >= 0
         && naive_cursor <= 1000000000 { coro_align_up(naive_cursor, 8) } else { naive_cursor }
@@ -338,13 +338,10 @@ pub pure fn pack_coro_frame(f CoroMirFn, liveness LivenessResult, header_bytes I
     while st < liveness.suspend_state_count && st < 60 {
         let sbit = coro_state_bit(st)
         var offs List[Int] = []
-        var sl_i = 0
-        while sl_i < len(slots) {
-            let sl = slots[sl_i]
+        for _, sl in slots {
             if sl.is_gc_ptr && (sl.state_mask & sbit) != 0 {
                 offs.push(sl.offset)
             }
-            if sl_i < 1000000000 { sl_i += 1 } else { break }
         }
         gc_maps.push(StateGcMap {
                 state_id = st,

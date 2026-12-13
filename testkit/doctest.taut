@@ -1,16 +1,18 @@
 // testkit/doctest.taut — Pure-Taut DocTest Extractor & Runner (`.md` + `///` `.taut` doc comments).
 
+import std.ffi
 import std.os.fs
 import std.os.io
 import std.os.process
 import std.text
 import verifykit
 
+@ffi.repr(UInt8)
 pub enum DocTestMode {
-    Run
-    NoRun
-    CompileFail
-    Ignore
+    Run = 0
+    NoRun = 1
+    CompileFail = 2
+    Ignore = 3
 }
 
 impl DocTestMode {
@@ -179,10 +181,9 @@ pub pure fn wrap_doctest_snippet(code Text) Text {
     let lines = code.split("\n")
     let imports_tb = text.TextBuilder.new()
     let body_tb = text.TextBuilder.new()
-    var i = 0
     var in_header = true
-    while i < len(lines) {
-        let ln = strip_trailing_cr(lines[i])
+    for _, raw in lines {
+        let ln = strip_trailing_cr(raw)
         let tr = ln.trim()
         if in_header && (tr.starts_with("import ") || tr.is_empty()) {
             if !tr.is_empty() {
@@ -195,7 +196,6 @@ pub pure fn wrap_doctest_snippet(code Text) Text {
             body_tb.push(ln)
             body_tb.push("\n")
         }
-        if i < 1000000000 { i += 1 } else { break }
     }
     let imps = imports_tb.finish()
     let body = body_tb.finish()
@@ -232,9 +232,7 @@ impl DocTestRunner {
         var ignored = 0
         var failures List[Text] = []
 
-        var i = 0
-        while i < len(blocks) {
-            let blk = blocks[i]
+        for i, blk in blocks {
             match blk.mode {
                 DocTestMode.Ignore => {
                     if ignored < 1000000 { ignored += 1 }
@@ -288,7 +286,6 @@ impl DocTestRunner {
                     }
                 }
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
 
         DocTestSummary {
@@ -304,9 +301,7 @@ impl DocTestRunner {
     pub fn run_files(self, paths List[Text]) DocTestSummary {
         var all_blocks List[DocTestBlock] = []
         var scanned = 0
-        var i = 0
-        while i < len(paths) {
-            let p = paths[i]
+        for _, p in paths {
             match fs.read(p) {
                 Ok(content) => {
                     if scanned < 1000000 { scanned += 1 }
@@ -315,17 +310,14 @@ impl DocTestRunner {
                     } else {
                         extract_markdown_doctests(p, content)
                     }
-                    var bi = 0
-                    while bi < len(blks) {
-                        all_blocks.push(blks[bi])
-                        if bi < 1000000000 { bi += 1 } else { break }
+                    for _, b in blks {
+                        all_blocks.push(b)
                     }
                 }
                 Err(e) => {
                     io.eprintln(f"DocTest warning: cannot read `{p}`: {e.message()}")
                 }
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         self.run_blocks(scanned, all_blocks)
     }

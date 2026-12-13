@@ -2,25 +2,11 @@
 
 import std.text
 
-pure fn hex_digit(n Int) Text {
-    match n & 15 {
-        0 => "0"
-        1 => "1"
-        2 => "2"
-        3 => "3"
-        4 => "4"
-        5 => "5"
-        6 => "6"
-        7 => "7"
-        8 => "8"
-        9 => "9"
-        10 => "a"
-        11 => "b"
-        12 => "c"
-        13 => "d"
-        14 => "e"
-        _ => "f"
-    }
+pure fn hex_nibble_byte(n Int) Int
+    requires n >= 0 && n < 16
+{
+    let hex = b"0123456789abcdef"
+    hex[n] as Int
 }
 
 /// Strictly RFC 8259 compliant JSON string escaper (handles quotes, backslashes, and all control bytes < 0x20).
@@ -48,8 +34,8 @@ pub pure fn json_escape(s Text) Text {
             let hi = (b >> 4) & 15
             let lo = b & 15
             tb.push("\\u00")
-            tb.push(hex_digit(hi))
-            tb.push(hex_digit(lo))
+            tb.push_byte(hex_nibble_byte(hi))
+            tb.push_byte(hex_nibble_byte(lo))
         } else {
             tb.push_byte(b)
         }
@@ -151,9 +137,8 @@ impl SarifReport {
 
         // Emit unique rule entries for every distinct diagnostic code.
         var emitted_codes List[Text] = []
-        var ri = 0
-        while ri < len(self.diagnostics) {
-            let code = self.diagnostics[ri].code
+        for _, d in self.diagnostics {
+            let code = d.code
             if !code.is_empty() && !list_contains_text(emitted_codes, code) {
                 if len(emitted_codes) > 0 {
                     tb.push(",")
@@ -162,10 +147,9 @@ impl SarifReport {
                 tb.push("\n            {\"id\": ")
                 tb.push(json_str(code))
                 tb.push(", \"shortDescription\": {\"text\": ")
-                tb.push(json_str(self.diagnostics[ri].message))
+                tb.push(json_str(d.message))
                 tb.push("}}")
             }
-            if ri < 1000000000 { ri += 1 } else { break }
         }
         if len(emitted_codes) > 0 {
             tb.push("\n          ")
@@ -175,9 +159,7 @@ impl SarifReport {
         tb.push("      },\n")
         tb.push("      \"results\": [")
 
-        var di = 0
-        while di < len(self.diagnostics) {
-            let d = self.diagnostics[di]
+        for di, d in self.diagnostics {
             if di > 0 {
                 tb.push(",")
             }
@@ -219,7 +201,6 @@ impl SarifReport {
                 None => {}
             }
             tb.push("\n        }")
-            if di < 1000000000 { di += 1 } else { break }
         }
         if len(self.diagnostics) > 0 {
             tb.push("\n      ")
@@ -233,12 +214,10 @@ impl SarifReport {
 }
 
 pure fn list_contains_text(xs List[Text], target Text) Bool {
-    var i = 0
-    while i < len(xs) {
-        if xs[i] == target {
+    for _, x in xs {
+        if x == target {
             return true
         }
-        if i < 1000000000 { i += 1 } else { break }
     }
     false
 }

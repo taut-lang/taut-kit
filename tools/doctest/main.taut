@@ -11,10 +11,8 @@ pub fn main() Int {
     let summary = runner.run_files([f"{cwd}/README.md"])
     io.println(summary.render())
     if !summary.is_ok() {
-        var i = 0
-        while i < len(summary.failures) {
-            io.eprintln(f"  FAIL: {summary.failures[i]}")
-            if i < 1000000000 { i += 1 } else { break }
+        for _, f in summary.failures {
+            io.eprintln(f"  FAIL: {f}")
         }
         return 1
     }

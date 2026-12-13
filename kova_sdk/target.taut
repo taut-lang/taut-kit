@@ -1,26 +1,30 @@
-// kova_sdk/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm × ARM64 / x86_64 / RV64 / Wasm32).
+// kova_sdk/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm & Keel freestanding × ARM64 / x86_64 / RV64 / Wasm32).
 
+import std.ffi
 import std.text
 
+@ffi.repr(UInt8)
 pub enum TargetOs {
-    MacOs
-    Linux
-    Windows
-    Wasm
+    MacOs = 0
+    Linux = 1
+    Windows = 2
+    Wasm = 3
 }
 
+@ffi.repr(UInt8)
 pub enum TargetArch {
-    Arm64
-    X86_64
-    Riscv64
-    Wasm32
+    Arm64 = 0
+    X86_64 = 1
+    Riscv64 = 2
+    Wasm32 = 3
 }
 
+@ffi.repr(UInt8)
 pub enum ObjectFormat {
-    MachO
-    Elf
-    PeCoff
-    Wasm
+    MachO = 0
+    Elf = 1
+    PeCoff = 2
+    Wasm = 3
 }
 
 impl ObjectFormat {

@@ -169,9 +169,7 @@ impl FixEngine {
         requires doc_len >= 0 && doc_len <= 536870912
     {
         let sorted = sort_edits(self.edits)
-        var i = 0
-        while i < len(sorted) {
-            let e = sorted[i]
+        for i, e in sorted {
             if e.start > 536870912 || e.end > 536870912 || !edit_span_valid(e.start, e.end, doc_len) {
                 return Err(f"edit [{e.start}..{e.end}) out of bounds for document length {doc_len}")
             }
@@ -183,7 +181,6 @@ impl FixEngine {
                     )
                 }
             }
-            if i < 1000000 { i += 1 } else { break }
         }
         Ok(sorted)
     }
@@ -201,9 +198,7 @@ impl FixEngine {
         let tb = text.TextBuilder.new()
         var cursor = 0
         var expected_len = doc_len
-        var i = 0
-        while i < len(sorted) {
-            let e = sorted[i]
+        for _, e in sorted {
             if cursor >= 0 && e.start >= cursor && e.start <= doc_len {
                 if e.start > cursor {
                     tb.push(src[cursor..e.start])
@@ -215,7 +210,6 @@ impl FixEngine {
                 expected_len = edit_applied_len(expected_len, e.start, e.end, rlen)
             }
             cursor = e.end
-            if i < 1000000 { i += 1 } else { break }
         }
         if cursor >= 0 && cursor < doc_len {
             tb.push(src[cursor..doc_len])
@@ -226,10 +220,8 @@ impl FixEngine {
     /// Exports all collected lint findings directly into a SARIF v2.1.0 report via `diag.SarifReport`.
     pub fn to_sarif(self, tool_name Text, tool_version Text, info_uri Text) diag.SarifReport {
         var rep = diag.SarifReport.new(tool_name, tool_version, info_uri)
-        var i = 0
-        while i < len(self.findings) {
-            rep.push(self.findings[i].to_diagnostic())
-            if i < 1000000 { i += 1 } else { break }
+        for _, f in self.findings {
+            rep.push(f.to_diagnostic())
         }
         rep
     }

@@ -1,4 +1,4 @@
-// tests/unit_test.taut — Comprehensive Pure-Taut Unit & Integration Suite for all 5 `taut-kit` Modules.
+// tests/unit_test.taut — Comprehensive Pure-Taut Unit & Integration Suite for all 9 `taut-kit` Packages.
 
 import benchkit
 import cli_kit
@@ -76,6 +76,14 @@ fn test_diag_sourcemap_caret_sarif_and_lsp() {
         Some(sf) => { assert sf.line_count() == 5 }
         None => { assert false }
     }
+    let typed_fid = s1.typed_file_id()
+    assert typed_fid == diag.FileId.from(fid)
+    match sm.get_file_by_id(typed_fid) {
+        Some(sf) => { assert sf.path == "src/demo.taut" }
+        None => { assert false }
+    }
+    assert diag.Severity.Error.tag() == 1 && diag.Severity.Help.tag() == 4
+    assert diag.Severity.COUNT == 4
     assert diag.json_escape("\x01").contains("\\u0001")
 }
 
@@ -219,6 +227,10 @@ fn test_benchkit_stats_markdown_and_metrics_json() {
     assert cs.speedup_x100(bs) == 200
     assert benchkit.format_speedup_x100(200) == "2.00x"
     assert benchkit.format_us_as_ms(1050) == "1.05 ms"
+    // Official IETF FNV-1a 64-bit test vectors (`wrapping { ... }` + `.rodata` `b"..."`)
+    assert benchkit.fnv1a_64_hex("") == "cbf29ce484222325"
+    assert benchkit.fnv1a_64_hex("foobar") == "85944171f73967e8"
+    assert benchkit.format_u64_hex(benchkit.fnv1a_64_bytes(b"foobar")) == "85944171f73967e8"
 
     var rep = benchkit.MetricsReport.new("taut-kit", "0.1.0", "head", "macos-arm64")
     .with_receipt(
@@ -263,6 +275,8 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     assert eff.needs_frame(fn_trans)
     assert eff.effect_of(fn_trans).label() == "MaySuspend"
     assert coro_kit.SuspendEffect.from_int(0).label() == "Plain"
+    assert coro_kit.SuspendEffect.COUNT == 3
+    assert coro_kit.CoroModel.MvsPushBased.tag() == 1
     assert eff.plain_count() == 2 && eff.suspending_count() == 3
 
     // Stages 2–4: Sequential 3-phase coroutine with 3 disjoint phases + 1 stack-only temp!
@@ -615,6 +629,9 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
     let slot0 = fb.alloc_stack_slot("tmp", 12, 8)
     assert slot0.offset == 0 && fb.frame_size_bytes() == 16
     let p0 = fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.I64))
+    assert p0.vreg_id() == kova_sdk.VRegId.from(0)
+    let entry_bid = fb.current_block_id()
+    assert entry_bid == kova_sdk.BlockId.from(0) && fb.select_block_id(entry_bid)
     let one = fb.emit_const_i64(1)
     let sum = fb.emit_binop("add", kova_sdk.KirType.I64, p0, one)
     fb.emit_ret(Some(sum))
@@ -664,7 +681,8 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
     assert sched.record_loop_backedge(f2)
     assert sched.tier_of(f2).label() == "Tier2Queued"
 
-    // Direct kernel sanity
+    // Direct kernel sanity & `@ffi.repr(UInt8)` compact tags
+    assert kova_sdk.JitTier.COUNT == 5 && kova_sdk.JitTier.Tier2Ready.tag() == 3
     assert kova_sdk.jit_tier_valid(3) && !kova_sdk.jit_tier_valid(5)
     assert kova_sdk.kir_stack_slot_align(9, 8) == 16
     assert kova_sdk.kir_frame_total_bytes(17) == 32

@@ -196,14 +196,11 @@ impl TestRunner {
     }
 
     pub fn run_all(inout self) Bool {
-        var i = 0
         var all_ok = true
-        while i < len(self.cases) {
-            let tc = self.cases[i]
+        for _, tc in self.cases {
             if !self.run_case(tc) {
                 all_ok = false
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
         all_ok
     }
@@ -256,9 +253,7 @@ impl TestRunner {
 
     pub fn print_report(self) {
         io.println(self.summary())
-        var i = 0
-        while i < len(self.results) {
-            let r = self.results[i]
+        for _, r in self.results {
             match r.outcome {
                 TestOutcome.Pass => {
                     io.println(f"  PASS {r.name} ({r.elapsed_ms}ms)")
@@ -270,7 +265,6 @@ impl TestRunner {
                     io.println(f"  SKIP {r.name}: {reason}")
                 }
             }
-            if i < 1000000000 { i += 1 } else { break }
         }
     }
 }
