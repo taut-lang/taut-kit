@@ -1,14 +1,14 @@
 # taut-kit
 
-**100% Pure-Taut, zero-dependency, formally verified foundation libraries** shared across the `taut-lang` compiler and runtime ecosystem (`taut`, `kova`, `p9ir`, `plumb`, `anvil`, `spindle`).
+**100% Pure-Taut, zero-dependency, formally verified foundation libraries** shared across the `taut-lang` compiler and runtime ecosystem (`taut`, `kova`, `p9ir`, `plumb`, `anvil`, `spindle`, `wasmvm`).
 
-- **0 C / 0 Python / 0 Rust**: every library, CLI tool, DocTest runner, and Lean 4 auditor is written in Pure Taut.
-- **Direct-Production Formal Verification**: `coro_kit/kernels.taut` is checked under `--strict-overflow` and exported directly to Lean 4 (`13/13` zero-`sorry` certificates), backed by `26/26` universal theorems in `proofs/lean4/TautKitMetatheory.lean` (`0 sorry`, standard axioms `[propext, Quot.sound]` only) and `18/18` Marmot-style SHA-256 token pins in `verify/pins.txt`.
+- **0 C / 0 Python / 0 Rust**: all **9 unified libraries**, CLI tools, DocTest runner, and Lean 4 kernel auditor are written in Pure Taut.
+- **Direct-Production Formal Verification**: `coro_kit/kernels.taut`, `fmt_lint/kernels.taut`, and `kova_sdk/kernels.taut` are exported directly to Lean 4 (`34/34` zero-`sorry` certificates), backed by `40/40` universal theorems in `proofs/lean4/TautKitMetatheory.lean` (`74` live Lean 4 theorems total, `0 sorry`, standard Lean axioms only) and `33/33` Marmot-style SHA-256 token pins in `verify/pins.txt`.
 - **Strict `D-53` Receipt Transparency**: every verification report keeps `L0Fast`, `L1-Z3`, `L2 ModelCheck`, `L3 Lean 4 Direct`, `L3 Lean 4 Metatheory`, and source pins strictly separated — heterogeneous proof layers are never summed.
 
 ---
 
-## Packages (Phase 1)
+## All 9 Foundation Packages
 
 | Package | Role | Key Types & APIs |
 |---|---|---|
@@ -17,6 +17,10 @@
 | [`testkit/`](testkit/) | E2E, Differential & Pure-Taut **DocTest** Runner | `TestRunner`, `TestCase`, `TestOutcome`, `first_diff_line`, `DocTestRunner`, `extract_markdown_doctests`, `extract_taut_comment_doctests` |
 | [`benchkit/`](benchkit/) | Benchmark Harness, Markdown Tables & `site/metrics.json` | `BenchSample`, `BenchStats`, `BenchRow`, `MetricsReport`, `format_us_as_ms`, `format_speedup_x100` |
 | [`coro_kit/`](coro_kit/) | Formally Verified 4-Stage Stackless Coroutine MIR Engine | `CallGraph` (`MaySuspend` + `StaticParam`), `CoroMirFn` (backward liveness), `pack_coro_frame` (disjoint-state union + GC `ptrdata` prefix), `@verify.checkfree` `kernels.taut` |
+| [`cli_kit/`](cli_kit/) | Declarative CLI Parser, Subcommands & Terminal Tables | `CliApp`, `Command`, `FlagSpec`, `ParsedArgs`, `Table` (Unicode/ASCII), `ProgressBar` |
+| [`lsp_kit/`](lsp_kit/) | Reusable LSP 3.17 JSON-RPC 2.0 & VFS Server Skeleton | `JsonRpcCodec`, `JsonRpcStream`, `DocumentStore`, `ServerCapabilities`, `Hover`, `Location`, `CompletionItem`, `CodeAction`, `InlayHint`, `SemanticToken`, `build_proof_goals_notification` |
+| [`fmt_lint/`](fmt_lint/) | Wadler-Lindig Pretty-Printer & Declarative Lint/Auto-Fix Engine | `Doc` (`text`/`line`/`softline`/`hardline`/`nest`/`group`/`sep_by`/`render`), `LintRule`, `LintFinding`, `TextEdit`, `FixEngine` (+ SARIF), `@verify.checkfree` `kernels.taut` |
+| [`kova_sdk/`](kova_sdk/) | Typed Kova KIR Builder, Target Triples & Tiered JIT/OSR Scheduler | `TargetTriple`, `KirModuleBuilder`, `KirFuncBuilder`, `TieredJitScheduler` (`Cold -> Tier1 -> Tier2Queued -> Tier2Ready -> DeoptFallback` + OSR + `.twc` cache), `@verify.checkfree` `kernels.taut` |
 
 ---
 
@@ -35,6 +39,10 @@ import taut_kit.verifykit
 import taut_kit.testkit
 import taut_kit.benchkit
 import taut_kit.coro_kit
+import taut_kit.cli_kit
+import taut_kit.lsp_kit
+import taut_kit.fmt_lint
+import taut_kit.kova_sdk
 ```
 
 ---
@@ -65,7 +73,7 @@ match verifykit.run_pin_self_test() {
     Err(_) => { assert false }
 }
 let receipt = verifykit.VerificationReceipt.new("demo", "0.1.0", "HEAD")
-    .with_layers(42, 3, 0, 13, 26, 18, 0)
+    .with_layers(42, 3, 0, 34, 40, 33, 0)
 assert receipt.is_clean()
 let j = receipt.to_json()
 assert j.contains("\"d53_non_conflating\": true")
@@ -84,12 +92,69 @@ let f_caller = cg.add_fn("caller", coro_kit.SuspendEffect.Plain)
 cg.add_hof_call(f_caller, f_hof, f_plain)
 let eff = cg.solve_fixed_point()
 assert eff.converged && !eff.needs_frame(f_caller)
-
-let aligned = coro_kit.coro_align_up(19, 8)
-assert aligned == 24
+assert coro_kit.coro_align_up(19, 8) == 24
 ```
 
-### 4. Compile-Fail Negative Control (`compile_fail`)
+### 4. Declarative CLI Subcommand Parsing & Tables (`cli_kit`)
+
+```taut
+import cli_kit
+
+let app = cli_kit.CliApp.new("kit", "0.2.0", "Demo")
+    .with_command(
+        cli_kit.Command.new("check", "Verify files")
+        .with_flag(cli_kit.FlagSpec.bool_flag("strict", "s", "Strict overflow"))
+    )
+match app.parse(["check", "-s", "main.taut"]) {
+    Ok(pa) => {
+        assert pa.command == "check" && pa.has_flag("strict")
+        assert pa.positional(0).unwrap_or("") == "main.taut"
+    }
+    Err(_) => { assert false }
+}
+```
+
+### 5. LSP 3.17 JSON-RPC Framing & Incremental VFS (`lsp_kit`)
+
+```taut
+import lsp_kit
+
+let msg = lsp_kit.JsonRpcCodec.build_notification("taut/proofGoals", "{\"goals\":[]}")
+var stream = lsp_kit.JsonRpcStream.new()
+stream.feed(lsp_kit.JsonRpcCodec.frame(msg))
+match stream.try_pop() {
+    Ok(Some(got)) => { assert got == msg }
+    _ => { assert false }
+}
+```
+
+### 6. Wadler-Lindig Pretty-Printing & Disjoint Auto-Fix (`fmt_lint`)
+
+```taut
+import fmt_lint
+
+let d = fmt_lint.Doc.group(
+    fmt_lint.Doc.text("f(")
+    .then(fmt_lint.Doc.nest(2, fmt_lint.Doc.softline().then(fmt_lint.Doc.text("x,")).then(fmt_lint.Doc.line()).then(fmt_lint.Doc.text("y"))))
+    .then(fmt_lint.Doc.softline())
+    .then(fmt_lint.Doc.text(")"))
+)
+assert d.render(40) == "f(x, y)"
+assert d.render(6) == "f(\n  x,\n  y\n)"
+```
+
+### 7. Typed Kova KIR Builder & Tiered JIT/OSR Scheduler (`kova_sdk`)
+
+```taut
+import kova_sdk
+
+var fb = kova_sdk.KirFuncBuilder.new("id", [kova_sdk.KirType.I64], kova_sdk.KirType.I64)
+fb.emit_ret(fb.param(0))
+assert fb.render().contains("ret.i64 %v0")
+assert kova_sdk.jit_next_tier(3, 100, 10, 50, 0, 1, 1, 3) == 4
+```
+
+### 8. Compile-Fail Negative Control (`compile_fail`)
 
 ```taut,compile_fail
 import coro_kit
@@ -102,12 +167,12 @@ let bad = coro_kit.coro_align_up(-1, 8)
 ## Local Verification Commands
 
 ```bash
-taut fmt --check diag verifykit testkit benchkit coro_kit tests tools
+taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
 taut check coro_kit/kernels.taut --strict-overflow
 taut test tests/unit_test.taut --backend kova
 taut test tests/unit_test.taut --backend aot
-taut run tools/check_pins/main.taut --backend kova
-taut run tools/verify_lean4/main.taut --backend kova
-taut run tools/doctest/main.taut --backend kova
+taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins && ./build/check_pins
+taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4 && ./build/verify_lean4
+taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest && ./build/doctest
 taut coverage tests/unit_test.taut --backend kova --max-unknown 0
 ```

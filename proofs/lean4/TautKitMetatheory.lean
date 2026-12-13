@@ -230,6 +230,122 @@ theorem diag_span_merge_idem (a : SpanModel) :
   simp [spanMerge]
 
 -- =========================================================================
+-- 5. fmt_lint Disjoint Byte-Range Patch & Wadler-Lindig Indent Algebra
+-- =========================================================================
+
+def editAppliedLen (docLen s e r : Nat) : Nat :=
+  docLen - (e - s) + r
+
+theorem fmt_edit_applied_len_ge_repl (docLen s e r : Nat)
+    (_hs : s ≤ e) (_he : e ≤ docLen) :
+    r ≤ editAppliedLen docLen s e r := by
+  simp [editAppliedLen]
+
+theorem fmt_edit_noop_preserves_len (docLen s : Nat) :
+    editAppliedLen docLen s s 0 = docLen := by
+  simp [editAppliedLen]
+
+theorem fmt_edit_two_disjoint_comm_len (docLen s1 e1 r1 s2 e2 r2 : Nat)
+    (h1 : s1 ≤ e1) (hdisj : e1 ≤ s2) (h2 : s2 ≤ e2) (hdoc : e2 ≤ docLen) :
+    editAppliedLen (editAppliedLen docLen s1 e1 r1) s2 e2 r2 =
+    editAppliedLen (editAppliedLen docLen s2 e2 r2) s1 e1 r1 := by
+  simp [editAppliedLen]
+  omega
+
+theorem fmt_edit_two_disjoint_ge_repls (docLen s1 e1 r1 s2 e2 r2 : Nat)
+    (h1 : s1 ≤ e1) (hdisj : e1 ≤ s2) (h2 : s2 ≤ e2) (hdoc : e2 ≤ docLen) :
+    r1 + r2 ≤ editAppliedLen (editAppliedLen docLen s1 e1 r1) s2 e2 r2 := by
+  simp [editAppliedLen]
+  omega
+
+theorem fmt_edit_monotone_in_repl (docLen s e r1 r2 : Nat) (hr : r1 ≤ r2) :
+    editAppliedLen docLen s e r1 ≤ editAppliedLen docLen s e r2 := by
+  simp [editAppliedLen]
+  omega
+
+theorem fmt_indent_advance_monotone (cur d1 d2 : Nat) (h : d1 ≤ d2) :
+    cur ≤ cur + d1 ∧ cur + d1 ≤ cur + d2 := by
+  omega
+
+-- =========================================================================
+-- 6. kova_sdk Tiered JIT / OSR State-Machine Safety & 16-Byte KIR Alignment
+-- =========================================================================
+
+/-- Pure model of `kova_sdk/kernels.taut::jit_next_tier`:
+    `0=Cold, 1=Tier1, 2=Tier2Queued, 3=Tier2Ready, 4=DeoptFallback`. -/
+def jitNextTier (cur calls t1 t2 : Nat) (compileDone deoptHit : Bool)
+    (deopts maxDeopts : Nat) : Nat :=
+  if cur == 4 then 4
+  else if cur == 0 then (if calls ≥ t1 then 1 else 0)
+  else if cur == 1 then (if calls ≥ t2 && deopts < maxDeopts then 2 else 1)
+  else if cur == 2 then (if deoptHit then 4 else if compileDone then 3 else 2)
+  else (if deoptHit then 4 else 3)
+
+structure JitEvent where
+  calls       : Nat
+  t1          : Nat
+  t2          : Nat
+  compileDone : Bool
+  deoptHit    : Bool
+  deopts      : Nat
+  maxDeopts   : Nat
+
+def jitRunTrace (init : Nat) : List JitEvent → Nat
+  | [] => init
+  | ev :: rest =>
+      jitRunTrace
+        (jitNextTier init ev.calls ev.t1 ev.t2 ev.compileDone ev.deoptHit ev.deopts ev.maxDeopts)
+        rest
+
+theorem jit_next_tier_in_bounds (cur calls t1 t2 : Nat) (cd dh : Bool) (dc md : Nat) :
+    jitNextTier cur calls t1 t2 cd dh dc md ≤ 4 := by
+  unfold jitNextTier
+  repeat (first | split | omega)
+
+theorem jit_deopt_fallback_absorbing (calls t1 t2 : Nat) (cd dh : Bool) (dc md : Nat) :
+    jitNextTier 4 calls t1 t2 cd dh dc md = 4 := by
+  simp [jitNextTier]
+
+theorem jit_deopt_fallback_trace_absorbing (trace : List JitEvent) :
+    jitRunTrace 4 trace = 4 := by
+  induction trace with
+  | nil => rfl
+  | cons ev rest ih =>
+    simp [jitRunTrace, jit_deopt_fallback_absorbing, ih]
+
+theorem jit_cold_never_skips_tier1 (calls t1 t2 : Nat) (cd dh : Bool) (dc md : Nat) :
+    jitNextTier 0 calls t1 t2 cd dh dc md ≤ 1 := by
+  simp [jitNextTier]
+  split <;> omega
+
+theorem jit_deopt_budget_blocks_tier2 (calls t1 t2 : Nat) (cd dh : Bool) (dc md : Nat)
+    (hbudget : md ≤ dc) :
+    jitNextTier 1 calls t1 t2 cd dh dc md = 1 := by
+  unfold jitNextTier
+  have hnot : ¬(dc < md) := by omega
+  simp [hnot]
+
+theorem jit_tier2_deopt_immediate_fallback (calls t1 t2 : Nat) (cd : Bool) (dc md : Nat) :
+    jitNextTier 3 calls t1 t2 cd true dc md = 4 := by
+  simp [jitNextTier]
+
+def kirFrame16 (localBytes : Nat) : Nat :=
+  alignUp localBytes 16
+
+theorem kir_frame16_align_divisible (n : Nat) :
+    n ≤ kirFrame16 n ∧ kirFrame16 n % 16 = 0 ∧ kirFrame16 n < n + 16 := by
+  have hge := coro_align_up_ge n 16
+  have hdiv := coro_align_up_divisible n 16 (by omega)
+  refine ⟨hge, hdiv, ?_⟩
+  unfold kirFrame16 alignUp
+  dsimp only
+  split <;> omega
+
+theorem kir_frame16_idempotent (n : Nat) :
+    kirFrame16 (kirFrame16 n) = kirFrame16 n := by
+  exact coro_align_up_idempotent n 16 (by omega)
+
+-- =========================================================================
 -- Axiom Audits (Verified by `lean` & `verifykit.audit_lean_axioms_output`)
 -- =========================================================================
 
@@ -259,5 +375,19 @@ theorem diag_span_merge_idem (a : SpanModel) :
 #print axioms diag_span_merge_covers_right
 #print axioms diag_span_merge_comm
 #print axioms diag_span_merge_idem
+#print axioms fmt_edit_applied_len_ge_repl
+#print axioms fmt_edit_noop_preserves_len
+#print axioms fmt_edit_two_disjoint_comm_len
+#print axioms fmt_edit_two_disjoint_ge_repls
+#print axioms fmt_edit_monotone_in_repl
+#print axioms fmt_indent_advance_monotone
+#print axioms jit_next_tier_in_bounds
+#print axioms jit_deopt_fallback_absorbing
+#print axioms jit_deopt_fallback_trace_absorbing
+#print axioms jit_cold_never_skips_tier1
+#print axioms jit_deopt_budget_blocks_tier2
+#print axioms jit_tier2_deopt_immediate_fallback
+#print axioms kir_frame16_align_divisible
+#print axioms kir_frame16_idempotent
 
 end TautKitMetatheory

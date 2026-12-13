@@ -1,0 +1,557 @@
+// cli_kit/parser.taut — Declarative CLI Parser, Subcommand Router & Auto-Help Generator.
+
+import std.collections
+import std.text
+
+pub enum FlagKind {
+    Bool
+    Value
+    Repeatable
+}
+
+pub record FlagSpec {
+    long_name     Text
+    short_name    Text
+    kind          FlagKind
+    value_name    Text
+    default_value Text
+    has_default   Bool
+    help          Text
+}
+
+impl FlagSpec {
+    pub pure fn bool_flag(long_name Text, short_name Text, help Text) FlagSpec {
+        FlagSpec {
+            long_name,
+            short_name,
+            kind = FlagKind.Bool,
+            value_name = "",
+            default_value = "",
+            has_default = false,
+            help,
+        }
+    }
+
+    pub pure fn value_flag(long_name Text, short_name Text, value_name Text, help Text) FlagSpec {
+        FlagSpec {
+            long_name,
+            short_name,
+            kind = FlagKind.Value,
+            value_name,
+            default_value = "",
+            has_default = false,
+            help,
+        }
+    }
+
+    pub pure fn repeatable_flag(long_name Text, short_name Text, value_name Text, help Text) FlagSpec {
+        FlagSpec {
+            long_name,
+            short_name,
+            kind = FlagKind.Repeatable,
+            value_name,
+            default_value = "",
+            has_default = false,
+            help,
+        }
+    }
+
+    pub pure fn with_default(self, val Text) FlagSpec {
+        FlagSpec {
+            long_name = self.long_name,
+            short_name = self.short_name,
+            kind = self.kind,
+            value_name = self.value_name,
+            default_value = val,
+            has_default = true,
+            help = self.help,
+        }
+    }
+
+    pub pure fn is_bool(self) Bool {
+        match self.kind {
+            FlagKind.Bool => true
+            FlagKind.Value => false
+            FlagKind.Repeatable => false
+        }
+    }
+
+    pub pure fn is_repeatable(self) Bool {
+        match self.kind {
+            FlagKind.Bool => false
+            FlagKind.Value => false
+            FlagKind.Repeatable => true
+        }
+    }
+
+    pub pure fn format_usage(self) Text {
+        let tb = text.TextBuilder.new()
+        if !self.short_name.is_empty() {
+            tb.push("-")
+            tb.push(self.short_name)
+            tb.push(", ")
+        } else {
+            tb.push("    ")
+        }
+        tb.push("--")
+        tb.push(self.long_name)
+        if !self.is_bool() {
+            tb.push(" <")
+            if self.value_name.is_empty() {
+                tb.push("VALUE")
+            } else {
+                tb.push(self.value_name)
+            }
+            tb.push(">")
+        }
+        tb.finish()
+    }
+}
+
+pub record Command {
+    name     Text
+    summary  Text
+    arg_hint Text
+    flags    List[FlagSpec]
+}
+
+impl Command {
+    pub pure fn new(name Text, summary Text) Command {
+        Command {
+            name,
+            summary,
+            arg_hint = "",
+            flags = [],
+        }
+    }
+
+    pub pure fn with_arg_hint(self, hint Text) Command {
+        Command {
+            name = self.name,
+            summary = self.summary,
+            arg_hint = hint,
+            flags = self.flags,
+        }
+    }
+
+    pub pure fn with_flag(self, spec FlagSpec) Command {
+        var next = self.flags
+        next.push(spec)
+        Command {
+            name = self.name,
+            summary = self.summary,
+            arg_hint = self.arg_hint,
+            flags = next,
+        }
+    }
+}
+
+pub record ParsedArgs {
+    command           Text
+    positionals       List[Text]
+    bool_flags        collections.Map[Text, Bool]
+    value_flags       collections.Map[Text, List[Text]]
+    help_requested    Bool
+    version_requested Bool
+}
+
+impl ParsedArgs {
+    pub pure fn has_flag(self, long_name Text) Bool {
+        match self.bool_flags.get(long_name) {
+            Some(v) => v
+            None => false
+        }
+    }
+
+    pub pure fn get_values(self, long_name Text) List[Text] {
+        match self.value_flags.get(long_name) {
+            Some(vs) => vs
+            None => []
+        }
+    }
+
+    pub pure fn get_value(self, long_name Text) Option[Text] {
+        let vs = self.get_values(long_name)
+        if len(vs) > 0 {
+            Some(vs[len(vs) - 1])
+        } else {
+            None
+        }
+    }
+
+    pub pure fn positional(self, idx Int) Option[Text] {
+        if idx >= 0 && idx < len(self.positionals) {
+            Some(self.positionals[idx])
+        } else {
+            None
+        }
+    }
+}
+
+pub record CliApp {
+    name         Text
+    version      Text
+    summary      Text
+    global_flags List[FlagSpec]
+    commands     List[Command]
+}
+
+pure fn find_flag_long(flags List[FlagSpec], name Text) Option[FlagSpec] {
+    var i = 0
+    while i < len(flags) {
+        if flags[i].long_name == name {
+            return Some(flags[i])
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    None
+}
+
+pure fn find_flag_short(flags List[FlagSpec], name Text) Option[FlagSpec] {
+    var i = 0
+    while i < len(flags) {
+        if !flags[i].short_name.is_empty() && flags[i].short_name == name {
+            return Some(flags[i])
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    None
+}
+
+pure fn pad_right(s Text, width Int) Text {
+    let tb = text.TextBuilder.new()
+    tb.push(s)
+    var rem = width - s.len()
+    while rem > 0 {
+        tb.push(" ")
+        if rem > 0 { rem -= 1 } else { break }
+    }
+    tb.finish()
+}
+
+pure fn split_eq(s Text) Option[(Text, Text)] {
+    let n = s.len()
+    var i = 0
+    while i < n {
+        if (s.byte_at(i) as Int) == 61 {
+            if i + 1 <= n {
+                return Some((s[0..i], s[(i + 1)..n]))
+            }
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    None
+}
+
+impl CliApp {
+    pub pure fn new(name Text, version Text, summary Text) CliApp {
+        CliApp {
+            name,
+            version,
+            summary,
+            global_flags = [],
+            commands = [],
+        }
+    }
+
+    pub pure fn with_global_flag(self, spec FlagSpec) CliApp {
+        var next = self.global_flags
+        next.push(spec)
+        CliApp {
+            name = self.name,
+            version = self.version,
+            summary = self.summary,
+            global_flags = next,
+            commands = self.commands,
+        }
+    }
+
+    pub pure fn with_command(self, cmd Command) CliApp {
+        var next = self.commands
+        next.push(cmd)
+        CliApp {
+            name = self.name,
+            version = self.version,
+            summary = self.summary,
+            global_flags = self.global_flags,
+            commands = next,
+        }
+    }
+
+    pub pure fn find_command(self, name Text) Option[Command] {
+        var i = 0
+        while i < len(self.commands) {
+            if self.commands[i].name == name {
+                return Some(self.commands[i])
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        None
+    }
+
+    pub pure fn render_version(self) Text {
+        f"{self.name} {self.version}"
+    }
+
+    pub pure fn render_help(self) Text {
+        let tb = text.TextBuilder.new()
+        tb.push(f"{self.name} {self.version}\n")
+        if !self.summary.is_empty() {
+            tb.push(f"{self.summary}\n")
+        }
+        tb.push("\nUSAGE:\n")
+        if len(self.commands) > 0 {
+            tb.push(f"  {self.name} [OPTIONS] <COMMAND> [ARGS...]\n")
+        } else {
+            tb.push(f"  {self.name} [OPTIONS] [ARGS...]\n")
+        }
+        if len(self.commands) > 0 {
+            tb.push("\nCOMMANDS:\n")
+            var i = 0
+            while i < len(self.commands) {
+                let c = self.commands[i]
+                tb.push("  ")
+                tb.push(pad_right(c.name, 16))
+                tb.push(c.summary)
+                tb.push("\n")
+                if i < 1000000000 { i += 1 } else { break }
+            }
+        }
+        tb.push("\nOPTIONS:\n")
+        var fi = 0
+        while fi < len(self.global_flags) {
+            let f = self.global_flags[fi]
+            tb.push("  ")
+            tb.push(pad_right(f.format_usage(), 26))
+            tb.push(f.help)
+            if f.has_default {
+                tb.push(f" [default: {f.default_value}]")
+            }
+            tb.push("\n")
+            if fi < 1000000000 { fi += 1 } else { break }
+        }
+        tb.push("  ")
+        tb.push(pad_right("-h, --help", 26))
+        tb.push("Print help information\n")
+        tb.push("  ")
+        tb.push(pad_right("-V, --version", 26))
+        tb.push("Print version information\n")
+        tb.finish()
+    }
+
+    pub pure fn render_command_help(self, cmd_name Text) Text {
+        match self.find_command(cmd_name) {
+            None => self.render_help()
+            Some(c) => {
+                let tb = text.TextBuilder.new()
+                tb.push(f"{self.name} {c.name}\n")
+                if !c.summary.is_empty() {
+                    tb.push(f"{c.summary}\n")
+                }
+                tb.push("\nUSAGE:\n")
+                if c.arg_hint.is_empty() {
+                    tb.push(f"  {self.name} {c.name} [OPTIONS]\n")
+                } else {
+                    tb.push(f"  {self.name} {c.name} [OPTIONS] {c.arg_hint}\n")
+                }
+                tb.push("\nOPTIONS:\n")
+                var i = 0
+                while i < len(c.flags) {
+                    let f = c.flags[i]
+                    tb.push("  ")
+                    tb.push(pad_right(f.format_usage(), 26))
+                    tb.push(f.help)
+                    if f.has_default {
+                        tb.push(f" [default: {f.default_value}]")
+                    }
+                    tb.push("\n")
+                    if i < 1000000000 { i += 1 } else { break }
+                }
+                var gi = 0
+                while gi < len(self.global_flags) {
+                    let f = self.global_flags[gi]
+                    tb.push("  ")
+                    tb.push(pad_right(f.format_usage(), 26))
+                    tb.push(f.help)
+                    tb.push("\n")
+                    if gi < 1000000000 { gi += 1 } else { break }
+                }
+                tb.push("  ")
+                tb.push(pad_right("-h, --help", 26))
+                tb.push("Print help information\n")
+                tb.finish()
+            }
+        }
+    }
+
+    /// Parses CLI argument list (`argv` excluding binary name) with fail-closed validation.
+    pub pure fn parse(self, argv List[Text]) Result[ParsedArgs, Text] {
+        var active_flags List[FlagSpec] = []
+        var gi = 0
+        while gi < len(self.global_flags) {
+            active_flags.push(self.global_flags[gi])
+            if gi < 1000000000 { gi += 1 } else { break }
+        }
+
+        var selected_cmd = ""
+        var positionals List[Text] = []
+        var bools = collections.Map[Text, Bool].new()
+        var vals = collections.Map[Text, List[Text]].new()
+        var help_req = false
+        var ver_req = false
+        var after_dashdash = false
+
+        var i = 0
+        while i < len(argv) {
+            let tok = argv[i]
+            if after_dashdash {
+                positionals.push(tok)
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+            if tok == "--" {
+                after_dashdash = true
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+            if tok == "--help" || tok == "-h" {
+                help_req = true
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+            if (tok == "--version" || tok == "-V") && selected_cmd.is_empty() {
+                ver_req = true
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+            if tok.starts_with("--") && tok.len() > 2 {
+                let body = tok[2..tok.len()]
+                var fname = body
+                var inline_val = ""
+                var has_inline = false
+                match split_eq(body) {
+                    Some((k, v)) => {
+                        fname = k
+                        inline_val = v
+                        has_inline = true
+                    }
+                    None => {}
+                }
+                match find_flag_long(active_flags, fname) {
+                    None => {
+                        return Err(f"unknown flag `--{fname}` (run with `--help` for usage)")
+                    }
+                    Some(spec) => {
+                        if spec.is_bool() {
+                            if has_inline {
+                                return Err(f"boolean flag `--{fname}` does not accept a value (`={inline_val}`)")
+                            }
+                            bools.set(spec.long_name, true)
+                        } else {
+                            var v = inline_val
+                            if !has_inline {
+                                if i + 1 >= len(argv) {
+                                    return Err(f"flag `--{fname}` requires a value")
+                                }
+                                i += 1
+                                v = argv[i]
+                            }
+                            var cur = match vals.get(spec.long_name) {
+                                Some(xs) => xs
+                                None => []
+                            }
+                            if spec.is_repeatable() {
+                                cur.push(v)
+                            } else {
+                                cur = [v]
+                            }
+                            vals.set(spec.long_name, cur)
+                        }
+                    }
+                }
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+            if tok.starts_with("-") && tok.len() == 2 {
+                let sname = tok[1..2]
+                match find_flag_short(active_flags, sname) {
+                    None => {
+                        return Err(f"unknown short flag `-{sname}` (run with `--help` for usage)")
+                    }
+                    Some(spec) => {
+                        if spec.is_bool() {
+                            bools.set(spec.long_name, true)
+                        } else {
+                            if i + 1 >= len(argv) {
+                                return Err(f"flag `-{sname}` (`--{spec.long_name}`) requires a value")
+                            }
+                            i += 1
+                            let v = argv[i]
+                            var cur = match vals.get(spec.long_name) {
+                                Some(xs) => xs
+                                None => []
+                            }
+                            if spec.is_repeatable() {
+                                cur.push(v)
+                            } else {
+                                cur = [v]
+                            }
+                            vals.set(spec.long_name, cur)
+                        }
+                    }
+                }
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+            if tok.starts_with("-") && tok.len() > 2 {
+                return Err(f"unknown flag `{tok}` (use `--long` or single-character `-f`)")
+            }
+
+            // Positional or subcommand dispatch
+            if len(self.commands) > 0 && selected_cmd.is_empty() {
+                match self.find_command(tok) {
+                    Some(cmd) => {
+                        selected_cmd = cmd.name
+                        var ci = 0
+                        while ci < len(cmd.flags) {
+                            active_flags.push(cmd.flags[ci])
+                            if ci < 1000000000 { ci += 1 } else { break }
+                        }
+                    }
+                    None => {
+                        return Err(f"unknown command `{tok}` (run `{self.name} --help` to list commands)")
+                    }
+                }
+            } else {
+                positionals.push(tok)
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+
+        // Populate defaults for any unset value flags that define a default.
+        var di = 0
+        while di < len(active_flags) {
+            let f = active_flags[di]
+            if f.has_default && !f.is_bool() {
+                match vals.get(f.long_name) {
+                    Some(_) => {}
+                    None => {
+                        vals.set(f.long_name, [f.default_value])
+                    }
+                }
+            }
+            if di < 1000000000 { di += 1 } else { break }
+        }
+
+        Ok(
+            ParsedArgs {
+                command = selected_cmd,
+                positionals,
+                bool_flags = bools,
+                value_flags = vals,
+                help_requested = help_req,
+                version_requested = ver_req,
+            }
+        )
+    }
+}

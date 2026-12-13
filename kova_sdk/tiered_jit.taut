@@ -1,0 +1,337 @@
+// kova_sdk/tiered_jit.taut — Shared Tier-1 -> Background Kova Tier-2 OSR JIT Scheduler & `.twc` Disk-Cache Policy.
+// Designed for reuse by WasmVM, Spindle (Python JIT), and future Kova-hosted dynamic runtimes.
+
+import std.collections
+import std.crypto
+import std.text
+
+pub enum JitTier {
+    Cold
+    Tier1
+    Tier2Queued
+    Tier2Ready
+    DeoptFallback
+}
+
+impl JitTier {
+    pub pure fn to_int(self) Int {
+        match self {
+            JitTier.Cold => 0
+            JitTier.Tier1 => 1
+            JitTier.Tier2Queued => 2
+            JitTier.Tier2Ready => 3
+            JitTier.DeoptFallback => 4
+        }
+    }
+
+    pub pure fn from_int(v Int) JitTier {
+        if v <= 0 {
+            JitTier.Cold
+        } else if v == 1 {
+            JitTier.Tier1
+        } else if v == 2 {
+            JitTier.Tier2Queued
+        } else if v == 3 {
+            JitTier.Tier2Ready
+        } else {
+            JitTier.DeoptFallback
+        }
+    }
+
+    pub pure fn label(self) Text {
+        match self {
+            JitTier.Cold => "Cold"
+            JitTier.Tier1 => "Tier1"
+            JitTier.Tier2Queued => "Tier2Queued"
+            JitTier.Tier2Ready => "Tier2Ready"
+            JitTier.DeoptFallback => "DeoptFallback"
+        }
+    }
+}
+
+pub record TieredJitPolicy {
+    tier1_threshold Int
+    tier2_threshold Int
+    osr_threshold   Int
+    max_deopts      Int
+    twc_abi_version Int
+} where tier1_threshold >= 1
+    && tier2_threshold >= 1
+    && osr_threshold >= 1
+    && max_deopts >= 1
+    && max_deopts <= 1024
+    && twc_abi_version >= 0
+    && twc_abi_version <= 65536
+
+impl TieredJitPolicy {
+    pub pure fn default() TieredJitPolicy {
+        TieredJitPolicy {
+            tier1_threshold = 10,
+            tier2_threshold = 200,
+            osr_threshold = 1000,
+            max_deopts = 3,
+            twc_abi_version = 1,
+        }
+    }
+
+    pub pure fn with_thresholds(self, tier1 Int, tier2 Int, osr Int) TieredJitPolicy
+        requires tier1 >= 1 && tier1 <= 1073741824
+        requires tier2 >= 1 && tier2 <= 1073741824
+        requires osr >= 1 && osr <= 1073741824
+    {
+        TieredJitPolicy {
+            tier1_threshold = tier1,
+            tier2_threshold = tier2,
+            osr_threshold = osr,
+            max_deopts = self.max_deopts,
+            twc_abi_version = self.twc_abi_version,
+        }
+    }
+
+    pub pure fn with_max_deopts(self, max_deopts Int) TieredJitPolicy
+        requires max_deopts >= 1 && max_deopts <= 1024
+    {
+        TieredJitPolicy {
+            tier1_threshold = self.tier1_threshold,
+            tier2_threshold = self.tier2_threshold,
+            osr_threshold = self.osr_threshold,
+            max_deopts,
+            twc_abi_version = self.twc_abi_version,
+        }
+    }
+}
+
+pub record FnProfile {
+    fn_id       Int
+    name        Text
+    code_hash   Text
+    tier        JitTier
+    calls       Int
+    backedges   Int
+    deopts      Int
+    osr_entries Int
+}
+
+pub record TwcCacheEntry {
+    cache_key        Text
+    target_name      Text
+    abi_version      Int
+    code_bytes       Int
+    native_blob_hash Text
+}
+
+/// Content-addressed `.twc` cache key combining target triple, ABI version, and source bytecode digest.
+pub pure fn compute_twc_cache_key(target TargetTriple, abi_version Int, code_hash Text) Text {
+    let material = f"twc-v{abi_version}:{target.name()}:{code_hash}"
+    let digest = crypto.sha256_hex(material)
+    f"{target.name()}_v{abi_version}_{digest}.twc"
+}
+
+/// Verified Tier-1 -> Background Kova Tier-2 OSR JIT scheduler & `.twc` cache coordinator.
+pub record TieredJitScheduler {
+    target      TargetTriple
+    policy      TieredJitPolicy
+    profiles    List[FnProfile]
+    tier2_queue List[Int]
+    twc_cache   collections.Map[Text, TwcCacheEntry]
+}
+
+impl TieredJitScheduler {
+    pub pure fn new(target TargetTriple, policy TieredJitPolicy) TieredJitScheduler {
+        TieredJitScheduler {
+            target,
+            policy,
+            profiles = [],
+            tier2_queue = [],
+            twc_cache = collections.Map[Text, TwcCacheEntry].new(),
+        }
+    }
+
+    pub fn register_fn(inout self, name Text, code_hash Text) Int {
+        let id = len(self.profiles)
+        self.profiles.push(FnProfile {
+                fn_id = id,
+                name,
+                code_hash,
+                tier = JitTier.Cold,
+                calls = 0,
+                backedges = 0,
+                deopts = 0,
+                osr_entries = 0,
+        })
+        id
+    }
+
+    pub pure fn tier_of(self, fn_id Int) JitTier {
+        if fn_id >= 0 && fn_id < len(self.profiles) {
+            self.profiles[fn_id].tier
+        } else {
+            JitTier.Cold
+        }
+    }
+
+    pub pure fn queue_len(self) Int {
+        len(self.tier2_queue)
+    }
+
+    /// Checks whether a valid `.twc` cached native artifact exists for `fn_id`.
+    pub pure fn lookup_twc(self, fn_id Int) Option[TwcCacheEntry] {
+        if fn_id < 0 || fn_id >= len(self.profiles) {
+            return None
+        }
+        let prof = self.profiles[fn_id]
+        let key = compute_twc_cache_key(self.target, self.policy.twc_abi_version, prof.code_hash)
+        match self.twc_cache.get(key) {
+            None => None
+            Some(entry) => {
+                if entry.abi_version >= 0 && entry.abi_version <= 65536
+                    && entry.code_bytes >= 0 && entry.code_bytes <= 1073741824
+                    && prof.deopts >= 0 && prof.deopts <= 1024
+                    && jit_twc_cache_eligible(
+                    entry.abi_version,
+                    self.policy.twc_abi_version,
+                    entry.code_bytes,
+                    prof.deopts,
+                    self.policy.max_deopts,
+                ) {
+                    Some(entry)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Records a function call, applying verified `jit_next_tier` and enqueuing background Tier-2 work when promoted.
+    pub fn record_call(inout self, fn_id Int) JitTier {
+        if fn_id < 0 || fn_id >= len(self.profiles) {
+            return JitTier.Cold
+        }
+        var prof = self.profiles[fn_id]
+        if prof.calls >= 0 && prof.calls < 1073741824 {
+            prof.calls += 1
+        }
+        let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
+        let raw_cur = prof.tier.to_int()
+        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
+        let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
+        let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
+        let next_i = jit_next_tier(cur_i, calls, t1, t2, 0, 0, dc, self.policy.max_deopts)
+        let next_tier = JitTier.from_int(next_i)
+        if cur_i != 2 && next_i == 2 {
+            // Fast-path `.twc` disk cache hit jumps straight to `Tier2Ready` without background compile!
+            match self.lookup_twc(fn_id) {
+                Some(_) => {
+                    let ready_i = jit_next_tier(2, calls, t1, t2, 1, 0, dc, self.policy.max_deopts)
+                    prof.tier = JitTier.from_int(ready_i)
+                }
+                None => {
+                    prof.tier = next_tier
+                    self.tier2_queue.push(fn_id)
+                }
+            }
+        } else {
+            prof.tier = next_tier
+        }
+        self.profiles[fn_id] = prof
+        prof.tier
+    }
+
+    /// Records a loop backedge in `fn_id`; returns `true` if OSR promotion to background Tier-2 triggered.
+    pub fn record_loop_backedge(inout self, fn_id Int) Bool {
+        if fn_id < 0 || fn_id >= len(self.profiles) {
+            return false
+        }
+        var prof = self.profiles[fn_id]
+        if prof.backedges >= 0 && prof.backedges < 1073741824 {
+            prof.backedges += 1
+        }
+        let backedges = if prof.backedges >= 0 && prof.backedges <= 1073741824 {
+            prof.backedges
+        } else {
+            1073741824
+        }
+        let raw_cur = prof.tier.to_int()
+        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let osr_t = if self.policy.osr_threshold <= 1073741824 { self.policy.osr_threshold } else { 1073741824 }
+        let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
+        var triggered = false
+        if jit_osr_eligible(cur_i, backedges, osr_t, dc, self.policy.max_deopts) {
+            if prof.osr_entries < 1000000 { prof.osr_entries += 1 }
+            prof.tier = JitTier.Tier2Queued
+            self.tier2_queue.push(fn_id)
+            triggered = true
+        }
+        self.profiles[fn_id] = prof
+        triggered
+    }
+
+    /// Pops the next queued function ID for the background Kova Tier-2 compiler worker (FIFO).
+    pub fn pop_tier2_queue(inout self) Option[Int] {
+        if len(self.tier2_queue) == 0 {
+            return None
+        }
+        let first = self.tier2_queue[0]
+        var rest List[Int] = []
+        var i = 1
+        while i < len(self.tier2_queue) {
+            rest.push(self.tier2_queue[i])
+            if i < 1000000 { i += 1 } else { break }
+        }
+        self.tier2_queue = rest
+        Some(first)
+    }
+
+    /// Marks background Kova Tier-2 compilation complete and inserts the `.twc` content-addressed entry.
+    pub fn complete_tier2_compile(inout self, fn_id Int, code_bytes Int, native_blob_hash Text) JitTier {
+        if fn_id < 0 || fn_id >= len(self.profiles) {
+            return JitTier.Cold
+        }
+        var prof = self.profiles[fn_id]
+        let raw_cur = prof.tier.to_int()
+        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
+        let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
+        let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
+        let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
+        let next_i = jit_next_tier(cur_i, calls, t1, t2, 1, 0, dc, self.policy.max_deopts)
+        prof.tier = JitTier.from_int(next_i)
+        self.profiles[fn_id] = prof
+        if next_i == 3 && code_bytes > 0 {
+            let key = compute_twc_cache_key(self.target, self.policy.twc_abi_version, prof.code_hash)
+            self.twc_cache.set(
+                key,
+                TwcCacheEntry {
+                    cache_key = key,
+                    target_name = self.target.name(),
+                    abi_version = self.policy.twc_abi_version,
+                    code_bytes,
+                    native_blob_hash,
+                },
+            )
+        }
+        prof.tier
+    }
+
+    /// Records a runtime deoptimization guard failure, transitioning fail-closed to `DeoptFallback`.
+    pub fn record_deopt(inout self, fn_id Int) JitTier {
+        if fn_id < 0 || fn_id >= len(self.profiles) {
+            return JitTier.Cold
+        }
+        var prof = self.profiles[fn_id]
+        if prof.deopts >= 0 && prof.deopts < 1024 {
+            prof.deopts += 1
+        }
+        let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
+        let raw_cur = prof.tier.to_int()
+        let cur_i = if raw_cur >= 0 && raw_cur <= 4 { raw_cur } else { 0 }
+        let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
+        let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
+        let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
+        let next_i = jit_next_tier(cur_i, calls, t1, t2, 0, 1, dc, self.policy.max_deopts)
+        prof.tier = JitTier.from_int(next_i)
+        self.profiles[fn_id] = prof
+        prof.tier
+    }
+}

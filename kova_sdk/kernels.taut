@@ -1,0 +1,144 @@
+// kova_sdk/kernels.taut — Direct-Production @verify.checkfree Kernels for Kova KIR Stack Alignment & Tiered JIT/OSR State Machine.
+// Exported directly to Lean 4 (`--export-lean4`) with 0 sorry!
+
+import std.verify
+
+/// Validates a Kova tiered-JIT compilation state tag:
+/// `0 = Cold`, `1 = Tier1`, `2 = Tier2Queued`, `3 = Tier2Ready`, `4 = DeoptFallback`.
+@verify.checkfree
+pub pure fn jit_tier_valid(tier Int) Bool
+    ensures result == (tier >= 0 && tier <= 4)
+{
+    tier >= 0 && tier <= 4
+}
+
+/// Pure fail-closed state transition kernel for the shared Tier-1 -> Background Kova Tier-2 OSR JIT scheduler.
+/// Guarantees:
+/// 1. Output tier is always in `[0, 4]`.
+/// 2. `DeoptFallback` (`4`) is absorbing (no infinite recompile/deopt thrashing).
+/// 3. `Cold` (`0`) never bypasses `Tier1` (`1`) straight into `Tier2Queued` (`2`) or `Tier2Ready` (`3`).
+/// 4. Exhausted deopt budget (`deopt_count >= max_deopts`) blocks `Tier1 -> Tier2Queued` promotion.
+/// 5. Any deopt guard failure in `Tier2Ready` (`3`) transitions immediately to `DeoptFallback` (`4`).
+@verify.checkfree
+pub pure fn jit_next_tier(
+    cur_tier Int,
+    call_count Int,
+    tier1_thresh Int,
+    tier2_thresh Int,
+    compile_done Int,
+    deopt_hit Int,
+    deopt_count Int,
+    max_deopts Int,
+) Int
+    requires cur_tier >= 0 && cur_tier <= 4
+    requires call_count >= 0 && call_count <= 1073741824
+    requires tier1_thresh >= 1 && tier1_thresh <= 1073741824
+    requires tier2_thresh >= 1 && tier2_thresh <= 1073741824
+    requires (compile_done == 0 || compile_done == 1) && (deopt_hit == 0 || deopt_hit == 1)
+    requires deopt_count >= 0 && deopt_count <= 1024
+    requires max_deopts >= 1 && max_deopts <= 1024
+    ensures result >= 0 && result <= 4
+    ensures cur_tier != 4 || result == 4
+    ensures cur_tier != 0 || (result == 0 || result == 1)
+    ensures !(cur_tier == 1 && deopt_count >= max_deopts) || result == 1
+    ensures !(cur_tier == 3 && deopt_hit == 1) || result == 4
+{
+    if cur_tier == 4 {
+        4
+    } else if cur_tier == 0 {
+        if call_count >= tier1_thresh { 1 } else { 0 }
+    } else if cur_tier == 1 {
+        if call_count >= tier2_thresh && deopt_count < max_deopts { 2 } else { 1 }
+    } else if cur_tier == 2 {
+        if deopt_hit == 1 {
+            4
+        } else if compile_done == 1 {
+            3
+        } else {
+            2
+        }
+    } else {
+        if deopt_hit == 1 { 4 } else { 3 }
+    }
+}
+
+/// Checks whether a hot loop backedge in `Tier1` qualifies for On-Stack Replacement (OSR) into Tier-2.
+@verify.checkfree
+pub pure fn jit_osr_eligible(
+    cur_tier Int,
+    backedge_count Int,
+    osr_thresh Int,
+    deopt_count Int,
+    max_deopts Int,
+) Bool
+    requires cur_tier >= 0 && cur_tier <= 4
+    requires backedge_count >= 0 && backedge_count <= 1073741824
+    requires osr_thresh >= 1 && osr_thresh <= 1073741824
+    requires deopt_count >= 0 && deopt_count <= 1024
+    requires max_deopts >= 1 && max_deopts <= 1024
+    ensures result == (cur_tier == 1 && backedge_count >= osr_thresh && deopt_count < max_deopts)
+{
+    cur_tier == 1 && backedge_count >= osr_thresh && deopt_count < max_deopts
+}
+
+/// Fail-closed content-addressed `.twc` disk cache reuse guard.
+@verify.checkfree
+pub pure fn jit_twc_cache_eligible(
+    abi_ver Int,
+    expected_abi Int,
+    code_bytes Int,
+    deopt_count Int,
+    max_deopts Int,
+) Bool
+    requires abi_ver >= 0 && abi_ver <= 65536
+    requires expected_abi >= 0 && expected_abi <= 65536
+    requires code_bytes >= 0 && code_bytes <= 1073741824
+    requires deopt_count >= 0 && deopt_count <= 1024
+    requires max_deopts >= 1 && max_deopts <= 1024
+    ensures result == (abi_ver == expected_abi && code_bytes > 0 && deopt_count < max_deopts)
+{
+    abi_ver == expected_abi && code_bytes > 0 && deopt_count < max_deopts
+}
+
+/// Rounds a KIR stack-slot byte offset up to a power-of-two ABI alignment (`1..=16`).
+@verify.checkfree
+pub pure fn kir_stack_slot_align(off Int, align Int) Int
+    requires off >= 0 && off <= 1073741824
+    requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16
+    ensures result >= off && result % align == 0 && result < off + align
+{
+    if align == 1 {
+        off
+    } else if align == 2 {
+        let rem = off % 2
+        if rem == 0 { off } else { off + (2 - rem) }
+    } else if align == 4 {
+        let rem = off % 4
+        if rem == 0 { off } else { off + (4 - rem) }
+    } else if align == 8 {
+        let rem = off % 8
+        if rem == 0 { off } else { off + (8 - rem) }
+    } else {
+        let rem = off % 16
+        if rem == 0 { off } else { off + (16 - rem) }
+    }
+}
+
+/// Aligns total KIR function stack frame size up to the universal 16-byte ABI stack alignment.
+@verify.checkfree
+pub pure fn kir_frame_total_bytes(local_bytes Int) Int
+    requires local_bytes >= 0 && local_bytes <= 1073741824
+    ensures result >= local_bytes && result % 16 == 0 && result < local_bytes + 16
+{
+    let rem = local_bytes % 16
+    if rem == 0 { local_bytes } else { local_bytes + (16 - rem) }
+}
+
+/// Checks whether a KIR SSA virtual register ID is within the allocated vreg table `[0, count)`.
+@verify.checkfree
+pub pure fn kir_vreg_id_valid(vreg Int, count Int) Bool
+    requires count >= 0
+    ensures result == (vreg >= 0 && vreg < count)
+{
+    vreg >= 0 && vreg < count
+}

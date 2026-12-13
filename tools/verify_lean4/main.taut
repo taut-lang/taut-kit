@@ -8,9 +8,11 @@ pub fn main() Int {
     let cwd = env.Env.cwd()
     var cfg = verifykit.Lean4AuditConfig.new(cwd, f"{cwd}/build/lean4_export")
     cfg.add_prod_target("coro_kit/kernels.taut")
+    cfg.add_prod_target_with_strict("fmt_lint/kernels.taut", false)
+    cfg.add_prod_target_with_strict("kova_sdk/kernels.taut", false)
     cfg.add_metatheory_file(f"{cwd}/proofs/lean4/TautKitMetatheory.lean")
-    cfg.min_exported_modules = 1
-    cfg.min_metatheory_thms = 26
+    cfg.min_exported_modules = 3
+    cfg.min_metatheory_thms = 40
 
     match verifykit.run_lean4_audit(cfg) {
         Ok(_) => 0

@@ -22,9 +22,26 @@ pub fn main() Int {
     manifest.add("coro_kit/kernels.taut", "coro_state_bit", "Lean4:Metatheory+StateBit")
     manifest.add("coro_kit/kernels.taut", "coro_frame_savings_pct", "Lean4:Metatheory+Savings")
     manifest.add("coro_kit/kernels.taut", "coro_mvs_trivially_movable", "Lean4:DirectExport+MVSMovable")
-    // Core diag / verifykit / benchkit pinned invariants
+    // Core diag / verifykit / cli_kit / lsp_kit pinned invariants
     manifest.add("diag/source_map.taut", "merge", "Lean4:Metatheory+SpanAlgebra")
     manifest.add("verifykit/pins.taut", "hash_fn_tokens", "SelfTest:TamperControl")
+    manifest.add("cli_kit/parser.taut", "parse", "FailClosed:UnknownFlags")
+    manifest.add("lsp_kit/jsonrpc.taut", "parse_content_length", "FailClosed:Framing")
+    // Direct-production `@verify.checkfree` Lean 4 exported kernels (`fmt_lint/kernels.taut`)
+    manifest.add("fmt_lint/kernels.taut", "fmt_indent_advance", "Lean4:DirectExport+Indent")
+    manifest.add("fmt_lint/kernels.taut", "fmt_fits_width", "Lean4:DirectExport+Layout")
+    manifest.add("fmt_lint/kernels.taut", "edit_span_valid", "Lean4:DirectExport+PatchBounds")
+    manifest.add("fmt_lint/kernels.taut", "edits_non_overlapping", "Lean4:DirectExport+PatchDisjoint")
+    manifest.add("fmt_lint/kernels.taut", "edit_applied_len", "Lean4:DirectExport+PatchLen")
+    manifest.add("fmt_lint/kernels.taut", "edit_two_applied_len", "Lean4:DirectExport+PatchLen")
+    // Direct-production `@verify.checkfree` Lean 4 exported kernels (`kova_sdk/kernels.taut`)
+    manifest.add("kova_sdk/kernels.taut", "jit_tier_valid", "Lean4:DirectExport+TieredJIT")
+    manifest.add("kova_sdk/kernels.taut", "jit_next_tier", "Lean4:DirectExport+TieredJIT")
+    manifest.add("kova_sdk/kernels.taut", "jit_osr_eligible", "Lean4:DirectExport+OSR")
+    manifest.add("kova_sdk/kernels.taut", "jit_twc_cache_eligible", "Lean4:DirectExport+TwcCache")
+    manifest.add("kova_sdk/kernels.taut", "kir_stack_slot_align", "Lean4:DirectExport+KirAlign")
+    manifest.add("kova_sdk/kernels.taut", "kir_frame_total_bytes", "Lean4:DirectExport+KirFrame16")
+    manifest.add("kova_sdk/kernels.taut", "kir_vreg_id_valid", "Lean4:DirectExport+KirVReg")
 
     let update_mode = env.Env.get("TAUT_KIT_PINS_UPDATE").unwrap_or("0") == "1"
     manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", true, update_mode)
