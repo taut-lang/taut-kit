@@ -45,15 +45,15 @@ impl SuspendEffect {
 /// Directed call edge in the interprocedural call graph.
 /// When `callback_id >= 0`, `caller_id` passes `callback_id` to `callee_id` (HOF call).
 pub record CallEdge {
-    caller_id   Int
-    callee_id   Int
-    callback_id Int
+    pub caller_id   Int
+    pub callee_id   Int
+    pub callback_id Int
 }
 
 pub record EffectAnalysis {
-    effects    List[Int]
-    iterations Int
-    converged  Bool
+    pub effects    List[Int]
+    pub iterations Int
+    pub converged  Bool
 }
 
 impl EffectAnalysis {

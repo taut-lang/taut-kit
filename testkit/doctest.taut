@@ -27,20 +27,20 @@ impl DocTestMode {
 }
 
 pub record DocTestBlock {
-    source_path      Text
-    start_line       Int
-    mode             DocTestMode
-    code             Text
-    from_doc_comment Bool
+    pub source_path      Text
+    pub start_line       Int
+    pub mode             DocTestMode
+    pub code             Text
+    pub from_doc_comment Bool
 }
 
 pub record DocTestSummary {
-    files_scanned Int
-    total_blocks  Int
-    passed        Int
-    failed        Int
-    ignored       Int
-    failures      List[Text]
+    pub files_scanned Int
+    pub total_blocks  Int
+    pub passed        Int
+    pub failed        Int
+    pub ignored       Int
+    pub failures      List[Text]
 }
 
 impl DocTestSummary {

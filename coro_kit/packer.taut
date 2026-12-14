@@ -19,34 +19,34 @@ impl CoroModel {
 }
 
 pub record PackedSlot {
-    val_id        Int
-    name          Text
-    offset        Int
-    size_bytes    Int
-    align_bytes   Int
-    is_gc_ptr     Bool
-    state_mask    Int
-    shared_bucket Int
+    pub val_id        Int
+    pub name          Text
+    pub offset        Int
+    pub size_bytes    Int
+    pub align_bytes   Int
+    pub is_gc_ptr     Bool
+    pub state_mask    Int
+    pub shared_bucket Int
 }
 
 pub record StateGcMap {
-    state_id       Int
-    gc_ptr_offsets List[Int]
+    pub state_id       Int
+    pub gc_ptr_offsets List[Int]
 }
 
 pub record CoroFrameLayout {
-    fn_name              Text
-    model                CoroModel
-    header_bytes         Int
-    ptrdata_bytes        Int
-    total_bytes          Int
-    naive_bytes          Int
-    savings_pct          Int
-    slots                List[PackedSlot]
-    stack_only_count     Int
-    state_gc_maps        List[StateGcMap]
-    is_trivially_movable Bool
-    try_sync_eligible    Bool
+    pub fn_name              Text
+    pub model                CoroModel
+    pub header_bytes         Int
+    pub ptrdata_bytes        Int
+    pub total_bytes          Int
+    pub naive_bytes          Int
+    pub savings_pct          Int
+    pub slots                List[PackedSlot]
+    pub stack_only_count     Int
+    pub state_gc_maps        List[StateGcMap]
+    pub is_trivially_movable Bool
+    pub try_sync_eligible    Bool
 }
 
 record SlotBucket {

@@ -5,9 +5,9 @@ import std.text
 
 /// Half-open byte-range replacement `[start, end) -> replacement`.
 pub record TextEdit {
-    start       Int
-    end         Int
-    replacement Text
+    pub start       Int
+    pub end         Int
+    pub replacement Text
 } where start >= 0 && end >= start
 
 impl TextEdit {
@@ -31,10 +31,10 @@ impl TextEdit {
 }
 
 pub record LintRule {
-    id              Text
-    summary         Text
-    severity        diag.Severity
-    default_enabled Bool
+    pub id              Text
+    pub summary         Text
+    pub severity        diag.Severity
+    pub default_enabled Bool
 }
 
 impl LintRule {
@@ -58,12 +58,12 @@ impl LintRule {
 }
 
 pub record LintFinding {
-    rule_id   Text
-    severity  diag.Severity
-    message   Text
-    span      diag.Span
-    label_msg Text
-    fix       Option[TextEdit]
+    pub rule_id   Text
+    pub severity  diag.Severity
+    pub message   Text
+    pub span      diag.Span
+    pub label_msg Text
+    pub fix       Option[TextEdit]
 }
 
 impl LintFinding {

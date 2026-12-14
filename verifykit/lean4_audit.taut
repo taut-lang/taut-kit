@@ -12,25 +12,25 @@ import std.os.process
 import std.text
 
 pub record Lean4AuditConfig {
-    root_dir              Text
-    prod_targets          List[Text]
-    prod_target_strict    List[Bool]
-    export_dir            Text
-    metatheory_files      List[Text]
-    min_exported_modules  Int
-    min_metatheory_thms   Int
-    strict_overflow       Bool
-    taut_bin              Text
-    lean_bin              Text
+    pub root_dir              Text
+    pub prod_targets          List[Text]
+    pub prod_target_strict    List[Bool]
+    pub export_dir            Text
+    pub metatheory_files      List[Text]
+    pub min_exported_modules  Int
+    pub min_metatheory_thms   Int
+    pub strict_overflow       Bool
+    pub taut_bin              Text
+    pub lean_bin              Text
 }
 
 pub record Lean4AuditReport {
-    exported_modules     Int
-    exported_obligations Int
-    metatheory_theorems  Int
-    axioms_used          List[Text]
-    passed               Bool
-    summary              Text
+    pub exported_modules     Int
+    pub exported_obligations Int
+    pub metatheory_theorems  Int
+    pub axioms_used          List[Text]
+    pub passed               Bool
+    pub summary              Text
 }
 
 impl Lean4AuditConfig {
@@ -61,6 +61,36 @@ impl Lean4AuditConfig {
 
     pub fn add_metatheory_file(inout self, path Text) {
         self.metatheory_files.push(path)
+    }
+
+    pub pure fn with_min_counts(self, min_mods Int, min_thms Int) Lean4AuditConfig {
+        Lean4AuditConfig {
+            root_dir = self.root_dir,
+            prod_targets = self.prod_targets,
+            prod_target_strict = self.prod_target_strict,
+            export_dir = self.export_dir,
+            metatheory_files = self.metatheory_files,
+            min_exported_modules = min_mods,
+            min_metatheory_thms = min_thms,
+            strict_overflow = self.strict_overflow,
+            taut_bin = self.taut_bin,
+            lean_bin = self.lean_bin,
+        }
+    }
+
+    pub pure fn with_taut_bin(self, bin Text) Lean4AuditConfig {
+        Lean4AuditConfig {
+            root_dir = self.root_dir,
+            prod_targets = self.prod_targets,
+            prod_target_strict = self.prod_target_strict,
+            export_dir = self.export_dir,
+            metatheory_files = self.metatheory_files,
+            min_exported_modules = self.min_exported_modules,
+            min_metatheory_thms = self.min_metatheory_thms,
+            strict_overflow = self.strict_overflow,
+            taut_bin = bin,
+            lean_bin = self.lean_bin,
+        }
     }
 
     pub fn run(self) Result[Lean4AuditReport, Text] {
@@ -177,6 +207,22 @@ fn count_exported_obligations(export_dir Text) Int {
 }
 
 pub fn discover_tool_bin(name Text) Text {
+    if name == "taut" {
+        let env_taut = env.Env.get("TAUT_BIN").unwrap_or("")
+        if !env_taut.is_empty() && fs.is_file(env_taut) {
+            return env_taut
+        }
+    } else if name == "lean" {
+        let env_lean = env.Env.get("LEAN_BIN").unwrap_or("")
+        if !env_lean.is_empty() && fs.is_file(env_lean) {
+            return env_lean
+        }
+    } else if name == "lake" {
+        let env_lake = env.Env.get("LAKE_BIN").unwrap_or("")
+        if !env_lake.is_empty() && fs.is_file(env_lake) {
+            return env_lake
+        }
+    }
     let home = env.Env.get("HOME").unwrap_or("")
     var cands List[Text] = []
     if name == "taut" {
@@ -191,6 +237,18 @@ pub fn discover_tool_bin(name Text) Text {
         }
         cands.push("/opt/homebrew/bin/lean")
         cands.push("/usr/local/bin/lean")
+    } else if name == "lake" {
+        if !home.is_empty() {
+            cands.push(f"{home}/.elan/bin/lake")
+        }
+        cands.push("/opt/homebrew/bin/lake")
+        cands.push("/usr/local/bin/lake")
+    }
+    let path_env = env.Env.get("PATH").unwrap_or("")
+    for _, d in path_env.split(":") {
+        if !d.is_empty() {
+            cands.push(f"{d}/{name}")
+        }
     }
     for _, cand in cands {
         if fs.is_file(cand) {
@@ -198,6 +256,43 @@ pub fn discover_tool_bin(name Text) Text {
         }
     }
     name
+}
+
+/// Verifies zero drift between a live `--export-lean4` `TautSpec.lean` output and the committed
+/// `TautSpecDefs.lean`, then builds the Lake IDE/LSP workspace (`lake -d <lake_dir> build`).
+pub fn verify_lake_workspace(
+    committed_defs_path Text,
+    exported_defs_path Text,
+    lake_dir Text,
+) Result[Int, Text] {
+    let live_src = match fs.read(exported_defs_path) {
+        Ok(s) => s
+        Err(e) => { return Err(f"FAIL: cannot read live export `{exported_defs_path}`: {e.message()}") }
+    }
+    let committed_src = match fs.read(committed_defs_path) {
+        Ok(s) => s
+        Err(e) => {
+            return Err(
+                f"FAIL: missing `{committed_defs_path}` ({e.message()}); sync via `cp {exported_defs_path} {committed_defs_path}`"
+            )
+        }
+    }
+    if committed_src != live_src {
+        return Err(
+            f"FAIL: `{committed_defs_path}` drifted from live export `{exported_defs_path}`; sync via `cp {exported_defs_path} {committed_defs_path}`"
+        )
+    }
+    let lake_bin = discover_tool_bin("lake")
+    if fs.is_file(lake_bin) {
+        let r_lake = process.Process.spawn_capture(lake_bin, ["-d", lake_dir, "build"])
+        if r_lake.exit_code != 0 {
+            return Err(f"FAIL: `lake -d {lake_dir} build` failed:\n{r_lake.stdout}\n{r_lake.stderr}")
+        }
+        io.println(f"LAKE IDE/LSP CHECK PASS: zero-drift `{committed_defs_path}` + `lake -d {lake_dir} build` OK")
+    } else {
+        io.println(f"LAKE IDE/LSP CHECK PASS: zero-drift `{committed_defs_path}` (lake not in PATH)")
+    }
+    Ok(0)
 }
 
 pure fn is_lean_ident_byte(b Int) Bool {

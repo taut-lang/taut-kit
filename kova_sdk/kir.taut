@@ -65,8 +65,8 @@ impl KirType {
 }
 
 pub record KirVal {
-    id Int
-    ty KirType
+    pub id Int
+    pub ty KirType
 } where id >= 0
 
 impl KirVal {
@@ -86,23 +86,23 @@ impl KirVal {
 }
 
 pub record KirStackSlot {
-    id     Int
-    name   Text
-    offset Int
-    size   Int
-    align  Int
+    pub id     Int
+    pub name   Text
+    pub offset Int
+    pub size   Int
+    pub align  Int
 } where id >= 0 && offset >= 0 && size >= 0
 
 pub record KirBlock {
-    label      Text
-    insts      List[Text]
-    terminated Bool
+    pub label      Text
+    pub insts      List[Text]
+    pub terminated Bool
 }
 
 pub record KirExternDecl {
-    name      Text
-    param_tys List[KirType]
-    ret_ty    KirType
+    pub name      Text
+    pub param_tys List[KirType]
+    pub ret_ty    KirType
 }
 
 /// Strongly-typed SSA function builder emitting deterministic Kova KIR text.

@@ -39,8 +39,8 @@ impl ObjectFormat {
 }
 
 pub record TargetTriple {
-    os   TargetOs
-    arch TargetArch
+    pub os   TargetOs
+    pub arch TargetArch
 }
 
 impl TargetTriple {

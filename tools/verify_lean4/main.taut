@@ -1,67 +1,8 @@
-// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` for `taut-kit`,
-// verifies zero drift on committed `proofs/lean4/TautSpecDefs.lean`, and builds the Lake IDE workspace.
+// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace` (~25 LOC!).
 
 import std.os.env
-import std.os.fs
 import std.os.io
-import std.os.process
 import verifykit
-
-fn find_lake_bin() Option[Text] {
-    let home = env.Env.get("HOME").unwrap_or("")
-    var cands List[Text] = []
-    if !home.is_empty() {
-        cands.push(f"{home}/.elan/bin/lake")
-    }
-    cands.push("/opt/homebrew/bin/lake")
-    cands.push("/usr/local/bin/lake")
-    let path_env = env.Env.get("PATH").unwrap_or("")
-    for _, d in path_env.split(":") {
-        if !d.is_empty() {
-            cands.push(f"{d}/lake")
-        }
-    }
-    for _, cand in cands {
-        if fs.is_file(cand) {
-            return Some(cand)
-        }
-    }
-    None
-}
-
-fn verify_lake_ide_workspace(cwd Text, exported_defs_path Text) Result[Int, Text] {
-    let committed_path = f"{cwd}/proofs/lean4/TautSpecDefs.lean"
-    let live_src = match fs.read(exported_defs_path) {
-        Ok(s) => s
-        Err(e) => { return Err(f"FAIL: cannot read live export `{exported_defs_path}`: {e.message()}") }
-    }
-    let committed_src = match fs.read(committed_path) {
-        Ok(s) => s
-        Err(e) => {
-            return Err(
-                f"FAIL: missing `{committed_path}` ({e.message()}); sync via `cp build/lean4_export/mod_0/TautSpec.lean proofs/lean4/TautSpecDefs.lean`"
-            )
-        }
-    }
-    if committed_src != live_src {
-        return Err(
-            f"FAIL: `{committed_path}` drifted from live `coro_kit/kernels.taut` export; sync via `cp build/lean4_export/mod_0/TautSpec.lean proofs/lean4/TautSpecDefs.lean`"
-        )
-    }
-    match find_lake_bin() {
-        Some(lake_bin) => {
-            let r_lake = process.Process.spawn_capture(lake_bin, ["-d", f"{cwd}/proofs/lean4", "build"])
-            if r_lake.exit_code != 0 {
-                return Err(f"FAIL: `lake -d proofs/lean4 build` failed:\n{r_lake.stdout}\n{r_lake.stderr}")
-            }
-            io.println("LAKE IDE/LSP CHECK PASS: zero-drift proofs/lean4/TautSpecDefs.lean + `lake -d proofs/lean4 build` OK")
-        }
-        None => {
-            io.println("LAKE IDE/LSP CHECK PASS: zero-drift proofs/lean4/TautSpecDefs.lean (lake not in PATH)")
-        }
-    }
-    Ok(0)
-}
 
 pub fn main() Int {
     let cwd = env.Env.cwd()
@@ -74,7 +15,11 @@ pub fn main() Int {
     cfg.min_metatheory_thms = 40
 
     match verifykit.run_lean4_audit(cfg) {
-        Ok(_) => match verify_lake_ide_workspace(cwd, f"{cwd}/build/lean4_export/mod_0/TautSpec.lean") {
+        Ok(_) => match verifykit.verify_lake_workspace(
+            f"{cwd}/proofs/lean4/TautSpecDefs.lean",
+            f"{cwd}/build/lean4_export/mod_0/TautSpec.lean",
+            f"{cwd}/proofs/lean4",
+        ) {
             Ok(_) => 0
             Err(msg) => {
                 io.eprintln(msg)

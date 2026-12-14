@@ -4,8 +4,8 @@
 import std.verify
 
 /// Monotone bounded indentation increment for Wadler-Lindig `Nest(delta, doc)`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_indent_advance_monotone` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.pin("proofs/lean4/TautKitMetatheory.lean#fmt_indent_advance_monotone")
 pub pure fn fmt_indent_advance(cur_indent Int, delta Int) Int
     requires cur_indent >= 0 && cur_indent <= 4096 && delta >= 0 && delta <= 256
     ensures result == cur_indent + delta && result >= cur_indent && result <= 4352
@@ -41,8 +41,8 @@ pub pure fn edits_non_overlapping(end_a Int, start_b Int) Bool
 }
 
 /// Exact output document length after replacing `[start, end)` with `repl_len` bytes.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_edit_applied_len_ge_repl` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.pin("proofs/lean4/TautKitMetatheory.lean#fmt_edit_applied_len_ge_repl")
 pub pure fn edit_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
     requires doc_len >= 0 && doc_len <= 536870912
     requires start >= 0 && start <= 536870912 && end >= 0 && end <= 536870912
@@ -55,8 +55,8 @@ pub pure fn edit_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
 }
 
 /// Exact output document length after applying two sorted disjoint edits `[s1, e1)` and `[s2, e2)`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_edit_two_disjoint_comm_len` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.pin("proofs/lean4/TautKitMetatheory.lean#fmt_edit_two_disjoint_comm_len")
 pub pure fn edit_two_applied_len(
     doc_len Int,
     s1 Int,

@@ -8,7 +8,7 @@ on:
 
 jobs:
   macos-arm64:
-    name: macOS ARM64 (Fmt, Verify 9 Pkgs, Pins 33/33, DocTests, Kova + AOT live=0)
+    name: macOS ARM64 (Fmt, Verify 9 Pkgs, Pins 38/38, DocTests, Kova + AOT live=0)
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -39,11 +39,11 @@ jobs:
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
 
-      - name: Marmot Source Token-Hash Pins (33/33 + --self-test)
+      - name: Marmot Source Token-Hash Pins (38/38 + --self-test)
         run: |
           mkdir -p build
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
-          ./build/check_pins
+          ./build/check_pins --self-test
 
       - name: Pure-Taut Unit Tests (9 Packages — Kova + LLVM AOT Perceus live=0)
         run: |
@@ -57,7 +57,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   linux-x86_64:
-    name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 86 Thms, 4-Layer Coverage SARIF/LCOV)
+    name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 98 Thms, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -101,13 +101,13 @@ jobs:
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (46 Direct + 40 Metatheory = 86 Thms, 0 sorry) & Pins (33/33)
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (58 Direct + 40 Metatheory = 98 Thms, 0 sorry) & Pins (38/38)
         run: |
           mkdir -p build
           taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4
           ./build/verify_lean4
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
-          ./build/check_pins
+          ./build/check_pins --self-test
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |
@@ -128,7 +128,7 @@ jobs:
           cat build/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
 
   linux-arm64:
-    name: Linux AArch64 (Verify 9 Pkgs, Pins 33/33, Unit Tests, DocTests)
+    name: Linux AArch64 (Verify 9 Pkgs, Pins 38/38, Unit Tests, DocTests)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 50
     steps:
@@ -160,7 +160,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   windows-x86_64:
-    name: Windows x86_64 (PE-COFF Verify 9 Pkgs, Pins 33/33 & Unit Tests)
+    name: Windows x86_64 (PE-COFF Verify 9 Pkgs, Pins 38/38 & Unit Tests)
     runs-on: windows-2025
     timeout-minutes: 30
     steps:

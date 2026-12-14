@@ -62,12 +62,12 @@ pub pure fn format_diff_summary(expected Text, actual Text) Text {
 }
 
 pub record TestCase {
-    name            Text
-    bin             Text
-    args            List[Text]
-    expected_exit   Int
-    expected_stdout Text
-    exact_stdout    Bool
+    pub name            Text
+    pub bin             Text
+    pub args            List[Text]
+    pub expected_exit   Int
+    pub expected_stdout Text
+    pub exact_stdout    Bool
 }
 
 impl TestCase {
@@ -117,22 +117,22 @@ impl TestCase {
 }
 
 pub record TestResult {
-    name       Text
-    outcome    TestOutcome
-    elapsed_ms Int
-    exit_code  Int
-    stdout     Text
-    stderr     Text
+    pub name       Text
+    pub outcome    TestOutcome
+    pub elapsed_ms Int
+    pub exit_code  Int
+    pub stdout     Text
+    pub stderr     Text
 }
 
 /// Cross-platform E2E & differential test suite runner.
 pub record TestRunner {
-    suite_name Text
-    cases      List[TestCase]
-    results    List[TestResult]
-    passed     Int
-    failed     Int
-    skipped    Int
+    pub suite_name Text
+    cases          List[TestCase]
+    pub results    List[TestResult]
+    pub passed     Int
+    pub failed     Int
+    pub skipped    Int
 }
 
 impl TestRunner {

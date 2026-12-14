@@ -19,8 +19,8 @@ pub pure fn jit_tier_valid(tier Int) Bool
 /// 3. `Cold` (`0`) never bypasses `Tier1` (`1`) straight into `Tier2Queued` (`2`) or `Tier2Ready` (`3`).
 /// 4. Exhausted deopt budget (`deopt_count >= max_deopts`) blocks `Tier1 -> Tier2Queued` promotion.
 /// 5. Any deopt guard failure in `Tier2Ready` (`3`) transitions immediately to `DeoptFallback` (`4`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#jit_next_tier_in_bounds` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.pin("proofs/lean4/TautKitMetatheory.lean#jit_next_tier_in_bounds")
 pub pure fn jit_next_tier(
     cur_tier Int,
     call_count Int,
@@ -126,8 +126,8 @@ pub pure fn kir_stack_slot_align(off Int, align Int) Int
 }
 
 /// Aligns total KIR function stack frame size up to the universal 16-byte ABI stack alignment.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#kir_frame16_align_divisible` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.pin("proofs/lean4/TautKitMetatheory.lean#kir_frame16_align_divisible")
 pub pure fn kir_frame_total_bytes(local_bytes Int) Int
     requires local_bytes >= 0 && local_bytes <= 1073741824
     ensures result >= local_bytes && result % 16 == 0 && result < local_bytes + 16
@@ -143,4 +143,62 @@ pub pure fn kir_vreg_id_valid(vreg Int, count Int) Bool
     ensures result == (vreg >= 0 && vreg < count)
 {
     vreg >= 0 && vreg < count
+}
+
+/// Checks whether a loaded `libkova` ABI version meets the required minimum ABI floor (`>= 700`).
+@verify.checkfree
+pub pure fn kova_abi_compatible(actual_abi Int, min_abi Int) Bool
+    requires actual_abi >= 0 && actual_abi <= 100000
+    requires min_abi >= 700 && min_abi <= 100000
+    ensures result == (actual_abi >= min_abi)
+{
+    actual_abi >= min_abi
+}
+
+/// Packs two 16-bit unsigned fields `(lo, hi)` into a 32-bit `.kbc` v1 instruction header word.
+@verify.checkfree
+pub pure fn kbc_pack_u16_pair(lo Int, hi Int) Int
+    requires lo >= 0 && lo <= 65535
+    requires hi >= 0 && hi <= 65535
+    ensures result >= 0 && result <= 4294967295
+    ensures (result % 65536) == lo
+    ensures (result / 65536) == hi
+{
+    hi * 65536 + lo
+}
+
+/// Checks whether a `.kbc` v1 opcode ID is a CFG basic-block terminator (`60..=67`).
+@verify.checkfree
+pub pure fn kbc_is_terminator_op(op Int) Bool
+    ensures result == (op >= 60 && op <= 67)
+{
+    op >= 60 && op <= 67
+}
+
+/// Computes the minimum valid byte length of a `.kbc` v1 module with `fn_count` functions
+/// (16B header + >=4B module name len + 12B trailer + 16B per-function extended metadata).
+@verify.checkfree
+pub pure fn kbc_module_min_bytes(fn_count Int) Int
+    requires fn_count >= 0 && fn_count <= 1048576
+    ensures result >= 32
+    ensures result == 32 + fn_count * 16
+{
+    32 + fn_count * 16
+}
+
+/// Validates a KJIT v1 binary metadata header (`KJIT` magic `0x54494A4B` = 1414089291, version 1,
+/// at least 1 function, zero unresolved relocations, and `fn0_off` strictly inside `[0, code_len)`).
+@verify.checkfree
+pub pure fn kjit_meta_header_valid(
+    magic Int,
+    ver Int,
+    n_fn Int,
+    n_rel Int,
+    fn0_off Int,
+    code_len Int,
+) Bool
+    requires code_len >= 0 && code_len <= 1073741824
+    ensures result == (magic == 1414089291 && ver == 1 && n_fn >= 1 && n_rel == 0 && fn0_off >= 0 && fn0_off < code_len)
+{
+    magic == 1414089291 && ver == 1 && n_fn >= 1 && n_rel == 0 && fn0_off >= 0 && fn0_off < code_len
 }

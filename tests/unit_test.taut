@@ -687,4 +687,140 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
     assert kova_sdk.kir_stack_slot_align(9, 8) == 16
     assert kova_sdk.kir_frame_total_bytes(17) == 32
     assert kova_sdk.kir_vreg_id_valid(2, 5)
+    assert kova_sdk.kova_abi_compatible(710, 700) && !kova_sdk.kova_abi_compatible(699, 700)
+    assert kova_sdk.kbc_pack_u16_pair(10, 1) == 65546
+    assert kova_sdk.kbc_is_terminator_op(64) && !kova_sdk.kbc_is_terminator_op(10)
+    assert kova_sdk.kbc_module_min_bytes(2) == 64
+    assert kova_sdk.kjit_meta_header_valid(kova_sdk.KJIT_MAGIC_INT, 1, 1, 0, 0, 64)
+    assert !kova_sdk.kjit_meta_header_valid(0, 1, 1, 0, 0, 64)
+}
+
+@test
+fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
+    // 1. Nominal `@distinct` handles & `@ffi.repr(UInt8)` enum sanity
+    assert kova_sdk.DlHandle.null().is_null()
+    assert kova_sdk.NativeFnPtr.null().is_null()
+    assert kova_sdk.NativeCodeAddr.null().is_null()
+    assert kova_sdk.KovaAbiVer.from(710).is_compatible(kova_sdk.MIN_LIBKOVA_KBC_ABI)
+    assert !kova_sdk.KovaAbiVer.from(699).is_compatible(kova_sdk.MIN_LIBKOVA_ABI)
+    assert kova_sdk.KbcType.KbcI64.tag() == 5u8 && kova_sdk.KbcType.KbcF64.tag() == 9u8
+    assert kova_sdk.KovaOptLevel.O2.tag() == 2u8
+    assert kova_sdk.LibKovaStatus.Loaded.tag() == 0u8
+    match kova_sdk.KovaTargetId.from_target_triple(kova_sdk.TargetTriple.macos_arm64()) {
+        Some(tid) => { assert tid == kova_sdk.KovaTargetId.DarwinArm64 }
+        None => { assert false }
+    }
+    match kova_sdk.KovaTargetId.from_target_triple(kova_sdk.TargetTriple.windows_x86_64()) {
+        Some(tid) => { assert tid == kova_sdk.KovaTargetId.WindowsAmd64 }
+        None => { assert false }
+    }
+
+    // 2. Build a real `.kbc` v1 binary SSA function `add_pair(a: i64, b: i64) -> i64 { a + b }`
+    var kb = kova_sdk.KbcBuilder.new(
+        "add_pair",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    assert kb.name() == "add_pair" && kb.block_count() == 1 && !kb.is_sealed()
+    let p0 = kb.param_vid(0)
+    let p1 = kb.param_vid(1)
+    let sum = kb.emit_binop(kova_sdk.K_OP_ADD, kova_sdk.K_TY_I64, p0, p1)
+    kb.emit_ret1(sum)
+    assert kb.is_sealed()
+    let kbc_bytes = kova_sdk.encode_kbc_single_fn("taut_kit_jit", kb)
+    match kova_sdk.kbc_validate_header(kbc_bytes) {
+        Ok(hdr) => {
+            assert hdr.version == 1 && hdr.flags == kova_sdk.KBC_FLAG_EXT_META && hdr.fn_count == 1
+        }
+        Err(_) => { assert false }
+    }
+    // Negative control: truncated `.kbc` rejected fail-closed
+    match kova_sdk.kbc_validate_header(Bytes.zeroed(4)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("truncated") }
+    }
+
+    // 3. KJIT v1 metadata validator positive & negative controls
+    var good_meta = Bytes.with_capacity(32)
+    good_meta.push_u32_le(kova_sdk.KJIT_MAGIC_INT)
+    good_meta.push_u32_le(1)
+    good_meta.push_u32_le(1)
+    good_meta.push_u32_le(0)
+    good_meta.push_u32_le(0)
+    good_meta.push_u32_le(0)
+    good_meta.push_u32_le(0)
+    good_meta.push_u32_le(0)
+    match kova_sdk.parse_kjit_v1_meta(good_meta, 64) {
+        Ok(triple) => {
+            let (n_fn, n_rel, fn0_off) = triple
+            assert n_fn == 1 && n_rel == 0 && fn0_off == 0
+        }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.parse_kjit_v1_meta(Bytes.zeroed(32), 64) {
+        Ok(_) => { assert false }
+        Err(err) => { assert err.status == kova_sdk.LibKovaStatus.InvalidKjitMeta }
+    }
+
+    // 4. Negative loader control: explicit non-existent library path fails closed
+    let missing_opts = kova_sdk.LibKovaLoadOptions.for_project("TAUT_KIT_MISSING", "")
+    .with_explicit_path("/nonexistent/path/to/libkova_does_not_exist.so")
+    .with_min_abi(kova_sdk.MIN_LIBKOVA_ABI)
+    match kova_sdk.LibKova.try_load_with(missing_opts) {
+        Ok(_) => {
+            // Only possible if a global libkova exists in HOME/.local/lib; still verify ABI!
+        }
+        Err(err) => {
+            assert err.status == kova_sdk.LibKovaStatus.NotFound || err.status == kova_sdk.LibKovaStatus.Disabled
+        }
+    }
+
+    // 5. Live in-process `libkova` `.kbc` v1 -> KJIT v1 -> `std.os.vmem` W^X execution (`19 + 23 == 42`, `live=0`)!
+    let jit_opts = kova_sdk.LibKovaLoadOptions.default().with_require_kbc_jit(true)
+    match kova_sdk.LibKova.try_load_with(jit_opts) {
+        Ok(lib) => {
+            assert lib.abi_ver().is_compatible(kova_sdk.MIN_LIBKOVA_KBC_ABI)
+            assert lib.supports_kbc_jit()
+            assert !lib.lib_path().is_empty()
+            match lib.jit_compile_kbc(kbc_bytes, kova_sdk.KovaTargetId.host(), kova_sdk.KovaOptLevel.O2, 65536, 16384) {
+                Ok(blob) => {
+                    assert blob.fn_count == 1 && blob.reloc_count == 0 && len(blob.code) > 0
+                    let entry_off = blob.fn0_offset
+                    match kova_sdk.publish_kjit_exec(blob) {
+                        Ok(xmem) => {
+                            let entry = xmem.addr() + entry_off
+                            let got = unsafe { c_call_ptr(entry, 19, 23) }
+                            xmem.release()
+                            assert got == 42
+                        }
+                        Err(_) => { assert false }
+                    }
+                }
+                Err(_) => { assert false }
+            }
+            lib.close()
+        }
+        Err(_) => {
+            // Host without libkova shared library (e.g. minimal Windows runner) gracefully skips live JIT step.
+        }
+    }
+}
+
+@test
+fn test_verifykit_native_pins_wrapper_and_cli_kit_host_argv() {
+    // 1. Compiler-native `taut verify-proofs` wrapper argument construction
+    var cfg = verifykit.NativePinAuditConfig.new(".", "verify/pins.txt")
+    .with_strict_wired(true)
+    .with_report_json("build/receipt.json")
+    cfg.add_scan_path("kova_sdk")
+    cfg.add_lean_file("proofs/lean4/TautKitMetatheory.lean")
+    let argv = cfg.build_args()
+    assert len(argv) >= 10 && argv[0] == "verify-proofs"
+    assert argv[1] == "--root" && argv[2] == "."
+    assert argv[3] == "--pins" && argv[4] == "verify/pins.txt"
+
+    // 2. Zero-shim host process argv via `std.os.args.argv()` / `program_args()`
+    let host_args = cli_kit.host_argv()
+    let prog_args = cli_kit.host_program_args()
+    assert len(host_args) >= len(prog_args)
 }

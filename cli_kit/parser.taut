@@ -2,6 +2,7 @@
 
 import std.collections
 import std.ffi
+import std.os.args
 import std.text
 
 @ffi.repr(UInt8)
@@ -12,13 +13,13 @@ pub enum FlagKind {
 }
 
 pub record FlagSpec {
-    long_name     Text
-    short_name    Text
-    kind          FlagKind
-    value_name    Text
-    default_value Text
-    has_default   Bool
-    help          Text
+    pub long_name     Text
+    pub short_name    Text
+    pub kind          FlagKind
+    pub value_name    Text
+    pub default_value Text
+    pub has_default   Bool
+    pub help          Text
 }
 
 impl FlagSpec {
@@ -111,10 +112,10 @@ impl FlagSpec {
 }
 
 pub record Command {
-    name     Text
-    summary  Text
-    arg_hint Text
-    flags    List[FlagSpec]
+    pub name     Text
+    pub summary  Text
+    pub arg_hint Text
+    pub flags    List[FlagSpec]
 }
 
 impl Command {
@@ -149,12 +150,12 @@ impl Command {
 }
 
 pub record ParsedArgs {
-    command           Text
-    positionals       List[Text]
-    bool_flags        collections.Map[Text, Bool]
-    value_flags       collections.Map[Text, List[Text]]
-    help_requested    Bool
-    version_requested Bool
+    pub command           Text
+    pub positionals       List[Text]
+    bool_flags            collections.Map[Text, Bool]
+    value_flags           collections.Map[Text, List[Text]]
+    pub help_requested    Bool
+    pub version_requested Bool
 }
 
 impl ParsedArgs {
@@ -191,11 +192,11 @@ impl ParsedArgs {
 }
 
 pub record CliApp {
-    name         Text
-    version      Text
-    summary      Text
-    global_flags List[FlagSpec]
-    commands     List[Command]
+    pub name         Text
+    pub version      Text
+    pub summary      Text
+    pub global_flags List[FlagSpec]
+    pub commands     List[Command]
 }
 
 pure fn find_flag_long(flags List[FlagSpec], name Text) Option[FlagSpec] {
@@ -538,4 +539,19 @@ impl CliApp {
             }
         )
     }
+
+    /// Parses the current host process's CLI arguments (`std.os.args.program_args()`, zero raw OS shims).
+    pub fn parse_env(self) Result[ParsedArgs, Text] {
+        self.parse(args.program_args())
+    }
+}
+
+/// Returns the full host process argument vector (`argv[0..argc]`) via `std.os.args.argv()`.
+pub fn host_argv() List[Text] {
+    args.argv()
+}
+
+/// Returns host process arguments after the program name (`argv[1..]`) via `std.os.args.program_args()`.
+pub fn host_program_args() List[Text] {
+    args.program_args()
 }
