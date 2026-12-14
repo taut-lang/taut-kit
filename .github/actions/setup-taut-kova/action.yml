@@ -669,21 +669,25 @@ runs:
         if [ -n "$LIBKOVA" ]; then
           echo "KOVA_LIBKOVA=${LIBKOVA}" >> "$GITHUB_ENV"
           echo "TAUT_LIBKOVA=${LIBKOVA}" >> "$GITHUB_ENV"
-          IFS=',' read -ra L_VARS <<< "$EXTRA_LIBKOVA_VARS"
-          for v in "${L_VARS[@]}"; do
+          if [ -n "${EXTRA_LIBKOVA_VARS:-}" ]; then
+            IFS=',' read -ra L_VARS <<< "$EXTRA_LIBKOVA_VARS"
+            for v in ${L_VARS[@]+"${L_VARS[@]}"}; do
+              v="${v// /}"
+              if [ -n "$v" ]; then
+                echo "${v}=${LIBKOVA}" >> "$GITHUB_ENV"
+              fi
+            done
+          fi
+        fi
+        if [ -n "${EXTRA_KOVA_BIN_VARS:-}" ]; then
+          IFS=',' read -ra B_VARS <<< "$EXTRA_KOVA_BIN_VARS"
+          for v in ${B_VARS[@]+"${B_VARS[@]}"}; do
             v="${v// /}"
             if [ -n "$v" ]; then
-              echo "${v}=${LIBKOVA}" >> "$GITHUB_ENV"
+              echo "${v}=${KOVA_BIN}" >> "$GITHUB_ENV"
             fi
           done
         fi
-        IFS=',' read -ra B_VARS <<< "$EXTRA_KOVA_BIN_VARS"
-        for v in "${B_VARS[@]}"; do
-          v="${v// /}"
-          if [ -n "$v" ]; then
-            echo "${v}=${KOVA_BIN}" >> "$GITHUB_ENV"
-          fi
-        done
 
         {
           echo "taut_bin=${TAUT_BIN}"
