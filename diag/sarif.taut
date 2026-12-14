@@ -91,10 +91,10 @@ pub pure fn to_lsp_diagnostic_json(d Diagnostic, sm SourceMap, source Text) Text
 
 /// SARIF v2.1.0 report builder compatible with GitHub Code Scanning & PR inline annotations.
 pub record SarifReport {
-    tool_name    Text
-    tool_version Text
-    info_uri     Text
-    diagnostics  List[Diagnostic]
+    pub tool_name    Text
+    pub tool_version Text
+    pub info_uri     Text
+    pub diagnostics  List[Diagnostic]
 }
 
 impl SarifReport {

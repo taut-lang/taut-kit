@@ -1,5 +1,6 @@
-// tools/check_pins/main.taut — Dogfoods `verifykit.PinManifest` for `taut-kit` itself (~25 LOC!).
+// tools/check_pins/main.taut — Dogfoods `verifykit.PinManifest` + `std.os.args` for `taut-kit`.
 
+import std.os.args
 import std.os.env
 import verifykit
 
@@ -42,7 +43,17 @@ pub fn main() Int {
     manifest.add("kova_sdk/kernels.taut", "kir_stack_slot_align", "Lean4:DirectExport+KirAlign")
     manifest.add("kova_sdk/kernels.taut", "kir_frame_total_bytes", "Lean4:DirectExport+KirFrame16")
     manifest.add("kova_sdk/kernels.taut", "kir_vreg_id_valid", "Lean4:DirectExport+KirVReg")
+    manifest.add("kova_sdk/kernels.taut", "kova_abi_compatible", "Lean4:DirectExport+LibKovaAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_pack_u16_pair", "Lean4:DirectExport+KbcPack")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_terminator_op", "Lean4:DirectExport+KbcTerm")
+    manifest.add("kova_sdk/kernels.taut", "kbc_module_min_bytes", "Lean4:DirectExport+KbcHeader")
+    manifest.add("kova_sdk/kernels.taut", "kjit_meta_header_valid", "Lean4:DirectExport+KjitMeta")
 
-    let update_mode = env.Env.get("TAUT_KIT_PINS_UPDATE").unwrap_or("0") == "1"
-    manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", true, update_mode)
+    var update_mode = env.Env.get("TAUT_KIT_PINS_UPDATE").unwrap_or("0") == "1"
+    var self_test = true
+    for _, a in args.program_args() {
+        if a == "--update" { update_mode = true }
+        if a == "--self-test" { self_test = true }
+    }
+    manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", self_test, update_mode)
 }

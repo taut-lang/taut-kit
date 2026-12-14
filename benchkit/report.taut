@@ -5,11 +5,11 @@ import std.text
 import verifykit
 
 pub record BenchRow {
-    workload       Text
-    candidate_name Text
-    baseline_name  Text
-    candidate      BenchStats
-    baseline       BenchStats
+    pub workload       Text
+    pub candidate_name Text
+    pub baseline_name  Text
+    pub candidate      BenchStats
+    pub baseline       BenchStats
 }
 
 impl BenchRow {
@@ -41,13 +41,13 @@ impl BenchRow {
 }
 
 pub record MetricsReport {
-    project      Text
-    version      Text
-    commit_sha   Text
-    platform     Text
-    rows         List[BenchRow]
-    has_receipt  Bool
-    receipt      verifykit.VerificationReceipt
+    pub project     Text
+    pub version     Text
+    pub commit_sha  Text
+    pub platform    Text
+    pub rows        List[BenchRow]
+    pub has_receipt Bool
+    pub receipt     verifykit.VerificationReceipt
 }
 
 impl MetricsReport {

@@ -8,12 +8,13 @@ import std.collections
 import std.crypto
 import std.os.fs
 import std.os.io
+import std.os.process
 import std.text
 
 pub record PinTarget {
-    file_path Text
-    fn_name   Text
-    proof_ref Text
+    pub file_path Text
+    pub fn_name   Text
+    pub proof_ref Text
 }
 
 impl PinTarget {
@@ -27,18 +28,18 @@ impl PinTarget {
 }
 
 pub record PinDrift {
-    key       Text
-    proof_ref Text
-    expected  Text
-    actual    Text
-    missing   Bool
+    pub key       Text
+    pub proof_ref Text
+    pub expected  Text
+    pub actual    Text
+    pub missing   Bool
 }
 
 pub record PinAuditReport {
-    total      Int
-    matched    Int
-    mismatched Int
-    drifts     List[PinDrift]
+    pub total      Int
+    pub matched    Int
+    pub mismatched Int
+    pub drifts     List[PinDrift]
 }
 
 impl PinAuditReport {
@@ -347,6 +348,151 @@ pub pure fn run_pin_self_test() Result[Bool, Text] {
         return Err("NEGATIVE CONTROL FAILED: 1-token edit produced identical SHA-256 hash")
     }
     Ok(true)
+}
+
+/// Configuration for delegating pin + `@verify.pin` + Lean 4 verification to the compiler-native
+/// `taut verify-proofs` auditor (`D-67` / `DEF-86b` wired reachability + standalone Lean 4 checks).
+pub record NativePinAuditConfig {
+    pub root_dir        Text
+    pub pins_manifest   Text
+    pub scan_paths      List[Text]
+    pub lean_files      List[Text]
+    pub strict_wired    Bool
+    pub update_pins     Bool
+    pub report_json_out Text
+    pub taut_bin        Text
+}
+
+pub record NativePinAuditResult {
+    pub exit_code Int
+    pub stdout    Text
+    pub stderr    Text
+}
+
+impl NativePinAuditConfig {
+    pub fn new(root_dir Text, pins_manifest Text) NativePinAuditConfig {
+        NativePinAuditConfig {
+            root_dir,
+            pins_manifest,
+            scan_paths = [],
+            lean_files = [],
+            strict_wired = false,
+            update_pins = false,
+            report_json_out = "",
+            taut_bin = discover_tool_bin("taut"),
+        }
+    }
+
+    pub fn add_scan_path(inout self, path Text) {
+        self.scan_paths.push(path)
+    }
+
+    pub fn add_lean_file(inout self, path Text) {
+        self.lean_files.push(path)
+    }
+
+    pub pure fn with_strict_wired(self, strict Bool) NativePinAuditConfig {
+        NativePinAuditConfig {
+            root_dir = self.root_dir,
+            pins_manifest = self.pins_manifest,
+            scan_paths = self.scan_paths,
+            lean_files = self.lean_files,
+            strict_wired = strict,
+            update_pins = self.update_pins,
+            report_json_out = self.report_json_out,
+            taut_bin = self.taut_bin,
+        }
+    }
+
+    pub pure fn with_update_pins(self, update Bool) NativePinAuditConfig {
+        NativePinAuditConfig {
+            root_dir = self.root_dir,
+            pins_manifest = self.pins_manifest,
+            scan_paths = self.scan_paths,
+            lean_files = self.lean_files,
+            strict_wired = self.strict_wired,
+            update_pins = update,
+            report_json_out = self.report_json_out,
+            taut_bin = self.taut_bin,
+        }
+    }
+
+    pub pure fn with_report_json(self, path Text) NativePinAuditConfig {
+        NativePinAuditConfig {
+            root_dir = self.root_dir,
+            pins_manifest = self.pins_manifest,
+            scan_paths = self.scan_paths,
+            lean_files = self.lean_files,
+            strict_wired = self.strict_wired,
+            update_pins = self.update_pins,
+            report_json_out = path,
+            taut_bin = self.taut_bin,
+        }
+    }
+
+    pub pure fn with_taut_bin(self, bin Text) NativePinAuditConfig {
+        NativePinAuditConfig {
+            root_dir = self.root_dir,
+            pins_manifest = self.pins_manifest,
+            scan_paths = self.scan_paths,
+            lean_files = self.lean_files,
+            strict_wired = self.strict_wired,
+            update_pins = self.update_pins,
+            report_json_out = self.report_json_out,
+            taut_bin = bin,
+        }
+    }
+
+    /// Builds the exact argument vector passed to `taut verify-proofs`.
+    pub pure fn build_args(self) List[Text] {
+        var argv List[Text] = ["verify-proofs"]
+        if !self.root_dir.is_empty() {
+            argv.push("--root")
+            argv.push(self.root_dir)
+        }
+        if !self.pins_manifest.is_empty() {
+            argv.push("--pins")
+            argv.push(self.pins_manifest)
+        }
+        for _, sp in self.scan_paths {
+            argv.push("--scan")
+            argv.push(sp)
+        }
+        for _, lf in self.lean_files {
+            argv.push("--lean")
+            argv.push(lf)
+        }
+        if self.strict_wired {
+            argv.push("--strict-wired")
+        }
+        if self.update_pins {
+            argv.push("--update-pins")
+        }
+        if !self.report_json_out.is_empty() {
+            argv.push("--report-json")
+            argv.push(self.report_json_out)
+        }
+        argv
+    }
+
+    /// Invokes compiler-native `taut verify-proofs` directly and fails closed on non-zero exit.
+    pub fn run(self) Result[NativePinAuditResult, Text] {
+        let argv = self.build_args()
+        let res = process.Process.spawn_capture(self.taut_bin, argv)
+        if res.exit_code != 0 {
+            return Err(f"taut verify-proofs failed (exit={res.exit_code}):\n{res.stdout}\n{res.stderr}")
+        }
+        Ok(NativePinAuditResult {
+                exit_code = res.exit_code,
+                stdout = res.stdout,
+                stderr = res.stderr,
+        })
+    }
+}
+
+/// Convenience wrapper for downstream repos replacing local `tools/check_pins` + `tools/verify_lean4`.
+pub fn verify_native_pins(cfg NativePinAuditConfig) Result[NativePinAuditResult, Text] {
+    cfg.run()
 }
 
 /// Verifies every target in `manifest` fail-closed.

@@ -4,14 +4,14 @@ import diag
 import std.text
 
 pub record ServerCapabilities {
-    hover_provider            Bool
-    definition_provider       Bool
-    completion_provider       Bool
-    code_action_provider      Bool
-    inlay_hint_provider       Bool
-    semantic_token_types      List[Text]
-    semantic_token_modifiers  List[Text]
-    incremental_sync          Bool
+    pub hover_provider           Bool
+    pub definition_provider      Bool
+    pub completion_provider      Bool
+    pub code_action_provider     Bool
+    pub inlay_hint_provider      Bool
+    pub semantic_token_types     List[Text]
+    pub semantic_token_modifiers List[Text]
+    pub incremental_sync         Bool
 }
 
 impl ServerCapabilities {
@@ -91,9 +91,9 @@ pub pure fn build_publish_diagnostics(
 }
 
 pub record Hover {
-    markdown  Text
-    has_range Bool
-    range     LspRange
+    pub markdown  Text
+    pub has_range Bool
+    pub range     LspRange
 }
 
 impl Hover {
@@ -121,8 +121,8 @@ impl Hover {
 }
 
 pub record Location {
-    uri   Text
-    range LspRange
+    pub uri   Text
+    pub range LspRange
 }
 
 impl Location {
@@ -136,10 +136,10 @@ impl Location {
 }
 
 pub record CompletionItem {
-    label       Text
-    kind        Int
-    detail      Text
-    insert_text Text
+    pub label       Text
+    pub kind        Int
+    pub detail      Text
+    pub insert_text Text
 }
 
 impl CompletionItem {
@@ -173,8 +173,8 @@ pub pure fn encode_completion_list(items List[CompletionItem], is_incomplete Boo
 }
 
 pub record LspTextEdit {
-    range    LspRange
-    new_text Text
+    pub range    LspRange
+    pub new_text Text
 }
 
 impl LspTextEdit {
@@ -188,10 +188,10 @@ impl LspTextEdit {
 }
 
 pub record CodeAction {
-    title Text
-    kind  Text
-    uri   Text
-    edits List[LspTextEdit]
+    pub title Text
+    pub kind  Text
+    pub uri   Text
+    pub edits List[LspTextEdit]
 }
 
 impl CodeAction {
@@ -218,9 +218,9 @@ impl CodeAction {
 }
 
 pub record InlayHint {
-    position LspPos
-    label    Text
-    kind     Int
+    pub position LspPos
+    pub label    Text
+    pub kind     Int
 }
 
 impl InlayHint {
@@ -241,11 +241,11 @@ impl InlayHint {
 
 /// Absolute semantic token (sorted by `(line, start_char)` before LSP delta encoding).
 pub record SemanticToken {
-    line       Int
-    start_char Int
-    length     Int
-    token_type Int
-    modifiers  Int
+    pub line       Int
+    pub start_char Int
+    pub length     Int
+    pub token_type Int
+    pub modifiers  Int
 } where line >= 0 && start_char >= 0 && length >= 0 && token_type >= 0 && modifiers >= 0
 
 impl SemanticToken {
@@ -293,12 +293,12 @@ pub pure fn encode_semantic_tokens_json(tokens List[SemanticToken]) Text {
 
 /// Verification proof goal item for Taut's custom `taut/proofGoals` LSP notification.
 pub record ProofGoal {
-    goal_id    Text
-    layer      Text
-    status     Text
-    line       Int
-    hypothesis Text
-    conclusion Text
+    pub goal_id    Text
+    pub layer      Text
+    pub status     Text
+    pub line       Int
+    pub hypothesis Text
+    pub conclusion Text
 } where line >= 1
 
 impl ProofGoal {

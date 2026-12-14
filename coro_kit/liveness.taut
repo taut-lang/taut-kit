@@ -5,14 +5,14 @@
 
 /// Frontend MIR SSA value candidate for coroutine frame packing.
 pub record CoroVal {
-    id           Int
-    name         Text
-    size_bytes   Int
-    align_bytes  Int
-    is_gc_ptr    Bool
-    has_self_ref Bool
-    def_seg      Int
-    use_segs     List[Int]
+    pub id           Int
+    pub name         Text
+    pub size_bytes   Int
+    pub align_bytes  Int
+    pub is_gc_ptr    Bool
+    pub has_self_ref Bool
+    pub def_seg      Int
+    pub use_segs     List[Int]
 }
 
 impl CoroVal {
@@ -68,10 +68,10 @@ impl CoroVal {
 /// Basic-block / suspension segment in a coroutine CFG.
 /// If `ends_with_suspend == true`, control yields at `suspend_state_id` before resuming in `succs`.
 pub record CfgSegment {
-    id                Int
-    succs             List[Int]
-    ends_with_suspend Bool
-    suspend_state_id  Int
+    pub id                Int
+    pub succs             List[Int]
+    pub ends_with_suspend Bool
+    pub suspend_state_id  Int
 }
 
 impl CfgSegment {
@@ -98,12 +98,12 @@ impl CfgSegment {
 
 pub record LivenessResult {
     /// Bitmask of suspend states (`1 << state_id`) across which value `val_idx` is live.
-    live_state_masks    List[Int]
+    pub live_state_masks    List[Int]
     /// Indices into `CoroMirFn.vals` that cross >= 1 suspend point (must live in frame).
-    spilled_val_ids     List[Int]
+    pub spilled_val_ids     List[Int]
     /// Indices into `CoroMirFn.vals` that never cross a suspend point (stay on native stack!).
-    stack_only_val_ids  List[Int]
-    suspend_state_count Int
+    pub stack_only_val_ids  List[Int]
+    pub suspend_state_count Int
 }
 
 impl LivenessResult {

@@ -4,9 +4,9 @@ import std.mem
 import std.text
 
 pub record BenchSample {
-    elapsed_us  Int
-    peak_rss_kb Int
-    checksum    Text
+    pub elapsed_us  Int
+    pub peak_rss_kb Int
+    pub checksum    Text
 } where elapsed_us >= 0 && peak_rss_kb >= 0
 
 impl BenchSample {
@@ -18,17 +18,17 @@ impl BenchSample {
 }
 
 pub record BenchStats {
-    count               Int
-    min_us              Int
-    p25_us              Int
-    median_us           Int
-    mean_us             Int
-    p75_us              Int
-    iqr_us              Int
-    max_us              Int
-    peak_rss_kb         Int
-    checksum            Text
-    checksum_consistent Bool
+    pub count               Int
+    pub min_us              Int
+    pub p25_us              Int
+    pub median_us           Int
+    pub mean_us             Int
+    pub p75_us              Int
+    pub iqr_us              Int
+    pub max_us              Int
+    pub peak_rss_kb         Int
+    pub checksum            Text
+    pub checksum_consistent Bool
 }
 
 pure fn sort_ints(vals List[Int]) List[Int] {

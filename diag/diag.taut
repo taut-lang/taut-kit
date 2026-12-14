@@ -62,9 +62,9 @@ impl Severity {
 
 /// Annotated span attached to a `Diagnostic` (`primary = true` draws `^^^`, secondary draws `---`).
 pub record Label {
-    span    Span
-    message Text
-    primary Bool
+    pub span    Span
+    pub message Text
+    pub primary Bool
 }
 
 impl Label {
@@ -79,11 +79,11 @@ impl Label {
 
 /// Structured compiler/verifier diagnostic with error code, primary/secondary labels & notes.
 pub record Diagnostic {
-    severity Severity
-    code     Text
-    message  Text
-    labels   List[Label]
-    notes    List[Text]
+    pub severity Severity
+    pub code     Text
+    pub message  Text
+    pub labels   List[Label]
+    pub notes    List[Text]
 }
 
 impl Diagnostic {

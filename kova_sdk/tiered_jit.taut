@@ -50,11 +50,11 @@ impl JitTier {
 }
 
 pub record TieredJitPolicy {
-    tier1_threshold Int
-    tier2_threshold Int
-    osr_threshold   Int
-    max_deopts      Int
-    twc_abi_version Int
+    pub tier1_threshold Int
+    pub tier2_threshold Int
+    pub osr_threshold   Int
+    pub max_deopts      Int
+    pub twc_abi_version Int
 } where tier1_threshold >= 1
     && tier2_threshold >= 1
     && osr_threshold >= 1
@@ -102,22 +102,22 @@ impl TieredJitPolicy {
 }
 
 pub record FnProfile {
-    fn_id       Int
-    name        Text
-    code_hash   Text
-    tier        JitTier
-    calls       Int
-    backedges   Int
-    deopts      Int
-    osr_entries Int
+    pub fn_id       Int
+    pub name        Text
+    pub code_hash   Text
+    pub tier        JitTier
+    pub calls       Int
+    pub backedges   Int
+    pub deopts      Int
+    pub osr_entries Int
 }
 
 pub record TwcCacheEntry {
-    cache_key        Text
-    target_name      Text
-    abi_version      Int
-    code_bytes       Int
-    native_blob_hash Text
+    pub cache_key        Text
+    pub target_name      Text
+    pub abi_version      Int
+    pub code_bytes       Int
+    pub native_blob_hash Text
 }
 
 /// Content-addressed `.twc` cache key combining target triple, ABI version, and source bytecode digest.

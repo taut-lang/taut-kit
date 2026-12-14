@@ -1,16 +1,99 @@
 name: Setup Taut & Kova Toolchain
-description: Install Taut (bin/taut + share/taut/std) and Kova (bin/kova + lib/libkova) with decoupled caches, ~5s rolling nightly prebuilt fast-path (SHA-256 verified), and Cargo-cached zero-libcurl source fallback across macOS, Linux (x86_64/arm64), and Windows.
+description: >
+  Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
+  (1) decoupled actions/cache keys for taut and kova so Kova commits never rebuild Rust taut,
+  (2) ~5s rolling nightly prebuilt fast-path with strict SHA-256 verification (including optional required libkova),
+  (3) Cargo-cached zero-libcurl source fallback (--no-default-features --locked),
+  (4) optional cached Lean 4 (elan) setup, and
+  (5) unified PATH/ENV/output exports (TAUT_STD_DIR, TAUT_CACHE_DIR, KOVA_BIN, KOVA_LIBKOVA, TAUT_LIBKOVA, plus project-specific aliases).
+
+inputs:
+  taut-ref:
+    description: Git ref or 40-char commit SHA of taut-lang/taut to resolve (default refs/heads/main)
+    required: false
+    default: 'refs/heads/main'
+  kova-ref:
+    description: Git ref or 40-char commit SHA of taut-lang/kova to resolve (default refs/heads/main)
+    required: false
+    default: 'refs/heads/main'
+  require-libkova:
+    description: Require lib/libkova.{dylib,so} to be present on Unix nightly fast-path (else fall back to source build)
+    required: false
+    default: 'false'
+  libkova-env-var:
+    description: Optional comma-separated extra env var name(s) to export with libkova path (e.g. CARVE_LIBKOVA, GANTRY_LIBKOVA, PIVOT_LIBKOVA)
+    required: false
+    default: ''
+  kova-bin-env-var:
+    description: Optional comma-separated extra env var name(s) to export with kova binary path (e.g. CARVE_KOVA_BIN, GANTRY_KOVA_BIN)
+    required: false
+    default: ''
+  install-lean:
+    description: Optionally install and cache Lean 4 (elan) toolchain
+    required: false
+    default: 'false'
+  lean-version:
+    description: Lean 4 toolchain spec when install-lean is true
+    required: false
+    default: 'leanprover/lean4:v4.36.0'
+
+outputs:
+  taut_sha:
+    description: Full resolved commit SHA of taut-lang/taut
+    value: ${{ steps.meta.outputs.taut_sha }}
+  taut_sha_short:
+    description: Short 12-char commit SHA of taut-lang/taut
+    value: ${{ steps.meta.outputs.taut_sha_short }}
+  kova_sha:
+    description: Full resolved commit SHA of taut-lang/kova
+    value: ${{ steps.meta.outputs.kova_sha }}
+  kova_sha_short:
+    description: Short 12-char commit SHA of taut-lang/kova
+    value: ${{ steps.meta.outputs.kova_sha_short }}
+  triple:
+    description: Canonical host target triple
+    value: ${{ steps.meta.outputs.taut_triple }}
+  taut_triple:
+    description: Resolved Taut target triple
+    value: ${{ steps.meta.outputs.taut_triple }}
+  kova_triple:
+    description: Resolved Kova target triple
+    value: ${{ steps.meta.outputs.kova_triple }}
+  taut_bin:
+    description: Absolute path to installed taut binary
+    value: ${{ steps.export_unix.outputs.taut_bin || steps.export_win.outputs.taut_bin }}
+  taut_std_dir:
+    description: Absolute path to installed Taut std directory
+    value: ${{ steps.export_unix.outputs.taut_std_dir || steps.export_win.outputs.taut_std_dir }}
+  kova_bin:
+    description: Absolute path to installed kova binary
+    value: ${{ steps.export_unix.outputs.kova_bin || steps.export_win.outputs.kova_bin }}
+  libkova_path:
+    description: Absolute path to installed libkova shared library (if available)
+    value: ${{ steps.export_unix.outputs.libkova_path || steps.export_win.outputs.libkova_path }}
 
 runs:
   using: composite
   steps:
-    - name: Resolve latest taut-lang/taut & taut-lang/kova main SHAs and target triples
+    - name: Resolve taut-lang/taut & taut-lang/kova SHAs and target triples
       id: meta
       shell: bash
+      env:
+        INPUT_TAUT_REF: ${{ inputs.taut-ref }}
+        INPUT_KOVA_REF: ${{ inputs.kova-ref }}
       run: |
         set -euo pipefail
-        TAUT_SHA=$(git ls-remote https://github.com/taut-lang/taut.git refs/heads/main | awk '{print $1}')
-        KOVA_SHA=$(git ls-remote https://github.com/taut-lang/kova.git refs/heads/main | awk '{print $1}')
+        resolve_sha() {
+          local repo="$1"
+          local ref="$2"
+          if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "$ref"
+          else
+            git ls-remote "https://github.com/${repo}.git" "$ref" | awk '{print $1}' | head -n 1
+          fi
+        }
+        TAUT_SHA=$(resolve_sha "taut-lang/taut" "$INPUT_TAUT_REF")
+        KOVA_SHA=$(resolve_sha "taut-lang/kova" "$INPUT_KOVA_REF")
         if [ -z "$TAUT_SHA" ] || [ -z "$KOVA_SHA" ]; then
           echo "ERROR: failed to resolve upstream SHAs (taut='${TAUT_SHA}', kova='${KOVA_SHA}')" >&2
           exit 1
@@ -36,7 +119,7 @@ runs:
           echo "kova_alt_triple=${KOVA_ALT_TRIPLE}"
           echo "ext=${EXT}"
         } >> "$GITHUB_OUTPUT"
-        echo "Resolved taut@main=${TAUT_SHA} (${TAUT_TRIPLE}), kova@main=${KOVA_SHA} (${KOVA_TRIPLE})"
+        echo "Resolved taut=${TAUT_SHA} (${TAUT_TRIPLE}), kova=${KOVA_SHA} (${KOVA_TRIPLE})"
 
     # =========================================================================
     # 1. Ensure Native Host Tooling (Z3, Clang, LLD) before fallback / CI steps
@@ -122,7 +205,7 @@ runs:
           MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
         fi
         if [ "$MANIFEST_SHA" != "$TAUT_SHA" ]; then
-          echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved main (${TAUT_SHA}); falling back to source build."
+          echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TAUT_SHA}); falling back to source build."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -196,7 +279,7 @@ runs:
         try {
           $manifest = Invoke-RestMethod -Uri "$BaseUrl/nightly-manifest.json" -TimeoutSec 15
           if ($manifest.sha -ne $TautSha) {
-            Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved main ($TautSha); falling back to source build."
+            Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved ($TautSha); falling back to source build."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
@@ -312,12 +395,14 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/kova-prefix
-        key: kova-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}
+        key: kova-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}
 
     - name: Fast-path download rolling nightly Kova prebuilt (Unix, SHA-256 verified)
       id: kova_nightly_unix
       if: steps.kova_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.kova_triple != ''
       shell: bash
+      env:
+        REQUIRE_LIBKOVA: ${{ inputs.require-libkova }}
       run: |
         set -euo pipefail
         KOVA_SHA="${{ steps.meta.outputs.kova_sha }}"
@@ -341,7 +426,7 @@ runs:
           MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
         fi
         if [ "$MANIFEST_SHA" != "$KOVA_SHA" ]; then
-          echo "Kova nightly SHA (${MANIFEST_SHA:-none}) != resolved main (${KOVA_SHA}); falling back to source build."
+          echo "Kova nightly SHA (${MANIFEST_SHA:-none}) != resolved (${KOVA_SHA}); falling back to source build."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -381,8 +466,14 @@ runs:
         mkdir -p "${DL_DIR}/unpack"
         tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${DL_DIR}/unpack"
         KOVA_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/kova" | head -n 1 || true)
-        if [ -z "$KOVA_BIN" ]; then
-          echo "Unexpected archive layout in ${ARCHIVE}; falling back to source build."
+        if [ "${{ runner.os }}" = "macOS" ]; then
+          LIB_NAME="libkova.dylib"
+        else
+          LIB_NAME="libkova.so"
+        fi
+        LIB_PATH=$(find "${DL_DIR}/unpack" -type f -path "*/lib/${LIB_NAME}" | head -n 1 || true)
+        if [ -z "$KOVA_BIN" ] || { [ "$REQUIRE_LIBKOVA" = "true" ] && [ -z "$LIB_PATH" ]; }; then
+          echo "Unexpected archive layout in ${ARCHIVE} (kova='${KOVA_BIN}', lib='${LIB_PATH}'); falling back to source build."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -390,12 +481,8 @@ runs:
         mkdir -p "$PREFIX/bin" "$PREFIX/lib"
         cp "$KOVA_BIN" "$PREFIX/bin/kova"
         chmod +x "$PREFIX/bin/kova"
-        if [ "${{ runner.os }}" = "macOS" ]; then
-          LIB_PATH=$(find "${DL_DIR}/unpack" -type f -path "*/lib/libkova.dylib" | head -n 1 || true)
-          if [ -n "$LIB_PATH" ]; then cp "$LIB_PATH" "$PREFIX/lib/libkova.dylib"; fi
-        else
-          LIB_PATH=$(find "${DL_DIR}/unpack" -type f -path "*/lib/libkova.so" | head -n 1 || true)
-          if [ -n "$LIB_PATH" ]; then cp "$LIB_PATH" "$PREFIX/lib/libkova.so"; fi
+        if [ -n "$LIB_PATH" ]; then
+          cp "$LIB_PATH" "$PREFIX/lib/${LIB_NAME}"
         fi
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/kova" --version >/dev/null 2>&1; then
@@ -424,7 +511,7 @@ runs:
         try {
           $manifest = Invoke-RestMethod -Uri "$BaseUrl/nightly-manifest.json" -TimeoutSec 15
           if ($manifest.sha -ne $KovaSha) {
-            Write-Host "Kova nightly SHA ($($manifest.sha)) != resolved main ($KovaSha); falling back to source build."
+            Write-Host "Kova nightly SHA ($($manifest.sha)) != resolved ($KovaSha); falling back to source build."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
@@ -451,9 +538,11 @@ runs:
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
+          $kovaDll = Get-ChildItem -Path "$DlDir\unpack" -Filter "libkova.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
           New-Item -ItemType Directory -Force -Path "$Prefix\bin", "$Prefix\lib" | Out-Null
           Copy-Item $kovaBin.FullName "$Prefix\bin\kova.exe"
+          if ($kovaDll) { Copy-Item $kovaDll.FullName "$Prefix\lib\libkova.dll" }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\kova.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
@@ -519,38 +608,142 @@ runs:
         Remove-Item -Recurse -Force $KovaSrc
 
     # =========================================================================
-    # 4. Export PATH/ENV
+    # 4. Optional Cached Lean 4 (elan) Setup
+    # =========================================================================
+    - name: Restore cached Lean 4 (elan) toolchain
+      if: inputs.install-lean == 'true' && runner.os != 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: ~/.elan
+        key: elan-${{ runner.os }}-${{ runner.arch }}-${{ inputs.lean-version }}
+
+    - name: Install Lean 4 (elan)
+      if: inputs.install-lean == 'true' && runner.os != 'Windows'
+      shell: bash
+      env:
+        LEAN_VERSION: ${{ inputs.lean-version }}
+      run: |
+        set -euo pipefail
+        if [ ! -x "$HOME/.elan/bin/lean" ]; then
+          if ! command -v curl >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq curl
+          fi
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$LEAN_VERSION"
+        fi
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+        "$HOME/.elan/bin/lean" --version
+
+    # =========================================================================
+    # 5. Export PATH, ENV, and Action Outputs
     # =========================================================================
     - name: Export Taut & Kova PATH/ENV (Unix)
+      id: export_unix
       if: runner.os != 'Windows'
       shell: bash
+      env:
+        EXTRA_LIBKOVA_VARS: ${{ inputs.libkova-env-var }}
+        EXTRA_KOVA_BIN_VARS: ${{ inputs.kova-bin-env-var }}
       run: |
+        set -euo pipefail
         TAUT_PREFIX="${{ runner.temp }}/taut-prefix"
         KOVA_PREFIX="${{ runner.temp }}/kova-prefix"
+        TAUT_BIN="${TAUT_PREFIX}/bin/taut"
+        TAUT_STD="${TAUT_PREFIX}/share/taut/std"
+        KOVA_BIN="${KOVA_PREFIX}/bin/kova"
+        LIBKOVA=""
+        if [ "${{ runner.os }}" = "macOS" ] && [ -f "${KOVA_PREFIX}/lib/libkova.dylib" ]; then
+          LIBKOVA="${KOVA_PREFIX}/lib/libkova.dylib"
+        elif [ -f "${KOVA_PREFIX}/lib/libkova.so" ]; then
+          LIBKOVA="${KOVA_PREFIX}/lib/libkova.so"
+        fi
+
         echo "${TAUT_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "${KOVA_PREFIX}/bin" >> "$GITHUB_PATH"
-        echo "TAUT_STD_DIR=${TAUT_PREFIX}/share/taut/std" >> "$GITHUB_ENV"
+        echo "TAUT_STD_DIR=${TAUT_STD}" >> "$GITHUB_ENV"
+        echo "KOVA_BIN=${KOVA_BIN}" >> "$GITHUB_ENV"
         if [ -z "${TAUT_CACHE_DIR:-}" ]; then
           mkdir -p "${{ runner.temp }}/taut-cache"
           echo "TAUT_CACHE_DIR=${{ runner.temp }}/taut-cache" >> "$GITHUB_ENV"
         fi
-        "${TAUT_PREFIX}/bin/taut" --version
-        "${KOVA_PREFIX}/bin/kova" --version
+        if [ -n "$LIBKOVA" ]; then
+          echo "KOVA_LIBKOVA=${LIBKOVA}" >> "$GITHUB_ENV"
+          echo "TAUT_LIBKOVA=${LIBKOVA}" >> "$GITHUB_ENV"
+          if [ -n "${EXTRA_LIBKOVA_VARS:-}" ]; then
+            IFS=',' read -ra L_VARS <<< "$EXTRA_LIBKOVA_VARS"
+            for v in ${L_VARS[@]+"${L_VARS[@]}"}; do
+              v="${v// /}"
+              if [ -n "$v" ]; then
+                echo "${v}=${LIBKOVA}" >> "$GITHUB_ENV"
+              fi
+            done
+          fi
+        fi
+        if [ -n "${EXTRA_KOVA_BIN_VARS:-}" ]; then
+          IFS=',' read -ra B_VARS <<< "$EXTRA_KOVA_BIN_VARS"
+          for v in ${B_VARS[@]+"${B_VARS[@]}"}; do
+            v="${v// /}"
+            if [ -n "$v" ]; then
+              echo "${v}=${KOVA_BIN}" >> "$GITHUB_ENV"
+            fi
+          done
+        fi
+
+        {
+          echo "taut_bin=${TAUT_BIN}"
+          echo "taut_std_dir=${TAUT_STD}"
+          echo "kova_bin=${KOVA_BIN}"
+          echo "libkova_path=${LIBKOVA}"
+        } >> "$GITHUB_OUTPUT"
+
+        "$TAUT_BIN" --version
+        "$KOVA_BIN" --version
 
     - name: Export Taut & Kova PATH/ENV (Windows)
+      id: export_win
       if: runner.os == 'Windows'
       shell: pwsh
+      env:
+        EXTRA_LIBKOVA_VARS: ${{ inputs.libkova-env-var }}
+        EXTRA_KOVA_BIN_VARS: ${{ inputs.kova-bin-env-var }}
       run: |
         $ErrorActionPreference = "Stop"
         $TautPrefix = "${{ runner.temp }}\taut-prefix"
         $KovaPrefix = "${{ runner.temp }}\kova-prefix"
+        $TautBin = "$TautPrefix\bin\taut.exe"
+        $TautStd = "$TautPrefix\share\taut\std"
+        $KovaBin = "$KovaPrefix\bin\kova.exe"
+        $LibKova = ""
+        if (Test-Path "$KovaPrefix\lib\libkova.dll") {
+          $LibKova = "$KovaPrefix\lib\libkova.dll"
+        }
+
         "$TautPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         "$KovaPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-        "TAUT_STD_DIR=$TautPrefix\share\taut\std" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "TAUT_STD_DIR=$TautStd" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "KOVA_BIN=$KovaBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         if (-not $env:TAUT_CACHE_DIR) {
           $CacheDir = "${{ runner.temp }}\taut-cache"
           New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
           "TAUT_CACHE_DIR=$CacheDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         }
-        & "$TautPrefix\bin\taut.exe" --version
-        & "$KovaPrefix\bin\kova.exe" --version
+        if ($LibKova) {
+          "KOVA_LIBKOVA=$LibKova" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TAUT_LIBKOVA=$LibKova" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          foreach ($v in ($env:EXTRA_LIBKOVA_VARS -split ',')) {
+            $name = $v.Trim()
+            if ($name) { "$name=$LibKova" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+        }
+        foreach ($v in ($env:EXTRA_KOVA_BIN_VARS -split ',')) {
+          $name = $v.Trim()
+          if ($name) { "$name=$KovaBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+        }
+
+        "taut_bin=$TautBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "taut_std_dir=$TautStd" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "kova_bin=$KovaBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "libkova_path=$LibKova" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+        & $TautBin --version
+        & $KovaBin --version

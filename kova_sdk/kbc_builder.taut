@@ -1,0 +1,685 @@
+// kova_sdk/kbc_builder.taut — Canonical Pure-Taut Kova `.kbc` v1 Binary SSA IR Builder (ABI >= 710).
+//
+// Single shared `.kbc` v1 binary SSA builder for `pivot`, `wasmvm`, and future Kova-hosted JIT/AOT
+// frontends. Uses `@distinct` nominal SSA handles (`KbcVReg`, `KbcBlockId`), `@ffi.repr(UInt8)` type
+// enums, package-private internal SSA tables (`D-63`), and Lean 4-verified encoders from `kernels.taut`.
+
+import std.ffi
+
+pub const KBC_MAGIC_VAL     Int = 0x0043424B
+pub const KBC_VER_VAL       Int = 1
+pub const KBC_FLAG_EXT_META Int = 1
+
+/// Zero-cost nominal SSA virtual register ID inside a `KbcBuilder`.
+@distinct @derive(Eq, Ord, Hash, Display)
+pub type KbcVReg = Int where self >= 0
+
+/// Zero-cost nominal basic block ID inside a `KbcBuilder`.
+@distinct @derive(Eq, Ord, Hash, Display)
+pub type KbcBlockId = Int where self >= 0
+
+impl KbcVReg {
+    pub pure fn zero() KbcVReg { KbcVReg.from(0) }
+    pub pure fn id(self) Int { self.raw() }
+    pub pure fn next(self) KbcVReg {
+        let v = self.raw()
+        if v < 1000000000 { KbcVReg.from(v + 1) } else { self }
+    }
+}
+
+impl KbcBlockId {
+    pub pure fn entry() KbcBlockId { KbcBlockId.from(0) }
+    pub pure fn index(self) Int { self.raw() }
+}
+
+/// Binary `.kbc` v1 scalar/pointer/SIMD type tags matching Kova's `kbc_decode` wire format.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcType {
+    KbcVoid = 0
+    KbcI1   = 1
+    KbcI8   = 2
+    KbcI16  = 3
+    KbcI32  = 4
+    KbcI64  = 5
+    KbcF32  = 8
+    KbcF64  = 9
+    KbcPtr  = 10
+    KbcV128 = 16
+}
+
+pub const K_TY_VOID Int = 0
+pub const K_TY_I1   Int = 1
+pub const K_TY_I8   Int = 2
+pub const K_TY_I16  Int = 3
+pub const K_TY_I32  Int = 4
+pub const K_TY_I64  Int = 5
+pub const K_TY_F32  Int = 8
+pub const K_TY_F64  Int = 9
+pub const K_TY_PTR  Int = 10
+pub const K_TY_V128 Int = 16
+
+pub const K_CC_C Int = 1
+
+pub const K_FLAG_NONE     Int = 0
+pub const K_FLAG_WRAP     Int = 1
+pub const K_FLAG_NOESCAPE Int = 64
+
+pub const K_OP_PARAM         Int = 1
+pub const K_OP_CONST_INT     Int = 2
+pub const K_OP_CONST_FLT     Int = 3
+pub const K_OP_ADD           Int = 10
+pub const K_OP_SUB           Int = 11
+pub const K_OP_MUL           Int = 12
+pub const K_OP_SDIV          Int = 13
+pub const K_OP_SREM          Int = 15
+pub const K_OP_AND           Int = 20
+pub const K_OP_OR            Int = 21
+pub const K_OP_XOR           Int = 22
+pub const K_OP_SHL           Int = 23
+pub const K_OP_LSHR          Int = 24
+pub const K_OP_ASHR          Int = 25
+pub const K_OP_ICMP          Int = 30
+pub const K_OP_SELECT        Int = 31
+pub const K_OP_ZEXT          Int = 35
+pub const K_OP_SEXT          Int = 36
+pub const K_OP_TRUNC         Int = 37
+pub const K_OP_STACK_SLOT    Int = 40
+pub const K_OP_PTR_ADD       Int = 41
+pub const K_OP_LOAD          Int = 42
+pub const K_OP_STORE         Int = 43
+pub const K_OP_CALL          Int = 50
+pub const K_OP_CALL_INDIRECT Int = 52
+pub const K_OP_JMP           Int = 60
+pub const K_OP_BR            Int = 61
+pub const K_OP_RET           Int = 64
+pub const K_OP_UNREACH       Int = 66
+pub const K_OP_FADD          Int = 70
+pub const K_OP_FSUB          Int = 71
+pub const K_OP_FMUL          Int = 72
+pub const K_OP_FDIV          Int = 73
+pub const K_OP_FNEG          Int = 74
+pub const K_OP_FCMP          Int = 75
+pub const K_OP_SITOFP        Int = 76
+pub const K_OP_FPTOSI        Int = 77
+pub const K_OP_BITCAST       Int = 87
+pub const K_OP_INTRIN        Int = 96
+
+pub const K_ICMP_EQ  Int = 0
+pub const K_ICMP_NE  Int = 1
+pub const K_ICMP_SLT Int = 2
+pub const K_ICMP_SLE Int = 3
+pub const K_ICMP_SGT Int = 4
+pub const K_ICMP_SGE Int = 5
+pub const K_ICMP_ULT Int = 6
+pub const K_ICMP_UGE Int = 9
+
+pub const K_FCMP_OEQ Int = 0
+pub const K_FCMP_ONE Int = 1
+pub const K_FCMP_OLT Int = 2
+pub const K_FCMP_OLE Int = 3
+pub const K_FCMP_OGT Int = 4
+pub const K_FCMP_OGE Int = 5
+
+pub const K_INTRIN_SMULH              Int = 18
+pub const K_INTRIN_FMA                Int = 30
+pub const K_INTRIN_FSQRT              Int = 31
+pub const K_INTRIN_FABS               Int = 32
+pub const K_INTRIN_FFLOOR             Int = 34
+pub const K_INTRIN_FCEIL              Int = 35
+pub const K_INTRIN_FMIN               Int = 38
+pub const K_INTRIN_FMAX               Int = 39
+pub const K_INTRIN_V128_LOAD          Int = 63
+pub const K_INTRIN_V128_STORE         Int = 64
+pub const K_INTRIN_V128_ADD_F64       Int = 70
+pub const K_INTRIN_V128_MUL_F64       Int = 72
+pub const K_INTRIN_V128_SPLAT_F64     Int = 77
+pub const K_INTRIN_V128_SUB_F64       Int = 78
+pub const K_INTRIN_V128_REDUCE_ADD_F64 Int = 86
+pub const K_INTRIN_V128_FMA_F64       Int = 100
+
+pub const MK_RAW        Int = 0
+pub const MK_A0_VID     Int = 1
+pub const MK_A0_A1_VID  Int = 2
+pub const MK_POOL_A0_A1 Int = 3
+pub const MK_JMP        Int = 5
+pub const MK_BR         Int = 6
+pub const MK_CALL_IND   Int = 7
+
+record KbcInst {
+    vid   Int32
+    op    Int32
+    flags Int32
+    ty    Int32
+    extra Int32
+    a0    Int32
+    a1    Int32
+    mode  Int32
+}
+
+record KbcBr {
+    tbb    Int32
+    tstart Int32
+    tcnt   Int32
+    fbb    Int32
+    fstart Int32
+    fcnt   Int32
+}
+
+/// Validated `.kbc` v1 binary header summary returned by `kbc_validate_header`.
+pub record KbcHeaderInfo {
+    pub version  Int
+    pub flags    Int
+    pub fn_count Int
+}
+
+/// Encapsulated (`D-63`) single-function `.kbc` v1 binary SSA IR builder.
+pub record KbcBuilder {
+    fn_name        Text
+    param_tys      List[Int]
+    ret_tys        List[Int]
+    consts         List[UInt64]
+    pool_vids      List[Int32]
+    br_descs       List[KbcBr]
+    blk_param_tys  List[List[Int]]
+    blk_param_vids List[List[Int]]
+    blk_insts      List[List[KbcInst]]
+    blk_sealed     List[Bool]
+    cur_bb         KbcBlockId
+    next_vid       KbcVReg
+}
+
+impl KbcBuilder {
+    pub pure fn new(name Text, param_tys List[Int], ret_tys List[Int]) KbcBuilder {
+        var b = KbcBuilder {
+            fn_name = name,
+            param_tys = param_tys,
+            ret_tys = ret_tys,
+            consts = [],
+            pool_vids = [],
+            br_descs = [],
+            blk_param_tys = [[]],
+            blk_param_vids = [[]],
+            blk_insts = [[]],
+            blk_sealed = [false],
+            cur_bb = KbcBlockId.entry(),
+            next_vid = KbcVReg.zero(),
+        }
+        var pi = 0
+        while pi < len(param_tys) {
+            let vid = b.next_vid.id()
+            b.next_vid = b.next_vid.next()
+            b.blk_param_tys[0].push(param_tys[pi])
+            b.blk_param_vids[0].push(vid)
+            if pi < 1000000 { pi += 1 } else { break }
+        }
+        b
+    }
+
+    pub pure fn name(self) Text { self.fn_name }
+    pub pure fn cur_block(self) KbcBlockId { self.cur_bb }
+    pub pure fn block_count(self) Int { len(self.blk_insts) }
+    pub pure fn vreg_count(self) Int { self.next_vid.id() }
+
+    pub pure fn param_vid(self, idx Int) Int {
+        if len(self.blk_param_vids) > 0 && idx >= 0 && idx < len(self.blk_param_vids[0]) {
+            self.blk_param_vids[0][idx]
+        } else {
+            0
+        }
+    }
+
+    pub pure fn new_block(inout self) Int {
+        let bid = len(self.blk_insts)
+        self.blk_param_tys.push([])
+        self.blk_param_vids.push([])
+        self.blk_insts.push([])
+        self.blk_sealed.push(false)
+        bid
+    }
+
+    pub pure fn new_block_id(inout self) KbcBlockId {
+        let bid = self.new_block()
+        if bid >= 0 { KbcBlockId.from(bid) } else { KbcBlockId.entry() }
+    }
+
+    pub pure fn switch_to_block(inout self, bid KbcBlockId) {
+        let idx = bid.index()
+        if idx >= 0 && idx < len(self.blk_insts) {
+            self.cur_bb = bid
+        }
+    }
+
+    pub pure fn switch_to(inout self, bid Int) {
+        if bid >= 0 && bid < len(self.blk_insts) {
+            self.cur_bb = KbcBlockId.from(bid)
+        }
+    }
+
+    pub pure fn is_sealed(self) Bool {
+        let idx = self.cur_bb.index()
+        if idx >= 0 && idx < len(self.blk_sealed) { self.blk_sealed[idx] } else { false }
+    }
+
+    pub pure fn add_const(inout self, v UInt64) Int {
+        let idx = len(self.consts)
+        self.consts.push(v)
+        idx
+    }
+
+    pub pure fn push_pool(inout self, vids List[Int]) Int {
+        let st = len(self.pool_vids)
+        for _, v in vids {
+            self.pool_vids.push(v as Int32)
+        }
+        st
+    }
+
+    pub pure fn emit(inout self, op Int, flags Int, ty Int, extra Int, a0 Int, a1 Int, mk Int) Int {
+        let vid = self.next_vid.id()
+        self.next_vid = self.next_vid.next()
+        let bb = self.cur_bb.index()
+        if bb >= 0 && bb < len(self.blk_insts) {
+            self.blk_insts[bb].push(KbcInst {
+                    vid = vid as Int32,
+                    op = op as Int32,
+                    flags = flags as Int32,
+                    ty = ty as Int32,
+                    extra = extra as Int32,
+                    a0 = a0 as Int32,
+                    a1 = a1 as Int32,
+                    mode = mk as Int32,
+            })
+            if kbc_is_terminator_op(op) && bb < len(self.blk_sealed) {
+                self.blk_sealed[bb] = true
+            }
+        }
+        vid
+    }
+
+    pub pure fn const_i64(inout self, v Int) Int {
+        let ci = self.add_const(v as UInt64)
+        self.emit(K_OP_CONST_INT, K_FLAG_NONE, K_TY_I64, 0, ci, 0, MK_RAW)
+    }
+
+    pub pure fn const_f64(inout self, f Float64) Int {
+        let ci = self.add_const(f.to_bits() as UInt64)
+        self.emit(K_OP_CONST_FLT, K_FLAG_NONE, K_TY_F64, 0, ci, 0, MK_RAW)
+    }
+
+    pub pure fn emit_binop(inout self, op Int, ty Int, lhs_vid Int, rhs_vid Int) Int {
+        self.emit(op, K_FLAG_NONE, ty, 0, lhs_vid, rhs_vid, MK_A0_A1_VID)
+    }
+
+    pub pure fn emit_icmp(inout self, pred Int, lhs_vid Int, rhs_vid Int) Int {
+        self.emit(K_OP_ICMP, K_FLAG_NONE, K_TY_I1, pred, lhs_vid, rhs_vid, MK_A0_A1_VID)
+    }
+
+    pub pure fn emit_fcmp(inout self, pred Int, lhs_vid Int, rhs_vid Int) Int {
+        self.emit(K_OP_FCMP, K_FLAG_NONE, K_TY_I1, pred, lhs_vid, rhs_vid, MK_A0_A1_VID)
+    }
+
+    pub pure fn stack_slot(inout self, size Int, align Int) Int
+        requires size > 0 && align > 0
+    {
+        self.emit(K_OP_STACK_SLOT, K_FLAG_NOESCAPE, K_TY_PTR, 0, size, align, MK_RAW)
+    }
+
+    pub pure fn stack_slot8(inout self) Int {
+        self.stack_slot(8, 8)
+    }
+
+    pub pure fn load_ty(inout self, ptr_vid Int, ty Int, align Int) Int {
+        self.emit(K_OP_LOAD, K_FLAG_NONE, ty, align, ptr_vid, 0, MK_A0_VID)
+    }
+
+    pub pure fn store_ty(inout self, ptr_vid Int, val_vid Int, align Int) {
+        discard self.emit(K_OP_STORE, K_FLAG_NONE, K_TY_VOID, align, ptr_vid, val_vid, MK_A0_A1_VID)
+    }
+
+    pub pure fn ptr_add_off(inout self, base_vid Int, off_bytes Int) Int {
+        if off_bytes == 0 { return base_vid }
+        let ov = self.const_i64(off_bytes)
+        self.emit(K_OP_PTR_ADD, K_FLAG_NONE, K_TY_PTR, 0, base_vid, ov, MK_A0_A1_VID)
+    }
+
+    pub pure fn emit_jmp(inout self, target_bb Int) {
+        discard self.emit(K_OP_JMP, K_FLAG_NONE, K_TY_VOID, target_bb, 0, 0, MK_JMP)
+    }
+
+    pub pure fn emit_br(inout self, cond_vid Int, tbb Int, fbb Int) {
+        let di = len(self.br_descs)
+        self.br_descs.push(KbcBr {
+                tbb = tbb as Int32,
+                tstart = 0i32,
+                tcnt = 0i32,
+                fbb = fbb as Int32,
+                fstart = 0i32,
+                fcnt = 0i32,
+        })
+        discard self.emit(K_OP_BR, K_FLAG_NONE, K_TY_VOID, 0, cond_vid, di, MK_BR)
+    }
+
+    pub pure fn emit_ret1(inout self, val_vid Int) {
+        let st = self.push_pool([val_vid])
+        discard self.emit(K_OP_RET, K_FLAG_NONE, K_TY_VOID, 0, st, 1, MK_POOL_A0_A1)
+    }
+
+    pub pure fn emit_ret_void(inout self) {
+        let st = len(self.pool_vids)
+        discard self.emit(K_OP_RET, K_FLAG_NONE, K_TY_VOID, 0, st, 0, MK_POOL_A0_A1)
+    }
+
+    pub pure fn emit_call(inout self, callee_idx Int, ret_ty Int, args List[Int]) Int {
+        let st = self.push_pool(args)
+        self.emit(K_OP_CALL, K_FLAG_NONE, ret_ty, callee_idx, st, len(args), MK_POOL_A0_A1)
+    }
+
+    pub pure fn emit_call_ind(inout self, fn_ptr_vid Int, ret_ty Int, args List[Int]) Int {
+        let st = self.push_pool(args)
+        self.emit(K_OP_CALL_INDIRECT, K_FLAG_NONE, ret_ty, len(args), fn_ptr_vid, st, MK_CALL_IND)
+    }
+
+    pub pure fn emit_int_to_ptr(inout self, iv Int) Int {
+        self.emit(K_OP_BITCAST, K_FLAG_NONE, K_TY_PTR, 0, iv, 0, MK_A0_VID)
+    }
+
+    pub pure fn emit_ptr_to_int(inout self, pv Int) Int {
+        self.emit(K_OP_BITCAST, K_FLAG_NONE, K_TY_I64, 0, pv, 0, MK_A0_VID)
+    }
+}
+
+pure fn kbc_push_text_lp(inout buf Bytes, s Text) {
+    let raw = s.to_bytes()
+    buf.push_u32_le(len(raw))
+    buf.append(raw)
+}
+
+pure fn kbc_push_u64_le(inout buf Bytes, v UInt64) {
+    buf.push_u32_le((v & 0xFFFFFFFFu64) as Int)
+    buf.push_u32_le(((v >> 32u64) & 0xFFFFFFFFu64) as Int)
+}
+
+pure fn kbc_pack_pair_clamped(lo Int, hi Int) Int {
+    kbc_pack_u16_pair(lo & 65535, hi & 65535)
+}
+
+pure fn kbc_map_vid(vid_to_flat List[Int], v Int) Int {
+    if v >= 0 && v < len(vid_to_flat) { vid_to_flat[v] } else { 0 }
+}
+
+pure fn kbc_map_bb(old_to_new List[Int], b Int) Int {
+    if b >= 0 && b < len(old_to_new) && old_to_new[b] >= 0 { old_to_new[b] } else { 0 }
+}
+
+pure fn encode_single_fn_body(inout fb KbcBuilder) Bytes {
+    let nb_orig = len(fb.blk_insts)
+    var bi = 0
+    while bi < nb_orig {
+        if bi < len(fb.blk_sealed) && !fb.blk_sealed[bi] {
+            fb.switch_to(bi)
+            discard fb.emit(K_OP_UNREACH, K_FLAG_NONE, K_TY_VOID, 0, 0, 0, MK_RAW)
+        }
+        if bi < 1000000 { bi += 1 } else { break }
+    }
+
+    // BFS from bb0 so only reachable basic blocks are serialized.
+    var visited = List.filled(nb_orig, false)
+    var order List[Int] = []
+    if nb_orig > 0 {
+        order.push(0)
+        visited[0] = true
+    }
+    var qh = 0
+    while qh < len(order) {
+        let b = order[qh]
+        if qh < 1000000 { qh += 1 } else { break }
+        if b >= 0 && b < len(fb.blk_insts) {
+            let insts = fb.blk_insts[b]
+            if len(insts) > 0 {
+                let term = insts[len(insts) - 1]
+                let mk = term.mode as Int
+                if mk == MK_JMP {
+                    let tb = term.extra as Int
+                    if tb >= 0 && tb < nb_orig && !visited[tb] {
+                        visited[tb] = true
+                        order.push(tb)
+                    }
+                } else if mk == MK_BR {
+                    let bdi = term.a1 as Int
+                    if bdi >= 0 && bdi < len(fb.br_descs) {
+                        let bd = fb.br_descs[bdi]
+                        let tb = bd.tbb as Int
+                        let fbb = bd.fbb as Int
+                        if tb >= 0 && tb < nb_orig && !visited[tb] {
+                            visited[tb] = true
+                            order.push(tb)
+                        }
+                        if fbb >= 0 && fbb < nb_orig && !visited[fbb] {
+                            visited[fbb] = true
+                            order.push(fbb)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let nb = len(order)
+    var old_to_new = List.filled(nb_orig, -1)
+    for oi, ob in order {
+        if ob >= 0 && ob < nb_orig {
+            old_to_new[ob] = oi
+        }
+    }
+
+    let vid_cap = fb.next_vid.id() + 1
+    var vid_to_flat = List.filled(if vid_cap > 0 { vid_cap } else { 1 }, 0)
+    var blk_starts List[Int] = []
+    var blk_counts List[Int] = []
+    var blk_pcounts List[Int] = []
+    var flat_total = 0
+    for _, ob in order {
+        blk_starts.push(flat_total)
+        var pc = 0
+        if ob >= 0 && ob < len(fb.blk_param_vids) {
+            let pvs = fb.blk_param_vids[ob]
+            pc = len(pvs)
+            for _, pv in pvs {
+                if pv >= 0 && pv < len(vid_to_flat) {
+                    vid_to_flat[pv] = flat_total
+                }
+                if flat_total < 1000000000 { flat_total += 1 }
+            }
+        }
+        blk_pcounts.push(pc)
+        var ic = 0
+        if ob >= 0 && ob < len(fb.blk_insts) {
+            let binsts = fb.blk_insts[ob]
+            ic = len(binsts)
+            for _, ins in binsts {
+                let iv = ins.vid as Int
+                if iv >= 0 && iv < len(vid_to_flat) {
+                    vid_to_flat[iv] = flat_total
+                }
+                if flat_total < 1000000000 { flat_total += 1 }
+            }
+        }
+        blk_counts.push(pc + ic)
+    }
+
+    var flat_pool List[Int32] = []
+    var inst_bytes = Bytes.with_capacity(if flat_total > 0 { flat_total * 16 } else { 16 })
+    for oi, ob in order {
+        if ob >= 0 && ob < len(fb.blk_param_tys) {
+            let ptys = fb.blk_param_tys[ob]
+            for pi, pty in ptys {
+                inst_bytes.push_u32_le(kbc_pack_pair_clamped(K_OP_PARAM, K_FLAG_NONE))
+                inst_bytes.push_u32_le(kbc_pack_pair_clamped(pty, 0))
+                inst_bytes.push_u32_le(pi)
+                inst_bytes.push_u32_le(oi)
+            }
+        }
+        if ob >= 0 && ob < len(fb.blk_insts) {
+            let binsts = fb.blk_insts[ob]
+            for _, ins in binsts {
+                let op = ins.op as Int
+                let fl = ins.flags as Int
+                let ty = ins.ty as Int
+                var ex = ins.extra as Int
+                var a0 = ins.a0 as Int
+                var a1 = ins.a1 as Int
+                let mk = ins.mode as Int
+                if mk == MK_A0_VID {
+                    a0 = kbc_map_vid(vid_to_flat, a0)
+                } else if mk == MK_A0_A1_VID {
+                    a0 = kbc_map_vid(vid_to_flat, a0)
+                    a1 = kbc_map_vid(vid_to_flat, a1)
+                } else if mk == MK_POOL_A0_A1 {
+                    let ps = len(flat_pool)
+                    var k = 0
+                    while k < a1 {
+                        let pidx = a0 + k
+                        if pidx >= 0 && pidx < len(fb.pool_vids) {
+                            flat_pool.push(kbc_map_vid(vid_to_flat, fb.pool_vids[pidx] as Int) as Int32)
+                        }
+                        if k < 1000000 { k += 1 } else { break }
+                    }
+                    a0 = ps
+                } else if mk == MK_JMP {
+                    ex = kbc_map_bb(old_to_new, ex)
+                    a0 = len(flat_pool)
+                    a1 = 0
+                } else if mk == MK_BR {
+                    a0 = kbc_map_vid(vid_to_flat, a0)
+                    let dp = len(flat_pool)
+                    if a1 >= 0 && a1 < len(fb.br_descs) {
+                        let bd = fb.br_descs[a1]
+                        flat_pool.push(kbc_map_bb(old_to_new, bd.tbb as Int) as Int32)
+                        flat_pool.push(0i32)
+                        flat_pool.push(0i32)
+                        flat_pool.push(kbc_map_bb(old_to_new, bd.fbb as Int) as Int32)
+                        flat_pool.push(0i32)
+                        flat_pool.push(0i32)
+                    }
+                    a1 = dp
+                } else if mk == MK_CALL_IND {
+                    a0 = kbc_map_vid(vid_to_flat, a0)
+                    let ps = len(flat_pool)
+                    var k = 0
+                    while k < ex {
+                        let pidx = a1 + k
+                        if pidx >= 0 && pidx < len(fb.pool_vids) {
+                            flat_pool.push(kbc_map_vid(vid_to_flat, fb.pool_vids[pidx] as Int) as Int32)
+                        }
+                        if k < 1000000 { k += 1 } else { break }
+                    }
+                    a1 = ps
+                }
+                inst_bytes.push_u32_le(kbc_pack_pair_clamped(op, fl))
+                inst_bytes.push_u32_le(kbc_pack_pair_clamped(ty, ex))
+                inst_bytes.push_u32_le(a0)
+                inst_bytes.push_u32_le(a1)
+            }
+        }
+    }
+
+    var fn_bytes = Bytes.with_capacity(128 + len(fb.consts) * 8 + len(flat_pool) * 4 + nb * 16 + len(inst_bytes))
+    kbc_push_text_lp(fn_bytes, fb.fn_name)
+    fn_bytes.push_u32_le(K_CC_C)
+    fn_bytes.push_u32_le(len(fb.param_tys))
+    for _, pt in fb.param_tys {
+        fn_bytes.push_u16_le(pt)
+    }
+    fn_bytes.push_u32_le(len(fb.ret_tys))
+    for _, rt in fb.ret_tys {
+        fn_bytes.push_u16_le(rt)
+    }
+    fn_bytes.push_u32_le(len(fb.consts))
+    for _, cv in fb.consts {
+        kbc_push_u64_le(fn_bytes, cv)
+    }
+    fn_bytes.push_u32_le(len(flat_pool))
+    for _, pv in flat_pool {
+        fn_bytes.push_u32_le(pv as Int)
+    }
+    fn_bytes.push_u32_le(nb)
+    var i = 0
+    while i < nb {
+        if i < len(blk_starts) && i < len(blk_counts) && i < len(blk_pcounts) {
+            fn_bytes.push_u32_le(blk_starts[i])
+            fn_bytes.push_u32_le(blk_counts[i])
+            fn_bytes.push_u32_le(blk_pcounts[i])
+            fn_bytes.push_u32_le(0)
+        }
+        if i < 1000000 { i += 1 } else { break }
+    }
+    fn_bytes.push_u32_le(flat_total)
+    fn_bytes.append(inst_bytes)
+    fn_bytes
+}
+
+/// Encodes a multi-function `.kbc` v1 binary module with extended metadata (`KBC_FLAG_EXT_META`).
+pub pure fn encode_kbc_module(module_name Text, inout fbs List[KbcBuilder]) Bytes {
+    let nf = len(fbs)
+    var kbc = Bytes.with_capacity(64 + nf * 256)
+    let magic = b"KBC"
+    kbc.push(magic[0])
+    kbc.push(magic[1])
+    kbc.push(magic[2])
+    kbc.push(0u8)
+    kbc.push_u32_le(KBC_VER_VAL)
+    kbc.push_u32_le(KBC_FLAG_EXT_META)
+    kbc.push_u32_le(nf)
+    kbc_push_text_lp(kbc, module_name)
+    var fi = 0
+    while fi < nf {
+        var fb = fbs[fi]
+        let fbytes = encode_single_fn_body(fb)
+        fbs[fi] = fb
+        kbc.append(fbytes)
+        if fi < 1000000 { fi += 1 } else { break }
+    }
+    kbc.push_u32_le(0) // num_data_blobs = 0
+    kbc.push_u32_le(0) // pinned_reg_count = 0
+    fi = 0
+    while fi < nf {
+        kbc.push_u32_le(0)  // sym_flags = 0
+        kbc.push_u32_le(-1) // fixed_param_count = -1
+        kbc.push_u32_le(0)  // param_attrs len
+        kbc.push_u32_le(0)  // ret_attrs len
+        if fi < 1000000 { fi += 1 } else { break }
+    }
+    kbc.push_u32_le(0) // target_op_names len
+    kbc
+}
+
+/// Encodes a single `KbcBuilder` function into a standalone `.kbc` v1 binary module.
+pub pure fn encode_kbc_single_fn(module_name Text, inout fb KbcBuilder) Bytes {
+    var fbs List[KbcBuilder] = [fb]
+    let out = encode_kbc_module(module_name, fbs)
+    fb = fbs[0]
+    out
+}
+
+/// Validates the binary `.kbc` v1 magic, version, flags, and minimum size envelope.
+pub pure fn kbc_validate_header(buf Bytes) Result[KbcHeaderInfo, Text] {
+    let n = len(buf)
+    if n < 20 {
+        return Err(f"truncated .kbc buffer ({n} bytes < 20)")
+    }
+    let magic = (buf[0] as Int) | ((buf[1] as Int) << 8) | ((buf[2] as Int) << 16) | ((buf[3] as Int) << 24)
+    if magic != KBC_MAGIC_VAL {
+        return Err(f"invalid .kbc magic 0x{magic} (expected KBC\\0)")
+    }
+    let ver = (buf[4] as Int) | ((buf[5] as Int) << 8) | ((buf[6] as Int) << 16) | ((buf[7] as Int) << 24)
+    if ver != KBC_VER_VAL {
+        return Err(f"unsupported .kbc version {ver} (expected {KBC_VER_VAL})")
+    }
+    let flags = (buf[8] as Int) | ((buf[9] as Int) << 8) | ((buf[10] as Int) << 16) | ((buf[11] as Int) << 24)
+    let fn_count = (buf[12] as Int) | ((buf[13] as Int) << 8) | ((buf[14] as Int) << 16) | ((buf[15] as Int) << 24)
+    if fn_count < 0 || fn_count > 1048576 || n < kbc_module_min_bytes(fn_count) {
+        return Err(f"invalid .kbc function count {fn_count} for {n}-byte module")
+    }
+    Ok(KbcHeaderInfo { version = ver, flags, fn_count })
+}

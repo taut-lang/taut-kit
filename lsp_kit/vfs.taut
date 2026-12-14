@@ -6,8 +6,8 @@ import std.text
 
 /// 0-indexed LSP document position (`line`, `character`).
 pub record LspPos {
-    line      Int
-    character Int
+    pub line      Int
+    pub character Int
 } where line >= 0 && character >= 0
 
 impl LspPos {
@@ -24,8 +24,8 @@ impl LspPos {
 
 /// 0-indexed half-open LSP text range `[start, end)`.
 pub record LspRange {
-    start LspPos
-    end   LspPos
+    pub start LspPos
+    pub end   LspPos
 }
 
 impl LspRange {
@@ -44,9 +44,9 @@ impl LspRange {
 
 /// Full-document or incremental ranged text change event (`didChange`).
 pub record TextChange {
-    has_range Bool
-    range     LspRange
-    text      Text
+    pub has_range Bool
+    pub range     LspRange
+    pub text      Text
 }
 
 impl TextChange {
@@ -70,10 +70,10 @@ impl TextChange {
 
 /// Open document stored in `DocumentStore`, backed by `diag.SourceFile` for O(log N) line lookup.
 pub record TextDocument {
-    uri         Text
-    language_id Text
-    version     Int
-    source      diag.SourceFile
+    pub uri         Text
+    pub language_id Text
+    pub version     Int
+    source          diag.SourceFile
 }
 
 impl TextDocument {
