@@ -117,18 +117,48 @@ pub pure fn resolve_tool_bin_under_root(root_dir Text, bin Text) Text {
     bin
 }
 
+/// Normalizes `root_dir` to an absolute path using `cwd` so changing into `root_dir` and passing
+/// resolved paths NEVER double-prefixes relative roots (e.g. `repo` -> `<cwd>/repo`).
+pub pure fn normalize_root_dir(cwd Text, root_dir Text) Text {
+    if root_dir.is_empty() || root_dir == "." {
+        return cwd
+    }
+    var raw = if is_abs_path(root_dir) {
+        root_dir
+    } else {
+        resolve_under_root(cwd, root_dir)
+    }
+    while raw.len() > 1 && raw.ends_with("/") {
+        raw = raw[0..(raw.len() - 1)]
+    }
+    raw
+}
+
 /// Spawns `prog` with `args` using `work_dir` as the child working directory (shell-injection-free
-/// POSIX `argv` forwarding via `/bin/sh -c 'cd "$1" && shift && exec "$@"' _ <dir> <prog> ...`).
-pub fn spawn_capture_in_dir(work_dir Text, prog Text, args List[Text]) process.CommandOutput {
-    let resolved_prog = resolve_tool_bin_under_root(work_dir, prog)
-    if !work_dir.is_empty() && work_dir != "." && fs.is_file("/bin/sh") {
-        var sh_args List[Text] = ["-c", "cd \"$1\" && shift && exec \"$@\"", "_", work_dir, resolved_prog]
+/// POSIX `argv` forwarding via `/bin/sh -c 'cd "$1" && shift && exec "$@"' _ <abs_dir> <prog> ...`).
+/// Fails closed if `work_dir` differs from the caller's CWD and `/bin/sh` is unavailable.
+pub fn spawn_capture_in_dir(
+    work_dir Text,
+    prog Text,
+    args List[Text],
+) Result[process.CommandOutput, Text] {
+    let caller_cwd = env.Env.cwd()
+    let abs_dir = normalize_root_dir(caller_cwd, work_dir)
+    let resolved_prog = resolve_tool_bin_under_root(abs_dir, prog)
+    let needs_chdir = !work_dir.is_empty() && work_dir != "." && abs_dir != caller_cwd
+    if fs.is_file("/bin/sh") && !abs_dir.is_empty() {
+        var sh_args List[Text] = ["-c", "cd \"$1\" && shift && exec \"$@\"", "_", abs_dir, resolved_prog]
         for _, a in args {
             sh_args.push(a)
         }
-        return process.Process.spawn_capture("/bin/sh", sh_args)
+        return Ok(process.Process.spawn_capture("/bin/sh", sh_args))
     }
-    process.Process.spawn_capture(resolved_prog, args)
+    if needs_chdir {
+        return Err(
+            f"FAIL: cannot change subprocess working directory to `{abs_dir}` (`/bin/sh` unavailable)"
+        )
+    }
+    Ok(process.Process.spawn_capture(resolved_prog, args))
 }
 
 pure fn is_hex_lower_or_digit(b Int) Bool {
@@ -347,11 +377,12 @@ impl Lean4AuditConfig {
         var global_audited_theorems = collections.Set[Text].new()
         var global_audited_list List[Text] = []
 
-        let resolved_export_dir = resolve_under_root(self.root_dir, self.export_dir)
+        let abs_root = normalize_root_dir(env.Env.cwd(), self.root_dir)
+        let resolved_export_dir = resolve_under_root(abs_root, self.export_dir)
 
         // Step 1: Direct-production `--export-lean4` + `taut verify-proofs --solver lean4 --report-json`
         for pi, tgt in self.prod_targets {
-            let resolved_tgt = resolve_under_root(self.root_dir, tgt)
+            let resolved_tgt = resolve_under_root(abs_root, tgt)
             let use_strict = if pi < len(self.prod_target_strict) {
                 self.prod_target_strict[pi]
             } else {
@@ -378,7 +409,7 @@ impl Lean4AuditConfig {
             check_args.push("--export-lean4")
             check_args.push(sub_dir)
 
-            let r_exp = spawn_capture_in_dir(self.root_dir, self.taut_bin, check_args)
+            let r_exp = spawn_capture_in_dir(abs_root, self.taut_bin, check_args)?
             if r_exp.exit_code != 0 {
                 return Err(f"FAIL: `taut check {resolved_tgt} --export-lean4` failed:\n{r_exp.stderr}")
             }
@@ -401,10 +432,10 @@ impl Lean4AuditConfig {
             let report_path = f"{sub_dir}/verify_report.json"
             discard fs.remove_file(report_path)
             let r_ver = spawn_capture_in_dir(
-                self.root_dir,
+                abs_root,
                 self.taut_bin,
                 ["verify-proofs", sub_dir, "--solver", "lean4", "--report-json", report_path],
-            )
+            )?
             if r_ver.exit_code != 0 {
                 return Err(
                     f"FAIL: `taut verify-proofs {sub_dir} --solver lean4` rejected `{resolved_tgt}`:\n{r_ver.stdout}\n{r_ver.stderr}"
@@ -439,7 +470,7 @@ impl Lean4AuditConfig {
 
         // Step 2: Static forbidden-token scan + live `lean` kernel `#print axioms` audit on metatheory files
         for _, mf in self.metatheory_files {
-            let resolved_mf = resolve_under_root(self.root_dir, mf)
+            let resolved_mf = resolve_under_root(abs_root, mf)
             let raw = match fs.read(resolved_mf) {
                 Ok(s) => s
                 Err(e) => { return Err(f"FAIL: cannot read `{resolved_mf}`: {e.message()}") }
@@ -451,7 +482,7 @@ impl Lean4AuditConfig {
                 }
                 None => {}
             }
-            let r_lean = spawn_capture_in_dir(self.root_dir, self.lean_bin, [resolved_mf])
+            let r_lean = spawn_capture_in_dir(abs_root, self.lean_bin, [resolved_mf])?
             if r_lean.exit_code != 0 {
                 return Err(f"FAIL: `lean {resolved_mf}` rejected proof:\n{r_lean.stdout}\n{r_lean.stderr}")
             }
@@ -756,11 +787,12 @@ pub fn verify_lake_workspace_with_bin(
         )
     }
     if !lake_bin.is_empty() && fs.is_file(lake_bin) {
-        let r_lake = spawn_capture_in_dir(lake_dir, lake_bin, ["build"])
+        let abs_lake_dir = normalize_root_dir(env.Env.cwd(), lake_dir)
+        let r_lake = spawn_capture_in_dir(abs_lake_dir, lake_bin, ["build"])?
         if r_lake.exit_code != 0 {
-            return Err(f"FAIL: `lake build` in `{lake_dir}` failed:\n{r_lake.stdout}\n{r_lake.stderr}")
+            return Err(f"FAIL: `lake build` in `{abs_lake_dir}` failed:\n{r_lake.stdout}\n{r_lake.stderr}")
         }
-        io.println(f"LAKE IDE/LSP CHECK PASS: zero-drift `{committed_defs_path}` + `lake -d {lake_dir} build` OK")
+        io.println(f"LAKE IDE/LSP CHECK PASS: zero-drift `{committed_defs_path}` + `lake -d {abs_lake_dir} build` OK")
         return Ok(LakeCheckStatus.Passed)
     }
     if require_lake {
@@ -969,9 +1001,69 @@ pure fn qualify_with_namespaces(scopes List[(Bool, Text)], name Text) Text {
     tb.finish()
 }
 
-/// Extracts fully-qualified `theorem <name>` declarations from comment-stripped Lean 4 source,
-/// tracking `namespace ...` / `section ...` / `end ...` scopes so identities match `#print axioms`
-/// verbatim without suffix heuristics.
+/// Strips leading Lean 4 inline attribute groups (`@[...]`) and declaration modifiers
+/// (`private`, `protected`, `noncomputable`, `partial`, `local`, `scoped`) from a trimmed line.
+pure fn strip_lean_decl_prefixes(line Text) Text {
+    var cur = line.trim()
+    var steps = 0
+    while steps < 64 {
+        steps += 1
+        if cur.starts_with("@[") {
+            let n = cur.len()
+            var depth = 0
+            var j = 1
+            var close_idx = -1
+            while j < n {
+                let b = cur.byte_at(j) as Int
+                if b == 91 {
+                    if depth < 1000000 { depth += 1 }
+                } else if b == 93 {
+                    if depth > 0 { depth -= 1 }
+                    if depth == 0 {
+                        close_idx = j
+                        break
+                    }
+                }
+                if j < 1000000 { j += 1 } else { break }
+            }
+            if close_idx >= 0 && close_idx < 1000000 && close_idx + 1 <= n {
+                cur = cur[(close_idx + 1)..n].trim()
+                continue
+            }
+            break
+        }
+        if cur.starts_with("private ") {
+            cur = cur[8..].trim()
+            continue
+        }
+        if cur.starts_with("protected ") {
+            cur = cur[10..].trim()
+            continue
+        }
+        if cur.starts_with("noncomputable ") {
+            cur = cur[14..].trim()
+            continue
+        }
+        if cur.starts_with("partial ") {
+            cur = cur[8..].trim()
+            continue
+        }
+        if cur.starts_with("local ") {
+            cur = cur[6..].trim()
+            continue
+        }
+        if cur.starts_with("scoped ") {
+            cur = cur[7..].trim()
+            continue
+        }
+        break
+    }
+    cur
+}
+
+/// Extracts fully-qualified `theorem`/`lemma` declarations from comment-stripped Lean 4 source,
+/// handling inline `@[...]` attributes, visibility/modifiers, and `namespace`/`section`/`end` scopes
+/// so identities match `#print axioms` verbatim without suffix heuristics.
 pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text] {
     var out List[Text] = []
     var scopes List[(Bool, Text)] = []
@@ -996,13 +1088,12 @@ pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text] {
             }
             continue
         }
+        let body = strip_lean_decl_prefixes(ln)
         var rest = ""
-        if ln.starts_with("theorem ") {
-            rest = ln[8..].trim()
-        } else if ln.starts_with("private theorem ") {
-            rest = ln[16..].trim()
-        } else if ln.starts_with("protected theorem ") {
-            rest = ln[18..].trim()
+        if body.starts_with("theorem ") {
+            rest = body[8..].trim()
+        } else if body.starts_with("lemma ") {
+            rest = body[6..].trim()
         }
         if !rest.is_empty() {
             let nm = read_leading_lean_ident(rest)

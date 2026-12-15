@@ -907,9 +907,16 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("surplus theorem `T.extra`") }
     }
-    let ns_lean = "namespace Alpha\nnamespace Beta\ntheorem t1 : True := trivial\nend Beta\ntheorem t2 : True := trivial\nend Alpha\n"
+    let ns_lean = "namespace Alpha\nnamespace Beta\ntheorem t1 : True := trivial\n@[simp] theorem extra : True := trivial\n@[simp, inline] private lemma extra2 : True := trivial\nend Beta\ntheorem t2 : True := trivial\nend Alpha\n"
     let decls = verifykit.extract_declared_lean_theorems(ns_lean)
-    assert len(decls) == 2 && decls[0] == "Alpha.Beta.t1" && decls[1] == "Alpha.t2"
+    assert len(decls) == 4
+    assert decls[0] == "Alpha.Beta.t1" && decls[1] == "Alpha.Beta.extra" && decls[2] == "Alpha.Beta.extra2"
+        && decls[3] == "Alpha.t2"
+    // Unaudited `@[simp] theorem extra` fails exact bijection check!
+    match verifykit.verify_exact_theorem_set(["Alpha.Beta.t1", "Alpha.Beta.extra2", "Alpha.t2"], decls, "attr") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("Alpha.Beta.extra") }
+    }
 
     // P1-01b: `parse_verify_proofs_report_json` rejects static-only fallback & count mismatches, accepts `lean4-kernel`!
     let static_fallback = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-static-auditor\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
@@ -928,13 +935,19 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
         Err(_) => { assert false }
     }
 
-    // P1-05b: Relative tool bin resolved under `root_dir`, bare names preserved, subprocess cwd honors `root_dir`!
+    // P1-05b: Relative `root_dir` normalized once to absolute path (no `repo/repo/...` double-prefixing!) & subprocess CWD honored!
+    let abs_rel = verifykit.normalize_root_dir("/work/ws", "repo")
+    assert abs_rel == "/work/ws/repo"
+    assert verifykit.resolve_under_root(abs_rel, "src/a.taut") == "/work/ws/repo/src/a.taut"
+    assert verifykit.normalize_root_dir("/work/ws", ".") == "/work/ws"
     assert verifykit.resolve_tool_bin_under_root("/work/repo", "./bin/taut") == "/work/repo/./bin/taut"
     assert verifykit.resolve_tool_bin_under_root("/work/repo", "taut") == "taut"
     assert verifykit.resolve_tool_bin_under_root("/work/repo", "/usr/bin/taut") == "/usr/bin/taut"
     if fs.is_file("/bin/pwd") && fs.is_file("/bin/sh") {
-        let cwd_out = verifykit.spawn_capture_in_dir("/tmp", "/bin/pwd", [])
-        assert cwd_out.exit_code == 0 && cwd_out.stdout.trim().ends_with("/tmp")
+        match verifykit.spawn_capture_in_dir("/tmp", "/bin/pwd", []) {
+            Ok(cwd_out) => { assert cwd_out.exit_code == 0 && cwd_out.stdout.trim().ends_with("/tmp") }
+            Err(_) => { assert false }
+        }
     }
 
     // P1-04: Qualified Lean identifiers `Lean.trustCompiler` and `Lean.ofReduceBool` MUST be rejected!
@@ -1357,11 +1370,24 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         Err(msg) => { assert msg.contains("KBC virtual register") }
     }
 
-    // P1-11b: Reject `MK_RAW` mode bypass on register opcode, self-ref operand, void-def operand, & Int32 overflow!
+    // P1-11b: Reject `MK_RAW` mode bypass on register opcode, non-pool mode on `K_OP_INTRIN`, self-ref, void-def, & Int32 overflow!
     var bad_mode = kova_sdk.KbcBuilder.new("bad_mode", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
     match bad_mode.try_emit(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_NONE, kova_sdk.K_TY_I64, 0, 999, 999, kova_sdk.MK_RAW) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("requires MK_A0_A1_VID") }
+    }
+    var bad_intrin = kova_sdk.KbcBuilder.new("bad_intrin", [kova_sdk.K_TY_F64], [kova_sdk.K_TY_F64])
+    match bad_intrin.try_emit(
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_F64,
+        kova_sdk.K_INTRIN_FSQRT,
+        0,
+        0,
+        kova_sdk.MK_A0_VID,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("requires MK_POOL_A0_A1") }
     }
 
     var bad_selfref = kova_sdk.KbcBuilder.new("bad_self", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
@@ -1579,14 +1605,38 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     let bad_bin_sum = bad_bin_runner.run_files([cf_md])
     assert !bad_bin_sum.is_ok() && bad_bin_sum.failed >= 1 && bad_bin_sum.passed == 0
     discard fs.remove_dir_all(dt_dir)
-    // P1-16b: `is_valid_compile_fail_output` rejects `error: permission denied` & unattributed errors!
+    // P1-16b: `is_valid_compile_fail_output` rejects `error: permission denied`, unattributed errors, & split-mention errors!
     assert !testkit.is_valid_compile_fail_output(1, "", "error: permission denied", "doctest_block_0.taut")
     assert !testkit.is_valid_compile_fail_output(1, "", "error[E0205]: unrelated file", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "Checking /tmp/doctest_block_0.taut\n",
+        "error[E0205]: unrelated failure\n  --> /tmp/other.taut:1:1\n",
+        "doctest_block_0.taut",
+    )
     assert !testkit.is_valid_compile_fail_output(127, "", "error[E0205]: doctest_block_0.taut", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error: /tmp/doctest_block_0.taut: permission denied",
+        "doctest_block_0.taut",
+    )
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: mention of doctest_block_0.taut in message\n  --> /tmp/other.taut:1:1\n",
+        "doctest_block_0.taut",
+    )
     assert testkit.is_valid_compile_fail_output(
         1,
         "",
-        "error[E0205]: type mismatch\n --> /tmp/doctest_block_0.taut:2:5",
+        "error: /tmp/doctest_block_0.taut: parse error at 1:17: expected identifier",
+        "doctest_block_0.taut",
+    )
+    assert testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: type mismatch\n  --> /tmp/doctest_block_0.taut:2:5",
         "doctest_block_0.taut",
     )
 

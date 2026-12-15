@@ -198,7 +198,7 @@ pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
         }
         return Ok(MK_A0_A1_VID)
     }
-    if op == K_OP_CALL || op == K_OP_RET || op == K_OP_SELECT {
+    if op == K_OP_CALL || op == K_OP_RET || op == K_OP_SELECT || op == K_OP_INTRIN {
         if requested_mk != MK_POOL_A0_A1 {
             return Err(f"KBC op {op} requires MK_POOL_A0_A1 operand mode (got {requested_mk})")
         }
@@ -221,12 +221,6 @@ pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
             return Err(f"KBC op {op} requires MK_CALL_IND operand mode (got {requested_mk})")
         }
         return Ok(MK_CALL_IND)
-    }
-    if op == K_OP_INTRIN {
-        if requested_mk == MK_A0_VID || requested_mk == MK_A0_A1_VID || requested_mk == MK_POOL_A0_A1 {
-            return Ok(requested_mk)
-        }
-        return Err(f"KBC op {op} (INTRIN) rejects raw/invalid operand mode {requested_mk}")
     }
     Err(f"unsupported or invalid KBC opcode {op}")
 }
