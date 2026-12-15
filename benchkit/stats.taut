@@ -71,14 +71,28 @@ impl BenchStats {
             }
         }
         var times List[Int] = []
-        var sum = 0
+        var mean_q = 0
+        var mean_r = 0
         var max_rss = 0
         let first_ck = samples[0].checksum
         var ck_ok = true
         for _, s in samples {
             times.push(s.elapsed_us)
-            if sum <= 4000000000000000000 && s.elapsed_us <= 1000000000000 {
-                sum += s.elapsed_us
+            // Overflow-safe exact floor-mean accumulation for arbitrarily large non-negative samples.
+            let q = s.elapsed_us / n
+            let r = s.elapsed_us % n
+            if mean_q <= 4611686018427387903 && q <= 4611686018427387903 {
+                mean_q += q
+            }
+            if mean_r <= 4611686018427387903 && r <= 4611686018427387903 {
+                mean_r += r
+                if mean_r >= n {
+                    let carry = mean_r / n
+                    if mean_q <= 4611686018427387903 && carry <= 4611686018427387903 {
+                        mean_q += carry
+                    }
+                    mean_r = mean_r % n
+                }
             }
             if s.peak_rss_kb > max_rss {
                 max_rss = s.peak_rss_kb
@@ -121,11 +135,11 @@ impl BenchStats {
             sorted[0]
         }
         let p25_idx = sn / 4
-        let p75_idx = if sn > 3 { (sn * 3) / 4 } else { sn - 1 }
+        let p75_idx = if sn > 3 && sn <= 1000000000 { (sn * 3) / 4 } else { sn - 1 }
         let p25_v = if p25_idx >= 0 && p25_idx < sn { sorted[p25_idx] } else { min_v }
         let p75_v = if p75_idx >= 0 && p75_idx < sn { sorted[p75_idx] } else { max_v }
-        let iqr_v = if p75_v >= p25_v { p75_v - p25_v } else { 0 }
-        let mean_v = sum / n
+        let iqr_v = if p25_v >= 0 && p75_v >= p25_v { p75_v - p25_v } else { 0 }
+        let mean_v = mean_q
 
         BenchStats {
             count = n,

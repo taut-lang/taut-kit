@@ -2,7 +2,10 @@
 //
 // Guarantees fail-closed linkage between verified production `.taut` functions and formal proofs:
 //   - Whitespace / comment edits produce the EXACT same SHA-256 canonical token digest.
-//   - Any 1-token semantic edit immediately fails verification (exit 1) until proof + pins update.
+//   - Any 1-token semantic edit (including attributes `@verify.*`, `@linear`, `@distinct`,
+//     `@ffi.repr`, and modifiers `pub`, `pure`, `unsafe`) immediately fails verification!
+//   - Manifest verification enforces an exact 1:1 registered-key bijection (no missing, duplicate,
+//     surplus, malformed-digest, or proof_ref-drifted entries) and rejects ambiguous unqualified names.
 
 import std.collections
 import std.crypto
@@ -44,13 +47,166 @@ pub record PinAuditReport {
 
 impl PinAuditReport {
     pub pure fn is_ok(self) Bool {
-        self.mismatched == 0
+        self.mismatched == 0 && self.matched == self.total
     }
 }
 
 pub record PinManifest {
     pins_file Text
     targets   List[PinTarget]
+}
+
+pure fn is_canonical_sha256_hex(h Text) Bool {
+    if h.len() != 64 {
+        return false
+    }
+    var i = 0
+    while i < 64 {
+        let b = h.byte_at(i) as Int
+        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pure fn has_ascii_ws(s Text) Bool {
+    let n = s.len()
+    var i = 0
+    while i < n {
+        let b = s.byte_at(i) as Int
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            return true
+        }
+        if i < 1000000 { i += 1 } else { break }
+    }
+    false
+}
+
+/// Pure fail-closed manifest verifier checking exact key bijection, unique keys,
+/// canonical 64-char hex SHA-256 digests, matching `proof_ref`s, and zero surplus entries.
+pub pure fn verify_manifest_text(
+    computed List[(PinTarget, Text)],
+    raw_pins Text,
+    manifest_label Text,
+) Result[PinAuditReport, Text] {
+    var reg_keys = collections.Set[Text].new()
+    for _, entry in computed {
+        let (pt, _) = entry
+        let key = pt.key()
+        if pt.proof_ref.is_empty() || has_ascii_ws(pt.proof_ref) {
+            return Err(f"invalid proof_ref `{pt.proof_ref}` for registered pin `{key}`")
+        }
+        if reg_keys.contains(key) {
+            return Err(f"duplicate registered pin target `{key}`")
+        }
+        reg_keys.insert(key)
+    }
+
+    var expected_hash = collections.Map[Text, Text].new()
+    var expected_ref = collections.Map[Text, Text].new()
+    var manifest_keys List[Text] = []
+    let lines = raw_pins.split("\n")
+    for idx, raw_ln in lines {
+        let ln_no = if idx < 1000000000 { idx + 1 } else { 1 }
+        let ln = raw_ln.trim()
+        if ln.is_empty() || ln.starts_with("#") {
+            continue
+        }
+        let parts = ln.split(" ")
+        if len(parts) != 3 {
+            return Err(
+                f"malformed pin entry in `{manifest_label}` line {ln_no}: expected `<key> <sha256> <proof_ref>`, got `{ln}`"
+            )
+        }
+        let mk = parts[0]
+        let mh = parts[1]
+        let mref = parts[2]
+        if mk.is_empty() || mref.is_empty() {
+            return Err(f"empty key or proof_ref in `{manifest_label}` line {ln_no}")
+        }
+        if !is_canonical_sha256_hex(mh) {
+            return Err(
+                f"invalid SHA-256 digest `{mh}` for `{mk}` in `{manifest_label}` line {ln_no} (expected 64 lowercase hex chars)"
+            )
+        }
+        match expected_hash.get(mk) {
+            Some(_) => {
+                return Err(f"duplicate pin key `{mk}` in `{manifest_label}` line {ln_no}")
+            }
+            None => {}
+        }
+        expected_hash.set(mk, mh)
+        expected_ref.set(mk, mref)
+        manifest_keys.push(mk)
+    }
+
+    var matched = 0
+    var mismatched = 0
+    var drifts List[PinDrift] = []
+    for _, entry in computed {
+        let (pt, actual_h) = entry
+        let key = pt.key()
+        match expected_hash.get(key) {
+            Some(exp_h) => {
+                let exp_ref = expected_ref.get(key).unwrap_or("")
+                if exp_h != actual_h {
+                    if mismatched < 1000000000 { mismatched += 1 }
+                    drifts.push(PinDrift {
+                            key,
+                            proof_ref = pt.proof_ref,
+                            expected = exp_h,
+                            actual = actual_h,
+                            missing = false,
+                    })
+                } else if exp_ref != pt.proof_ref {
+                    if mismatched < 1000000000 { mismatched += 1 }
+                    drifts.push(PinDrift {
+                            key,
+                            proof_ref = f"proof_ref drift: manifest=`{exp_ref}` != registered=`{pt.proof_ref}`",
+                            expected = exp_ref,
+                            actual = pt.proof_ref,
+                            missing = false,
+                    })
+                } else {
+                    if matched < 1000000000 { matched += 1 }
+                }
+            }
+            None => {
+                if mismatched < 1000000000 { mismatched += 1 }
+                drifts.push(PinDrift {
+                        key,
+                        proof_ref = pt.proof_ref,
+                        expected = "",
+                        actual = actual_h,
+                        missing = true,
+                })
+            }
+        }
+    }
+
+    for _, mk in manifest_keys {
+        if !reg_keys.contains(mk) {
+            let mh = expected_hash.get(mk).unwrap_or("")
+            let mref = expected_ref.get(mk).unwrap_or("")
+            if mismatched < 1000000000 { mismatched += 1 }
+            drifts.push(PinDrift {
+                    key = mk,
+                    proof_ref = f"SURPLUS manifest entry (`{mref}`)",
+                    expected = mh,
+                    actual = "<unregistered>",
+                    missing = false,
+            })
+        }
+    }
+
+    Ok(PinAuditReport {
+            total = len(computed),
+            matched,
+            mismatched,
+            drifts,
+    })
 }
 
 impl PinManifest {
@@ -68,15 +224,21 @@ impl PinManifest {
 
     /// Computes live SHA-256 canonical token hashes for every registered `PinTarget`.
     pub fn compute_all(self) Result[List[(PinTarget, Text)], Text] {
+        var seen_keys = collections.Set[Text].new()
         var out List[(PinTarget, Text)] = []
         for _, pt in self.targets {
+            let key = pt.key()
+            if seen_keys.contains(key) {
+                return Err(f"duplicate registered pin target `{key}`")
+            }
+            seen_keys.insert(key)
             let src = match fs.read(pt.file_path) {
                 Ok(s) => s
                 Err(e) => { return Err(f"cannot read `{pt.file_path}`: {e.message()}") }
             }
             let digest = match hash_fn_tokens(src, pt.fn_name) {
                 Ok(h) => h
-                Err(msg) => { return Err(f"`{pt.key()}`: {msg}") }
+                Err(msg) => { return Err(f"`{key}`: {msg}") }
             }
             out.push((pt, digest))
         }
@@ -91,6 +253,9 @@ impl PinManifest {
         tb.push("# Format: <file_path>::<fn_name> <sha256_canonical_tokens> <proof_ref>\n")
         for _, entry in computed {
             let (pt, h) = entry
+            if pt.proof_ref.is_empty() || has_ascii_ws(pt.proof_ref) {
+                return Err(f"invalid proof_ref `{pt.proof_ref}` for `{pt.key()}`")
+            }
             tb.push(f"{pt.key()} {h} {pt.proof_ref}\n")
         }
         match fs.write(self.pins_file, tb.finish()) {
@@ -106,57 +271,7 @@ impl PinManifest {
             Ok(s) => s
             Err(e) => { return Err(f"cannot read `{self.pins_file}`: {e.message()}") }
         }
-        var expected = collections.Map[Text, Text].new()
-        let lines = raw_pins.split("\n")
-        for _, raw_ln in lines {
-            let ln = raw_ln.trim()
-            if !ln.is_empty() && !ln.starts_with("#") {
-                let parts = ln.split(" ")
-                if len(parts) >= 2 {
-                    expected.set(parts[0], parts[1])
-                }
-            }
-        }
-
-        var matched = 0
-        var mismatched = 0
-        var drifts List[PinDrift] = []
-        for _, entry in computed {
-            let (pt, actual_h) = entry
-            let key = pt.key()
-            match expected.get(key) {
-                Some(exp_h) => {
-                    if exp_h == actual_h {
-                        if matched < 1000000000 { matched += 1 }
-                    } else {
-                        if mismatched < 1000000000 { mismatched += 1 }
-                        drifts.push(PinDrift {
-                                key,
-                                proof_ref = pt.proof_ref,
-                                expected = exp_h,
-                                actual = actual_h,
-                                missing = false,
-                        })
-                    }
-                }
-                None => {
-                    if mismatched < 1000000000 { mismatched += 1 }
-                    drifts.push(PinDrift {
-                            key,
-                            proof_ref = pt.proof_ref,
-                            expected = "",
-                            actual = actual_h,
-                            missing = true,
-                    })
-                }
-            }
-        }
-        Ok(PinAuditReport {
-                total = len(computed),
-                matched,
-                mismatched,
-                drifts,
-        })
+        verify_manifest_text(computed, raw_pins, self.pins_file)
     }
 
     /// Standard CLI driver allowing ecosystem repos to replace `tools/check_pins` in ~10 lines.
@@ -164,7 +279,7 @@ impl PinManifest {
         match run_pin_self_test() {
             Ok(_) => {
                 if self_test {
-                    io.println("PIN SELF-TEST PASS: whitespace/comment invariance OK, 1-token tamper rejected fail-closed")
+                    io.println("PIN SELF-TEST PASS: whitespace/comment invariance OK, 1-token/attr/modifier tamper & ambiguity rejected fail-closed")
                 }
             }
             Err(msg) => {
@@ -194,13 +309,15 @@ impl PinManifest {
                     for _, d in rep.drifts {
                         if d.missing {
                             io.eprintln(f"PIN MISSING (FAIL-CLOSED): {d.key} [{d.proof_ref}]")
+                        } else if d.actual == "<unregistered>" {
+                            io.eprintln(f"PIN SURPLUS (FAIL-CLOSED): {d.key} [{d.proof_ref}]")
                         } else {
                             io.eprintln(f"PIN MISMATCH (FAIL-CLOSED): {d.key} [{d.proof_ref}]")
                             io.eprintln(f"  expected: {d.expected}")
                             io.eprintln(f"  actual  : {d.actual}")
                         }
                     }
-                    io.eprintln(f"PIN AUDIT FAILED: {rep.mismatched}/{rep.total} pinned function(s) drifted")
+                    io.eprintln(f"PIN AUDIT FAILED: {rep.mismatched} drift(s) across {rep.total} registered pin(s)")
                     return 1
                 }
                 io.println(f"PIN AUDIT PASS: {rep.matched}/{rep.total} production functions match `{self.pins_file}` (SHA-256 canonical tokens, negative tamper control PASS)")
@@ -212,6 +329,40 @@ impl PinManifest {
 
 pure fn is_pin_ident_byte(b Int) Bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}
+
+pure fn is_pin_ident_start_byte(b Int) Bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+pure fn is_pin_ident_tok(tok Text) Bool {
+    let n = tok.len()
+    if n == 0 {
+        return false
+    }
+    if !is_pin_ident_start_byte(tok.byte_at(0) as Int) {
+        return false
+    }
+    var i = 1
+    while i < n {
+        if !is_pin_ident_byte(tok.byte_at(i) as Int) {
+            return false
+        }
+        if i < 1000000 { i += 1 } else { break }
+    }
+    true
+}
+
+pure fn is_fn_modifier_tok(tok Text) Bool {
+    tok == "pub"
+        || tok == "pure"
+        || tok == "async"
+        || tok == "unsafe"
+        || tok == "extern"
+        || tok == "comptime"
+        || tok == "ghost"
+        || tok == "proof"
+        || tok == "inline"
 }
 
 /// Tokenizes Taut source stripping all whitespace and `//` / `/* ... */` comments.
@@ -234,7 +385,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
         }
         if b == 47 && i + 1 < n && (src.byte_at(i + 1) as Int) == 42 {
             if i < 1000000000 { i += 2 } else { break }
-            while i + 1 < n {
+            while i < 1000000000 && i + 1 < n {
                 if (src.byte_at(i) as Int) == 42 && (src.byte_at(i + 1) as Int) == 47 {
                     if i < 1000000000 { i += 2 } else { break }
                     break
@@ -293,59 +444,315 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
     toks
 }
 
-/// Extracts canonical token stream for `fn <fn_name>(...) ... { ... }` and returns its SHA-256 hex digest.
+/// Attempts to consume a preceding `@attr` or `@ns.attr(...)` ending at `end_idx` (staying >= `min_pos`).
+/// Returns the index of `"@"` if matched, or `-1` otherwise.
+pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int {
+    if min_pos < 0 || end_idx < min_pos || end_idx >= len(toks) || end_idx > 1000000000 {
+        return -1
+    }
+    var p = end_idx
+    if toks[p] == ")" {
+        var depth = 1
+        if p <= min_pos {
+            return -1
+        }
+        p -= 1
+        while p >= min_pos && depth > 0 {
+            if toks[p] == ")" {
+                if depth < 1000000 { depth += 1 }
+            } else if toks[p] == "(" {
+                depth -= 1
+            }
+            if depth > 0 {
+                if p > min_pos {
+                    p -= 1
+                } else {
+                    return -1
+                }
+            }
+        }
+        if depth != 0 || p <= min_pos {
+            return -1
+        }
+        p -= 1
+    }
+    if p < min_pos || !is_pin_ident_tok(toks[p]) {
+        return -1
+    }
+    while p >= min_pos + 2 && toks[p - 1] == "." && is_pin_ident_tok(toks[p - 2]) {
+        p -= 2
+    }
+    if p >= min_pos + 1 && toks[p - 1] == "@" {
+        p - 1
+    } else {
+        -1
+    }
+}
+
+/// Walks backward from `fn_idx` to include all attached modifiers (`pub`, `pure`, `unsafe`, ...)
+/// and attributes (`@verify.*`, `@linear`, `@distinct`, `@ffi.repr(...)`, etc.).
+pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int {
+    if min_pos < 0 || fn_idx < min_pos || fn_idx > 1000000000 {
+        return fn_idx
+    }
+    var start = fn_idx
+    while start > min_pos {
+        let prev = toks[start - 1]
+        if is_fn_modifier_tok(prev) {
+            start -= 1
+            continue
+        }
+        if start >= min_pos + 2 && toks[start - 2] == "extern" && prev.starts_with("\"") {
+            start -= 2
+            continue
+        }
+        let attr_pos = try_consume_attr_backward(toks, start - 1, min_pos)
+        if attr_pos >= min_pos {
+            start = attr_pos
+            continue
+        }
+        break
+    }
+    start
+}
+
+/// Extracts the implemented type name from an `impl` header token slice (handles both `impl Foo` and `impl Trait for Foo`).
+pure fn extract_impl_type_name(header List[Text]) Text {
+    let n = len(header)
+    var search_from = 0
+    var k = 0
+    while k < n && k < 1000000 {
+        if header[k] == "for" {
+            search_from = k + 1
+            break
+        }
+        k += 1
+    }
+    var i = search_from
+    while i < n && i < 1000000 {
+        let tk = header[i]
+        if tk == "[" {
+            var depth = 1
+            i += 1
+            while i < n && i < 1000000 && depth > 0 {
+                if header[i] == "[" {
+                    if depth < 1000000 { depth += 1 }
+                } else if header[i] == "]" {
+                    depth -= 1
+                }
+                i += 1
+            }
+            continue
+        }
+        if is_pin_ident_tok(tk) {
+            // Skip module prefixes `mod.Type` -> take final identifier segment before `[` or `{`
+            var last_ident = tk
+            while i < 1000000 && i + 2 < n && header[i + 1] == "." && is_pin_ident_tok(header[i + 2]) {
+                i += 2
+                last_ident = header[i]
+            }
+            return last_ident
+        }
+        i += 1
+    }
+    ""
+}
+
+pure fn normalize_pin_query(fn_name Text) Text {
+    if !fn_name.contains("::") {
+        return fn_name
+    }
+    let parts = fn_name.split("::")
+    let tb = text.TextBuilder.new()
+    for i, p in parts {
+        if i > 0 { tb.push(".") }
+        tb.push(p)
+    }
+    tb.finish()
+}
+
+/// Extracts canonical token stream for `[attrs...] [modifiers...] fn <fn_name>(...) ... { ... }`
+/// and returns its SHA-256 hex digest.
+/// Supports both qualified (`Type.method` / `Type::method`) and unique unqualified names, and
+/// rejects ambiguous unqualified matches fail-closed.
 pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text] {
     let toks = tokenize_taut_canonical(src)
     let nt = len(toks)
-    var start = -1
+    let norm_query = normalize_pin_query(fn_name)
+    let is_qualified_query = norm_query.contains(".")
+
+    var matched_count = 0
+    var matched_hash = ""
+    var matched_names List[Text] = []
+
+    var brace_depth = 0
+    var in_impl = false
+    var impl_type = ""
+    var pending_impl = false
+    var pending_impl_header List[Text] = []
+    var min_decl_pos = 0
+
     var i = 0
-    while i + 2 < nt {
-        if toks[i] == "fn" && toks[i + 1] == fn_name && (toks[i + 2] == "(" || toks[i + 2] == "[") {
-            start = i
-            break
+    while i < nt {
+        let tk = toks[i]
+
+        if pending_impl {
+            if tk == "{" {
+                impl_type = extract_impl_type_name(pending_impl_header)
+                pending_impl = false
+                pending_impl_header = []
+                in_impl = true
+                brace_depth = 1
+                min_decl_pos = i + 1
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            } else {
+                pending_impl_header.push(tk)
+                if i < 1000000000 { i += 1 } else { break }
+                continue
+            }
+        }
+
+        if brace_depth == 0 && tk == "impl" {
+            pending_impl = true
+            pending_impl_header = []
+            if i < 1000000000 { i += 1 } else { break }
+            continue
+        }
+
+        let at_decl_scope = (brace_depth == 0) || (brace_depth == 1 && in_impl)
+        if at_decl_scope && tk == "fn" && i < 1000000000 && i + 2 < nt && is_pin_ident_tok(toks[i + 1])
+            && (toks[i + 2] == "(" || toks[i + 2] == "[") {
+            let simple_name = toks[i + 1]
+            let qual_name = if in_impl && !impl_type.is_empty() {
+                f"{impl_type}.{simple_name}"
+            } else {
+                simple_name
+            }
+            let is_match = if is_qualified_query {
+                qual_name == norm_query
+            } else {
+                simple_name == norm_query
+            }
+            if is_match {
+                let decl_start = find_fn_decl_start(toks, i, min_decl_pos)
+                var body_depth = 0
+                var seen_brace = false
+                var j = i
+                var decl_end = -1
+                while j < nt {
+                    let t = toks[j]
+                    if t == "{" {
+                        if body_depth < 1000000 { body_depth += 1 }
+                        seen_brace = true
+                    } else if t == "}" {
+                        if !seen_brace {
+                            break
+                        }
+                        if body_depth > 0 { body_depth -= 1 }
+                        if body_depth == 0 {
+                            decl_end = j
+                            break
+                        }
+                    }
+                    if j < 1000000000 { j += 1 } else { break }
+                }
+                if decl_end < 0 {
+                    return Err(f"unterminated body for `fn {fn_name}`")
+                }
+                let tb = text.TextBuilder.new()
+                var k = decl_start
+                while k <= decl_end && k < nt {
+                    if k > decl_start { tb.push(" ") }
+                    tb.push(toks[k])
+                    if k < 1000000000 { k += 1 } else { break }
+                }
+                matched_hash = crypto.crypto_sha256_hex(tb.finish())
+                if matched_count < 1000000 { matched_count += 1 }
+                matched_names.push(qual_name)
+                if decl_end < 1000000000 {
+                    i = decl_end + 1
+                } else {
+                    break
+                }
+                min_decl_pos = i
+                continue
+            }
+        }
+
+        if tk == "{" {
+            if brace_depth < 1000000 { brace_depth += 1 }
+        } else if tk == "}" {
+            if brace_depth > 0 { brace_depth -= 1 }
+            if brace_depth == 0 {
+                in_impl = false
+                impl_type = ""
+                min_decl_pos = i + 1
+            } else if brace_depth == 1 && in_impl {
+                min_decl_pos = i + 1
+            }
         }
         if i < 1000000000 { i += 1 } else { break }
     }
-    if start < 0 {
+
+    if matched_count == 0 {
         return Err(f"function `fn {fn_name}(...)` not found")
     }
-    let tb = text.TextBuilder.new()
-    var depth = 0
-    var seen_brace = false
-    var j = start
-    while j < nt {
-        let tk = toks[j]
-        if j > start { tb.push(" ") }
-        tb.push(tk)
-        if tk == "{" {
-            if depth < 1000000 { depth += 1 }
-            seen_brace = true
-        } else if tk == "}" {
-            if depth > 0 { depth -= 1 }
-            if seen_brace && depth == 0 {
-                return Ok(crypto.crypto_sha256_hex(tb.finish()))
-            }
+    if matched_count > 1 {
+        let names_tb = text.TextBuilder.new()
+        for mi, mn in matched_names {
+            if mi > 0 { names_tb.push(", ") }
+            names_tb.push(mn)
         }
-        if j < 1000000000 { j += 1 } else { break }
+        return Err(
+            f"ambiguous function `{fn_name}` matched {matched_count} declarations ({names_tb.finish()}); qualify with `Type.{fn_name}`"
+        )
     }
-    Err(f"unterminated body for `fn {fn_name}`")
+    Ok(matched_hash)
 }
 
 /// Built-in negative tamper self-test:
 ///   1. Reformatting whitespace & adding comments produces the EXACT same SHA-256 token hash.
-///   2. A 1-token semantic mutation (`x + 1` -> `x + 2`) produces a DIFFERENT SHA-256 digest.
+///   2. A 1-token body mutation (`x + 1` -> `x + 2`) produces a DIFFERENT SHA-256 digest.
+///   3. Removing `@verify.checkfree` or `pure` produces a DIFFERENT SHA-256 digest.
+///   4. Ambiguous unqualified methods are rejected fail-closed while qualified `Type.method` resolves.
 pub pure fn run_pin_self_test() Result[Bool, Text] {
-    let orig = "pub pure fn sample(x Int) Int {\n    x + 1\n}\n"
-    let reformatted = "// comment added\npub pure fn sample( x Int ) Int { /* inline */ x+1 }"
-    let tampered = "pub pure fn sample(x Int) Int {\n    x + 2\n}\n"
+    let orig = "@verify.checkfree\npub pure fn sample(x Int) Int {\n    x + 1\n}\n"
+    let reformatted = "// comment added\n@verify.checkfree\npub pure fn sample( x Int ) Int { /* inline */ x+1 }"
+    let tampered_body = "@verify.checkfree\npub pure fn sample(x Int) Int {\n    x + 2\n}\n"
+    let tampered_attr = "pub pure fn sample(x Int) Int {\n    x + 1\n}\n"
+    let tampered_mod = "@verify.checkfree\npub fn sample(x Int) Int {\n    x + 1\n}\n"
+
     let h_orig = hash_fn_tokens(orig, "sample")?
     let h_fmt = hash_fn_tokens(reformatted, "sample")?
-    let h_bad = hash_fn_tokens(tampered, "sample")?
+    let h_bad_body = hash_fn_tokens(tampered_body, "sample")?
+    let h_bad_attr = hash_fn_tokens(tampered_attr, "sample")?
+    let h_bad_mod = hash_fn_tokens(tampered_mod, "sample")?
+
     if h_orig != h_fmt {
         return Err(f"pin hash not whitespace/comment invariant: {h_orig} != {h_fmt}")
     }
-    if h_orig == h_bad {
-        return Err("NEGATIVE CONTROL FAILED: 1-token edit produced identical SHA-256 hash")
+    if h_orig == h_bad_body {
+        return Err("NEGATIVE CONTROL FAILED: 1-token body edit produced identical SHA-256 hash")
+    }
+    if h_orig == h_bad_attr {
+        return Err("NEGATIVE CONTROL FAILED: removing `@verify.checkfree` produced identical SHA-256 hash")
+    }
+    if h_orig == h_bad_mod {
+        return Err("NEGATIVE CONTROL FAILED: removing `pure` modifier produced identical SHA-256 hash")
+    }
+
+    let ambig_src = "impl A {\n    pub pure fn dup(self) Int { 1 }\n}\nimpl B {\n    pub pure fn dup(self) Int { 2 }\n}\n"
+    match hash_fn_tokens(ambig_src, "dup") {
+        Ok(_) => {
+            return Err("NEGATIVE CONTROL FAILED: ambiguous unqualified `dup` was not rejected")
+        }
+        Err(_) => {}
+    }
+    let h_a = hash_fn_tokens(ambig_src, "A.dup")?
+    let h_b = hash_fn_tokens(ambig_src, "B.dup")?
+    if h_a == h_b {
+        return Err("NEGATIVE CONTROL FAILED: qualified `A.dup` and `B.dup` hashed identically")
     }
     Ok(true)
 }

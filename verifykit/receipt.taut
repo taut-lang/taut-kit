@@ -24,6 +24,7 @@ pub record VerificationReceipt {
     pub pins_verified       Int
     pub unknown_obligations Int
     pub trust_boundaries    List[Text]
+    pub executed            Bool
 } where l0_fast >= 0
     && l1_z3 >= 0
     && l2_modelcheck >= 0
@@ -46,6 +47,7 @@ impl VerificationReceipt {
             pins_verified = 0,
             unknown_obligations = 0,
             trust_boundaries = [],
+            executed = false,
         }
     }
 
@@ -67,6 +69,12 @@ impl VerificationReceipt {
         && pins_verified >= 0
         && unknown_obligations >= 0
     {
+        let has_any = l0_fast > 0
+            || l1_z3 > 0
+            || l2_modelcheck > 0
+            || l3_lean4_direct > 0
+            || l3_lean4_metatheory > 0
+            || pins_verified > 0
         VerificationReceipt {
             project = self.project,
             version = self.version,
@@ -79,6 +87,25 @@ impl VerificationReceipt {
             pins_verified,
             unknown_obligations,
             trust_boundaries = self.trust_boundaries,
+            executed = self.executed || has_any,
+        }
+    }
+
+    /// Explicitly marks whether verification evidence was executed (required before `is_clean()` can be true).
+    pub pure fn with_executed(self, executed Bool) VerificationReceipt {
+        VerificationReceipt {
+            project = self.project,
+            version = self.version,
+            commit_sha = self.commit_sha,
+            l0_fast = self.l0_fast,
+            l1_z3 = self.l1_z3,
+            l2_modelcheck = self.l2_modelcheck,
+            l3_lean4_direct = self.l3_lean4_direct,
+            l3_lean4_metatheory = self.l3_lean4_metatheory,
+            pins_verified = self.pins_verified,
+            unknown_obligations = self.unknown_obligations,
+            trust_boundaries = self.trust_boundaries,
+            executed,
         }
     }
 
@@ -86,13 +113,26 @@ impl VerificationReceipt {
         self.trust_boundaries.push(boundary)
     }
 
+    pub pure fn has_evidence(self) Bool {
+        self.l0_fast > 0
+            || self.l1_z3 > 0
+            || self.l2_modelcheck > 0
+            || self.l3_lean4_direct > 0
+            || self.l3_lean4_metatheory > 0
+            || self.pins_verified > 0
+    }
+
+    /// Returns `true` iff verification actually executed, zero unknown obligations remain,
+    /// and zero trust boundaries were recorded.
     pub pure fn is_clean(self) Bool {
-        self.unknown_obligations == 0 && len(self.trust_boundaries) == 0
+        self.executed && self.unknown_obligations == 0 && len(self.trust_boundaries) == 0
     }
 
     /// Emits strict D-53 JSON with every verification layer separated (zero `total_proved` field).
     pub pure fn to_json(self) Text {
         let tb = text.TextBuilder.new()
+        let exec_str = if self.executed { "true" } else { "false" }
+        let clean_str = if self.is_clean() { "true" } else { "false" }
         tb.push("{\n")
         tb.push("  \"format\": \"taut-kit-receipt-v1\",\n")
         tb.push("  \"d53_non_conflating\": true,\n")
@@ -105,6 +145,8 @@ impl VerificationReceipt {
         tb.push("  \"commit_sha\": ")
         tb.push(receipt_json_str(self.commit_sha))
         tb.push(",\n")
+        tb.push(f"  \"executed\": {exec_str},\n")
+        tb.push(f"  \"clean\": {clean_str},\n")
         tb.push("  \"layers\": {\n")
         tb.push(f"    \"l0_fast\": {self.l0_fast},\n")
         tb.push(f"    \"l1_z3\": {self.l1_z3},\n")
@@ -126,7 +168,17 @@ impl VerificationReceipt {
 
     pub pure fn to_markdown(self) Text {
         let tb = text.TextBuilder.new()
-        tb.push(f"### Verification Receipt — `{self.project}` (`{self.version}`)\n\n")
+        let status = if self.is_clean() {
+            "CLEAN"
+        } else if !self.executed {
+            "UNEXECUTED"
+        } else {
+            "UNCLEAN"
+        }
+        tb.push(f"### Verification Receipt — `{self.project}` (`{self.version}`, commit `{self.commit_sha}`)\n\n")
+        tb.push(f"- **Commit**: `{self.commit_sha}`\n")
+        tb.push(f"- **Status**: `{status}`\n")
+        tb.push(f"- **Executed**: `{self.executed}`\n\n")
         tb.push("> Strictly complies with `D-53`: proof layers are reported orthogonally and never summed.\n\n")
         tb.push("| Layer | Verified Count |\n|---|---:|\n")
         tb.push(f"| L0Fast (Zero-Dep Kernel) | {self.l0_fast} |\n")
@@ -135,7 +187,15 @@ impl VerificationReceipt {
         tb.push(f"| L3 Lean 4 Direct Production Export | {self.l3_lean4_direct} |\n")
         tb.push(f"| L3 Lean 4 Universal Metatheory | {self.l3_lean4_metatheory} |\n")
         tb.push(f"| Source Token-Hash Pins | {self.pins_verified} |\n")
-        tb.push(f"| Unknown Obligations | {self.unknown_obligations} |\n")
+        tb.push(f"| Unknown Obligations | {self.unknown_obligations} |\n\n")
+        if len(self.trust_boundaries) == 0 {
+            tb.push("**Trust Boundaries**: none\n")
+        } else {
+            tb.push("**Trust Boundaries**:\n")
+            for _, boundary in self.trust_boundaries {
+                tb.push(f"- `{boundary}`\n")
+            }
+        }
         tb.finish()
     }
 }

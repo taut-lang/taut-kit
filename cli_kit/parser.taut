@@ -220,7 +220,7 @@ pure fn find_flag_short(flags List[FlagSpec], name Text) Option[FlagSpec] {
 pure fn pad_right(s Text, width Int) Text {
     let tb = text.TextBuilder.new()
     tb.push(s)
-    var rem = width - s.len()
+    var rem = if width >= s.len() && width <= 1000000 { width - s.len() } else { 0 }
     while rem > 0 {
         tb.push(" ")
         if rem > 0 { rem -= 1 } else { break }
@@ -526,6 +526,10 @@ impl CliApp {
                 }
             }
             if di < 1000000000 { di += 1 } else { break }
+        }
+
+        if len(self.commands) > 0 && selected_cmd.is_empty() && !help_req && !ver_req {
+            return Err(f"missing required command (run `{self.name} --help` to list commands)")
         }
 
         Ok(

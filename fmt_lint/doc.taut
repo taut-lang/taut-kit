@@ -102,7 +102,11 @@ pure fn fits_remaining(nodes List[DocNode], rem_in Int, stack_in List[LayoutCmd]
                 }
             }
             DocKind.Hardline => {
-                return false
+                if cmd.is_flat {
+                    return false
+                } else {
+                    return true
+                }
             }
             DocKind.Concat => {
                 stack.push(LayoutCmd { indent = cmd.indent, is_flat = cmd.is_flat, node_id = nd.right })
@@ -312,7 +316,7 @@ impl Doc {
                     } else {
                         var probe = stack
                         probe.push(LayoutCmd { indent = cmd.indent, is_flat = true, node_id = nd.left })
-                        let rem = if col <= max_width { max_width - col } else { 0 }
+                        let rem = if col >= 0 && col <= max_width { max_width - col } else { 0 }
                         let use_flat = fits_remaining(self.nodes, rem, probe)
                         stack.push(LayoutCmd { indent = cmd.indent, is_flat = use_flat, node_id = nd.left })
                     }

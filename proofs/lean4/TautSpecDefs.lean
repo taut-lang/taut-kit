@@ -413,6 +413,12 @@ theorem tautPack_shr_hi_lo (tag payload : Int) (s w : Nat)
     rw [hp_msb, ht_msb, Bool.or_false]
     exact (taut_bv_getLsbD_ofInt_zero tag w i (by omega) (by omega) (by omega)).symm
 
+def CORO_MAX_SUSPEND_STATES : Int := 60
+def CORO_MAX_SEGMENTS : Int := 2000000
+def CORO_MAX_SLOT_BYTES : Int := 1000000
+def CORO_MAX_HEADER_BYTES : Int := 1000000
+def CORO_MAX_FRAME_BYTES : Int := 1000000000
+def NonNegative := { value : Int // (value ≥ 0) }
 
 inductive SuspendEffect where
   | Plain
@@ -426,6 +432,11 @@ inductive CoroModel where
   | MvsPushBased
   deriving Inhabited, DecidableEq
 open CoroModel
+
+structure Handle where
+  index : Int
+  gen : Int
+  deriving Inhabited
 
 structure CallEdge where
   caller_id : Int
@@ -542,7 +553,7 @@ def SuspendEffect_label (self : SuspendEffect) : String :=
   (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
 
 def EffectAnalysis_needs_frame (self : EffectAnalysis) (fn_id : Int) : Bool :=
-  (if ((fn_id ≥ 0) ∧ (fn_id < (Int.ofNat (self.effects).length))) then ((tautIdx self.effects fn_id) == 2) else false)
+  (if ((fn_id ≥ 0) ∧ (fn_id < (Int.ofNat (self.effects).length))) then ((tautIdx self.effects fn_id) == 2) else true)
 
 def CallGraph_new  : CallGraph :=
   ({ fn_names := [], initial_effects := [], edges := [] } : CallGraph)
@@ -564,7 +575,7 @@ def coro_align8 (off : Int) : Int :=
 -- Taut Obligation: coro_align8::ensures_0 [ensures] sha256=327f5103e14220d1
 theorem taut_obl_coro_align8_ensures_0 (off : Int) (h_req_0 : ((off ≥ 0) ∧ (off ≤ 1000000000))) : (let result := (coro_align8 off); (((result ≥ off) ∧ (result < (off + 8))) ∧ ((result % 8) = 0))) := by
   dsimp only [coro_align8]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq, bne_iff_ne, and_true, true_and] at *
+  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
   repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
 
 def coro_ptr_prefix_advance (cursor : Int) (slot_size : Int) : Int :=
@@ -573,7 +584,7 @@ def coro_ptr_prefix_advance (cursor : Int) (slot_size : Int) : Int :=
 -- Taut Obligation: coro_ptr_prefix_advance::ensures_0 [ensures] sha256=ebd8348d72439a04
 theorem taut_obl_coro_ptr_prefix_advance_ensures_0 (cursor : Int) (slot_size : Int) (h_req_0 : ((((cursor ≥ 0) ∧ (cursor ≤ 1000000000)) ∧ (slot_size ≥ 1)) ∧ (slot_size ≤ 1000000))) : (let result := (coro_ptr_prefix_advance cursor slot_size); (((result ≥ (cursor + slot_size)) ∧ (result < ((cursor + slot_size) + 8))) ∧ ((result % 8) = 0))) := by
   dsimp only [coro_ptr_prefix_advance]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq, bne_iff_ne, and_true, true_and] at *
+  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
   repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
 
 def coro_nonptr_offset (ptrdata_bytes : Int) (rel_off : Int) : Int :=
@@ -582,7 +593,7 @@ def coro_nonptr_offset (ptrdata_bytes : Int) (rel_off : Int) : Int :=
 -- Taut Obligation: coro_nonptr_offset::ensures_0 [ensures] sha256=212cebe016923d5a
 theorem taut_obl_coro_nonptr_offset_ensures_0 (ptrdata_bytes : Int) (rel_off : Int) (h_req_0 : ((((ptrdata_bytes ≥ 0) ∧ (ptrdata_bytes ≤ 1000000000)) ∧ (rel_off ≥ 0)) ∧ (rel_off ≤ 1000000000))) : (let result := (coro_nonptr_offset ptrdata_bytes rel_off); ((result ≥ ptrdata_bytes) ∧ (result = (ptrdata_bytes + rel_off)))) := by
   dsimp only [coro_nonptr_offset]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq, bne_iff_ne, and_true, true_and] at *
+  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
   repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
 
 def coro_slots_disjoint (mask_a : Int) (mask_b : Int) : Bool :=
@@ -606,7 +617,7 @@ def coro_suspend_lattice_join (a : Int) (b : Int) : Int :=
 -- Taut Obligation: coro_suspend_lattice_join::ensures_0 [ensures] sha256=425c39ce5564ee45
 theorem taut_obl_coro_suspend_lattice_join_ensures_0 (a : Int) (b : Int) (h_req_0 : ((((a ≥ 0) ∧ (a ≤ 2)) ∧ (b ≥ 0)) ∧ (b ≤ 2))) : (let result := (coro_suspend_lattice_join a b); (((result ≥ a) ∧ (result ≥ b)) ∧ (result ≤ 2))) := by
   dsimp only [coro_suspend_lattice_join]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq, bne_iff_ne, and_true, true_and] at *
+  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
   repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
 
 def coro_static_param_barrier (callee_eff : Int) (callback_eff : Int) : Int :=
@@ -615,13 +626,13 @@ def coro_static_param_barrier (callee_eff : Int) (callback_eff : Int) : Int :=
 -- Taut Obligation: coro_static_param_barrier::ensures_0 [ensures] sha256=67997b7ef6fa631d
 theorem taut_obl_coro_static_param_barrier_ensures_0 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((result ≥ 0) ∧ (result ≤ 2))) := by
   dsimp only [coro_static_param_barrier]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq, bne_iff_ne, and_true, true_and] at *
+  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
   repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
 
 -- Taut Obligation: coro_static_param_barrier::ensures_1 [ensures] sha256=0a6fea1bea4d02cc
 theorem taut_obl_coro_static_param_barrier_ensures_1 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((callee_eff = 1) → (result = callback_eff))) := by
   dsimp only [coro_static_param_barrier]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq, bne_iff_ne, and_true, true_and] at *
+  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
   repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
 
 def coro_pack_frame_header (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) : Int :=
@@ -681,7 +692,7 @@ theorem taut_obl_coro_mvs_trivially_movable_ensures_0 (has_self_ref : Bool) (has
   first | rfl | (dsimp only [coro_mvs_trivially_movable]; rfl)
 
 def CoroVal_new (id : Int) (name : String) (size_bytes : Int) (align_bytes : Int) (is_gc_ptr : Bool) (def_seg : Int) : CoroVal :=
-  ({ id := id, name := name, size_bytes := (if (size_bytes > 0) then size_bytes else 8), align_bytes := (if (coro_is_pow2_align align_bytes) then align_bytes else 8), is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [] } : CoroVal)
+  ({ id := id, name := name, size_bytes := size_bytes, align_bytes := align_bytes, is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [] } : CoroVal)
 
 def CoroVal_with_self_ref (self : CoroVal) (has_self_ref : Bool) : CoroVal :=
   ({ id := self.id, name := self.name, size_bytes := self.size_bytes, align_bytes := self.align_bytes, is_gc_ptr := self.is_gc_ptr, has_self_ref := has_self_ref, def_seg := self.def_seg, use_segs := self.use_segs } : CoroVal)

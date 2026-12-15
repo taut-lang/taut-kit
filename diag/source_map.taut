@@ -140,6 +140,111 @@ impl SourceFile {
         LineCol { line = line_no, col = col_no }
     }
 
+    /// Returns the exclusive byte end of 0-indexed `line_idx` excluding trailing `\r` / `\n`.
+    pub pure fn line_content_end(self, line_idx Int) Int
+        ensures result >= 0
+    {
+        let n = len(self.line_starts)
+        let total = self.content.len()
+        if line_idx < 0 || line_idx >= n {
+            return total
+        }
+        let st = self.line_starts[line_idx]
+        var ed = if line_idx + 1 < n { self.line_starts[line_idx + 1] } else { total }
+        if ed > st && ed <= total && (self.content.byte_at(ed - 1) as Int) == 10 {
+            ed -= 1
+        }
+        if ed > st && ed <= total && (self.content.byte_at(ed - 1) as Int) == 13 {
+            ed -= 1
+        }
+        if ed >= 0 { ed } else { 0 }
+    }
+
+    /// Maps a 0-indexed LSP `(line, utf16_character)` position to a clamped UTF-8 byte offset,
+    /// honoring UTF-16 code units (BMP = 1 unit, supplementary plane = 2 units) and clamping
+    /// oversized columns to the line's content end (excluding `\r`/`\n`).
+    pub pure fn offset_from_utf16(self, line Int, utf16_col Int) Int
+        ensures result >= 0
+    {
+        let total = self.content.len()
+        let nlines = len(self.line_starts)
+        if nlines == 0 || line < 0 {
+            return 0
+        }
+        if line >= nlines {
+            return total
+        }
+        let line_start = self.line_starts[line]
+        let line_end = self.line_content_end(line)
+        let clamped_start = if line_start < 0 { 0 } else if line_start > total { total } else { line_start }
+        let clamped_end = if line_end < clamped_start { clamped_start } else if line_end > total { total } else { line_end }
+        if utf16_col <= 0 {
+            return clamped_start
+        }
+        var cur = clamped_start
+        var units = 0
+        while cur < clamped_end && units < utf16_col {
+            let b = self.content.byte_at(cur) as Int
+            let seq_bytes = utf8_seq_byte_len(b)
+            let seq_u16 = utf8_seq_utf16_len(b)
+            if units <= 1000000000 - seq_u16 && units + seq_u16 > utf16_col {
+                // Target falls inside a UTF-16 surrogate pair; clamp to start of this scalar value.
+                return cur
+            }
+            if cur <= 1000000000 - seq_bytes && cur + seq_bytes <= clamped_end {
+                cur += seq_bytes
+            } else {
+                cur = clamped_end
+                break
+            }
+            if units <= 1000000000 - seq_u16 {
+                units += seq_u16
+            } else {
+                break
+            }
+        }
+        cur
+    }
+
+    /// Maps a UTF-8 byte `offset` to a 0-indexed LSP `(line, utf16_character)` pair.
+    pub pure fn lookup_utf16_pos(self, offset Int) (Int, Int) {
+        let total = self.content.len()
+        let clamped = if offset < 0 {
+            0
+        } else if offset > total {
+            total
+        } else {
+            offset
+        }
+        let lc = self.lookup_line_col(clamped)
+        let line_idx = if lc.line >= 1 { lc.line - 1 } else { 0 }
+        let nlines = len(self.line_starts)
+        if line_idx < 0 || line_idx >= nlines {
+            return (0, 0)
+        }
+        let line_start = self.line_starts[line_idx]
+        let clamped_start = if line_start < 0 { 0 } else if line_start > total { total } else { line_start }
+        let target = if clamped < clamped_start { clamped_start } else { clamped }
+        var cur = clamped_start
+        var units = 0
+        while cur < target && cur < total {
+            let b = self.content.byte_at(cur) as Int
+            let seq_bytes = utf8_seq_byte_len(b)
+            let seq_u16 = utf8_seq_utf16_len(b)
+            if cur <= 1000000000 - seq_bytes && cur + seq_bytes <= target {
+                cur += seq_bytes
+                if units <= 1000000000 - seq_u16 {
+                    units += seq_u16
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        (line_idx, units)
+    }
+
     /// Extracts the 1-indexed source line text (without trailing `\r` or `\n`).
     pub pure fn line_text(self, line_no Int) Text {
         let n = len(self.line_starts)
@@ -211,5 +316,43 @@ impl SourceMap {
             Some(f) => f.lookup_line_col(span.end)
             None => LineCol { line = 1, col = 1 }
         }
+    }
+
+    pub pure fn lookup_span_start_utf16(self, span Span) (Int, Int) {
+        match self.get_file(span.file_id) {
+            Some(f) => f.lookup_utf16_pos(span.start)
+            None => (0, 0)
+        }
+    }
+
+    pub pure fn lookup_span_end_utf16(self, span Span) (Int, Int) {
+        match self.get_file(span.file_id) {
+            Some(f) => f.lookup_utf16_pos(span.end)
+            None => (0, 0)
+        }
+    }
+}
+
+pure fn utf8_seq_byte_len(lead_byte Int) Int
+    ensures result >= 1 && result <= 4
+{
+    if lead_byte >= 240 && lead_byte <= 247 {
+        4
+    } else if lead_byte >= 224 && lead_byte <= 239 {
+        3
+    } else if lead_byte >= 192 && lead_byte <= 223 {
+        2
+    } else {
+        1
+    }
+}
+
+pure fn utf8_seq_utf16_len(lead_byte Int) Int
+    ensures result >= 1 && result <= 2
+{
+    if lead_byte >= 240 && lead_byte <= 247 {
+        2
+    } else {
+        1
     }
 }

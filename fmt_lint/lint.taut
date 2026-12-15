@@ -124,11 +124,18 @@ pure fn sort_edits(edits List[TextEdit]) List[TextEdit] {
     out
 }
 
+/// File-scoped auto-fix edit binding a `TextEdit` to its owning `file_id` (`-1` = single-file unscoped).
+record ScopedEdit {
+    file_id Int
+    edit    TextEdit
+}
+
 /// Deterministic, fail-closed auto-fix patch engine + SARIF exporter.
 pub record FixEngine {
-    rules    List[LintRule]
-    findings List[LintFinding]
-    edits    List[TextEdit]
+    rules        List[LintRule]
+    findings     List[LintFinding]
+    edits        List[TextEdit]
+    scoped_edits List[ScopedEdit]
 }
 
 impl FixEngine {
@@ -137,6 +144,7 @@ impl FixEngine {
             rules = [],
             findings = [],
             edits = [],
+            scoped_edits = [],
         }
     }
 
@@ -146,11 +154,26 @@ impl FixEngine {
 
     pub fn add_edit(inout self, edit TextEdit) {
         self.edits.push(edit)
+        self.scoped_edits.push(ScopedEdit { file_id = -1, edit })
+    }
+
+    pub fn add_edit_for_file(inout self, file_id Int, edit TextEdit)
+        requires file_id >= 0
+    {
+        self.edits.push(edit)
+        self.scoped_edits.push(ScopedEdit { file_id, edit })
+    }
+
+    pub fn add_edit_for_file_id(inout self, id diag.FileId, edit TextEdit) {
+        self.add_edit_for_file(id.raw(), edit)
     }
 
     pub fn add_finding(inout self, finding LintFinding) {
         match finding.fix {
-            Some(e) => { self.edits.push(e) }
+            Some(e) => {
+                self.edits.push(e)
+                self.scoped_edits.push(ScopedEdit { file_id = finding.span.file_id, edit = e })
+            }
             None => {}
         }
         self.findings.push(finding)
@@ -164,11 +187,20 @@ impl FixEngine {
         len(self.edits)
     }
 
-    /// Deterministically sorts edits and verifies strict bounds + non-overlapping disjointness fail-closed.
-    pub pure fn validate_and_sort(self, doc_len Int) Result[List[TextEdit], Text]
+    pub pure fn edit_count_for_file(self, file_id Int) Int {
+        var cnt = 0
+        for _, se in self.scoped_edits {
+            if se.file_id == file_id {
+                if cnt < 1000000000 { cnt += 1 }
+            }
+        }
+        cnt
+    }
+
+    pure fn validate_edit_batch(edits List[TextEdit], doc_len Int) Result[List[TextEdit], Text]
         requires doc_len >= 0 && doc_len <= 536870912
     {
-        let sorted = sort_edits(self.edits)
+        let sorted = sort_edits(edits)
         for i, e in sorted {
             if e.start > 536870912 || e.end > 536870912 || !edit_span_valid(e.start, e.end, doc_len) {
                 return Err(f"edit [{e.start}..{e.end}) out of bounds for document length {doc_len}")
@@ -185,16 +217,12 @@ impl FixEngine {
         Ok(sorted)
     }
 
-    /// Applies all registered edits to `src` in a single verified linear pass.
-    pub pure fn apply(self, src Text) Result[Text, Text] {
+    pure fn apply_edit_batch(edits List[TextEdit], src Text) Result[Text, Text] {
         let doc_len = src.len()
         if doc_len > 536870912 {
             return Err("document exceeds maximum supported patch size")
         }
-        let sorted = match self.validate_and_sort(doc_len) {
-            Ok(xs) => xs
-            Err(e) => { return Err(e) }
-        }
+        let sorted = FixEngine.validate_edit_batch(edits, doc_len)?
         let tb = text.TextBuilder.new()
         var cursor = 0
         var expected_len = doc_len
@@ -215,6 +243,69 @@ impl FixEngine {
             tb.push(src[cursor..doc_len])
         }
         Ok(tb.finish())
+    }
+
+    pure fn check_single_file_scope(self) Result[Bool, Text] {
+        var seen_fid = -1
+        for _, se in self.scoped_edits {
+            if se.file_id >= 0 {
+                if seen_fid < 0 {
+                    seen_fid = se.file_id
+                } else if seen_fid != se.file_id {
+                    return Err(
+                        f"FixEngine contains edits across multiple files (file_id {seen_fid} and {se.file_id}); use `apply_for_file(file_id, src)` instead of `apply(src)`"
+                    )
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Deterministically sorts edits and verifies strict bounds + non-overlapping disjointness fail-closed.
+    /// Rejects multi-file batches fail-closed (use `validate_and_sort_for_file`).
+    pub pure fn validate_and_sort(self, doc_len Int) Result[List[TextEdit], Text]
+        requires doc_len >= 0 && doc_len <= 536870912
+    {
+        discard self.check_single_file_scope()?
+        FixEngine.validate_edit_batch(self.edits, doc_len)
+    }
+
+    /// Deterministically sorts and validates ONLY the edits scoped to `file_id`.
+    pub pure fn validate_and_sort_for_file(self, file_id Int, doc_len Int) Result[List[TextEdit], Text]
+        requires file_id >= 0 && doc_len >= 0 && doc_len <= 536870912
+    {
+        var batch List[TextEdit] = []
+        for _, se in self.scoped_edits {
+            if se.file_id == file_id {
+                batch.push(se.edit)
+            }
+        }
+        FixEngine.validate_edit_batch(batch, doc_len)
+    }
+
+    /// Applies ONLY the registered edits associated with `file_id` to `src` in a verified linear pass.
+    pub pure fn apply_for_file(self, file_id Int, src Text) Result[Text, Text]
+        requires file_id >= 0
+    {
+        var batch List[TextEdit] = []
+        for _, se in self.scoped_edits {
+            if se.file_id == file_id {
+                batch.push(se.edit)
+            }
+        }
+        FixEngine.apply_edit_batch(batch, src)
+    }
+
+    /// Applies ONLY the registered edits associated with nominal `diag.FileId` to `src`.
+    pub pure fn apply_to_file_id(self, id diag.FileId, src Text) Result[Text, Text] {
+        self.apply_for_file(id.raw(), src)
+    }
+
+    /// Applies all registered single-file edits to `src` in a verified linear pass.
+    /// Fails closed if edits belong to multiple distinct files (use `apply_for_file`).
+    pub pure fn apply(self, src Text) Result[Text, Text] {
+        discard self.check_single_file_scope()?
+        FixEngine.apply_edit_batch(self.edits, src)
     }
 
     /// Exports all collected lint findings directly into a SARIF v2.1.0 report via `diag.SarifReport`.

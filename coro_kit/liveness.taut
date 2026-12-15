@@ -1,7 +1,17 @@
-// coro_kit/liveness.taut — Stage 2: Backward Liveness Across Suspend Points.
+// coro_kit/liveness.taut — Stage 2: Worklist Backward Liveness Across Suspend Points.
 //
 // Computes exact SSA values live across each suspension boundary (`live_state_masks[v]`) and
 // separates zero-cost intra-segment stack temporaries (`mask == 0`) from frame-spilled slots.
+// Fail-closed guarantees:
+//   - Explicit `seg.id -> index` mapping (supports sparse segment IDs, rejects duplicates/unresolved refs).
+//   - Strict suspend-state domain `[0, 60)` matching `coro_state_bit` (rejects `>= 60` or `< 0`).
+//   - O(V + E) predecessor worklist per value with explicit convergence check (zero silent truncation).
+
+import std.collections
+
+pub const CORO_MAX_SUSPEND_STATES Int = 60
+pub const CORO_MAX_SEGMENTS       Int = 2000000
+pub const CORO_MAX_SLOT_BYTES     Int = 1000000
 
 /// Frontend MIR SSA value candidate for coroutine frame packing.
 pub record CoroVal {
@@ -27,8 +37,8 @@ impl CoroVal {
         CoroVal {
             id,
             name,
-            size_bytes = if size_bytes > 0 { size_bytes } else { 8 },
-            align_bytes = if coro_is_pow2_align(align_bytes) { align_bytes } else { 8 },
+            size_bytes,
+            align_bytes,
             is_gc_ptr,
             has_self_ref = false,
             def_seg,
@@ -66,7 +76,7 @@ impl CoroVal {
 }
 
 /// Basic-block / suspension segment in a coroutine CFG.
-/// If `ends_with_suspend == true`, control yields at `suspend_state_id` before resuming in `succs`.
+/// If `ends_with_suspend == true`, control yields at `suspend_state_id` (`0 <= id < 60`) before resuming in `succs`.
 pub record CfgSegment {
     pub id                Int
     pub succs             List[Int]
@@ -152,76 +162,212 @@ impl CoroMirFn {
         self.has_pinned_borrow = pinned
     }
 
-    /// Stage 2 backward dataflow liveness analysis across all CFG suspension boundaries.
-    ///
-    /// For each SSA value `v`, runs backward reachability from `v.use_segs` stopping at `v.def_seg`:
-    /// - `live_in[s]` is true if `v` is needed upon entering segment `s`.
-    /// - `live_out[s]` is true if any successor `t` of `s` has `live_in[t] == true`.
-    /// - If segment `s` ends with suspend state `k` AND `live_out[s]` is true, bit `1 << k` is set!
-    pub pure fn compute_liveness(self) LivenessResult {
+    /// Validates CFG segment ID uniqueness, successor/def/use references, suspend state domain
+    /// `[0, 60)`, and value size/alignment domains fail-closed.
+    pub pure fn validate_cfg(self) Result[Bool, Text] {
         let nsegs = len(self.segments)
-        var max_state = -1
-        for _, seg in self.segments {
-            if seg.ends_with_suspend && seg.suspend_state_id > max_state {
-                max_state = seg.suspend_state_id
+        if nsegs > CORO_MAX_SEGMENTS {
+            return Err(f"coroutine `{self.name}` has {nsegs} CFG segments (exceeds limit {CORO_MAX_SEGMENTS})")
+        }
+        var seg_map = collections.Map[Int, Int].new()
+        for bi, seg in self.segments {
+            match seg_map.get(seg.id) {
+                Some(_) => {
+                    return Err(f"coroutine `{self.name}` has duplicate CFG segment id {seg.id}")
+                }
+                None => {}
+            }
+            seg_map.set(seg.id, bi)
+            if seg.ends_with_suspend {
+                if seg.suspend_state_id < 0 || seg.suspend_state_id >= CORO_MAX_SUSPEND_STATES {
+                    return Err(
+                        f"coroutine `{self.name}` segment {seg.id} has suspend_state_id {seg.suspend_state_id} outside supported domain [0, {CORO_MAX_SUSPEND_STATES})"
+                    )
+                }
             }
         }
-        let state_count = if max_state >= 0 && max_state < 60 { max_state + 1 } else { 0 }
+        for _, seg in self.segments {
+            for _, succ_id in seg.succs {
+                match seg_map.get(succ_id) {
+                    Some(_) => {}
+                    None => {
+                        return Err(
+                            f"coroutine `{self.name}` segment {seg.id} references unresolved successor segment id {succ_id}"
+                        )
+                    }
+                }
+            }
+        }
+        for vi, v in self.vals {
+            if v.size_bytes <= 0 || v.size_bytes > CORO_MAX_SLOT_BYTES {
+                return Err(
+                    f"coroutine `{self.name}` value `{v.name}` (idx={vi}) has invalid size_bytes={v.size_bytes} (expected 1..={CORO_MAX_SLOT_BYTES})"
+                )
+            }
+            if !coro_is_pow2_align(v.align_bytes) {
+                return Err(
+                    f"coroutine `{self.name}` value `{v.name}` (idx={vi}) has invalid align_bytes={v.align_bytes}"
+                )
+            }
+            match seg_map.get(v.def_seg) {
+                Some(_) => {}
+                None => {
+                    return Err(
+                        f"coroutine `{self.name}` value `{v.name}` references unresolved def_seg id {v.def_seg}"
+                    )
+                }
+            }
+            for _, u_id in v.use_segs {
+                match seg_map.get(u_id) {
+                    Some(_) => {}
+                    None => {
+                        return Err(
+                            f"coroutine `{self.name}` value `{v.name}` references unresolved use_seg id {u_id}"
+                        )
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Stage 2 worklist backward dataflow liveness analysis across all CFG suspension boundaries.
+    ///
+    /// For each SSA value `v`, runs O(V + E) predecessor-worklist backward reachability from
+    /// `v.use_segs` stopping at `v.def_seg`:
+    /// - `live_in[s]` is true if `v` is needed upon entering segment `s`.
+    /// - `live_out[s]` is true if any successor `t` of `s` has `live_in[t] == true`.
+    /// - If segment `s` ends with suspend state `k` (`0 <= k < 60`) AND `live_out[s]` is true, bit `1 << k` is set!
+    pub pure fn compute_liveness(self) Result[LivenessResult, Text] {
+        let nsegs = len(self.segments)
+        if nsegs > CORO_MAX_SEGMENTS {
+            return Err(f"coroutine `{self.name}` exceeds max CFG segments ({nsegs} > {CORO_MAX_SEGMENTS})")
+        }
+
+        // Build explicit `seg.id -> list_index` map and validate suspend state IDs in `[0, 60)`.
+        var seg_map = collections.Map[Int, Int].new()
+        var max_state = -1
+        for bi, seg in self.segments {
+            match seg_map.get(seg.id) {
+                Some(_) => {
+                    return Err(f"coroutine `{self.name}` has duplicate CFG segment id {seg.id}")
+                }
+                None => {}
+            }
+            seg_map.set(seg.id, bi)
+            if seg.ends_with_suspend {
+                if seg.suspend_state_id < 0 || seg.suspend_state_id >= CORO_MAX_SUSPEND_STATES {
+                    return Err(
+                        f"coroutine `{self.name}` segment {seg.id} has suspend_state_id {seg.suspend_state_id} outside [0, {CORO_MAX_SUSPEND_STATES})"
+                    )
+                }
+                if seg.suspend_state_id > max_state {
+                    max_state = seg.suspend_state_id
+                }
+            }
+        }
+        let state_count = if max_state >= 0 && max_state < CORO_MAX_SUSPEND_STATES {
+            max_state + 1
+        } else {
+            0
+        }
+
+        // Build exact predecessor adjacency lists `preds[succ_idx].push(pred_idx)` using mapped IDs.
+        var preds List[List[Int]] = []
+        var pi = 0
+        while pi < nsegs {
+            preds.push([])
+            if pi < CORO_MAX_SEGMENTS { pi += 1 } else { break }
+        }
+        for bi, seg in self.segments {
+            for _, succ_id in seg.succs {
+                let succ_idx = match seg_map.get(succ_id) {
+                    Some(si) => si
+                    None => {
+                        return Err(
+                            f"coroutine `{self.name}` segment {seg.id} references unresolved successor id {succ_id}"
+                        )
+                    }
+                }
+                if succ_idx >= 0 && succ_idx < len(preds) {
+                    preds[succ_idx].push(bi)
+                }
+            }
+        }
 
         var masks List[Int] = []
         var spilled List[Int] = []
         var stack_only List[Int] = []
 
         for vi, v in self.vals {
-            var live_in List[Bool] = []
-            var live_out List[Bool] = []
-            var z = 0
-            while z < nsegs {
-                live_in.push(false)
-                live_out.push(false)
-                if z < 1000000000 { z += 1 } else { break }
-            }
-
-            // Seed `live_in[u] = true` for every use segment `u != v.def_seg`.
-            for _, u in v.use_segs {
-                if u >= 0 && u < nsegs && u != v.def_seg {
-                    live_in[u] = true
+            let def_idx = match seg_map.get(v.def_seg) {
+                Some(di) => di
+                None => {
+                    return Err(
+                        f"coroutine `{self.name}` value `{v.name}` references unresolved def_seg id {v.def_seg}"
+                    )
                 }
             }
 
-            // Backward fixed point across CFG edges (monotone boolean lattice).
-            var changed = true
-            var iter = 0
-            let max_it = if nsegs < 100000 { nsegs + 2 } else { 100002 }
-            while changed && iter < max_it {
-                changed = false
-                for bi, seg in self.segments {
-                    var out_needed = false
-                    for _, succ in seg.succs {
-                        if succ >= 0 && succ < nsegs && live_in[succ] {
-                            out_needed = true
-                            break
+            var live_in = List.filled(nsegs, false)
+            var live_out = List.filled(nsegs, false)
+            var worklist List[Int] = []
+
+            // Seed worklist with every use segment `u_idx != def_idx`.
+            for _, u_id in v.use_segs {
+                let u_idx = match seg_map.get(u_id) {
+                    Some(ui) => ui
+                    None => {
+                        return Err(
+                            f"coroutine `{self.name}` value `{v.name}` references unresolved use_seg id {u_id}"
+                        )
+                    }
+                }
+                if u_idx >= 0 && u_idx < nsegs && u_idx != def_idx && !live_in[u_idx] {
+                    live_in[u_idx] = true
+                    worklist.push(u_idx)
+                }
+            }
+
+            // O(V + E) predecessor worklist propagation: every node enters `worklist` at most once.
+            var q_head = 0
+            let max_pops = if nsegs < CORO_MAX_SEGMENTS { nsegs + 1 } else { CORO_MAX_SEGMENTS + 1 }
+            while q_head < len(worklist) {
+                if q_head >= max_pops {
+                    return Err(
+                        f"coroutine `{self.name}` liveness worklist exceeded convergence budget for value `{v.name}`"
+                    )
+                }
+                let cur = worklist[q_head]
+                q_head += 1
+                if cur >= 0 && cur < len(preds) {
+                    let cur_preds = preds[cur]
+                    for _, pred_idx in cur_preds {
+                        if pred_idx >= 0 && pred_idx < nsegs {
+                            live_out[pred_idx] = true
+                            if pred_idx != def_idx && !live_in[pred_idx] {
+                                live_in[pred_idx] = true
+                                worklist.push(pred_idx)
+                            }
                         }
                     }
-                    if out_needed && !live_out[bi] {
-                        live_out[bi] = true
-                        changed = true
-                    }
-                    if out_needed && bi != v.def_seg && !live_in[bi] {
-                        live_in[bi] = true
-                        changed = true
-                    }
                 }
-                if iter < 1000000000 { iter += 1 } else { break }
+            }
+            if q_head != len(worklist) {
+                return Err(f"coroutine `{self.name}` liveness analysis did not converge for value `{v.name}`")
             }
 
-            // Collect bitmask of every suspend state where `live_out[s]` is true.
+            // Collect exact bitmask of every suspend state where `live_out[k]` is true.
             var mask = 0
             for k, seg in self.segments {
                 if seg.ends_with_suspend && live_out[k] {
                     let st_id = seg.suspend_state_id
-                    if st_id >= 0 && st_id < 60 {
+                    if st_id >= 0 && st_id < CORO_MAX_SUSPEND_STATES {
                         mask = mask | coro_state_bit(st_id)
+                    } else {
+                        return Err(
+                            f"coroutine `{self.name}` suspend_state_id {st_id} out of supported domain [0, {CORO_MAX_SUSPEND_STATES})"
+                        )
                     }
                 }
             }
@@ -234,11 +380,11 @@ impl CoroMirFn {
             }
         }
 
-        LivenessResult {
-            live_state_masks = masks,
-            spilled_val_ids = spilled,
-            stack_only_val_ids = stack_only,
-            suspend_state_count = state_count,
-        }
+        Ok(LivenessResult {
+                live_state_masks = masks,
+                spilled_val_ids = spilled,
+                stack_only_val_ids = stack_only,
+                suspend_state_count = state_count,
+        })
     }
 }

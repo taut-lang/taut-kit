@@ -1,7 +1,13 @@
 // kova_sdk/kir.taut — Strongly-Typed Pure-Taut Kova KIR Builder (`KirModuleBuilder`, `KirFuncBuilder`, SSA & Blocks).
+// Fail-closed guarantees:
+//   - Checked stack-slot allocation (`MAX_KIR_STACK_BYTES = 1073741808`, never wraps or duplicates offsets).
+//   - Sealed/terminated basic blocks reject subsequent instruction emissions and record errors for `validate()`/`try_render()`.
 
 import std.ffi
 import std.text
+
+/// Maximum total stack-slot allocation cursor (1 GiB - 16B so 16-byte ABI frame alignment stays <= 1 GiB).
+pub const MAX_KIR_STACK_BYTES Int = 1073741808
 
 /// Zero-cost nominal handle for a KIR SSA virtual register (`%vN`).
 @distinct @derive(Eq, Ord, Hash, Display)
@@ -116,6 +122,7 @@ pub record KirFuncBuilder {
     stack_slots   List[KirStackSlot]
     blocks        List[KirBlock]
     current_block Int
+    errors        List[Text]
 }
 
 impl KirFuncBuilder {
@@ -135,6 +142,7 @@ impl KirFuncBuilder {
             stack_slots = [],
             blocks = [entry],
             current_block = 0,
+            errors = [],
         }
     }
 
@@ -149,6 +157,7 @@ impl KirFuncBuilder {
             stack_slots = self.stack_slots,
             blocks = self.blocks,
             current_block = self.current_block,
+            errors = self.errors,
         }
     }
 
@@ -160,6 +169,23 @@ impl KirFuncBuilder {
         }
     }
 
+    pub pure fn has_errors(self) Bool {
+        len(self.errors) > 0
+    }
+
+    pub pure fn builder_errors(self) List[Text] {
+        self.errors
+    }
+
+    pub pure fn is_current_block_terminated(self) Bool {
+        let b = self.current_block
+        if b >= 0 && b < len(self.blocks) {
+            self.blocks[b].terminated
+        } else {
+            true
+        }
+    }
+
     pub fn fresh_val(inout self, ty KirType) KirVal {
         let id = if self.next_vreg >= 0 { self.next_vreg } else { 0 }
         if self.next_vreg < 1000000000 {
@@ -168,31 +194,48 @@ impl KirFuncBuilder {
         KirVal.new(id, ty)
     }
 
-    /// Allocates an aligned stack slot using verified `kir_stack_slot_align`.
-    pub fn alloc_stack_slot(inout self, name Text, size Int, align Int) KirStackSlot
-        requires size >= 0 && size <= 1048576
-        requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16
-    {
-        let cur = if self.stack_cursor >= 0 && self.stack_cursor <= 1073741824 {
-            self.stack_cursor
-        } else {
-            0
+    /// Allocates an aligned stack slot using verified `kir_stack_slot_align`, failing closed on
+    /// frame overflow (`> MAX_KIR_STACK_BYTES`), invalid size/align, or emission into a terminated block.
+    pub fn alloc_stack_slot(inout self, name Text, size Int, align Int) Result[KirStackSlot, Text] {
+        if size < 0 || size > 1048576 {
+            let msg = f"KIR stack slot `{name}` size {size} outside supported range [0, 1048576]"
+            self.errors.push(msg)
+            return Err(msg)
         }
-        let off = kir_stack_slot_align(cur, align)
-        let next_cur = if off <= 1000000000 { off + size } else { off }
-        self.stack_cursor = next_cur
+        if !(align == 1 || align == 2 || align == 4 || align == 8 || align == 16) {
+            let msg = f"KIR stack slot `{name}` alignment {align} must be power of two in 1..=16"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if self.is_current_block_terminated() {
+            let msg = f"cannot allocate KIR stack slot `{name}` in already-terminated block"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if self.stack_cursor < 0 || self.stack_cursor > MAX_KIR_STACK_BYTES {
+            let msg = f"KIR stack cursor {self.stack_cursor} exceeds max frame limit {MAX_KIR_STACK_BYTES}"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        let off = kir_stack_slot_align(self.stack_cursor, align)
+        if off > MAX_KIR_STACK_BYTES - size {
+            let msg = f"KIR stack slot `{name}` ({size}B at offset {off}) exceeds max frame limit {MAX_KIR_STACK_BYTES}"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        self.stack_cursor = off + size
         let id = len(self.stack_slots)
         let slot = KirStackSlot { id, name, offset = off, size, align }
         self.stack_slots.push(slot)
         self.emit_raw(f"  stack_slot.noescape %{name} = align {align}, size {size} ; off={off}")
-        slot
+        Ok(slot)
     }
 
     pub pure fn frame_size_bytes(self) Int {
         let cur = if self.stack_cursor >= 0 && self.stack_cursor <= 1073741824 {
             self.stack_cursor
         } else {
-            0
+            1073741824
         }
         kir_frame_total_bytes(cur)
     }
@@ -222,11 +265,19 @@ impl KirFuncBuilder {
 
     fn emit_raw(inout self, line Text) {
         let b = self.current_block
-        if b >= 0 && b < len(self.blocks) {
-            var blk = self.blocks[b]
-            blk.insts.push(line)
-            self.blocks[b] = blk
+        if b < 0 || b >= len(self.blocks) {
+            self.errors.push(f"cannot emit KIR instruction `{line.trim()}`: invalid block index {b}")
+            return
         }
+        var blk = self.blocks[b]
+        if blk.terminated {
+            self.errors.push(
+                f"cannot emit KIR instruction `{line.trim()}` into already-terminated block ^{blk.label}"
+            )
+            return
+        }
+        blk.insts.push(line)
+        self.blocks[b] = blk
     }
 
     fn mark_terminated(inout self) {
@@ -298,6 +349,28 @@ impl KirFuncBuilder {
         self.mark_terminated()
     }
 
+    /// Validates that zero builder errors occurred, stack frame is within bounds, and every block is terminated.
+    pub pure fn validate(self) Result[Bool, Text] {
+        if len(self.errors) > 0 {
+            return Err(self.errors[0])
+        }
+        if self.stack_cursor < 0 || self.stack_cursor > MAX_KIR_STACK_BYTES {
+            return Err(f"KIR function `@{self.name}` stack frame overflow ({self.stack_cursor}B)")
+        }
+        for _, blk in self.blocks {
+            if !blk.terminated {
+                return Err(f"KIR function `@{self.name}` block `^{blk.label}` is missing a terminator")
+            }
+        }
+        Ok(true)
+    }
+
+    /// Fail-closed KIR rendering: validates CFG & builder invariants before emitting KIR text.
+    pub pure fn try_render(self) Result[Text, Text] {
+        discard self.validate()?
+        Ok(self.render())
+    }
+
     pub pure fn render(self) Text {
         let tb = text.TextBuilder.new()
         if self.is_exported {
@@ -349,6 +422,14 @@ impl KirModuleBuilder {
 
     pub pure fn function_count(self) Int {
         len(self.functions)
+    }
+
+    /// Fail-closed module render validating every function's CFG and builder invariants.
+    pub pure fn try_render(self) Result[Text, Text] {
+        for _, func in self.functions {
+            discard func.validate()?
+        }
+        Ok(self.render())
     }
 
     pub pure fn render(self) Text {

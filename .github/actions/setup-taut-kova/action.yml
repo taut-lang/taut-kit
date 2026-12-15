@@ -395,7 +395,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/kova-prefix
-        key: kova-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}
+        key: kova-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}-libkova-${{ inputs.require-libkova }}
 
     - name: Fast-path download rolling nightly Kova prebuilt (Unix, SHA-256 verified)
       id: kova_nightly_unix
@@ -642,6 +642,7 @@ runs:
       if: runner.os != 'Windows'
       shell: bash
       env:
+        REQUIRE_LIBKOVA: ${{ inputs.require-libkova }}
         EXTRA_LIBKOVA_VARS: ${{ inputs.libkova-env-var }}
         EXTRA_KOVA_BIN_VARS: ${{ inputs.kova-bin-env-var }}
       run: |
@@ -656,6 +657,10 @@ runs:
           LIBKOVA="${KOVA_PREFIX}/lib/libkova.dylib"
         elif [ -f "${KOVA_PREFIX}/lib/libkova.so" ]; then
           LIBKOVA="${KOVA_PREFIX}/lib/libkova.so"
+        fi
+        if [ "$REQUIRE_LIBKOVA" = "true" ] && [ -z "$LIBKOVA" ]; then
+          echo "ERROR: require-libkova=true but libkova was not found in ${KOVA_PREFIX}/lib" >&2
+          exit 1
         fi
 
         echo "${TAUT_PREFIX}/bin" >> "$GITHUB_PATH"

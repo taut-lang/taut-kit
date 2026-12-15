@@ -10,9 +10,12 @@ pub fn main() Int {
     let runner = testkit.DocTestRunner.new(f"{cwd}/build/doctest_tmp").with_backend(backend)
     let summary = runner.run_files([f"{cwd}/README.md"])
     io.println(summary.render())
-    if !summary.is_ok() {
+    if !summary.is_ok() || summary.passed == 0 {
         for _, f in summary.failures {
             io.eprintln(f"  FAIL: {f}")
+        }
+        if summary.is_ok() && summary.passed == 0 {
+            io.eprintln("  FAIL: DocTest suite executed 0 passing blocks")
         }
         return 1
     }

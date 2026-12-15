@@ -22,7 +22,7 @@ pure fn parse_nonneg_int_ascii(s Text) Option[Int] {
         if b < 48 || b > 57 {
             return None
         }
-        if acc <= 100000000 {
+        if acc >= 0 && acc <= 100000000 {
             acc = acc * 10 + (b - 48)
         } else {
             return None
@@ -36,7 +36,7 @@ pure fn find_crlfcrlf(buf Text) Int {
     let sep = b"\r\n\r\n"
     let n = buf.len()
     var i = 0
-    while i + 3 < n {
+    while i < 100000000 && i + 3 < n {
         if (buf.byte_at(i) as Int) == (sep[0] as Int)
             && (buf.byte_at(i + 1) as Int) == (sep[1] as Int)
             && (buf.byte_at(i + 2) as Int) == (sep[2] as Int)
@@ -129,6 +129,9 @@ impl JsonRpcCodec {
             if !ln.is_empty() {
                 let lower = to_ascii_lower(ln)
                 if lower.starts_with("content-length:") {
+                    if found {
+                        return Err(f"duplicate `Content-Length` header rejected fail-closed: `{ln}`")
+                    }
                     let raw_val = if ln.len() >= 15 { ln[15..ln.len()] } else { "" }
                     match parse_nonneg_int_ascii(raw_val) {
                         Some(v) => {
@@ -187,6 +190,9 @@ impl JsonRpcStream {
             Err(e) => {
                 return Err(e)
             }
+        }
+        if hdr_end > 100000000 {
+            return Err("frame header offset overflow")
         }
         let body_start = hdr_end + 4
         if body_start < 0 || content_len < 0 || body_start > 100000000 || content_len > MAX_RPC_CONTENT_LENGTH {

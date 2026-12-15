@@ -94,42 +94,19 @@ impl TextDocument {
         self.source.line_count()
     }
 
-    /// Maps a 0-indexed `LspPos` to a clamped byte offset `[0, content.len()]`.
+    /// Maps a 0-indexed UTF-16 `LspPos` to a clamped UTF-8 byte offset `[0, content.len()]`,
+    /// excluding line terminators (`\r`/`\n`) when clamping oversized character columns.
     pub pure fn offset_of(self, pos LspPos) Int
         ensures result >= 0
     {
-        let total = self.source.content.len()
-        let nlines = len(self.source.line_starts)
-        if nlines == 0 || pos.line >= nlines {
-            return total
-        }
-        let line_start = self.source.line_starts[pos.line]
-        let line_limit = if pos.line + 1 < nlines {
-            self.source.line_starts[pos.line + 1]
-        } else {
-            total
-        }
-        let raw = if line_start >= 0 && line_start <= 1000000000 && pos.character <= 1000000000 {
-            line_start + pos.character
-        } else {
-            total
-        }
-        if raw < 0 {
-            0
-        } else if raw > line_limit {
-            if line_limit >= 0 { line_limit } else { 0 }
-        } else if raw > total {
-            total
-        } else {
-            raw
-        }
+        self.source.offset_from_utf16(pos.line, pos.character)
     }
 
-    /// Maps a byte offset to a 0-indexed `LspPos` via `diag.SourceFile`'s binary search.
+    /// Maps a UTF-8 byte offset to a 0-indexed UTF-16 `LspPos` via `diag.SourceFile`.
     pub pure fn pos_of(self, offset Int) LspPos {
-        let lc = self.source.lookup_line_col(offset)
-        let l = if lc.line >= 1 { lc.line - 1 } else { 0 }
-        let c = if lc.col >= 1 { lc.col - 1 } else { 0 }
+        let (l0, c0) = self.source.lookup_utf16_pos(offset)
+        let l = if l0 >= 0 { l0 } else { 0 }
+        let c = if c0 >= 0 { c0 } else { 0 }
         LspPos.new(l, c)
     }
 

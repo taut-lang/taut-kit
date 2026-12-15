@@ -1,4 +1,4 @@
-// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace` (~25 LOC!).
+// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace` (fail-closed!).
 
 import std.os.env
 import std.os.io
@@ -6,13 +6,15 @@ import verifykit
 
 pub fn main() Int {
     let cwd = env.Env.cwd()
-    var cfg = verifykit.Lean4AuditConfig.new(cwd, f"{cwd}/build/lean4_export")
-    cfg.add_prod_target("coro_kit/kernels.taut")
-    cfg.add_prod_target_with_strict("fmt_lint/kernels.taut", false)
-    cfg.add_prod_target_with_strict("kova_sdk/kernels.taut", false)
-    cfg.add_metatheory_file(f"{cwd}/proofs/lean4/TautKitMetatheory.lean")
+    var cfg = verifykit.Lean4AuditConfig.new(cwd, "build/lean4_export")
+    cfg.add_prod_target_checked("coro_kit/kernels.taut", true, 16)
+    cfg.add_prod_target_checked("fmt_lint/kernels.taut", false, 14)
+    cfg.add_prod_target_checked("kova_sdk/kernels.taut", false, 32)
+    cfg.add_metatheory_file("proofs/lean4/TautKitMetatheory.lean")
     cfg.min_exported_modules = 3
-    cfg.min_metatheory_thms = 40
+    cfg.min_exported_obligations = 62
+    cfg.min_metatheory_thms = 41
+    cfg.require_all_declared_theorems = true
 
     match verifykit.run_lean4_audit(cfg) {
         Ok(_) => match verifykit.verify_lake_workspace(
