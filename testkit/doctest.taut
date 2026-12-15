@@ -202,10 +202,35 @@ pub pure fn wrap_doctest_snippet(code Text) Text {
     f"{imps}\npub fn main() Int {{\n{body}    0\n}}\n"
 }
 
+pure fn is_path_token_boundary(b Int) Bool {
+    b == 47 || b == 92 || b == 32 || b == 9 || b == 39 || b == 34 || b == 96
+}
+
+pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) Bool {
+    let hn = haystack.len()
+    let nn = loc_needle.len()
+    if nn <= 0 || nn > hn {
+        return false
+    }
+    var i = 0
+    while i <= hn - nn {
+        let ok_boundary = if i == 0 {
+            true
+        } else {
+            is_path_token_boundary(haystack.byte_at(i - 1) as Int)
+        }
+        if ok_boundary && haystack[i..(i + nn)] == loc_needle {
+            return true
+        }
+        if i < 1000000000 { i += 1 } else { break }
+    }
+    false
+}
+
 /// Validates that a `compile_fail` block failed with a structured Taut compiler/verifier diagnostic
 /// (`error[E...]`, `error[V...]`, or `error[W...]`) directly attributed to `tmp_name` in the same
 /// diagnostic block (either on the error header line or its immediately following `--> ...<tmp_name>:`
-/// location line), rejecting OS/infra failures and unrelated ambient errors fail-closed.
+/// location line, at a path/token boundary), rejecting OS/infra failures and unrelated ambient errors fail-closed.
 pub pure fn is_valid_compile_fail_output(
     exit_code Int,
     stdout Text,
@@ -233,16 +258,19 @@ pub pure fn is_valid_compile_fail_output(
             || ln.starts_with("error[V")
             || ln.starts_with("error[W")
         if is_diag_hdr {
-            if ln.contains(loc_needle) {
+            if contains_path_bounded_loc(ln, loc_needle) {
                 return true
             }
             if i < 1000000000 && i + 1 < n {
                 let next_ln = strip_trailing_cr(lines[i + 1]).trim()
-                if next_ln.starts_with("--> ") && next_ln.contains(loc_needle) {
+                if next_ln.starts_with("--> ") && contains_path_bounded_loc(next_ln, loc_needle) {
                     return true
                 }
             }
-        } else if ln.starts_with("error: ") && ln.contains(loc_needle) && ln.contains(": parse error") {
+        } else if ln.starts_with("error: ")
+            && contains_path_bounded_loc(ln, loc_needle)
+            && ln.contains(": parse error")
+        {
             return true
         }
         if i < 1000000000 { i += 1 } else { break }

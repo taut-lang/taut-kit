@@ -1627,6 +1627,18 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         "error[E0205]: mention of doctest_block_0.taut in message\n  --> /tmp/other.taut:1:1\n",
         "doctest_block_0.taut",
     )
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error: /tmp/other_doctest_block_0.taut: parse error at 1:1",
+        "doctest_block_0.taut",
+    )
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: type mismatch\n  --> /tmp/other_doctest_block_0.taut:2:5",
+        "doctest_block_0.taut",
+    )
     assert testkit.is_valid_compile_fail_output(
         1,
         "",
