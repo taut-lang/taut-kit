@@ -156,17 +156,21 @@ impl ProgressBar {
         if done == total {
             return scale
         }
-        if done <= 4000000000000000 {
+        let raw = if done <= 4000000000000000 {
             (done * scale) / total
         } else {
             let d_scaled = done / 1000
             let t_scaled = total / 1000
             if t_scaled > 0 && d_scaled <= 4000000000000000 {
                 (d_scaled * scale) / t_scaled
+            } else if scale > 0 {
+                scale - 1
             } else {
-                scale
+                0
             }
         }
+        // Incomplete progress (`done < total`) must NEVER round up to `scale` (e.g. 100%).
+        if scale > 0 && raw >= scale { scale - 1 } else { raw }
     }
 
     pub pure fn render(self, done Int, label Text) Text {

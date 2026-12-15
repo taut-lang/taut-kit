@@ -198,36 +198,69 @@ impl CoroFrameLayout {
         true
     }
 
-    /// Verifies both internal layout invariants AND complete spill coverage against `f` + `liveness`.
+    /// Verifies internal layout invariants AND complete spill/stack partition coverage against `f` + `liveness`.
     pub pure fn verify_against_liveness(self, f CoroMirFn, liveness LivenessResult) Bool {
         if !self.verify_invariants() {
+            return false
+        }
+        if liveness.suspend_state_count < 0 || liveness.suspend_state_count > CORO_MAX_SUSPEND_STATES {
             return false
         }
         if len(self.state_gc_maps) != liveness.suspend_state_count {
             return false
         }
+        if len(liveness.live_state_masks) != len(f.vals) {
+            return false
+        }
         if len(self.slots) != len(liveness.spilled_val_ids) {
             return false
+        }
+        let domain_mask = compute_state_domain_mask(liveness.suspend_state_count)
+        var spilled_set = collections.Set[Int].new()
+        for _, vid in liveness.spilled_val_ids {
+            if vid < 0 || vid >= len(f.vals) || spilled_set.contains(vid) {
+                return false
+            }
+            spilled_set.insert(vid)
+        }
+        var stack_set = collections.Set[Int].new()
+        for _, sid in liveness.stack_only_val_ids {
+            if sid < 0 || sid >= len(f.vals) || stack_set.contains(sid) || spilled_set.contains(sid) {
+                return false
+            }
+            stack_set.insert(sid)
         }
         var slot_by_vid = collections.Map[Int, PackedSlot].new()
         for _, sl in self.slots {
             slot_by_vid.set(sl.val_id, sl)
         }
-        for _, vid in liveness.spilled_val_ids {
-            if vid < 0 || vid >= len(f.vals) {
+        for vi, v in f.vals {
+            let expected_mask = liveness.mask_of(vi)
+            if expected_mask < 0 || (expected_mask & domain_mask) != expected_mask {
                 return false
             }
-            let v = f.vals[vid]
-            let expected_mask = liveness.mask_of(vid)
-            match slot_by_vid.get(vid) {
-                None => { return false }
-                Some(sl) => {
-                    if sl.size_bytes != v.size_bytes
-                        || sl.is_gc_ptr != v.is_gc_ptr
-                        || sl.state_mask != expected_mask
-                    {
-                        return false
+            if expected_mask != 0 {
+                if !spilled_set.contains(vi) || stack_set.contains(vi) {
+                    return false
+                }
+                match slot_by_vid.get(vi) {
+                    None => { return false }
+                    Some(sl) => {
+                        if sl.size_bytes != v.size_bytes
+                            || sl.is_gc_ptr != v.is_gc_ptr
+                            || sl.state_mask != expected_mask
+                        {
+                            return false
+                        }
                     }
+                }
+            } else {
+                if spilled_set.contains(vi) || !stack_set.contains(vi) {
+                    return false
+                }
+                match slot_by_vid.get(vi) {
+                    Some(_) => { return false }
+                    None => {}
                 }
             }
         }
@@ -237,13 +270,15 @@ impl CoroFrameLayout {
 
 /// Packs spilled values into disjoint-state union buckets (GC pointers first in `[header..ptrdata)`,
 /// non-pointers after `ptrdata`), emitting validated Stage 3 & Stage 4 `CoroFrameLayout`.
-/// Fails closed on oversized values (`> 1,000,000` bytes), invalid alignments, out-of-domain
-/// suspend states (`>= 60`), offset overflow (`> 1,000,000,000` bytes), or invariant violation.
+/// Fails closed on invalid CFG, inconsistent/incomplete spill-vs-mask partition, oversized values
+/// (`> 1,000,000` bytes), invalid alignments, out-of-domain suspend states (`>= 60`), offset
+/// overflow (`> 1,000,000,000` bytes), or post-pack invariant violation.
 pub pure fn pack_coro_frame(
     f CoroMirFn,
     liveness LivenessResult,
     header_bytes Int,
 ) Result[CoroFrameLayout, Text] {
+    discard f.validate_cfg()?
     if header_bytes < 0 || header_bytes > CORO_MAX_HEADER_BYTES {
         return Err(
             f"coroutine `{f.name}` invalid header_bytes={header_bytes} (expected 0..={CORO_MAX_HEADER_BYTES})"
@@ -263,13 +298,9 @@ pub pure fn pack_coro_frame(
     let safe_hdr = coro_align_up(header_bytes, 8)
     let domain_mask = compute_state_domain_mask(liveness.suspend_state_count)
 
-    // Separate spilled values into GC-traced pointers vs non-pointers, validating every value & size.
-    var ptr_vals List[(Int, CoroVal, Int)] = []
-    var nonptr_vals List[(Int, CoroVal, Int)] = []
+    // Enforce exact partition: every nonzero mask MUST be in `spilled_val_ids`,
+    // every zero mask MUST be in `stack_only_val_ids`, with zero duplicates or overlaps.
     var seen_spilled = collections.Set[Int].new()
-    var naive_cursor = safe_hdr
-    var any_self_ref = false
-
     for _, vid in liveness.spilled_val_ids {
         if vid < 0 || vid >= len(f.vals) {
             return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds (len={len(f.vals)})")
@@ -278,7 +309,46 @@ pub pure fn pack_coro_frame(
             return Err(f"coroutine `{f.name}` duplicate spilled value index {vid}")
         }
         seen_spilled.insert(vid)
+    }
+    var seen_stack = collections.Set[Int].new()
+    for _, sid in liveness.stack_only_val_ids {
+        if sid < 0 || sid >= len(f.vals) {
+            return Err(f"coroutine `{f.name}` stack_only value index {sid} out of bounds (len={len(f.vals)})")
+        }
+        if seen_stack.contains(sid) {
+            return Err(f"coroutine `{f.name}` duplicate stack_only value index {sid}")
+        }
+        if seen_spilled.contains(sid) {
+            return Err(f"coroutine `{f.name}` value index {sid} listed as both spilled and stack_only")
+        }
+        seen_stack.insert(sid)
+    }
+    for vi, v in f.vals {
+        let m = liveness.mask_of(vi)
+        if m < 0 || (m & domain_mask) != m {
+            return Err(
+                f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has state_mask={m} outside suspend_state_count={liveness.suspend_state_count}"
+            )
+        }
+        if m != 0 && !seen_spilled.contains(vi) {
+            return Err(
+                f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has nonzero state_mask={m} but is missing from spilled_val_ids"
+            )
+        }
+        if m == 0 && !seen_stack.contains(vi) {
+            return Err(
+                f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has zero state_mask but is missing from stack_only_val_ids"
+            )
+        }
+    }
 
+    // Separate spilled values into GC-traced pointers vs non-pointers, validating every value & size.
+    var ptr_vals List[(Int, CoroVal, Int)] = []
+    var nonptr_vals List[(Int, CoroVal, Int)] = []
+    var naive_cursor = safe_hdr
+    var any_self_ref = false
+
+    for _, vid in liveness.spilled_val_ids {
         let v = f.vals[vid]
         let mask = liveness.mask_of(vid)
         if mask <= 0 || (mask & domain_mask) != mask {

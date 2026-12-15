@@ -891,11 +891,50 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
         Err(msg) => { assert msg.contains("unrecognized") }
     }
 
-    // P0-04e: Explicit theorem inventory check rejects missing declarations!
+    // P0-04e: Exact set equality of fully-qualified theorem names (rejects missing, surplus, AND suffix spoofs!)
     let partial_out = "'T.th1' does not depend on any axioms\n"
     match verifykit.audit_lean_axioms_for_theorems(partial_out, ["T.th1", "T.th2"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("T.th2") }
+    }
+    let suffix_spoof = "'Other.T.foo' does not depend on any axioms\n"
+    match verifykit.audit_lean_axioms_for_theorems(suffix_spoof, ["T.foo"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("missing expected theorem `T.foo`") }
+    }
+    let surplus_out = "'T.foo' does not depend on any axioms\n'T.extra' does not depend on any axioms\n"
+    match verifykit.audit_lean_axioms_for_theorems(surplus_out, ["T.foo"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("surplus theorem `T.extra`") }
+    }
+    let ns_lean = "namespace Alpha\nnamespace Beta\ntheorem t1 : True := trivial\nend Beta\ntheorem t2 : True := trivial\nend Alpha\n"
+    let decls = verifykit.extract_declared_lean_theorems(ns_lean)
+    assert len(decls) == 2 && decls[0] == "Alpha.Beta.t1" && decls[1] == "Alpha.t2"
+
+    // P1-01b: `parse_verify_proofs_report_json` rejects static-only fallback & count mismatches, accepts `lean4-kernel`!
+    let static_fallback = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-static-auditor\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
+    match verifykit.parse_verify_proofs_report_json(static_fallback, 16, "rep.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("lean4-static-auditor") }
+    }
+    let mismatch_cnt = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-kernel\",\"total\":15,\"verified\":15,\"failed\":[]}}}"
+    match verifykit.parse_verify_proofs_report_json(mismatch_cnt, 16, "rep.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("count mismatch") }
+    }
+    let good_kernel = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-kernel\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
+    match verifykit.parse_verify_proofs_report_json(good_kernel, 16, "rep.json") {
+        Ok(rep) => { assert rep.solver == "lean4-kernel" && rep.verified == 16 && rep.ok }
+        Err(_) => { assert false }
+    }
+
+    // P1-05b: Relative tool bin resolved under `root_dir`, bare names preserved, subprocess cwd honors `root_dir`!
+    assert verifykit.resolve_tool_bin_under_root("/work/repo", "./bin/taut") == "/work/repo/./bin/taut"
+    assert verifykit.resolve_tool_bin_under_root("/work/repo", "taut") == "taut"
+    assert verifykit.resolve_tool_bin_under_root("/work/repo", "/usr/bin/taut") == "/usr/bin/taut"
+    if fs.is_file("/bin/pwd") && fs.is_file("/bin/sh") {
+        let cwd_out = verifykit.spawn_capture_in_dir("/tmp", "/bin/pwd", [])
+        assert cwd_out.exit_code == 0 && cwd_out.stdout.trim().ends_with("/tmp")
     }
 
     // P1-04: Qualified Lean identifiers `Lean.trustCompiler` and `Lean.ofReduceBool` MUST be rejected!
@@ -983,6 +1022,20 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
     let h_foo = verifykit.hash_fn_tokens(ambig, "Foo.run").unwrap_or("")
     let h_bar = verifykit.hash_fn_tokens(ambig, "Bar.run").unwrap_or("")
     assert h_foo.len() == 64 && h_bar.len() == 64 && h_foo != h_bar
+
+    // P1-03b: Body mutation AFTER braced `ensures if ... { ... } else { ... }` contract MUST change digest!
+    let br_contract_1 = "pub pure fn clamp_pos(x Int) Int\n    ensures if x > 0 { result > 0 } else { result == 0 }\n{\n    if x > 0 { x } else { 0 }\n}\n"
+    let br_contract_2 = "pub pure fn clamp_pos(x Int) Int\n    ensures if x > 0 { result > 0 } else { result == 0 }\n{\n    if x > 0 { x + 42 } else { 0 }\n}\n"
+    let h_bc1 = verifykit.hash_fn_tokens(br_contract_1, "clamp_pos").unwrap_or("")
+    let h_bc2 = verifykit.hash_fn_tokens(br_contract_2, "clamp_pos").unwrap_or("")
+    assert h_bc1.len() == 64 && h_bc2.len() == 64 && h_bc1 != h_bc2
+
+    // P1-03c: Removing `@verify.checkfree` before `pub(pkg)` scoped visibility MUST change digest!
+    let pkg_attr_1 = "@verify.checkfree\npub(pkg) pure fn scoped_k(x Int) Int { x + 1 }\n"
+    let pkg_attr_2 = "pub(pkg) pure fn scoped_k(x Int) Int { x + 1 }\n"
+    let h_pa1 = verifykit.hash_fn_tokens(pkg_attr_1, "scoped_k").unwrap_or("")
+    let h_pa2 = verifykit.hash_fn_tokens(pkg_attr_2, "scoped_k").unwrap_or("")
+    assert h_pa1.len() == 64 && h_pa2.len() == 64 && h_pa1 != h_pa2
 
     // P1-02: Pin manifest verification rejects changed proof_ref, surplus entries, duplicate keys & bad digests!
     let pt = verifykit.PinTarget.new("a.taut", "kernel", "Lean4:ProofA")
@@ -1211,6 +1264,22 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
     }
     assert !bad_gcmap_layout.verify_invariants()
 
+    // P1-08b: Caller-supplied `LivenessResult` with nonzero `live_state_masks = [1]` & empty `spilled_val_ids` MUST fail!
+    var cm_part = coro_kit.CoroMirFn.new("incomplete_spill", true)
+    discard cm_part.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_part.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm_part.add_val(coro_kit.CoroVal.new(0, "p", 8, 8, true, 0).with_use(1))
+    let forged_live = coro_kit.LivenessResult {
+        live_state_masks = [1],
+        spilled_val_ids = [],
+        stack_only_val_ids = [],
+        suspend_state_count = 1,
+    }
+    match coro_kit.pack_coro_frame(cm_part, forged_live, 16) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("missing from spilled_val_ids") }
+    }
+
     // P1-09: Unresolved HOF callback to `StaticParam` fails `try_solve_fixed_point` & classifies `MaySuspend`!
     var bad_cg = coro_kit.CallGraph.new()
     let hof = bad_cg.add_fn("map", coro_kit.SuspendEffect.StaticParam)
@@ -1285,7 +1354,75 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     bad_vreg.emit_ret1(bad_add)
     match kova_sdk.encode_kbc_single_fn("m", bad_vreg) {
         Ok(_) => { assert false }
-        Err(msg) => { assert msg.contains("invalid or unreachable KBC virtual register") }
+        Err(msg) => { assert msg.contains("KBC virtual register") }
+    }
+
+    // P1-11b: Reject `MK_RAW` mode bypass on register opcode, self-ref operand, void-def operand, & Int32 overflow!
+    var bad_mode = kova_sdk.KbcBuilder.new("bad_mode", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    match bad_mode.try_emit(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_NONE, kova_sdk.K_TY_I64, 0, 999, 999, kova_sdk.MK_RAW) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("requires MK_A0_A1_VID") }
+    }
+
+    var bad_selfref = kova_sdk.KbcBuilder.new("bad_self", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let next_id = bad_selfref.vreg_count()
+    match bad_selfref.try_emit(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_I64,
+        0,
+        next_id,
+        0,
+        kova_sdk.MK_A0_A1_VID,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("self-referential") }
+    }
+
+    var bad_voidref = kova_sdk.KbcBuilder.new("bad_void", [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let void_vid = bad_voidref.emit(
+        kova_sdk.K_OP_STORE,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_VOID,
+        8,
+        0,
+        1,
+        kova_sdk.MK_A0_A1_VID,
+    )
+    bad_voidref.emit_ret1(void_vid)
+    match kova_sdk.encode_kbc_single_fn("m", bad_voidref) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("void") }
+    }
+
+    var bad_i32 = kova_sdk.KbcBuilder.new("bad_i32", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    match bad_i32.try_emit(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_I64,
+        0,
+        4294967296,
+        0,
+        kova_sdk.MK_A0_A1_VID,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("Int32 range") }
+    }
+
+    // 20-byte header with `flags = 0` and `fn_count = 1` MUST fail envelope check!
+    var bad_f0_env = Bytes.with_capacity(20)
+    let km0 = b"KBC"
+    bad_f0_env.push(km0[0])
+    bad_f0_env.push(km0[1])
+    bad_f0_env.push(km0[2])
+    bad_f0_env.push(0u8)
+    bad_f0_env.push_u32_le(1)
+    bad_f0_env.push_u32_le(0)
+    bad_f0_env.push_u32_le(1)
+    bad_f0_env.push_u32_le(0)
+    match kova_sdk.kbc_validate_header(bad_f0_env) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("minimum envelope") }
     }
 
     // Bad header flags (`flags = 2`) & oversized module name length rejected!
@@ -1341,6 +1478,12 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         Err(msg) => { assert msg.contains("DeoptFallback") }
     }
     assert sc.tier_of(fn_a).label() == "DeoptFallback"
+    // Stale failed/deoptimized queued entry MUST be skipped by `pop_tier2_queue` and excluded from `queue_len()`!
+    assert sc.queue_len() == 0
+    match sc.pop_tier2_queue() {
+        None => {}
+        Some(_) => { assert false }
+    }
 
     // P2-05: FIFO queue preserves exact order across > 1100 items with head-index compaction!
     let p_fifo = kova_sdk.TieredJitPolicy.default().with_thresholds(1, 2, 100)
@@ -1436,18 +1579,36 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     let bad_bin_sum = bad_bin_runner.run_files([cf_md])
     assert !bad_bin_sum.is_ok() && bad_bin_sum.failed >= 1 && bad_bin_sum.passed == 0
     discard fs.remove_dir_all(dt_dir)
+    // P1-16b: `is_valid_compile_fail_output` rejects `error: permission denied` & unattributed errors!
+    assert !testkit.is_valid_compile_fail_output(1, "", "error: permission denied", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(1, "", "error[E0205]: unrelated file", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(127, "", "error[E0205]: doctest_block_0.taut", "doctest_block_0.taut")
+    assert testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: type mismatch\n --> /tmp/doctest_block_0.taut:2:5",
+        "doctest_block_0.taut",
+    )
+
     // P2-09: `"a"` vs `"a\n<EOF>"` MUST differ on line 2!
     match testkit.first_diff_line("a", "a\n<EOF>") {
         Some((ln, _, _)) => { assert ln == 2 }
         None => { assert false }
     }
 
-    // P2-10, P2-11, P2-12 (benchkit large-sample mean, cli_kit large ProgressBar & required command):
+    // P2-10, P2-11, P2-12 (benchkit large-sample mean > 2^62, cli_kit incomplete ProgressBar < 100%, required command):
     let big_stats = benchkit.BenchStats.from_samples([benchkit.BenchSample.new(2000000000000, 1024, "ok")])
     assert big_stats.mean_us == 2000000000000
+    let huge_stats = benchkit.BenchStats.from_samples([
+            benchkit.BenchSample.new(5000000000000000000, 1024, "ok"),
+            benchkit.BenchSample.new(7000000000000000000, 1024, "ok"),
+    ])
+    assert huge_stats.mean_us == 6000000000000000000
 
     let big_pb = cli_kit.ProgressBar.new(20000002, 20)
     assert big_pb.render(10000001, "").contains("50% (10000001/20000002)")
+    let huge_incomplete_pb = cli_kit.ProgressBar.new(4000000000000002, 10)
+    assert huge_incomplete_pb.render(4000000000000001, "").contains("99% (4000000000000001/4000000000000002)")
 
     let cmd_app = cli_kit.CliApp.new("tool", "1.0", "desc").with_command(cli_kit.Command.new("run", "Run"))
     let empty_argv List[Text] = []

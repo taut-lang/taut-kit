@@ -202,6 +202,33 @@ pub pure fn wrap_doctest_snippet(code Text) Text {
     f"{imps}\npub fn main() Int {{\n{body}    0\n}}\n"
 }
 
+/// Validates that a `compile_fail` block failed with a structured Taut compiler/verifier diagnostic
+/// (`error[E...]`, `error[V...]`, or `error[W...]`) attributable to `tmp_name`, rejecting OS/infra
+/// failures such as `error: permission denied` or missing binaries fail-closed.
+pub pure fn is_valid_compile_fail_output(
+    exit_code Int,
+    stdout Text,
+    stderr Text,
+    tmp_name Text,
+) Bool {
+    if exit_code == 0 || exit_code == 127 {
+        return false
+    }
+    let combined = f"{stdout}\n{stderr}"
+    if combined.contains("No such file")
+        || combined.contains("cannot read")
+        || combined.contains("Permission denied")
+        || combined.contains("permission denied")
+    {
+        return false
+    }
+    let has_taut_code = combined.contains("error[E")
+        || combined.contains("error[V")
+        || combined.contains("error[W")
+    let mentions_tmp = !tmp_name.is_empty() && combined.contains(tmp_name)
+    has_taut_code && mentions_tmp
+}
+
 pub record DocTestRunner {
     taut_bin Text
     work_dir Text
@@ -300,7 +327,8 @@ impl DocTestRunner {
                     }
                 }
                 DocTestMode.CompileFail => {
-                    let tmp_file = f"{self.work_dir}/doctest_block_{i}.taut"
+                    let tmp_name = f"doctest_block_{i}.taut"
+                    let tmp_file = f"{self.work_dir}/{tmp_name}"
                     let wrapped = wrap_doctest_snippet(blk.code)
                     match fs.write(tmp_file, wrapped) {
                         Err(e) => {
@@ -312,12 +340,7 @@ impl DocTestRunner {
                         Ok(_) => {
                             let out = process.Process.spawn_capture(self.taut_bin, ["check", tmp_file])
                             discard fs.remove_file(tmp_file)
-                            let combined = f"{out.stdout}\n{out.stderr}"
-                            let has_diag = combined.contains("error[E") || combined.contains("error:")
-                            let is_io_miss = combined.contains("No such file")
-                                || combined.contains("cannot read")
-                                || out.exit_code == 127
-                            if out.exit_code != 0 && has_diag && !is_io_miss {
+                            if is_valid_compile_fail_output(out.exit_code, out.stdout, out.stderr, tmp_name) {
                                 if passed < 1000000 { passed += 1 }
                             } else if out.exit_code == 0 {
                                 if failed < 1000000 { failed += 1 }
@@ -325,9 +348,10 @@ impl DocTestRunner {
                                     f"{blk.source_path}:{blk.start_line} [compile_fail] unexpectedly passed `taut check`"
                                 )
                             } else {
+                                let combined = f"{out.stdout}\n{out.stderr}"
                                 if failed < 1000000 { failed += 1 }
                                 failures.push(
-                                    f"{blk.source_path}:{blk.start_line} [compile_fail] non-diagnostic failure (exit={out.exit_code}): {combined.trim()}"
+                                    f"{blk.source_path}:{blk.start_line} [compile_fail] non-diagnostic or unattributed failure (exit={out.exit_code}): {combined.trim()}"
                                 )
                             }
                         }

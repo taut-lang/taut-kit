@@ -171,6 +171,66 @@ record KbcBr {
     fcnt   Int32
 }
 
+/// Derives and verifies the canonical operand encoding mode for a `.kbc` v1 opcode so callers
+/// cannot pass `MK_RAW` to bypass register or branch target validation.
+pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
+    if op == K_OP_CONST_INT || op == K_OP_CONST_FLT || op == K_OP_STACK_SLOT || op == K_OP_UNREACH {
+        if requested_mk != MK_RAW {
+            return Err(f"KBC op {op} requires MK_RAW operand mode (got {requested_mk})")
+        }
+        return Ok(MK_RAW)
+    }
+    if op == K_OP_LOAD || op == K_OP_ZEXT || op == K_OP_SEXT || op == K_OP_TRUNC
+        || op == K_OP_FNEG || op == K_OP_SITOFP || op == K_OP_FPTOSI || op == K_OP_BITCAST
+    {
+        if requested_mk != MK_A0_VID {
+            return Err(f"KBC op {op} requires MK_A0_VID operand mode (got {requested_mk})")
+        }
+        return Ok(MK_A0_VID)
+    }
+    if op == K_OP_ADD || op == K_OP_SUB || op == K_OP_MUL || op == K_OP_SDIV || op == K_OP_SREM
+        || op == K_OP_AND || op == K_OP_OR || op == K_OP_XOR || op == K_OP_SHL || op == K_OP_LSHR
+        || op == K_OP_ASHR || op == K_OP_ICMP || op == K_OP_PTR_ADD || op == K_OP_STORE
+        || op == K_OP_FADD || op == K_OP_FSUB || op == K_OP_FMUL || op == K_OP_FDIV || op == K_OP_FCMP
+    {
+        if requested_mk != MK_A0_A1_VID {
+            return Err(f"KBC op {op} requires MK_A0_A1_VID operand mode (got {requested_mk})")
+        }
+        return Ok(MK_A0_A1_VID)
+    }
+    if op == K_OP_CALL || op == K_OP_RET || op == K_OP_SELECT {
+        if requested_mk != MK_POOL_A0_A1 {
+            return Err(f"KBC op {op} requires MK_POOL_A0_A1 operand mode (got {requested_mk})")
+        }
+        return Ok(MK_POOL_A0_A1)
+    }
+    if op == K_OP_JMP {
+        if requested_mk != MK_JMP {
+            return Err(f"KBC op {op} requires MK_JMP operand mode (got {requested_mk})")
+        }
+        return Ok(MK_JMP)
+    }
+    if op == K_OP_BR {
+        if requested_mk != MK_BR {
+            return Err(f"KBC op {op} requires MK_BR operand mode (got {requested_mk})")
+        }
+        return Ok(MK_BR)
+    }
+    if op == K_OP_CALL_INDIRECT {
+        if requested_mk != MK_CALL_IND {
+            return Err(f"KBC op {op} requires MK_CALL_IND operand mode (got {requested_mk})")
+        }
+        return Ok(MK_CALL_IND)
+    }
+    if op == K_OP_INTRIN {
+        if requested_mk == MK_A0_VID || requested_mk == MK_A0_A1_VID || requested_mk == MK_POOL_A0_A1 {
+            return Ok(requested_mk)
+        }
+        return Err(f"KBC op {op} (INTRIN) rejects raw/invalid operand mode {requested_mk}")
+    }
+    Err(f"unsupported or invalid KBC opcode {op}")
+}
+
 /// Validated `.kbc` v1 binary header summary returned by `kbc_validate_header`.
 pub record KbcHeaderInfo {
     pub version  Int
@@ -282,13 +342,21 @@ impl KbcBuilder {
 
     pub pure fn push_pool(inout self, vids List[Int]) Int {
         let st = len(self.pool_vids)
-        for _, v in vids {
-            self.pool_vids.push(v as Int32)
+        for idx, v in vids {
+            if v < 0 || v > 2147483647 {
+                self.errors.push(
+                    f"KBC push_pool failed in `{self.fn_name}`: pool vreg[{idx}]={v} out of Int32 range"
+                )
+                self.pool_vids.push(-1i32)
+            } else {
+                self.pool_vids.push(v as Int32)
+            }
         }
         st
     }
 
-    /// Fail-closed instruction emitter validating u16 field widths and rejecting emission into sealed blocks.
+    /// Fail-closed instruction emitter validating opcode-derived operand modes, u16/Int32 field widths,
+    /// non-self register references, and rejecting emission into already-sealed blocks.
     pub pure fn try_emit(inout self, op Int, flags Int, ty Int, extra Int, a0 Int, a1 Int, mk Int) Result[Int, Text] {
         let bb = self.cur_bb.index()
         if bb < 0 || bb >= len(self.blk_insts) || bb >= len(self.blk_sealed) {
@@ -311,7 +379,35 @@ impl KbcBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
+        if a0 < 0 || a0 > 2147483647 || a1 < 0 || a1 > 2147483647 {
+            let msg = f"KBC emit failed in `{self.fn_name}`: operand out of Int32 range (a0={a0}, a1={a1})"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        let canonical_mk = match kbc_canonical_mode_for_op(op, mk) {
+            Ok(m) => m
+            Err(emsg) => {
+                let msg = f"KBC emit failed in `{self.fn_name}`: {emsg}"
+                self.errors.push(msg)
+                return Err(msg)
+            }
+        }
         let vid = self.next_vid.id()
+        if vid < 0 || vid >= 1000000000 {
+            let msg = f"KBC emit failed in `{self.fn_name}`: vreg id overflow ({vid})"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if (canonical_mk == MK_A0_VID || canonical_mk == MK_BR || canonical_mk == MK_CALL_IND) && a0 == vid {
+            let msg = f"KBC emit failed in `{self.fn_name}`: self-referential operand v{a0}"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if canonical_mk == MK_A0_A1_VID && (a0 == vid || a1 == vid) {
+            let msg = f"KBC emit failed in `{self.fn_name}`: self-referential operand (a0=v{a0}, a1=v{a1}, self=v{vid})"
+            self.errors.push(msg)
+            return Err(msg)
+        }
         self.next_vid = self.next_vid.next()
         self.blk_insts[bb].push(KbcInst {
                 vid = vid as Int32,
@@ -321,7 +417,7 @@ impl KbcBuilder {
                 extra = extra as Int32,
                 a0 = a0 as Int32,
                 a1 = a1 as Int32,
-                mode = mk as Int32,
+                mode = canonical_mk as Int32,
         })
         if kbc_is_terminator_op(op) {
             self.blk_sealed[bb] = true
@@ -389,6 +485,12 @@ impl KbcBuilder {
     }
 
     pub pure fn emit_br(inout self, cond_vid Int, tbb Int, fbb Int) {
+        if tbb < 0 || tbb > 65535 || fbb < 0 || fbb > 65535 {
+            self.errors.push(
+                f"KBC emit_br failed in `{self.fn_name}`: branch targets (tbb={tbb}, fbb={fbb}) outside u16 range"
+            )
+            return
+        }
         let di = len(self.br_descs)
         self.br_descs.push(KbcBr {
                 tbb = tbb as Int32,
@@ -448,9 +550,12 @@ pure fn kbc_pack_pair_checked(lo Int, hi Int, ctx Text) Result[Int, Text] {
     Ok(kbc_pack_u16_pair(lo, hi))
 }
 
-pure fn kbc_map_vid_checked(vid_to_flat List[Int], v Int, ctx Text) Result[Int, Text] {
+pure fn kbc_map_vid_checked(vid_to_flat List[Int], v Int, self_vid Int, ctx Text) Result[Int, Text] {
+    if v == self_vid {
+        return Err(f"self-referential KBC virtual register v{v} in {ctx}")
+    }
     if v < 0 || v >= len(vid_to_flat) || vid_to_flat[v] < 0 {
-        return Err(f"invalid or unreachable KBC virtual register v{v} in {ctx}")
+        return Err(f"invalid, void, or unreachable KBC virtual register v{v} in {ctx}")
     }
     Ok(vid_to_flat[v])
 }
@@ -517,7 +622,7 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
             if !kbc_is_terminator_op(term.op as Int) {
                 return Err(f"KBC function `{fb.fn_name}` block bb{b} does not end with a terminator")
             }
-            let mk = term.mode as Int
+            let mk = kbc_canonical_mode_for_op(term.op as Int, term.mode as Int)?
             if mk == MK_JMP {
                 let tb = term.extra as Int
                 if tb < 0 || tb >= nb_orig {
@@ -578,9 +683,11 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
         var pc = 0
         if ob >= 0 && ob < len(fb.blk_param_vids) {
             let pvs = fb.blk_param_vids[ob]
+            let ptys = if ob < len(fb.blk_param_tys) { fb.blk_param_tys[ob] } else { [] }
             pc = len(pvs)
-            for _, pv in pvs {
-                if pv >= 0 && pv < len(vid_to_flat) {
+            for p_idx, pv in pvs {
+                let pty = if p_idx < len(ptys) { ptys[p_idx] } else { K_TY_VOID }
+                if pty != K_TY_VOID && pv >= 0 && pv < len(vid_to_flat) {
                     vid_to_flat[pv] = flat_total
                 }
                 if flat_total < 1000000000 { flat_total += 1 }
@@ -593,7 +700,8 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
             ic = len(binsts)
             for _, ins in binsts {
                 let iv = ins.vid as Int
-                if iv >= 0 && iv < len(vid_to_flat) {
+                let is_value_def = (ins.ty as Int) != K_TY_VOID && !kbc_is_terminator_op(ins.op as Int)
+                if is_value_def && iv >= 0 && iv < len(vid_to_flat) {
                     vid_to_flat[iv] = flat_total
                 }
                 if flat_total < 1000000000 { flat_total += 1 }
@@ -621,19 +729,20 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
         if ob >= 0 && ob < len(fb.blk_insts) {
             let binsts = fb.blk_insts[ob]
             for _, ins in binsts {
+                let self_vid = ins.vid as Int
                 let op = ins.op as Int
                 let fl = ins.flags as Int
                 let ty = ins.ty as Int
                 var ex = ins.extra as Int
                 var a0 = ins.a0 as Int
                 var a1 = ins.a1 as Int
-                let mk = ins.mode as Int
                 let ctx = f"{fb.fn_name}:bb{ob}:op{op}"
+                let mk = kbc_canonical_mode_for_op(op, ins.mode as Int)?
                 if mk == MK_A0_VID {
-                    a0 = kbc_map_vid_checked(vid_to_flat, a0, ctx)?
+                    a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
                 } else if mk == MK_A0_A1_VID {
-                    a0 = kbc_map_vid_checked(vid_to_flat, a0, ctx)?
-                    a1 = kbc_map_vid_checked(vid_to_flat, a1, ctx)?
+                    a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                    a1 = kbc_map_vid_checked(vid_to_flat, a1, self_vid, ctx)?
                 } else if mk == MK_POOL_A0_A1 {
                     if a0 < 0 || a1 < 0 || a0 > len(fb.pool_vids) || a1 > len(fb.pool_vids) - a0 {
                         return Err(f"KBC pool slice [{a0}..+{a1}] out of bounds in {ctx}")
@@ -642,7 +751,7 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
                     var k = 0
                     while k < a1 {
                         let pidx = a0 + k
-                        let mapped = kbc_map_vid_checked(vid_to_flat, fb.pool_vids[pidx] as Int, ctx)?
+                        let mapped = kbc_map_vid_checked(vid_to_flat, fb.pool_vids[pidx] as Int, self_vid, ctx)?
                         flat_pool.push(mapped as Int32)
                         if k < 1000000 { k += 1 } else { break }
                     }
@@ -652,7 +761,7 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
                     a0 = len(flat_pool)
                     a1 = 0
                 } else if mk == MK_BR {
-                    a0 = kbc_map_vid_checked(vid_to_flat, a0, ctx)?
+                    a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
                     if a1 < 0 || a1 >= len(fb.br_descs) {
                         return Err(f"KBC branch descriptor index {a1} out of bounds in {ctx}")
                     }
@@ -668,7 +777,7 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
                     flat_pool.push(0i32)
                     a1 = dp
                 } else if mk == MK_CALL_IND {
-                    a0 = kbc_map_vid_checked(vid_to_flat, a0, ctx)?
+                    a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
                     if a1 < 0 || ex < 0 || a1 > len(fb.pool_vids) || ex > len(fb.pool_vids) - a1 {
                         return Err(f"KBC indirect-call arg slice [{a1}..+{ex}] out of bounds in {ctx}")
                     }
@@ -676,7 +785,7 @@ pure fn encode_single_fn_body(inout fb KbcBuilder) Result[Bytes, Text] {
                     var k = 0
                     while k < ex {
                         let pidx = a1 + k
-                        let mapped = kbc_map_vid_checked(vid_to_flat, fb.pool_vids[pidx] as Int, ctx)?
+                        let mapped = kbc_map_vid_checked(vid_to_flat, fb.pool_vids[pidx] as Int, self_vid, ctx)?
                         flat_pool.push(mapped as Int32)
                         if k < 1000000 { k += 1 } else { break }
                     }
@@ -801,7 +910,12 @@ pub pure fn kbc_validate_header(buf Bytes) Result[KbcHeaderInfo, Text] {
     if fn_count < 0 || fn_count > 1048576 {
         return Err(f"invalid .kbc function count {fn_count}")
     }
-    let min_envelope = if flags == KBC_FLAG_EXT_META { kbc_module_min_bytes(fn_count) } else { 20 }
+    let fn_bodies_min = fn_count * 32
+    let min_envelope = if flags == KBC_FLAG_EXT_META {
+        kbc_module_min_bytes(fn_count) + fn_bodies_min
+    } else {
+        20 + fn_bodies_min
+    }
     if n < min_envelope {
         return Err(f"invalid .kbc size {n} bytes < minimum envelope {min_envelope} for {fn_count} function(s)")
     }

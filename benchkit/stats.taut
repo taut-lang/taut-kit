@@ -74,24 +74,26 @@ impl BenchStats {
         var mean_q = 0
         var mean_r = 0
         var max_rss = 0
+        let max_i64 = 9223372036854775807
         let first_ck = samples[0].checksum
         var ck_ok = true
         for _, s in samples {
             times.push(s.elapsed_us)
-            // Overflow-safe exact floor-mean accumulation for arbitrarily large non-negative samples.
+            // Overflow-safe exact floor-mean accumulation across ALL valid non-negative 64-bit Ints (up to INT64_MAX).
             let q = s.elapsed_us / n
             let r = s.elapsed_us % n
-            if mean_q <= 4611686018427387903 && q <= 4611686018427387903 {
+            if mean_q >= 0 && q >= 0 && q <= max_i64 - mean_q {
                 mean_q += q
             }
-            if mean_r <= 4611686018427387903 && r <= 4611686018427387903 {
-                mean_r += r
-                if mean_r >= n {
-                    let carry = mean_r / n
-                    if mean_q <= 4611686018427387903 && carry <= 4611686018427387903 {
-                        mean_q += carry
+            if mean_r >= 0 && r >= 0 && r < n {
+                let need = n - r
+                if mean_r >= need {
+                    mean_r -= need
+                    if mean_q < max_i64 {
+                        mean_q += 1
                     }
-                    mean_r = mean_r % n
+                } else {
+                    mean_r += r
                 }
             }
             if s.peak_rss_kb > max_rss {

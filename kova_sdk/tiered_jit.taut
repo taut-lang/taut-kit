@@ -177,13 +177,22 @@ impl TieredJitScheduler {
         }
     }
 
+    /// Returns the number of live (still `Tier2Queued`) functions waiting in the Tier-2 worker queue.
     pub pure fn queue_len(self) Int {
         let n = len(self.tier2_queue)
-        if self.queue_head >= 0 && self.queue_head <= n {
-            n - self.queue_head
-        } else {
-            0
+        if self.queue_head < 0 || self.queue_head >= n {
+            return 0
         }
+        var live = 0
+        var i = self.queue_head
+        while i < n {
+            let fid = self.tier2_queue[i]
+            if fid >= 0 && fid < len(self.profiles) && self.profiles[fid].tier == JitTier.Tier2Queued {
+                if live < 1000000000 { live += 1 }
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        live
     }
 
     /// Checks whether a valid `.twc` cached native artifact exists for `fn_id`.
@@ -277,19 +286,24 @@ impl TieredJitScheduler {
         triggered
     }
 
-    /// Pops the next queued function ID for the background Kova Tier-2 compiler worker (amortized O(1) FIFO).
+    /// Pops the next live (`Tier2Queued`) function ID for the background Kova Tier-2 compiler worker
+    /// (amortized O(1) FIFO), automatically skipping stale failed/deoptimized/already-ready entries.
     pub fn pop_tier2_queue(inout self) Option[Int] {
+        var found Option[Int] = None
+        while self.queue_head >= 0 && self.queue_head < len(self.tier2_queue) {
+            let cand = self.tier2_queue[self.queue_head]
+            if self.queue_head < 1000000000 {
+                self.queue_head += 1
+            } else {
+                break
+            }
+            if cand >= 0 && cand < len(self.profiles) && self.profiles[cand].tier == JitTier.Tier2Queued {
+                found = Some(cand)
+                break
+            }
+        }
         let n = len(self.tier2_queue)
         if self.queue_head < 0 || self.queue_head >= n {
-            self.tier2_queue = []
-            self.queue_head = 0
-            return None
-        }
-        let first = self.tier2_queue[self.queue_head]
-        if self.queue_head < 1000000000 {
-            self.queue_head += 1
-        }
-        if self.queue_head >= n {
             self.tier2_queue = []
             self.queue_head = 0
         } else if self.queue_head >= 1024 && self.queue_head <= 500000000 && self.queue_head * 2 >= n {
@@ -302,7 +316,7 @@ impl TieredJitScheduler {
             self.tier2_queue = compacted
             self.queue_head = 0
         }
-        Some(first)
+        found
     }
 
     /// Marks a queued Tier-2 compilation as failed, transitioning fail-closed to `DeoptFallback`.

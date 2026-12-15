@@ -489,8 +489,8 @@ pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
     }
 }
 
-/// Walks backward from `fn_idx` to include all attached modifiers (`pub`, `pure`, `unsafe`, ...)
-/// and attributes (`@verify.*`, `@linear`, `@distinct`, `@ffi.repr(...)`, etc.).
+/// Walks backward from `fn_idx` to include all attached modifiers (`pub`, `pub(pkg)`, `pure`,
+/// `unsafe`, `extern "C"`, ...) and attributes (`@verify.*`, `@linear`, `@distinct`, `@ffi.repr(...)`, etc.).
 pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int {
     if min_pos < 0 || fn_idx < min_pos || fn_idx > 1000000000 {
         return fn_idx
@@ -500,6 +500,16 @@ pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int {
         let prev = toks[start - 1]
         if is_fn_modifier_tok(prev) {
             start -= 1
+            continue
+        }
+        // Scoped visibility: `pub(pkg)`, `pub(crate)`, `pub(super)`, etc.
+        if start >= min_pos + 4
+            && prev == ")"
+            && is_pin_ident_tok(toks[start - 2])
+            && toks[start - 3] == "("
+            && toks[start - 4] == "pub"
+        {
+            start -= 4
             continue
         }
         if start >= min_pos + 2 && toks[start - 2] == "extern" && prev.starts_with("\"") {
@@ -514,6 +524,149 @@ pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int {
         break
     }
     start
+}
+
+pure fn skip_balanced_pair(toks List[Text], open_idx Int, open_tok Text, close_tok Text) Int {
+    let nt = len(toks)
+    if open_idx < 0 || open_idx >= nt || toks[open_idx] != open_tok {
+        return -1
+    }
+    var depth = 0
+    var j = open_idx
+    while j < nt {
+        let tk = toks[j]
+        if tk == open_tok {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == close_tok {
+            if depth > 0 { depth -= 1 }
+            if depth == 0 {
+                return j
+            }
+        }
+        if j < 1000000000 { j += 1 } else { break }
+    }
+    -1
+}
+
+pure fn is_contract_clause_kw(tk Text) Bool {
+    tk == "requires" || tk == "ensures" || tk == "where" || tk == "decreases"
+}
+
+pure fn is_contract_continuation_tok(tk Text) Bool {
+    tk == "{"
+        || tk == "else"
+        || is_contract_clause_kw(tk)
+        || tk == "&&"
+        || tk == "||"
+        || tk == "=="
+        || tk == "!="
+        || tk == "=>"
+        || tk == "<"
+        || tk == "<="
+        || tk == ">"
+        || tk == ">="
+        || tk == "+"
+        || tk == "-"
+        || tk == "*"
+        || tk == "/"
+        || tk == "%"
+        || tk == "."
+        || tk == ","
+}
+
+/// Grammar-aware function-body locator starting at `fn_idx` (`toks[fn_idx] == "fn"`).
+/// Skips generic `[...]`, parameters `(...)`, return type, and any `{ ... }` blocks inside
+/// `requires`/`ensures`/`where`/`decreases` contracts (such as `ensures if x > 0 { ... } else { ... }`
+/// or record literals) so hashing ALWAYS includes the entire implementation body!
+pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
+    let nt = len(toks)
+    if fn_idx < 0 || fn_idx > 1000000000 || fn_idx + 2 >= nt {
+        return -1
+    }
+    var j = fn_idx + 2
+    // 1. Optional generic parameters `[T, ...]`
+    if j < nt && toks[j] == "[" {
+        let close_g = skip_balanced_pair(toks, j, "[", "]")
+        if close_g < 0 || close_g >= 1000000000 {
+            return -1
+        }
+        j = close_g + 1
+    }
+    // 2. Mandatory parameter list `(...)`
+    if j >= nt || toks[j] != "(" {
+        return -1
+    }
+    let close_p = skip_balanced_pair(toks, j, "(", ")")
+    if close_p < 0 || close_p >= 1000000000 {
+        return -1
+    }
+    j = close_p + 1
+
+    // 3. Return type and optional `requires`/`ensures`/`where`/`decreases` contract clauses
+    var in_contract = false
+    var pending_expr_braces = 0
+    while j < nt {
+        let tk = toks[j]
+        if tk == "(" {
+            let cp = skip_balanced_pair(toks, j, "(", ")")
+            if cp < 0 || cp >= 1000000000 { return -1 }
+            j = cp + 1
+            continue
+        }
+        if tk == "[" {
+            let cb = skip_balanced_pair(toks, j, "[", "]")
+            if cb < 0 || cb >= 1000000000 { return -1 }
+            j = cb + 1
+            continue
+        }
+        if tk == "}" {
+            // Reached enclosing block end without finding a function body (e.g. bodyless extern/trait fn).
+            return -1
+        }
+        if is_contract_clause_kw(tk) {
+            in_contract = true
+            pending_expr_braces = 0
+            if j < 1000000000 { j += 1 } else { break }
+            continue
+        }
+        if in_contract {
+            if tk == "if" || tk == "match" {
+                if pending_expr_braces < 1000000 { pending_expr_braces += 1 }
+                if j < 1000000000 { j += 1 } else { break }
+                continue
+            }
+            if tk == "else" {
+                let next_is_if = j < 1000000000 && j + 1 < nt && toks[j + 1] == "if"
+                if !next_is_if && pending_expr_braces < 1000000 {
+                    pending_expr_braces += 1
+                }
+                if j < 1000000000 { j += 1 } else { break }
+                continue
+            }
+        }
+        if tk == "{" {
+            let close_b = skip_balanced_pair(toks, j, "{", "}")
+            if close_b < 0 {
+                return -1
+            }
+            if !in_contract {
+                return close_b
+            }
+            if pending_expr_braces > 0 {
+                pending_expr_braces -= 1
+                if close_b < 1000000000 { j = close_b + 1 } else { break }
+                continue
+            }
+            let has_next = close_b < 1000000000 && close_b + 1 < nt
+            if has_next && is_contract_continuation_tok(toks[close_b + 1]) {
+                j = close_b + 1
+                continue
+            }
+            return close_b
+        }
+        if j < 1000000000 { j += 1 } else { break }
+    }
+    -1
 }
 
 /// Extracts the implemented type name from an `impl` header token slice (handles both `impl Foo` and `impl Trait for Foo`).
@@ -636,27 +789,7 @@ pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text] {
             }
             if is_match {
                 let decl_start = find_fn_decl_start(toks, i, min_decl_pos)
-                var body_depth = 0
-                var seen_brace = false
-                var j = i
-                var decl_end = -1
-                while j < nt {
-                    let t = toks[j]
-                    if t == "{" {
-                        if body_depth < 1000000 { body_depth += 1 }
-                        seen_brace = true
-                    } else if t == "}" {
-                        if !seen_brace {
-                            break
-                        }
-                        if body_depth > 0 { body_depth -= 1 }
-                        if body_depth == 0 {
-                            decl_end = j
-                            break
-                        }
-                    }
-                    if j < 1000000000 { j += 1 } else { break }
-                }
+                let decl_end = find_fn_body_end(toks, i)
                 if decl_end < 0 {
                     return Err(f"unterminated body for `fn {fn_name}`")
                 }
@@ -753,6 +886,22 @@ pub pure fn run_pin_self_test() Result[Bool, Text] {
     let h_b = hash_fn_tokens(ambig_src, "B.dup")?
     if h_a == h_b {
         return Err("NEGATIVE CONTROL FAILED: qualified `A.dup` and `B.dup` hashed identically")
+    }
+
+    // Contract `{ ... }` must NOT prematurely terminate hashing before the function body!
+    let c_body1 = "pub pure fn cond_fn(x Int) Int\n    ensures if x > 0 { result > 0 } else { result == 0 }\n{\n    if x > 0 { x } else { 0 }\n}\n"
+    let c_body2 = "pub pure fn cond_fn(x Int) Int\n    ensures if x > 0 { result > 0 } else { result == 0 }\n{\n    if x > 0 { x + 1 } else { 0 }\n}\n"
+    let h_cb1 = hash_fn_tokens(c_body1, "cond_fn")?
+    let h_cb2 = hash_fn_tokens(c_body2, "cond_fn")?
+    if h_cb1 == h_cb2 {
+        return Err("NEGATIVE CONTROL FAILED: body mutation after braced contract produced identical SHA-256 hash")
+    }
+
+    // Scoped visibility `pub(pkg)` must NOT block preceding `@verify.*` attributes from being hashed!
+    let pkg1 = "@verify.checkfree\npub(pkg) pure fn scoped(x Int) Int { x }\n"
+    let pkg2 = "pub(pkg) pure fn scoped(x Int) Int { x }\n"
+    if hash_fn_tokens(pkg1, "scoped")? == hash_fn_tokens(pkg2, "scoped")? {
+        return Err("NEGATIVE CONTROL FAILED: removing `@verify.checkfree` before `pub(pkg)` produced identical hash")
     }
     Ok(true)
 }

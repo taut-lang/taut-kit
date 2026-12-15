@@ -1,4 +1,5 @@
-// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace` (fail-closed!).
+// tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
+// with exact independent inventories for all 62 direct-exported obligations and all 41 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -7,10 +8,133 @@ import verifykit
 pub fn main() Int {
     let cwd = env.Env.cwd()
     var cfg = verifykit.Lean4AuditConfig.new(cwd, "build/lean4_export")
-    cfg.add_prod_target_checked("coro_kit/kernels.taut", true, 16)
-    cfg.add_prod_target_checked("fmt_lint/kernels.taut", false, 14)
-    cfg.add_prod_target_checked("kova_sdk/kernels.taut", false, 32)
+    cfg.add_prod_target_with_inventory(
+        "coro_kit/kernels.taut",
+        true,
+        [
+            "taut_obl_SuspendEffect_tag_ensures_0",
+            "taut_obl_CoroModel_tag_ensures_0",
+            "taut_obl_SuspendEffect_to_int_ensures_0",
+            "taut_obl_coro_align_up_ensures_0",
+            "taut_obl_coro_align8_ensures_0",
+            "taut_obl_coro_ptr_prefix_advance_ensures_0",
+            "taut_obl_coro_nonptr_offset_ensures_0",
+            "taut_obl_coro_suspend_lattice_join_ensures_0",
+            "taut_obl_coro_static_param_barrier_ensures_0",
+            "taut_obl_coro_static_param_barrier_ensures_1",
+            "taut_obl_coro_pack_frame_header_ensures_0",
+            "taut_obl_coro_pack_frame_header_ensures_1",
+            "taut_obl_coro_pack_frame_header_ensures_2",
+            "taut_obl_coro_pack_frame_header_ensures_3",
+            "taut_obl_coro_pack_frame_header_ensures_4",
+            "taut_obl_coro_mvs_trivially_movable_ensures_0",
+        ],
+    )
+    cfg.add_prod_target_with_inventory(
+        "fmt_lint/kernels.taut",
+        false,
+        [
+            "taut_obl_Severity_tag_ensures_0",
+            "taut_obl_DocKind_tag_ensures_0",
+            "taut_obl_Severity_lsp_code_ensures_0",
+            "taut_obl___p7__Span_len_ensures_0",
+            "taut_obl_utf8_seq_byte_len_ensures_0",
+            "taut_obl_utf8_seq_utf16_len_ensures_0",
+            "taut_obl_fmt_indent_advance_ensures_0",
+            "taut_obl_fmt_fits_width_ensures_0",
+            "taut_obl_edit_span_valid_ensures_0",
+            "taut_obl_edits_non_overlapping_ensures_0",
+            "taut_obl_edit_applied_len_ensures_0",
+            "taut_obl_edit_applied_len_ensures_1",
+            "taut_obl_edit_two_applied_len_ensures_0",
+            "taut_obl_edit_two_applied_len_ensures_1",
+        ],
+    )
+    cfg.add_prod_target_with_inventory(
+        "kova_sdk/kernels.taut",
+        false,
+        [
+            "taut_obl_KbcType_tag_ensures_0",
+            "taut_obl_KirType_tag_ensures_0",
+            "taut_obl_KovaOptLevel_tag_ensures_0",
+            "taut_obl_KovaTargetId_tag_ensures_0",
+            "taut_obl_LibKovaStatus_tag_ensures_0",
+            "taut_obl_TargetOs_tag_ensures_0",
+            "taut_obl_TargetArch_tag_ensures_0",
+            "taut_obl_ObjectFormat_tag_ensures_0",
+            "taut_obl_JitTier_tag_ensures_0",
+            "taut_obl_jit_tier_valid_ensures_0",
+            "taut_obl_jit_next_tier_ensures_0",
+            "taut_obl_jit_next_tier_ensures_1",
+            "taut_obl_jit_next_tier_ensures_2",
+            "taut_obl_jit_next_tier_ensures_3",
+            "taut_obl_jit_next_tier_ensures_4",
+            "taut_obl_jit_next_tier_ensures_5",
+            "taut_obl_jit_next_tier_ensures_6",
+            "taut_obl_jit_osr_eligible_ensures_0",
+            "taut_obl_jit_twc_cache_eligible_ensures_0",
+            "taut_obl_kir_stack_slot_align_ensures_0",
+            "taut_obl_kir_frame_total_bytes_ensures_0",
+            "taut_obl_kir_vreg_id_valid_ensures_0",
+            "taut_obl_kova_abi_compatible_ensures_0",
+            "taut_obl_kbc_pack_u16_pair_ensures_0",
+            "taut_obl_kbc_pack_u16_pair_ensures_1",
+            "taut_obl_kbc_pack_u16_pair_ensures_2",
+            "taut_obl_kbc_is_terminator_op_ensures_0",
+            "taut_obl_kbc_module_min_bytes_ensures_0",
+            "taut_obl_kbc_module_min_bytes_ensures_1",
+            "taut_obl_kjit_meta_header_valid_ensures_0",
+            "taut_obl_TargetTriple_stack_align_ensures_0",
+            "taut_obl_JitTier_to_int_ensures_0",
+        ],
+    )
     cfg.add_metatheory_file("proofs/lean4/TautKitMetatheory.lean")
+    let expected_meta = [
+        "TautKitMetatheory.coro_join_comm",
+        "TautKitMetatheory.coro_join_assoc",
+        "TautKitMetatheory.coro_join_idem",
+        "TautKitMetatheory.coro_join_monotone",
+        "TautKitMetatheory.coro_join_bounded",
+        "TautKitMetatheory.coro_static_param_blocks_contagion",
+        "TautKitMetatheory.coro_static_param_propagates_async",
+        "TautKitMetatheory.coro_static_param_bounded",
+        "TautKitMetatheory.vecSum_le_two_mul_length",
+        "TautKitMetatheory.coro_disjoint_mask_symm",
+        "TautKitMetatheory.coro_disjoint_union_preserves_safety",
+        "TautKitMetatheory.coro_subset_preserved_after_merge_old",
+        "TautKitMetatheory.coro_subset_preserved_after_merge_new",
+        "TautKitMetatheory.coro_no_simultaneous_live_collision",
+        "TautKitMetatheory.coro_ptr_prefix_partition_disjoint",
+        "TautKitMetatheory.coro_align_up_ge",
+        "TautKitMetatheory.coro_align_up_divisible",
+        "TautKitMetatheory.coro_align_up_idempotent",
+        "TautKitMetatheory.coro_align_up_monotone",
+        "TautKitMetatheory.coro_state_bit_pos",
+        "TautKitMetatheory.coro_savings_pct_bounds",
+        "TautKitMetatheory.coro_mvs_movable_iff",
+        "TautKitMetatheory.diag_span_merge_covers_left",
+        "TautKitMetatheory.diag_span_merge_covers_right",
+        "TautKitMetatheory.diag_span_merge_comm",
+        "TautKitMetatheory.diag_span_merge_idem",
+        "TautKitMetatheory.fmt_edit_applied_len_ge_repl",
+        "TautKitMetatheory.fmt_edit_noop_preserves_len",
+        "TautKitMetatheory.fmt_edit_two_disjoint_comm_len",
+        "TautKitMetatheory.fmt_edit_two_disjoint_ge_repls",
+        "TautKitMetatheory.fmt_edit_monotone_in_repl",
+        "TautKitMetatheory.fmt_indent_advance_monotone",
+        "TautKitMetatheory.jit_next_tier_in_bounds",
+        "TautKitMetatheory.jit_deopt_fallback_absorbing",
+        "TautKitMetatheory.jit_deopt_fallback_trace_absorbing",
+        "TautKitMetatheory.jit_cold_never_skips_tier1",
+        "TautKitMetatheory.jit_deopt_budget_blocks_tier2",
+        "TautKitMetatheory.jit_tier2_deopt_immediate_fallback",
+        "TautKitMetatheory.jit_deopt_never_promotes_tier1",
+        "TautKitMetatheory.kir_frame16_align_divisible",
+        "TautKitMetatheory.kir_frame16_idempotent",
+    ]
+    for _, thm in expected_meta {
+        cfg.add_expected_metatheory_theorem(thm)
+    }
     cfg.min_exported_modules = 3
     cfg.min_exported_obligations = 62
     cfg.min_metatheory_thms = 41
