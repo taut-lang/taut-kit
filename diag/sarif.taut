@@ -49,7 +49,7 @@ pub pure fn json_str(s Text) Text {
     f"\"{esc}\""
 }
 
-/// Emits an LSP `Diagnostic` JSON object (0-indexed line/character range per LSP 3.17).
+/// Emits an LSP `Diagnostic` JSON object (0-indexed UTF-16 line/character range per LSP 3.17).
 pub pure fn to_lsp_diagnostic_json(d Diagnostic, sm SourceMap, source Text) Text {
     var st_line = 0
     var st_col = 0
@@ -57,12 +57,12 @@ pub pure fn to_lsp_diagnostic_json(d Diagnostic, sm SourceMap, source Text) Text
     var ed_col = 0
     match d.primary_label() {
         Some(lbl) => {
-            let st = sm.lookup_span_start(lbl.span)
-            let ed = sm.lookup_span_end(lbl.span)
-            st_line = st.line - 1
-            st_col = st.col - 1
-            ed_line = ed.line - 1
-            ed_col = ed.col - 1
+            let (sl, sc) = sm.lookup_span_start_utf16(lbl.span)
+            let (el, ec) = sm.lookup_span_end_utf16(lbl.span)
+            st_line = sl
+            st_col = sc
+            ed_line = el
+            ed_col = ec
         }
         None => {}
     }

@@ -276,8 +276,8 @@ theorem fmt_indent_advance_monotone (cur d1 d2 : Nat) (h : d1 ≤ d2) :
 def jitNextTier (cur calls t1 t2 : Nat) (compileDone deoptHit : Bool)
     (deopts maxDeopts : Nat) : Nat :=
   if cur == 4 then 4
-  else if cur == 0 then (if calls ≥ t1 then 1 else 0)
-  else if cur == 1 then (if calls ≥ t2 && deopts < maxDeopts then 2 else 1)
+  else if cur == 0 then (if !deoptHit && calls ≥ t1 then 1 else 0)
+  else if cur == 1 then (if !deoptHit && calls ≥ t2 && deopts < maxDeopts then 2 else 1)
   else if cur == 2 then (if deoptHit then 4 else if compileDone then 3 else 2)
   else (if deoptHit then 4 else 3)
 
@@ -327,6 +327,10 @@ theorem jit_deopt_budget_blocks_tier2 (calls t1 t2 : Nat) (cd dh : Bool) (dc md 
 
 theorem jit_tier2_deopt_immediate_fallback (calls t1 t2 : Nat) (cd : Bool) (dc md : Nat) :
     jitNextTier 3 calls t1 t2 cd true dc md = 4 := by
+  simp [jitNextTier]
+
+theorem jit_deopt_never_promotes_tier1 (calls t1 t2 : Nat) (cd : Bool) (dc md : Nat) :
+    jitNextTier 1 calls t1 t2 cd true dc md = 1 := by
   simp [jitNextTier]
 
 def kirFrame16 (localBytes : Nat) : Nat :=
@@ -387,6 +391,7 @@ theorem kir_frame16_idempotent (n : Nat) :
 #print axioms jit_cold_never_skips_tier1
 #print axioms jit_deopt_budget_blocks_tier2
 #print axioms jit_tier2_deopt_immediate_fallback
+#print axioms jit_deopt_never_promotes_tier1
 #print axioms kir_frame16_align_divisible
 #print axioms kir_frame16_idempotent
 

@@ -69,7 +69,9 @@ impl Table {
             if i > 0 {
                 tb.push(mid)
             }
-            tb.push(repeat_str(fill, w + 2))
+            if w >= 0 && w <= 1000000 {
+                tb.push(repeat_str(fill, w + 2))
+            }
         }
         tb.push(right)
         tb.push("\n")
@@ -83,7 +85,7 @@ impl Table {
             let cell = if i < len(cells) { cells[i] } else { "" }
             tb.push(" ")
             tb.push(cell)
-            let pad = w - cell.len()
+            let pad = if w >= cell.len() && w <= 1000000 { w - cell.len() } else { 0 }
             if pad > 0 {
                 tb.push(repeat_str(" ", pad))
             }
@@ -148,6 +150,29 @@ impl ProgressBar {
         }
     }
 
+    pure fn scale_progress(done Int, scale Int, total Int) Int
+        requires done >= 0 && scale >= 0 && scale <= 1000 && total > 0 && done <= total
+    {
+        if done == total {
+            return scale
+        }
+        let raw = if done <= 4000000000000000 {
+            (done * scale) / total
+        } else {
+            let d_scaled = done / 1000
+            let t_scaled = total / 1000
+            if t_scaled > 0 && d_scaled <= 4000000000000000 {
+                (d_scaled * scale) / t_scaled
+            } else if scale > 0 {
+                scale - 1
+            } else {
+                0
+            }
+        }
+        // Incomplete progress (`done < total`) must NEVER round up to `scale` (e.g. 100%).
+        if scale > 0 && raw >= scale { scale - 1 } else { raw }
+    }
+
     pub pure fn render(self, done Int, label Text) Text {
         let clamped_done = if done < 0 {
             0
@@ -158,19 +183,15 @@ impl ProgressBar {
         }
         let pct = if self.total == 0 {
             100
-        } else if clamped_done <= 10000000 {
-            (clamped_done * 100) / self.total
         } else {
-            100
+            ProgressBar.scale_progress(clamped_done, 100, self.total)
         }
         let filled = if self.total == 0 {
             self.width
-        } else if clamped_done <= 10000000 {
-            (clamped_done * self.width) / self.total
         } else {
-            self.width
+            ProgressBar.scale_progress(clamped_done, self.width, self.total)
         }
-        let empty = if filled <= self.width { self.width - filled } else { 0 }
+        let empty = if filled >= 0 && filled <= self.width { self.width - filled } else { 0 }
         let full_ch = if self.use_unicode { "█" } else { "#" }
         let empty_ch = if self.use_unicode { "░" } else { "-" }
         let bar = f"[{repeat_str(full_ch, filled)}{repeat_str(empty_ch, empty)}] {pct}% ({clamped_done}/{self.total})"

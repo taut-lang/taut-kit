@@ -67,15 +67,39 @@ impl MetricsReport {
         self.rows.push(row)
     }
 
+    /// Attaches a `VerificationReceipt` fail-closed, verifying matching project, version, and commit SHA.
+    pub pure fn try_with_receipt(
+        self,
+        receipt verifykit.VerificationReceipt,
+    ) Result[MetricsReport, Text] {
+        if receipt.project != self.project || receipt.version != self.version || receipt.commit_sha != self.commit_sha {
+            return Err(
+                f"verification receipt identity mismatch: report=({self.project},{self.version},{self.commit_sha}) vs receipt=({receipt.project},{receipt.version},{receipt.commit_sha})"
+            )
+        }
+        Ok(MetricsReport {
+                project = self.project,
+                version = self.version,
+                commit_sha = self.commit_sha,
+                platform = self.platform,
+                rows = self.rows,
+                has_receipt = true,
+                receipt,
+        })
+    }
+
     pub pure fn with_receipt(self, receipt verifykit.VerificationReceipt) MetricsReport {
-        MetricsReport {
-            project = self.project,
-            version = self.version,
-            commit_sha = self.commit_sha,
-            platform = self.platform,
-            rows = self.rows,
-            has_receipt = true,
-            receipt,
+        match self.try_with_receipt(receipt) {
+            Ok(rep) => rep
+            Err(_) => MetricsReport {
+                project = self.project,
+                version = self.version,
+                commit_sha = self.commit_sha,
+                platform = self.platform,
+                rows = self.rows,
+                has_receipt = false,
+                receipt = self.receipt,
+            }
         }
     }
 

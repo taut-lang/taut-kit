@@ -39,11 +39,17 @@ pub pure fn first_diff_line(expected Text, actual Text) Option[(Int, Text, Text)
     let lim = if ne > na { ne } else { na }
     var i = 0
     while i < lim {
-        let el = if i < ne { exp_lines[i] } else { "<EOF>" }
-        let al = if i < na { act_lines[i] } else { "<EOF>" }
-        if el != al {
+        let has_e = i < ne
+        let has_a = i < na
+        if has_e != has_a {
+            let el = if has_e { exp_lines[i] } else { "<EOF>" }
+            let al = if has_a { act_lines[i] } else { "<EOF>" }
             let line_no = if i < 1000000000 { i + 1 } else { 1 }
             return Some((line_no, el, al))
+        }
+        if has_e && has_a && exp_lines[i] != act_lines[i] {
+            let line_no = if i < 1000000000 { i + 1 } else { 1 }
+            return Some((line_no, exp_lines[i], act_lines[i]))
         }
         if i < 1000000000 { i += 1 } else { break }
     }
@@ -160,7 +166,7 @@ impl TestRunner {
         let t0 = time.monotonic_ms()
         let out = process.Process.spawn_capture(tc.bin, tc.args)
         let t1 = time.monotonic_ms()
-        let elapsed = if t1 >= t0 { t1 - t0 } else { 0 }
+        let elapsed = if t0 >= 0 && t1 >= t0 { t1 - t0 } else { 0 }
 
         var outcome = TestOutcome.Pass
         if out.exit_code != tc.expected_exit {
@@ -168,11 +174,8 @@ impl TestRunner {
                 f"exit code {out.exit_code} != expected {tc.expected_exit} (stderr: {out.stderr.trim()})"
             )
         } else if tc.exact_stdout {
-            match first_diff_line(tc.expected_stdout, out.stdout) {
-                Some(_) => {
-                    outcome = TestOutcome.Fail(format_diff_summary(tc.expected_stdout, out.stdout))
-                }
-                None => {}
+            if out.stdout != tc.expected_stdout {
+                outcome = TestOutcome.Fail(format_diff_summary(tc.expected_stdout, out.stdout))
             }
         } else if !tc.expected_stdout.is_empty() && !out.stdout.contains(tc.expected_stdout) {
             outcome = TestOutcome.Fail(f"stdout missing expected substring `{tc.expected_stdout}`")
@@ -218,7 +221,7 @@ impl TestRunner {
         let lo = process.Process.spawn_capture(left_bin, left_args)
         let ro = process.Process.spawn_capture(right_bin, right_args)
         let t1 = time.monotonic_ms()
-        let elapsed = if t1 >= t0 { t1 - t0 } else { 0 }
+        let elapsed = if t0 >= 0 && t1 >= t0 { t1 - t0 } else { 0 }
 
         var outcome = TestOutcome.Pass
         if lo.exit_code != ro.exit_code {

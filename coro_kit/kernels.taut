@@ -150,14 +150,14 @@ pub pure fn coro_static_param_barrier(callee_eff Int, callback_eff Int) Int
 }
 
 /// Packs a 32-bit coroutine frame descriptor word with proved bit-exact roundtrip invertibility:
-///   bits 0..15:  `state_id` (0..65535)
+///   bits 0..15:  `state_id` (`0 <= state_id < 60`, consistent with `coro_state_bit` & liveness/packer)
 ///   bit  16:     `is_mvs_push` (0 = pull-based, 1 = MVS push-based)
 ///   bit  17:     `is_movable`  (1 = trivially movable, zero self-refs)
 ///   bit  18:     `try_sync`    (1 = inline sync fast-path eligible)
 ///   bits 19..30: `ptr_slots`   (0..4095 GC pointer slot count)
 @verify.checkfree
 pub pure fn coro_pack_frame_header(
-    state_id Int where 0 <= self && self <= 65535,
+    state_id Int where 0 <= self && self < 60,
     is_mvs_push Int where 0 <= self && self <= 1,
     is_movable Int where 0 <= self && self <= 1,
     try_sync Int where 0 <= self && self <= 1,

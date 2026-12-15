@@ -380,7 +380,7 @@ pure fn copy_bytes_prefix(src Bytes, count Int) Bytes {
 
 pure fn read_u32_le_bytes(buf Bytes, off Int) Int {
     let n = len(buf)
-    if off < 0 || off + 4 > n {
+    if off < 0 || off > 1000000000 || off + 4 > n {
         return 0
     }
     let b0 = buf[off] as Int

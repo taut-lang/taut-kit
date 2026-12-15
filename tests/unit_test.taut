@@ -302,14 +302,26 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     // Intra-segment stack temporary (never crosses a suspend boundary -> 0 frame bytes!)
     discard cm.add_val(coro_kit.CoroVal.new(6, "tmp", 32, 8, false, 0).with_use(0))
 
-    let live = cm.compute_liveness()
+    let live = match cm.compute_liveness() {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
     assert live.suspend_state_count == 3
     assert len(live.spilled_val_ids) == 6
     assert len(live.stack_only_val_ids) == 1
     assert live.mask_of(0) == 1 && live.mask_of(1) == 2 && live.mask_of(2) == 4
     assert live.mask_of(6) == 0
 
-    let layout = coro_kit.pack_coro_frame(cm, live, 16)
+    let layout = match coro_kit.pack_coro_frame(cm, live, 16) {
+        Ok(lay) => lay
+        Err(_) => {
+            assert false
+            return
+        }
+    }
     assert layout.verify_invariants()
     assert layout.model.label() == "mvs_push"
     assert layout.is_trivially_movable
@@ -342,8 +354,13 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     discard cm_pull.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
     discard cm_pull.add_segment(coro_kit.CfgSegment.new(1, false, -1))
     discard cm_pull.add_val(coro_kit.CoroVal.new(0, "self_ptr", 8, 8, true, 0).with_use(1).with_self_ref(true))
-    let live_pull = cm_pull.compute_liveness()
-    let lay_pull = coro_kit.pack_coro_frame(cm_pull, live_pull, 16)
+    let lay_pull = match coro_kit.compile_coro_frame(cm_pull, 16) {
+        Ok(lp) => lp
+        Err(_) => {
+            assert false
+            return
+        }
+    }
     assert lay_pull.verify_invariants()
     assert lay_pull.model.label() == "pull"
     assert !lay_pull.is_trivially_movable
@@ -626,8 +643,10 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
     var modb = kova_sdk.KirModuleBuilder.new("demo_jit", kova_sdk.TargetTriple.macos_arm64())
     modb.add_extern("puts", [kova_sdk.KirType.Ptr], kova_sdk.KirType.I32)
     var fb = kova_sdk.KirFuncBuilder.new("add_one", [kova_sdk.KirType.I64], kova_sdk.KirType.I64)
-    let slot0 = fb.alloc_stack_slot("tmp", 12, 8)
-    assert slot0.offset == 0 && fb.frame_size_bytes() == 16
+    match fb.alloc_stack_slot("tmp", 12, 8) {
+        Ok(slot0) => { assert slot0.offset == 0 && fb.frame_size_bytes() == 16 }
+        Err(_) => { assert false }
+    }
     let p0 = fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.I64))
     assert p0.vreg_id() == kova_sdk.VRegId.from(0)
     let entry_bid = fb.current_block_id()
@@ -727,7 +746,13 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
     let sum = kb.emit_binop(kova_sdk.K_OP_ADD, kova_sdk.K_TY_I64, p0, p1)
     kb.emit_ret1(sum)
     assert kb.is_sealed()
-    let kbc_bytes = kova_sdk.encode_kbc_single_fn("taut_kit_jit", kb)
+    let kbc_bytes = match kova_sdk.encode_kbc_single_fn("taut_kit_jit", kb) {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
     match kova_sdk.kbc_validate_header(kbc_bytes) {
         Ok(hdr) => {
             assert hdr.version == 1 && hdr.flags == kova_sdk.KBC_FLAG_EXT_META && hdr.fn_count == 1
@@ -788,7 +813,7 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
                     let entry_off = blob.fn0_offset
                     match kova_sdk.publish_kjit_exec(blob) {
                         Ok(xmem) => {
-                            let entry = xmem.addr() + entry_off
+                            let entry = wrapping { xmem.addr() + entry_off }
                             let got = unsafe { c_call_ptr(entry, 19, 23) }
                             xmem.release()
                             assert got == 42
@@ -800,8 +825,12 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
             }
             lib.close()
         }
-        Err(_) => {
-            // Host without libkova shared library (e.g. minimal Windows runner) gracefully skips live JIT step.
+        Err(err) => {
+            // P2-14: Only skip when libkova is genuinely absent/disabled; fail loudly on ABI or symbol regressions!
+            let require_lib = env.Env.get("TAUT_KIT_REQUIRE_LIBKOVA").unwrap_or("0") == "1"
+            let allow_skip = !require_lib
+                && (err.status == kova_sdk.LibKovaStatus.NotFound || err.status == kova_sdk.LibKovaStatus.Disabled)
+            assert allow_skip
         }
     }
 }
@@ -823,4 +852,830 @@ fn test_verifykit_native_pins_wrapper_and_cli_kit_host_argv() {
     let host_args = cli_kit.host_argv()
     let prog_args = cli_kit.host_program_args()
     assert len(host_args) >= len(prog_args)
+}
+
+@test
+fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
+    // P0-04a: Duplicate theorem identity in `#print axioms` output MUST fail closed!
+    let dup_axioms = "'T.th1' depends on axioms: [propext]\n'T.th1' depends on axioms: [propext]\n"
+    match verifykit.audit_lean_axioms_output(dup_axioms) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("duplicate") }
+    }
+
+    // P0-04b: Multi-line wrapped axiom output containing `sorryAx` on continuation line MUST fail closed!
+    let multiline_bad = "'T.bad' depends on axioms: [propext,\n sorryAx]\n"
+    match verifykit.audit_lean_axioms_output(multiline_bad) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("sorryAx") }
+    }
+
+    // P0-04c: Valid multi-line axiom output with allowed axioms ONLY succeeds!
+    let multiline_ok = "'T.good' depends on axioms: [propext,\n Quot.sound,\n Classical.choice]\n"
+    match verifykit.audit_lean_axioms_output(multiline_ok) {
+        Ok((cnt, axs)) => { assert cnt == 1 && len(axs) == 3 }
+        Err(_) => { assert false }
+    }
+
+    // P0-04d: Unterminated `[` axiom list and unrecognized/malformed lines MUST fail closed!
+    match verifykit.audit_lean_axioms_output("'T.trunc' depends on axioms: [propext,\n") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unterminated") }
+    }
+    match verifykit.audit_lean_axioms_output("'T.empty' depends on axioms: []\n") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("empty") }
+    }
+    match verifykit.audit_lean_axioms_output("bogus stray output line\n") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unrecognized") }
+    }
+
+    // P0-04e: Exact set equality of fully-qualified theorem names (rejects missing, surplus, AND suffix spoofs!)
+    let partial_out = "'T.th1' does not depend on any axioms\n"
+    match verifykit.audit_lean_axioms_for_theorems(partial_out, ["T.th1", "T.th2"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("T.th2") }
+    }
+    let suffix_spoof = "'Other.T.foo' does not depend on any axioms\n"
+    match verifykit.audit_lean_axioms_for_theorems(suffix_spoof, ["T.foo"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("missing expected theorem `T.foo`") }
+    }
+    let surplus_out = "'T.foo' does not depend on any axioms\n'T.extra' does not depend on any axioms\n"
+    match verifykit.audit_lean_axioms_for_theorems(surplus_out, ["T.foo"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("surplus theorem `T.extra`") }
+    }
+    let ns_lean = "namespace Alpha\nnamespace Beta\ntheorem t1 : True := trivial\n@[simp] theorem extra : True := trivial\n@[simp, inline] private lemma extra2 : True := trivial\nend Beta\ntheorem t2 : True := trivial\nend Alpha\n"
+    let decls = verifykit.extract_declared_lean_theorems(ns_lean)
+    assert len(decls) == 4
+    assert decls[0] == "Alpha.Beta.t1" && decls[1] == "Alpha.Beta.extra" && decls[2] == "Alpha.Beta.extra2"
+        && decls[3] == "Alpha.t2"
+    // Unaudited `@[simp] theorem extra` fails exact bijection check!
+    match verifykit.verify_exact_theorem_set(["Alpha.Beta.t1", "Alpha.Beta.extra2", "Alpha.t2"], decls, "attr") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("Alpha.Beta.extra") }
+    }
+
+    // P1-01b: `parse_verify_proofs_report_json` rejects static-only fallback & count mismatches, accepts `lean4-kernel`!
+    let static_fallback = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-static-auditor\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
+    match verifykit.parse_verify_proofs_report_json(static_fallback, 16, "rep.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("lean4-static-auditor") }
+    }
+    let mismatch_cnt = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-kernel\",\"total\":15,\"verified\":15,\"failed\":[]}}}"
+    match verifykit.parse_verify_proofs_report_json(mismatch_cnt, 16, "rep.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("count mismatch") }
+    }
+    let good_kernel = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-kernel\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
+    match verifykit.parse_verify_proofs_report_json(good_kernel, 16, "rep.json") {
+        Ok(rep) => { assert rep.solver == "lean4-kernel" && rep.verified == 16 && rep.ok }
+        Err(_) => { assert false }
+    }
+
+    // P1-05b: Relative `root_dir` normalized once to absolute path (no `repo/repo/...` double-prefixing!) & subprocess CWD honored!
+    let abs_rel = verifykit.normalize_root_dir("/work/ws", "repo")
+    assert abs_rel == "/work/ws/repo"
+    assert verifykit.resolve_under_root(abs_rel, "src/a.taut") == "/work/ws/repo/src/a.taut"
+    assert verifykit.normalize_root_dir("/work/ws", ".") == "/work/ws"
+    assert verifykit.resolve_tool_bin_under_root("/work/repo", "./bin/taut") == "/work/repo/./bin/taut"
+    assert verifykit.resolve_tool_bin_under_root("/work/repo", "taut") == "taut"
+    assert verifykit.resolve_tool_bin_under_root("/work/repo", "/usr/bin/taut") == "/usr/bin/taut"
+    if fs.is_file("/bin/pwd") && fs.is_file("/bin/sh") {
+        match verifykit.spawn_capture_in_dir("/tmp", "/bin/pwd", []) {
+            Ok(cwd_out) => { assert cwd_out.exit_code == 0 && cwd_out.stdout.trim().ends_with("/tmp") }
+            Err(_) => { assert false }
+        }
+    }
+
+    // P1-04: Qualified Lean identifiers `Lean.trustCompiler` and `Lean.ofReduceBool` MUST be rejected!
+    let tc_src = verifykit.strip_lean_comments("theorem x : True := by exact Lean.trustCompiler\n")
+    match verifykit.find_forbidden_lean_token(tc_src) {
+        Some(tok) => { assert tok == "Lean.trustCompiler" }
+        None => { assert false }
+    }
+    let orb_src = verifykit.strip_lean_comments("theorem y : Bool := Lean.ofReduceBool true\n")
+    match verifykit.find_forbidden_lean_token(orb_src) {
+        Some(tok) => { assert tok == "Lean.ofReduceBool" }
+        None => { assert false }
+    }
+    let root_tc = verifykit.strip_lean_comments("def z := _root_.Lean.trustCompiler\n")
+    match verifykit.find_forbidden_lean_token(root_tc) {
+        Some(tok) => { assert tok == "Lean.trustCompiler" }
+        None => { assert false }
+    }
+    let sax_src = verifykit.strip_lean_comments("def w := MyNs.sorryAx\n")
+    match verifykit.find_forbidden_lean_token(sax_src) {
+        Some(tok) => { assert tok == "sorryAx" }
+        None => { assert false }
+    }
+
+    // P1-01: Exported Lean 4 JSON manifest parser fails closed on unreadable/malformed/duplicate/bad-hash manifests!
+    match verifykit.parse_exported_manifest("/nonexistent/lean4/export/dir") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("missing or unreadable") }
+    }
+    match verifykit.parse_exported_manifest_json("{bad json", "bad.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("malformed JSON") }
+    }
+    let bad_sha_manifest = "{\"format\":\"taut-lean4-bridge-v1\",\"obligations\":[{\"lean_theorem_name\":\"t1\",\"statement_sha256\":\"short\"}]}"
+    match verifykit.parse_exported_manifest_json(bad_sha_manifest, "bad_sha.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("invalid SHA-256") }
+    }
+    let valid_sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let dup_obl_manifest = f"{{\"format\":\"taut-lean4-bridge-v1\",\"obligations\":[{{\"lean_theorem_name\":\"t1\",\"statement_sha256\":\"{valid_sha}\"}},{{\"lean_theorem_name\":\"t1\",\"statement_sha256\":\"{valid_sha}\"}}]}}"
+    match verifykit.parse_exported_manifest_json(dup_obl_manifest, "dup.json") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("duplicate") }
+    }
+
+    // P1-05: `resolve_under_root` consistently honors `root_dir` for relative targets and preserves absolute paths!
+    assert verifykit.resolve_under_root("/work/repo", "coro_kit/kernels.taut") == "/work/repo/coro_kit/kernels.taut"
+    assert verifykit.resolve_under_root("/work/repo/", "build/lean4") == "/work/repo/build/lean4"
+    assert verifykit.resolve_under_root("/work/repo", "/abs/file.lean") == "/abs/file.lean"
+
+    // P2-02: Missing `lake` fails when required and returns explicit `SkippedNoLake` when optional!
+    let cwd = env.Env.cwd()
+    let lake_tmp = f"{cwd}/build/unit_lake_tmp"
+    assert fs.mkdir_all(lake_tmp)
+    let f_comm = f"{lake_tmp}/comm.lean"
+    let f_live = f"{lake_tmp}/live.lean"
+    discard fs.write(f_comm, "-- identical\n")
+    discard fs.write(f_live, "-- identical\n")
+    match verifykit.verify_lake_workspace_with_bin(f_comm, f_live, lake_tmp, "/nonexistent/lake_bin", true) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("required `lake` binary not found") }
+    }
+    match verifykit.verify_lake_workspace_with_bin(f_comm, f_live, lake_tmp, "/nonexistent/lake_bin", false) {
+        Ok(st) => { assert st == verifykit.LakeCheckStatus.SkippedNoLake }
+        Err(_) => { assert false }
+    }
+    discard fs.remove_dir_all(lake_tmp)
+
+    // P1-03: Attributes & modifiers are included in SHA-256 hash; ambiguous unqualified names rejected!
+    let src_full = "@verify.checkfree\npub pure fn kernel(x Int) Int { x + 1 }\n"
+    let src_no_attr = "pub pure fn kernel(x Int) Int { x + 1 }\n"
+    let src_no_pure = "@verify.checkfree\npub fn kernel(x Int) Int { x + 1 }\n"
+    let src_no_pub = "@verify.checkfree\npure fn kernel(x Int) Int { x + 1 }\n"
+    let h_full = verifykit.hash_fn_tokens(src_full, "kernel").unwrap_or("")
+    let h_no_attr = verifykit.hash_fn_tokens(src_no_attr, "kernel").unwrap_or("")
+    let h_no_pure = verifykit.hash_fn_tokens(src_no_pure, "kernel").unwrap_or("")
+    let h_no_pub = verifykit.hash_fn_tokens(src_no_pub, "kernel").unwrap_or("")
+    assert h_full.len() == 64 && h_full != h_no_attr && h_full != h_no_pure && h_full != h_no_pub
+
+    let ambig = "impl Foo { pub pure fn run(self) Int { 1 } }\nimpl Bar { pub pure fn run(self) Int { 2 } }\n"
+    match verifykit.hash_fn_tokens(ambig, "run") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("ambiguous") }
+    }
+    let h_foo = verifykit.hash_fn_tokens(ambig, "Foo.run").unwrap_or("")
+    let h_bar = verifykit.hash_fn_tokens(ambig, "Bar.run").unwrap_or("")
+    assert h_foo.len() == 64 && h_bar.len() == 64 && h_foo != h_bar
+
+    // P1-03b: Body mutation AFTER braced `ensures if ... { ... } else { ... }` contract MUST change digest!
+    let br_contract_1 = "pub pure fn clamp_pos(x Int) Int\n    ensures if x > 0 { result > 0 } else { result == 0 }\n{\n    if x > 0 { x } else { 0 }\n}\n"
+    let br_contract_2 = "pub pure fn clamp_pos(x Int) Int\n    ensures if x > 0 { result > 0 } else { result == 0 }\n{\n    if x > 0 { x + 42 } else { 0 }\n}\n"
+    let h_bc1 = verifykit.hash_fn_tokens(br_contract_1, "clamp_pos").unwrap_or("")
+    let h_bc2 = verifykit.hash_fn_tokens(br_contract_2, "clamp_pos").unwrap_or("")
+    assert h_bc1.len() == 64 && h_bc2.len() == 64 && h_bc1 != h_bc2
+
+    // P1-03c: Removing `@verify.checkfree` before `pub(pkg)` scoped visibility MUST change digest!
+    let pkg_attr_1 = "@verify.checkfree\npub(pkg) pure fn scoped_k(x Int) Int { x + 1 }\n"
+    let pkg_attr_2 = "pub(pkg) pure fn scoped_k(x Int) Int { x + 1 }\n"
+    let h_pa1 = verifykit.hash_fn_tokens(pkg_attr_1, "scoped_k").unwrap_or("")
+    let h_pa2 = verifykit.hash_fn_tokens(pkg_attr_2, "scoped_k").unwrap_or("")
+    assert h_pa1.len() == 64 && h_pa2.len() == 64 && h_pa1 != h_pa2
+
+    // P1-02: Pin manifest verification rejects changed proof_ref, surplus entries, duplicate keys & bad digests!
+    let pt = verifykit.PinTarget.new("a.taut", "kernel", "Lean4:ProofA")
+    let comp List[(verifykit.PinTarget, Text)] = [(pt, h_full)]
+    let ok_manifest = f"a.taut::kernel {h_full} Lean4:ProofA\n"
+    match verifykit.verify_manifest_text(comp, ok_manifest, "pins.txt") {
+        Ok(rep) => { assert rep.is_ok() && rep.matched == 1 }
+        Err(_) => { assert false }
+    }
+    // Tampered proof_ref MUST fail!
+    let bad_ref_manifest = f"a.taut::kernel {h_full} Lean4:WrongRef\n"
+    match verifykit.verify_manifest_text(comp, bad_ref_manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+    // Surplus unregistered entry MUST fail!
+    let surplus_manifest = f"a.taut::kernel {h_full} Lean4:ProofA\nb.taut::stale {h_full} Lean4:Stale\n"
+    match verifykit.verify_manifest_text(comp, surplus_manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+    // Duplicate key in manifest MUST fail!
+    let dup_key_manifest = f"a.taut::kernel {h_full} Lean4:ProofA\na.taut::kernel {h_full} Lean4:ProofA\n"
+    match verifykit.verify_manifest_text(comp, dup_key_manifest, "pins.txt") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("duplicate") }
+    }
+    // Non-64-hex digest MUST fail!
+    let bad_hex_manifest = "a.taut::kernel not_a_valid_sha256 Lean4:ProofA\n"
+    match verifykit.verify_manifest_text(comp, bad_hex_manifest, "pins.txt") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("invalid SHA-256") }
+    }
+
+    // P1-06 & P2-01: Receipt cleanliness requires execution; Markdown renders commit_sha, status & ALL trust boundaries!
+    let empty_rec = verifykit.VerificationReceipt.new("proj", "0.2.0", "deadbeef")
+    assert !empty_rec.is_clean()
+    assert empty_rec.to_markdown().contains("UNEXECUTED")
+    assert empty_rec.to_markdown().contains("deadbeef")
+
+    let zero_rec = empty_rec.with_layers(0, 0, 0, 0, 0, 0, 0)
+    assert !zero_rec.is_clean()
+    assert zero_rec.with_executed(true).is_clean()
+
+    var dirty_rec = verifykit.VerificationReceipt.new("proj", "0.2.0", "cafebabe")
+    .with_layers(10, 2, 0, 4, 5, 3, 0)
+    dirty_rec.add_trust_boundary("extern_ffi")
+    dirty_rec.add_trust_boundary("unsafe")
+    dirty_rec.add_trust_boundary("unverified")
+    assert !dirty_rec.is_clean()
+    let md = dirty_rec.to_markdown()
+    assert md.contains("cafebabe") && md.contains("UNCLEAN")
+    assert md.contains("extern_ffi") && md.contains("unsafe") && md.contains("unverified")
+
+    // MetricsReport rejects mismatched receipt identity fail-closed!
+    let mrep = benchkit.MetricsReport.new("proj", "0.2.0", "commit_a", "macos-arm64")
+    let wrong_rec = verifykit.VerificationReceipt.new("other_proj", "0.2.0", "commit_b")
+    .with_layers(10, 0, 0, 0, 0, 0, 0)
+    match mrep.try_with_receipt(wrong_rec) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("identity mismatch") }
+    }
+    assert !mrep.with_receipt(wrong_rec).has_receipt
+}
+
+@test
+fn test_coro_kit_adversarial_fail_closed_regressions() {
+    // P0-01: Suspend state 59 succeeds; state 60, 61, and -1 fail closed!
+    var cm59 = coro_kit.CoroMirFn.new("state59", true)
+    discard cm59.add_segment(coro_kit.CfgSegment.new(0, true, 59).with_succ(1))
+    discard cm59.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm59.add_val(coro_kit.CoroVal.new(0, "p59", 8, 8, true, 0).with_use(1))
+    match coro_kit.compile_coro_frame(cm59, 16) {
+        Ok(lay) => {
+            assert lay.verify_invariants()
+            assert len(lay.state_gc_maps) == 60
+            assert len(lay.state_gc_maps[59].gc_ptr_offsets) == 1
+        }
+        Err(_) => { assert false }
+    }
+
+    var cm60 = coro_kit.CoroMirFn.new("state60", true)
+    discard cm60.add_segment(coro_kit.CfgSegment.new(0, true, 60).with_succ(1))
+    discard cm60.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm60.add_val(coro_kit.CoroVal.new(0, "p60", 8, 8, true, 0).with_use(1))
+    match cm60.compute_liveness() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("suspend_state_id") }
+    }
+    var cm61 = coro_kit.CoroMirFn.new("state61", true)
+    discard cm61.add_segment(coro_kit.CfgSegment.new(0, true, 61).with_succ(1))
+    discard cm61.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    match cm61.compute_liveness() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("suspend_state_id") }
+    }
+
+    // P0-02: Oversized value (1,048,576 bytes > 1,000,000) MUST be rejected explicitly!
+    var cm_big = coro_kit.CoroMirFn.new("oversized", true)
+    discard cm_big.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_big.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm_big.add_val(coro_kit.CoroVal.new(0, "huge", 1048576, 8, false, 0).with_use(1))
+    match coro_kit.compile_coro_frame(cm_big, 16) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("size_bytes") }
+    }
+
+    // P0-03: Exact audit trigger — 100,004-segment forward chain propagates in O(V + E) via predecessor worklist!
+    var cm_chain = coro_kit.CoroMirFn.new("long_chain", true)
+    let chain_len = 100004
+    var ci = 0
+    while ci < chain_len {
+        if ci == 0 {
+            discard cm_chain.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+        } else if ci + 1 < chain_len {
+            discard cm_chain.add_segment(coro_kit.CfgSegment.new(ci, false, -1).with_succ(ci + 1))
+        } else {
+            discard cm_chain.add_segment(coro_kit.CfgSegment.new(ci, false, -1))
+        }
+        ci += 1
+    }
+    discard cm_chain.add_val(coro_kit.CoroVal.new(0, "long_live", 8, 8, false, 0).with_use(chain_len - 1))
+    match cm_chain.compute_liveness() {
+        Ok(lv) => {
+            assert lv.mask_of(0) == 1
+            assert len(lv.spilled_val_ids) == 1
+        }
+        Err(_) => { assert false }
+    }
+
+    // P1-07: Sparse CFG segment IDs (10 -> 20) work accurately; unresolved IDs fail closed!
+    var cm_sparse = coro_kit.CoroMirFn.new("sparse_ids", true)
+    discard cm_sparse.add_segment(coro_kit.CfgSegment.new(10, true, 0).with_succ(20))
+    discard cm_sparse.add_segment(coro_kit.CfgSegment.new(20, false, -1))
+    discard cm_sparse.add_val(coro_kit.CoroVal.new(0, "x", 8, 8, false, 10).with_use(20))
+    match cm_sparse.compute_liveness() {
+        Ok(lv) => { assert lv.mask_of(0) == 1 && len(lv.spilled_val_ids) == 1 }
+        Err(_) => { assert false }
+    }
+    var cm_dangling = coro_kit.CoroMirFn.new("dangling_edge", true)
+    discard cm_dangling.add_segment(coro_kit.CfgSegment.new(10, true, 0).with_succ(999))
+    match cm_dangling.compute_liveness() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unresolved successor") }
+    }
+
+    // P1-08: `verify_invariants()` enforces header exclusion, slot alignment, positive masks & exact GC maps!
+    let bad_hdr_layout = coro_kit.CoroFrameLayout {
+        fn_name = "bad_hdr",
+        model = coro_kit.CoroModel.MvsPushBased,
+        header_bytes = 16,
+        ptrdata_bytes = 0,
+        total_bytes = 24,
+        naive_bytes = 24,
+        savings_pct = 0,
+        slots = [
+            coro_kit.PackedSlot {
+                val_id = 0,
+                name = "overlap_hdr",
+                offset = 0,
+                size_bytes = 8,
+                align_bytes = 8,
+                is_gc_ptr = false,
+                state_mask = 1,
+                shared_bucket = 0,
+            },
+        ],
+        stack_only_count = 0,
+        state_gc_maps = [coro_kit.StateGcMap { state_id = 0, gc_ptr_offsets = [] }],
+        is_trivially_movable = true,
+        try_sync_eligible = true,
+    }
+    assert !bad_hdr_layout.verify_invariants()
+
+    let bad_align_layout = coro_kit.CoroFrameLayout {
+        fn_name = "bad_align",
+        model = coro_kit.CoroModel.MvsPushBased,
+        header_bytes = 16,
+        ptrdata_bytes = 0,
+        total_bytes = 32,
+        naive_bytes = 32,
+        savings_pct = 0,
+        slots = [
+            coro_kit.PackedSlot {
+                val_id = 0,
+                name = "unaligned",
+                offset = 17,
+                size_bytes = 8,
+                align_bytes = 8,
+                is_gc_ptr = false,
+                state_mask = 1,
+                shared_bucket = 0,
+            },
+        ],
+        stack_only_count = 0,
+        state_gc_maps = [coro_kit.StateGcMap { state_id = 0, gc_ptr_offsets = [] }],
+        is_trivially_movable = true,
+        try_sync_eligible = true,
+    }
+    assert !bad_align_layout.verify_invariants()
+
+    let bad_gcmap_layout = coro_kit.CoroFrameLayout {
+        fn_name = "bad_gcmap",
+        model = coro_kit.CoroModel.MvsPushBased,
+        header_bytes = 16,
+        ptrdata_bytes = 24,
+        total_bytes = 24,
+        naive_bytes = 24,
+        savings_pct = 0,
+        slots = [
+            coro_kit.PackedSlot {
+                val_id = 0,
+                name = "missing_from_gcmap",
+                offset = 16,
+                size_bytes = 8,
+                align_bytes = 8,
+                is_gc_ptr = true,
+                state_mask = 1,
+                shared_bucket = 0,
+            },
+        ],
+        stack_only_count = 0,
+        state_gc_maps = [coro_kit.StateGcMap { state_id = 0, gc_ptr_offsets = [] }],
+        is_trivially_movable = true,
+        try_sync_eligible = true,
+    }
+    assert !bad_gcmap_layout.verify_invariants()
+
+    // P1-08b: Caller-supplied `LivenessResult` with nonzero `live_state_masks = [1]` & empty `spilled_val_ids` MUST fail!
+    var cm_part = coro_kit.CoroMirFn.new("incomplete_spill", true)
+    discard cm_part.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_part.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm_part.add_val(coro_kit.CoroVal.new(0, "p", 8, 8, true, 0).with_use(1))
+    let forged_live = coro_kit.LivenessResult {
+        live_state_masks = [1],
+        spilled_val_ids = [],
+        stack_only_val_ids = [],
+        suspend_state_count = 1,
+    }
+    match coro_kit.pack_coro_frame(cm_part, forged_live, 16) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("missing from spilled_val_ids") }
+    }
+
+    // P1-09: Unresolved HOF callback to `StaticParam` fails `try_solve_fixed_point` & classifies `MaySuspend`!
+    var bad_cg = coro_kit.CallGraph.new()
+    let hof = bad_cg.add_fn("map", coro_kit.SuspendEffect.StaticParam)
+    let caller = bad_cg.add_fn("caller", coro_kit.SuspendEffect.Plain)
+    bad_cg.add_hof_call(caller, hof, 999)
+    match bad_cg.try_solve_fixed_point() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unresolved callback_id") }
+    }
+    let conservative = bad_cg.solve_fixed_point()
+    assert conservative.needs_frame(caller)
+    assert conservative.effect_of(caller).label() == "MaySuspend"
+}
+
+@test
+fn test_kova_sdk_and_tooling_adversarial_regressions() {
+    // P1-10 & P2-03 (KIR): Checked stack overflow + post-terminator rejection!
+    var kfb = kova_sdk.KirFuncBuilder.new("big_stack", [], kova_sdk.KirType.Void)
+    var s_idx = 0
+    while s_idx < 1024 {
+        match kfb.alloc_stack_slot("chunk", 1048576, 8) {
+            Ok(_) => {}
+            Err(_) => { break }
+        }
+        s_idx += 1
+    }
+    // Next allocation MUST fail closed (exceeds 1 GiB) rather than duplicating offsets!
+    match kfb.alloc_stack_slot("overflow_slot", 1048576, 8) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds max frame limit") }
+    }
+
+    var sealed_kir = kova_sdk.KirFuncBuilder.new("sealed", [], kova_sdk.KirType.Void)
+    sealed_kir.emit_ret(None)
+    discard sealed_kir.emit_const_i64(42)
+    assert sealed_kir.has_errors()
+    match sealed_kir.try_render() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("already-terminated") }
+    }
+
+    // P1-11, P2-03, P2-04 (KBC): u16 callee overflow, sealed-block emit, invalid vreg, bad header flags/name_len!
+    var bad_callee = kova_sdk.KbcBuilder.new("bad_call", [], [kova_sdk.K_TY_I64])
+    let r_call = bad_callee.emit_call(65536, kova_sdk.K_TY_I64, [])
+    assert r_call == -1 && bad_callee.has_errors()
+    match kova_sdk.encode_kbc_single_fn("m", bad_callee) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("overflow") }
+    }
+
+    var bad_sealed = kova_sdk.KbcBuilder.new("bad_sealed", [], [])
+    bad_sealed.emit_ret_void()
+    match bad_sealed.try_emit(
+        kova_sdk.K_OP_CONST_INT,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_I64,
+        0,
+        0,
+        0,
+        kova_sdk.MK_RAW
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("already-sealed") }
+    }
+    match kova_sdk.encode_kbc_single_fn("m", bad_sealed) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("already-sealed") }
+    }
+
+    var bad_vreg = kova_sdk.KbcBuilder.new("bad_vreg", [], [kova_sdk.K_TY_I64])
+    let bad_add = bad_vreg.emit_binop(kova_sdk.K_OP_ADD, kova_sdk.K_TY_I64, 99, 100)
+    bad_vreg.emit_ret1(bad_add)
+    match kova_sdk.encode_kbc_single_fn("m", bad_vreg) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("KBC virtual register") }
+    }
+
+    // P1-11b: Reject `MK_RAW` mode bypass on register opcode, non-pool mode on `K_OP_INTRIN`, self-ref, void-def, & Int32 overflow!
+    var bad_mode = kova_sdk.KbcBuilder.new("bad_mode", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    match bad_mode.try_emit(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_NONE, kova_sdk.K_TY_I64, 0, 999, 999, kova_sdk.MK_RAW) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("requires MK_A0_A1_VID") }
+    }
+    var bad_intrin = kova_sdk.KbcBuilder.new("bad_intrin", [kova_sdk.K_TY_F64], [kova_sdk.K_TY_F64])
+    match bad_intrin.try_emit(
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_F64,
+        kova_sdk.K_INTRIN_FSQRT,
+        0,
+        0,
+        kova_sdk.MK_A0_VID,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("requires MK_POOL_A0_A1") }
+    }
+
+    var bad_selfref = kova_sdk.KbcBuilder.new("bad_self", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let next_id = bad_selfref.vreg_count()
+    match bad_selfref.try_emit(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_I64,
+        0,
+        next_id,
+        0,
+        kova_sdk.MK_A0_A1_VID,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("self-referential") }
+    }
+
+    var bad_voidref = kova_sdk.KbcBuilder.new("bad_void", [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let void_vid = bad_voidref.emit(
+        kova_sdk.K_OP_STORE,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_VOID,
+        8,
+        0,
+        1,
+        kova_sdk.MK_A0_A1_VID,
+    )
+    bad_voidref.emit_ret1(void_vid)
+    match kova_sdk.encode_kbc_single_fn("m", bad_voidref) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("void") }
+    }
+
+    var bad_i32 = kova_sdk.KbcBuilder.new("bad_i32", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    match bad_i32.try_emit(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_NONE,
+        kova_sdk.K_TY_I64,
+        0,
+        4294967296,
+        0,
+        kova_sdk.MK_A0_A1_VID,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("Int32 range") }
+    }
+
+    // 20-byte header with `flags = 0` and `fn_count = 1` MUST fail envelope check!
+    var bad_f0_env = Bytes.with_capacity(20)
+    let km0 = b"KBC"
+    bad_f0_env.push(km0[0])
+    bad_f0_env.push(km0[1])
+    bad_f0_env.push(km0[2])
+    bad_f0_env.push(0u8)
+    bad_f0_env.push_u32_le(1)
+    bad_f0_env.push_u32_le(0)
+    bad_f0_env.push_u32_le(1)
+    bad_f0_env.push_u32_le(0)
+    match kova_sdk.kbc_validate_header(bad_f0_env) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("minimum envelope") }
+    }
+
+    // Bad header flags (`flags = 2`) & oversized module name length rejected!
+    var bad_flags = Bytes.with_capacity(48)
+    let km = b"KBC"
+    bad_flags.push(km[0])
+    bad_flags.push(km[1])
+    bad_flags.push(km[2])
+    bad_flags.push(0u8)
+    bad_flags.push_u32_le(1)
+    bad_flags.push_u32_le(2)
+    bad_flags.push_u32_le(0)
+    bad_flags.push_u32_le(0)
+    bad_flags.push_u32_le(0)
+    bad_flags.push_u32_le(0)
+    bad_flags.push_u32_le(0)
+    bad_flags.push_u32_le(0)
+    match kova_sdk.kbc_validate_header(bad_flags) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("flags") }
+    }
+
+    var bad_nlen = Bytes.with_capacity(32)
+    bad_nlen.push(km[0])
+    bad_nlen.push(km[1])
+    bad_nlen.push(km[2])
+    bad_nlen.push(0u8)
+    bad_nlen.push_u32_le(1)
+    bad_nlen.push_u32_le(1)
+    bad_nlen.push_u32_le(0)
+    bad_nlen.push_u32_le(999)
+    bad_nlen.push_u32_le(0)
+    bad_nlen.push_u32_le(0)
+    bad_nlen.push_u32_le(0)
+    match kova_sdk.kbc_validate_header(bad_nlen) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("module name length") }
+    }
+
+    // P1-12, P1-13, P2-05 (TieredJitScheduler):
+    let p_deopt = kova_sdk.TieredJitPolicy.default().with_thresholds(1, 1, 10).with_max_deopts(3)
+    var sc = kova_sdk.TieredJitScheduler.new(kova_sdk.TargetTriple.macos_arm64(), p_deopt)
+    let fn_a = sc.register_fn("deopt_in_tier1", "h_a")
+    assert sc.record_call(fn_a).label() == "Tier1"
+    // P1-13: `record_deopt()` in Tier1 MUST NOT promote to unqueued `Tier2Queued`!
+    assert sc.record_deopt(fn_a).label() == "Tier1"
+    assert sc.queue_len() == 0
+
+    // P1-12: Empty compile result (`code_bytes == 0`) MUST NOT become `Tier2Ready`!
+    assert sc.record_call(fn_a).label() == "Tier2Queued"
+    match sc.try_complete_tier2_compile(fn_a, 0, "empty_blob") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("DeoptFallback") }
+    }
+    assert sc.tier_of(fn_a).label() == "DeoptFallback"
+    // Stale failed/deoptimized queued entry MUST be skipped by `pop_tier2_queue` and excluded from `queue_len()`!
+    assert sc.queue_len() == 0
+    match sc.pop_tier2_queue() {
+        None => {}
+        Some(_) => { assert false }
+    }
+
+    // P2-05: FIFO queue preserves exact order across > 1100 items with head-index compaction!
+    let p_fifo = kova_sdk.TieredJitPolicy.default().with_thresholds(1, 2, 100)
+    var qsc = kova_sdk.TieredJitScheduler.new(kova_sdk.TargetTriple.linux_x86_64(), p_fifo)
+    var qi = 0
+    while qi < 1100 {
+        let fid = qsc.register_fn(f"fn_{qi}", f"hash_{qi}")
+        discard qsc.record_call(fid)
+        discard qsc.record_call(fid)
+        qi += 1
+    }
+    assert qsc.queue_len() == 1100
+    var popped = 0
+    while popped < 1100 {
+        match qsc.pop_tier2_queue() {
+            Some(got_id) => { assert got_id == popped }
+            None => { assert false }
+        }
+        popped += 1
+    }
+    assert qsc.queue_len() == 0
+
+    // P1-14, P2-06, P2-07 (LSP UTF-16, line-end clamping, duplicate Content-Length):
+    let doc_u16 = lsp_kit.TextDocument.new("file:///u.taut", "taut", 1, "éxy")
+    assert doc_u16.offset_of(lsp_kit.LspPos.new(0, 0)) == 0
+    assert doc_u16.offset_of(lsp_kit.LspPos.new(0, 1)) == 2
+    assert doc_u16.offset_of(lsp_kit.LspPos.new(0, 2)) == 3
+    let back_y = doc_u16.pos_of(3)
+    assert back_y.line == 0 && back_y.character == 2
+    // Supplementary plane emoji (`😀` = 4 UTF-8 bytes = 2 UTF-16 code units!)
+    let doc_emoji = lsp_kit.TextDocument.new("file:///e.taut", "taut", 1, "😀x")
+    assert doc_emoji.offset_of(lsp_kit.LspPos.new(0, 2)) == 4
+    let back_x = doc_emoji.pos_of(4)
+    assert back_x.line == 0 && back_x.character == 2
+    // P2-07: Oversized character clamps BEFORE `\n`, NOT to next line start!
+    let doc_nl = lsp_kit.TextDocument.new("file:///nl.taut", "taut", 1, "a\nb")
+    assert doc_nl.offset_of(lsp_kit.LspPos.new(0, 99)) == 1
+    // Diagnostic LSP JSON also uses UTF-16 character columns on `"éxy"` (`y` is byte 3..4 -> UTF-16 col 2..3)
+    var sm_u16 = diag.SourceMap.new()
+    let fid_u16 = sm_u16.add_file("u.taut", "éxy")
+    let du = diag.Diagnostic.error("E1", "msg").with_label(diag.Label.primary(diag.Span.new(fid_u16, 3, 4), "y"))
+    let lsp_du = diag.to_lsp_diagnostic_json(du, sm_u16, "taut")
+    assert lsp_du.contains("\"start\":{\"line\":0,\"character\":2}")
+    assert lsp_du.contains("\"end\":{\"line\":0,\"character\":3}")
+    assert lsp_kit.ServerCapabilities.full_default().to_initialize_result_json("s", "1").contains("\"positionEncoding\":\"utf-16\"")
+    // P2-06: Duplicate `Content-Length` rejected fail-closed!
+    match lsp_kit.JsonRpcCodec.parse_content_length("Content-Length: 10\r\nContent-Length: 20") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("duplicate") }
+    }
+
+    // P1-15 & P2-08 (fmt_lint): Multi-file FixEngine isolation & hardline after group!
+    var mfe = fmt_lint.FixEngine.new()
+    mfe.add_finding(
+        fmt_lint.LintFinding.new("L1", diag.Severity.Warning, "f0", diag.Span.new(0, 0, 1), "a")
+        .with_fix(fmt_lint.TextEdit.new(0, 1, "X"))
+    )
+    mfe.add_finding(
+        fmt_lint.LintFinding.new("L1", diag.Severity.Warning, "f1", diag.Span.new(1, 0, 1), "b")
+        .with_fix(fmt_lint.TextEdit.new(0, 1, "Y"))
+    )
+    // Calling unscoped `apply()` across two files MUST fail closed!
+    match mfe.apply("abc") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("multiple files") }
+    }
+    assert mfe.apply_for_file(0, "abc").unwrap_or("") == "Xbc"
+    assert mfe.apply_for_file(1, "def").unwrap_or("") == "Yef"
+
+    // P2-08: Hardline AFTER a group does NOT force the preceding group to break!
+    let grp_then_hl = fmt_lint.Doc.group(
+        fmt_lint.Doc.text("a").then(fmt_lint.Doc.line()).then(fmt_lint.Doc.text("b"))
+    ).then(fmt_lint.Doc.hardline()).then(fmt_lint.Doc.text("c"))
+    assert grp_then_hl.render(80) == "a b\nc"
+
+    // P1-16 & P2-09 (testkit): Unreadable/empty DocTest & non-diagnostic compile_fail fail closed; `"<EOF>"` sentinel collision fixed!
+    let cwd = env.Env.cwd()
+    let dt_dir = f"{cwd}/build/unit_dt_neg"
+    let dt_runner = testkit.DocTestRunner.new(dt_dir).with_backend("mir")
+    let missing_sum = dt_runner.run_files(["/nonexistent/path/does_not_exist.md"])
+    assert !missing_sum.is_ok() && missing_sum.failed >= 1
+    let empty_paths List[Text] = []
+    let empty_sum = dt_runner.run_files(empty_paths)
+    assert !empty_sum.is_ok() && empty_sum.failed >= 1
+    assert fs.mkdir_all(dt_dir)
+    let empty_md = f"{dt_dir}/empty.md"
+    discard fs.write(empty_md, "# No code blocks here\n")
+    let empty_md_sum = dt_runner.run_files([empty_md])
+    assert !empty_md_sum.is_ok() && empty_md_sum.failed >= 1
+    let cf_md = f"{dt_dir}/cf.md"
+    discard fs.write(cf_md, "```taut,compile_fail\nlet x Int = 1\n```\n")
+    let bad_bin_runner = testkit.DocTestRunner.new(dt_dir).with_taut_bin("/nonexistent/taut_binary")
+    let bad_bin_sum = bad_bin_runner.run_files([cf_md])
+    assert !bad_bin_sum.is_ok() && bad_bin_sum.failed >= 1 && bad_bin_sum.passed == 0
+    discard fs.remove_dir_all(dt_dir)
+    // P1-16b: `is_valid_compile_fail_output` rejects `error: permission denied`, unattributed errors, & split-mention errors!
+    assert !testkit.is_valid_compile_fail_output(1, "", "error: permission denied", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(1, "", "error[E0205]: unrelated file", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "Checking /tmp/doctest_block_0.taut\n",
+        "error[E0205]: unrelated failure\n  --> /tmp/other.taut:1:1\n",
+        "doctest_block_0.taut",
+    )
+    assert !testkit.is_valid_compile_fail_output(127, "", "error[E0205]: doctest_block_0.taut", "doctest_block_0.taut")
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error: /tmp/doctest_block_0.taut: permission denied",
+        "doctest_block_0.taut",
+    )
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: mention of doctest_block_0.taut in message\n  --> /tmp/other.taut:1:1\n",
+        "doctest_block_0.taut",
+    )
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error: /tmp/other_doctest_block_0.taut: parse error at 1:1",
+        "doctest_block_0.taut",
+    )
+    assert !testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: type mismatch\n  --> /tmp/other_doctest_block_0.taut:2:5",
+        "doctest_block_0.taut",
+    )
+    assert testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error: /tmp/doctest_block_0.taut: parse error at 1:17: expected identifier",
+        "doctest_block_0.taut",
+    )
+    assert testkit.is_valid_compile_fail_output(
+        1,
+        "",
+        "error[E0205]: type mismatch\n  --> /tmp/doctest_block_0.taut:2:5",
+        "doctest_block_0.taut",
+    )
+
+    // P2-09: `"a"` vs `"a\n<EOF>"` MUST differ on line 2!
+    match testkit.first_diff_line("a", "a\n<EOF>") {
+        Some((ln, _, _)) => { assert ln == 2 }
+        None => { assert false }
+    }
+
+    // P2-10, P2-11, P2-12 (benchkit large-sample mean > 2^62, cli_kit incomplete ProgressBar < 100%, required command):
+    let big_stats = benchkit.BenchStats.from_samples([benchkit.BenchSample.new(2000000000000, 1024, "ok")])
+    assert big_stats.mean_us == 2000000000000
+    let huge_stats = benchkit.BenchStats.from_samples([
+            benchkit.BenchSample.new(5000000000000000000, 1024, "ok"),
+            benchkit.BenchSample.new(7000000000000000000, 1024, "ok"),
+    ])
+    assert huge_stats.mean_us == 6000000000000000000
+
+    let big_pb = cli_kit.ProgressBar.new(20000002, 20)
+    assert big_pb.render(10000001, "").contains("50% (10000001/20000002)")
+    let huge_incomplete_pb = cli_kit.ProgressBar.new(4000000000000002, 10)
+    assert huge_incomplete_pb.render(4000000000000001, "").contains("99% (4000000000000001/4000000000000002)")
+
+    let cmd_app = cli_kit.CliApp.new("tool", "1.0", "desc").with_command(cli_kit.Command.new("run", "Run"))
+    let empty_argv List[Text] = []
+    match cmd_app.parse(empty_argv) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("missing required command") }
+    }
 }

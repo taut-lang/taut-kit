@@ -1,5 +1,10 @@
 // kova_sdk/tiered_jit.taut — Shared Tier-1 -> Background Kova Tier-2 OSR JIT Scheduler & `.twc` Disk-Cache Policy.
 // Designed for reuse by WasmVM, Pivot (Python 3.14t NoGIL JIT), and future Kova-hosted dynamic runtimes.
+// Fail-closed invariants:
+//   - Tier-2 completion validates `cur_tier == Tier2Queued`, `code_bytes > 0`, and non-empty blob hash
+//     before promoting to `Tier2Ready` (empty/failed artifacts fail closed to `DeoptFallback`).
+//   - Deoptimization events NEVER trigger normal hotness promotion or create unqueued `Tier2Queued` states.
+//   - O(1) amortized FIFO background compile queue using a `queue_head` index with periodic compaction.
 
 import std.collections
 import std.crypto
@@ -133,6 +138,7 @@ pub record TieredJitScheduler {
     policy      TieredJitPolicy
     profiles    List[FnProfile]
     tier2_queue List[Int]
+    queue_head  Int
     twc_cache   collections.Map[Text, TwcCacheEntry]
 }
 
@@ -143,6 +149,7 @@ impl TieredJitScheduler {
             policy,
             profiles = [],
             tier2_queue = [],
+            queue_head = 0,
             twc_cache = collections.Map[Text, TwcCacheEntry].new(),
         }
     }
@@ -170,8 +177,22 @@ impl TieredJitScheduler {
         }
     }
 
+    /// Returns the number of live (still `Tier2Queued`) functions waiting in the Tier-2 worker queue.
     pub pure fn queue_len(self) Int {
-        len(self.tier2_queue)
+        let n = len(self.tier2_queue)
+        if self.queue_head < 0 || self.queue_head >= n {
+            return 0
+        }
+        var live = 0
+        var i = self.queue_head
+        while i < n {
+            let fid = self.tier2_queue[i]
+            if fid >= 0 && fid < len(self.profiles) && self.profiles[fid].tier == JitTier.Tier2Queued {
+                if live < 1000000000 { live += 1 }
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        live
     }
 
     /// Checks whether a valid `.twc` cached native artifact exists for `fn_id`.
@@ -265,29 +286,77 @@ impl TieredJitScheduler {
         triggered
     }
 
-    /// Pops the next queued function ID for the background Kova Tier-2 compiler worker (FIFO).
+    /// Pops the next live (`Tier2Queued`) function ID for the background Kova Tier-2 compiler worker
+    /// (amortized O(1) FIFO), automatically skipping stale failed/deoptimized/already-ready entries.
     pub fn pop_tier2_queue(inout self) Option[Int] {
-        if len(self.tier2_queue) == 0 {
-            return None
+        var found Option[Int] = None
+        while self.queue_head >= 0 && self.queue_head < len(self.tier2_queue) {
+            let cand = self.tier2_queue[self.queue_head]
+            if self.queue_head < 1000000000 {
+                self.queue_head += 1
+            } else {
+                break
+            }
+            if cand >= 0 && cand < len(self.profiles) && self.profiles[cand].tier == JitTier.Tier2Queued {
+                found = Some(cand)
+                break
+            }
         }
-        let first = self.tier2_queue[0]
-        var rest List[Int] = []
-        var i = 1
-        while i < len(self.tier2_queue) {
-            rest.push(self.tier2_queue[i])
-            if i < 1000000 { i += 1 } else { break }
+        let n = len(self.tier2_queue)
+        if self.queue_head < 0 || self.queue_head >= n {
+            self.tier2_queue = []
+            self.queue_head = 0
+        } else if self.queue_head >= 1024 && self.queue_head <= 500000000 && self.queue_head * 2 >= n {
+            var compacted List[Int] = []
+            var i = self.queue_head
+            while i < n {
+                compacted.push(self.tier2_queue[i])
+                if i < 1000000000 { i += 1 } else { break }
+            }
+            self.tier2_queue = compacted
+            self.queue_head = 0
         }
-        self.tier2_queue = rest
-        Some(first)
+        found
     }
 
-    /// Marks background Kova Tier-2 compilation complete and inserts the `.twc` content-addressed entry.
-    pub fn complete_tier2_compile(inout self, fn_id Int, code_bytes Int, native_blob_hash Text) JitTier {
+    /// Marks a queued Tier-2 compilation as failed, transitioning fail-closed to `DeoptFallback`.
+    pub fn fail_tier2_compile(inout self, fn_id Int) JitTier {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return JitTier.Cold
         }
         var prof = self.profiles[fn_id]
+        if prof.tier == JitTier.Tier2Queued {
+            prof.tier = JitTier.DeoptFallback
+            self.profiles[fn_id] = prof
+        }
+        prof.tier
+    }
+
+    /// Validated fail-closed Tier-2 compilation completion returning `Err(...)` if `fn_id` is invalid,
+    /// not in `Tier2Queued`, or produced an empty/oversized artifact (`code_bytes <= 0`).
+    pub fn try_complete_tier2_compile(
+        inout self,
+        fn_id Int,
+        code_bytes Int,
+        native_blob_hash Text,
+    ) Result[JitTier, Text] {
+        if fn_id < 0 || fn_id >= len(self.profiles) {
+            return Err(f"invalid function id {fn_id}")
+        }
+        var prof = self.profiles[fn_id]
         let cur_i = prof.tier.tag() as Int
+        if cur_i != 2 {
+            return Err(
+                f"cannot complete Tier-2 compile for fn {fn_id} in tier `{prof.tier.label()}` (expected `Tier2Queued`)"
+            )
+        }
+        if code_bytes <= 0 || code_bytes > 1073741824 || native_blob_hash.is_empty() {
+            prof.tier = JitTier.DeoptFallback
+            self.profiles[fn_id] = prof
+            return Err(
+                f"invalid Tier-2 compile artifact for fn {fn_id} (code_bytes={code_bytes}); transitioned fail-closed to DeoptFallback"
+            )
+        }
         let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
         let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
@@ -295,7 +364,7 @@ impl TieredJitScheduler {
         let next_i = jit_next_tier(cur_i, calls, t1, t2, 1, 0, dc, self.policy.max_deopts)
         prof.tier = JitTier.from_int(next_i)
         self.profiles[fn_id] = prof
-        if next_i == 3 && code_bytes > 0 {
+        if next_i == 3 {
             let key = compute_twc_cache_key(self.target, self.policy.twc_abi_version, prof.code_hash)
             self.twc_cache.set(
                 key,
@@ -308,10 +377,20 @@ impl TieredJitScheduler {
                 },
             )
         }
-        prof.tier
+        Ok(prof.tier)
     }
 
-    /// Records a runtime deoptimization guard failure, transitioning fail-closed to `DeoptFallback`.
+    /// Marks background Kova Tier-2 compilation complete and inserts the `.twc` content-addressed entry.
+    /// Rejects `code_bytes <= 0`, empty hash, or non-`Tier2Queued` state fail-closed (never produces `Tier2Ready`).
+    pub fn complete_tier2_compile(inout self, fn_id Int, code_bytes Int, native_blob_hash Text) JitTier {
+        match self.try_complete_tier2_compile(fn_id, code_bytes, native_blob_hash) {
+            Ok(tier) => tier
+            Err(_) => self.tier_of(fn_id)
+        }
+    }
+
+    /// Records a runtime deoptimization guard failure, transitioning fail-closed via `jit_next_tier`
+    /// without EVER promoting `Cold`/`Tier1` into an unqueued `Tier2Queued` state.
     pub fn record_deopt(inout self, fn_id Int) JitTier {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return JitTier.Cold

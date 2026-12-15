@@ -42,6 +42,7 @@ impl ServerCapabilities {
         let sync_kind = if self.incremental_sync { 2 } else { 1 }
         let tb = text.TextBuilder.new()
         tb.push("{\"capabilities\":{")
+        tb.push("\"positionEncoding\":\"utf-16\",")
         tb.push(f"\"textDocumentSync\":{sync_kind},")
         tb.push(f"\"hoverProvider\":{self.hover_provider},")
         tb.push(f"\"definitionProvider\":{self.definition_provider},")
@@ -262,9 +263,9 @@ pub pure fn encode_semantic_tokens_delta(tokens List[SemanticToken]) List[Int] {
     var prev_line = 0
     var prev_start = 0
     for _, t in tokens {
-        let d_line = if t.line >= prev_line { t.line - prev_line } else { 0 }
+        let d_line = if prev_line >= 0 && t.line >= prev_line { t.line - prev_line } else { 0 }
         let d_start = if d_line == 0 {
-            if t.start_char >= prev_start { t.start_char - prev_start } else { 0 }
+            if prev_start >= 0 && t.start_char >= prev_start { t.start_char - prev_start } else { 0 }
         } else {
             t.start_char
         }
