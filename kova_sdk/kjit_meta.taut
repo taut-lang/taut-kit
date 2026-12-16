@@ -1,0 +1,137 @@
+// kova_sdk/kjit_meta.taut — KJIT v1 Binary Metadata Parser & Linear W^X Executable Code Publication.
+//
+// Decodes both single-function (`KjitCompiledBlob`) and multi-function (`KjitCompiledModule`) KJIT v1
+// metadata tables emitted by `kova_jit_compile_kbc_buf`, and publishes raw native machine code into
+// `std.os.vmem`'s compile-time `@linear` (`E0821`) W^X `ExecCodeMem` across macOS, Linux, and Windows.
+
+import std.os.vmem
+
+/// Per-function entry decoded from a KJIT v1 binary metadata table.
+pub record KjitFuncEntry {
+    pub name      Text
+    pub code_off  Int
+    pub code_size Int
+} where code_off >= 0 && code_size >= 0
+
+/// Validated KJIT v1 raw machine-code blob & entry-point offset returned by `jit_compile_kbc`.
+pub record KjitCompiledBlob {
+    pub code        Bytes
+    pub fn0_offset  Int
+    pub fn_count    Int
+    pub reloc_count Int
+} where fn0_offset >= 0 && fn_count >= 1 && reloc_count == 0
+
+/// Multi-function KJIT v1 compiled module with full per-function entry offsets for `wasmvm` / `pivot`.
+pub record KjitCompiledModule {
+    pub code        Bytes
+    pub funcs       List[KjitFuncEntry]
+    pub reloc_count Int
+} where reloc_count == 0
+
+fn publish_raw_code_exec(code Bytes) Result[vmem.ExecCodeMem, LibKovaError] {
+    let n = len(code)
+    if n <= 0 {
+        return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
+    }
+    var wmem = match vmem.WritableCodeMem.alloc(n) {
+        Ok(m) => m
+        Err(rc) => {
+            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.alloc({n}) failed (rc={rc})"))
+        }
+    }
+    if !wmem.write_bytes(0, code) {
+        wmem.release()
+        return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "WritableCodeMem.write_bytes failed"))
+    }
+    match wmem.seal_exec() {
+        Ok(xmem) => Ok(xmem)
+        Err(rc) => Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.seal_exec failed (rc={rc})"))
+    }
+}
+
+impl KjitCompiledBlob {
+    /// Validates and parses a KJIT v1 binary metadata buffer (`meta`) paired with `code_len` bytes.
+    /// Returns `(fn_count, reloc_count, fn0_offset)` on success, or a structured `LibKovaError`.
+    pub pure fn parse_v1_meta(meta Bytes, code_len Int) Result[(Int, Int, Int), LibKovaError] {
+        if code_len <= 0 || code_len > 1073741824 || len(meta) < 32 {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 metadata buffer truncated"))
+        }
+        let magic = read_u32_le_bytes(meta, 0)
+        let ver = read_u32_le_bytes(meta, 4)
+        let n_fn = read_u32_le_bytes(meta, 8)
+        let n_rel = read_u32_le_bytes(meta, 12)
+        let fn0_off = read_u32_le_bytes(meta, 28)
+        if !kjit_meta_header_valid(magic, ver, n_fn, n_rel, fn0_off, code_len) {
+            return Err(
+                LibKovaError.new(
+                    LibKovaStatus.InvalidKjitMeta,
+                    f"invalid KJIT v1 metadata (magic={magic}, ver={ver}, n_fn={n_fn}, n_rel={n_rel}, fn0_off={fn0_off})",
+                )
+            )
+        }
+        Ok((n_fn, n_rel, fn0_off))
+    }
+
+    /// Publishes this compiled `KjitCompiledBlob` into a compile-time linear (`E0821`) W^X `ExecCodeMem`
+    /// region via `std.os.vmem` (macOS `MAP_JIT`, Linux `mmap`+`mprotect`, Windows `VirtualAlloc`+`VirtualProtect`).
+    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError] {
+        publish_raw_code_exec(self.code)
+    }
+}
+
+impl KjitCompiledModule {
+    /// Parses all `N` function entries `(name, code_off, code_size)` from a KJIT v1 binary metadata buffer.
+    pub pure fn parse_v1_funcs(meta Bytes, code_len Int) Result[List[KjitFuncEntry], LibKovaError] {
+        if code_len <= 0 || code_len > 1073741824 || len(meta) < 20 {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 metadata buffer truncated"))
+        }
+        let magic = read_u32_le_bytes(meta, 0)
+        let ver = read_u32_le_bytes(meta, 4)
+        let n_fn = read_u32_le_bytes(meta, 8)
+        let n_rel = read_u32_le_bytes(meta, 12)
+        let str_sz = read_u32_le_bytes(meta, 16)
+        if magic != KJIT_MAGIC_INT || ver != 1 || n_fn < 1 || n_fn > 65535 || n_rel != 0 || str_sz < 0 {
+            return Err(
+                LibKovaError.new(
+                    LibKovaStatus.InvalidKjitMeta,
+                    f"invalid KJIT v1 multi-fn metadata (magic={magic}, ver={ver}, n_fn={n_fn}, n_rel={n_rel})",
+                )
+            )
+        }
+        let strtab_base = 20 + n_fn * 16 + n_rel * 24
+        if strtab_base < 20 || str_sz > len(meta) || strtab_base > len(meta) - str_sz {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "corrupt KJIT v1 metadata table bounds"))
+        }
+        var out List[KjitFuncEntry] = []
+        var i = 0
+        while i < n_fn && i < 65535 {
+            let rec = 20 + i * 16
+            let noff = read_u32_le_bytes(meta, rec)
+            let nlen = read_u32_le_bytes(meta, rec + 4)
+            let coff = read_u32_le_bytes(meta, rec + 8)
+            let csz = read_u32_le_bytes(meta, rec + 12)
+            if coff < 0 || coff >= code_len || csz < 0 || noff < 0 || nlen < 0 || noff > str_sz
+                || nlen > str_sz - noff {
+                return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, f"invalid KJIT v1 func entry #{i}"))
+            }
+            let s_start = strtab_base + noff
+            let s_end = s_start + nlen
+            let fname = if s_start >= 0 && s_end >= s_start && s_end <= len(meta) {
+                meta[s_start..s_end].to_text()
+            } else {
+                ""
+            }
+            out.push(KjitFuncEntry { name = fname, code_off = coff, code_size = csz })
+            i += 1
+        }
+        Ok(out)
+    }
+
+    pub pure fn func_offset(self, idx Int) Option[Int] {
+        if idx >= 0 && idx < len(self.funcs) { Some(self.funcs[idx].code_off) } else { None }
+    }
+
+    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError] {
+        publish_raw_code_exec(self.code)
+    }
+}

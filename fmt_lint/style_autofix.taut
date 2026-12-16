@@ -1,0 +1,98 @@
+// fmt_lint/style_autofix.taut — Deterministic Finding Ordering, Disjoint Patch Selection & Fixed-Point Auto-Fixer.
+
+import diag
+
+/// Result of running `StyleLinter.fix_file(...)` with verified non-overlapping patch application.
+pub record StyleFixResult {
+    pub patched_src   Text
+    pub findings      List[LintFinding]
+    pub applied_fixes Int
+}
+
+pure fn sl_finding_gt(a LintFinding, b LintFinding) Bool {
+    if a.span.file_id != b.span.file_id {
+        return a.span.file_id > b.span.file_id
+    }
+    if a.span.start != b.span.start {
+        return a.span.start > b.span.start
+    }
+    if a.span.end != b.span.end {
+        return a.span.end > b.span.end
+    }
+    a.rule_id > b.rule_id
+}
+
+pure fn sl_sort_and_disjoint_fixes(findings List[LintFinding]) List[LintFinding] {
+    var out = findings
+    let n = len(out)
+    var i = 1
+    while i < n && i < 1000000 {
+        let key = out[i]
+        var j = i
+        while j > 0 {
+            let prev = out[j - 1]
+            if sl_finding_gt(prev, key) {
+                out[j] = prev
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[j] = key
+        i += 1
+    }
+    // Enforce strict non-overlap among emitted `TextEdit`s per file so `FixEngine` never rejects valid batches.
+    var cur_fid = -1
+    var last_end = -1
+    var k = 0
+    while k < n && k < 1000000 {
+        let f = out[k]
+        if f.span.file_id != cur_fid {
+            cur_fid = f.span.file_id
+            last_end = -1
+        }
+        match f.fix {
+            Some(e) => {
+                if e.start >= last_end {
+                    last_end = e.end
+                } else {
+                    out[k] = LintFinding.new(f.rule_id, f.severity, f.message, f.span, f.label_msg)
+                }
+            }
+            None => {}
+        }
+        k += 1
+    }
+    out
+}
+
+impl StyleLinter {
+    /// Applies verified non-overlapping auto-fixes iteratively (bounded fixed point, max 4 passes) via `FixEngine`.
+    pub fn fix_file(self, file_id diag.FileId, src Text) Result[StyleFixResult, Text] {
+        var cur = src
+        var total_applied = 0
+        var pass = 0
+        while pass < 4 {
+            let findings = self.lint_file(file_id, cur)
+            var eng = FixEngine.new()
+            for _, f in findings {
+                eng.add_finding(f)
+            }
+            let n_edits = eng.edit_count_for_file(file_id.raw())
+            if n_edits == 0 {
+                return Ok(StyleFixResult { patched_src = cur, findings, applied_fixes = total_applied })
+            }
+            let next = eng.apply_for_file(file_id.raw(), cur)?
+            if total_applied <= 1000000000 - n_edits {
+                total_applied += n_edits
+            }
+            if next == cur {
+                return Ok(StyleFixResult { patched_src = cur, findings, applied_fixes = total_applied })
+            }
+            cur = next
+            pass += 1
+        }
+        let final_findings = self.lint_file(file_id, cur)
+        Ok(StyleFixResult { patched_src = cur, findings = final_findings, applied_fixes = total_applied })
+    }
+}

@@ -6,6 +6,13 @@
 //   - OOP002: No top-level procedural methods (`pub fn f([inout] x Type, ...)`) taking a package `impl` type first.
 //   - SYN001: No redundant `@distinct` attribute on nominal `type` declarations (`D-54` / `W0452`).
 //   - SYN002: No retired `--strict-overflow` CLI flag literals (`D-08`).
+//
+// Sound exemptions (zero false positives on required top-level symbols):
+//   - Functions referenced inside `@verify.model_check(...)` attribute arguments anywhere in the package/file
+//     (`init`, `events`, `step`, `fault_step`, `invariants`, `witnesses`, etc.), or directly annotated with
+//     `@verify.model_check(...)`.
+//   - `@verify.model_check(...)` / `StateMachine` verification-harness trait impls without an inherent `impl Type`.
+//   - C-ABI entry points annotated with `@ffi.export` / `@ffi.export(...)` or declared `extern "..." fn`.
 
 import diag
 import std.collections
@@ -100,6 +107,28 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
             }
             continue
         }
+        // Byte literal `b'...'` (prevents `b'"'` from starting a string scan)
+        if b == 98 && i + 1 < n && src.byte_at(i + 1) == 39 {
+            let st = i
+            if i < 1000000000 { i += 2 } else { break }
+            if i < n && src.byte_at(i) == 92 {
+                if i < 1000000000 { i += 1 }
+                if i < n {
+                    let esc = src.byte_at(i)
+                    if i < 1000000000 { i += 1 }
+                    if esc == 120 && i + 2 <= n && i < 1000000000 { i += 2 }
+                }
+            } else if i < n && src.byte_at(i) != 39 {
+                if i < 1000000000 { i += 1 }
+            }
+            if i < n && src.byte_at(i) == 39 && i < 1000000000 {
+                i += 1
+            }
+            if st >= 0 && i >= st && i <= n {
+                out.push(LintToken { text = src[st..i], start = st, end = i })
+            }
+            continue
+        }
         if b == 34 {
             let st = i
             if i < 1000000000 { i += 1 } else { break }
@@ -133,6 +162,246 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
         if i < 1000000000 { i += 1 } else { break }
     }
     out
+}
+
+pure fn oop_find_matching(toks List[LintToken], open_idx Int, open_ch Text, close_ch Text) Int {
+    let nt = len(toks)
+    if open_idx < 0 || open_idx >= nt || toks[open_idx].text != open_ch {
+        return -1
+    }
+    var depth = 1
+    var k = open_idx + 1
+    while k < nt && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == open_ch {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == close_ch {
+            depth -= 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k += 1
+    }
+    -1
+}
+
+pure fn oop_find_matching_back(toks List[LintToken], close_idx Int, open_ch Text, close_ch Text) Int {
+    let nt = len(toks)
+    if close_idx < 0 || close_idx >= nt || toks[close_idx].text != close_ch {
+        return -1
+    }
+    var depth = 1
+    var k = close_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == close_ch {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == open_ch {
+            depth -= 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k -= 1
+    }
+    -1
+}
+
+/// Collects all top-level function identifiers referenced inside `@verify.model_check(...)` / `@model_check(...)`
+/// attribute arguments (e.g. `init = ...`, `events = ...`, `step = ...`, `fault_step = ...`,
+/// `invariants = [...]`, `witnesses = [...]`).
+pure fn oop_collect_model_check_callbacks(toks List[LintToken], inout exempt_fns collections.Set[Text]) {
+    let nt = len(toks)
+    var i = 0
+    while i < nt && i < 1000000000 {
+        if toks[i].text == "@" {
+            var lp = -1
+            if i + 4 < nt && toks[i + 1].text == "verify" && toks[i + 2].text == "."
+                && toks[i + 3].text == "model_check" && toks[i + 4].text == "(" {
+                lp = i + 4
+            } else if i + 2 < nt && toks[i + 1].text == "model_check" && toks[i + 2].text == "(" {
+                lp = i + 2
+            }
+            if lp > i {
+                let rp = oop_find_matching(toks, lp, "(", ")")
+                if rp > lp {
+                    var k = lp + 1
+                    while k < rp && k < 1000000000 {
+                        if toks[k].text == "=" && k + 1 < rp {
+                            let val_idx = k + 1
+                            if toks[val_idx].text == "[" {
+                                let rb = oop_find_matching(toks, val_idx, "[", "]")
+                                let lim = if rb > val_idx && rb <= rp { rb } else { rp }
+                                var m = val_idx + 1
+                                while m < lim && m < 1000000000 {
+                                    if oop_is_ident_tok(toks[m].text) {
+                                        var last_id = toks[m].text
+                                        while m < 1000000000 && m + 2 < lim && toks[m + 1].text == "."
+                                            && oop_is_ident_tok(toks[m + 2].text) {
+                                            m += 2
+                                            last_id = toks[m].text
+                                        }
+                                        if last_id != "true" && last_id != "false" {
+                                            exempt_fns.insert(last_id)
+                                        }
+                                    }
+                                    m += 1
+                                }
+                                k = lim + 1
+                                continue
+                            } else if oop_is_ident_tok(toks[val_idx].text) {
+                                var m = val_idx
+                                var last_id = toks[m].text
+                                while m < 1000000000 && m + 2 < rp && toks[m + 1].text == "."
+                                    && oop_is_ident_tok(toks[m + 2].text) {
+                                    m += 2
+                                    last_id = toks[m].text
+                                }
+                                if last_id != "true" && last_id != "false" {
+                                    exempt_fns.insert(last_id)
+                                }
+                                k = m + 1
+                                continue
+                            }
+                        }
+                        k += 1
+                    }
+                    i = rp + 1
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+pure fn oop_is_fn_mod(tok Text) Bool {
+    tok.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline")
+}
+
+/// Walks backwards from an item keyword (`fn` / `impl`) past visibility, effect, and `extern "..."` modifiers,
+/// returning the index of the token immediately preceding the modifiers.
+pure fn oop_skip_modifiers_back(toks List[LintToken], item_idx Int) Int {
+    var k = item_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if oop_is_fn_mod(tk) {
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            k -= 4
+            continue
+        }
+        if k >= 1 && tk.starts_with("\"") && toks[k - 1].text == "extern" {
+            k -= 2
+            continue
+        }
+        if tk == "extern" {
+            k -= 1
+            continue
+        }
+        break
+    }
+    k
+}
+
+/// Returns true when a `fn` declaration has `extern` (e.g. `extern "C" fn` / `pub extern "C" fn`).
+pure fn oop_is_extern_fn(toks List[LintToken], fn_idx Int) Bool {
+    var k = fn_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == "extern" {
+            return true
+        }
+        if k >= 1 && tk.starts_with("\"") && toks[k - 1].text == "extern" {
+            return true
+        }
+        if oop_is_fn_mod(tk) {
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            k -= 4
+            continue
+        }
+        break
+    }
+    false
+}
+
+/// Returns true when any stacked attribute directly preceding `item_idx` (`fn` or `impl`) matches
+/// `@<ns>.<name>[...]` (when `ns` is non-empty) or `@<name>[...]` (when `ns` is empty).
+pure fn oop_item_has_attr(toks List[LintToken], item_idx Int, target_ns Text, target_name Text) Bool {
+    var k = oop_skip_modifiers_back(toks, item_idx)
+    while k >= 0 {
+        var name_end = k
+        if toks[k].text == ")" {
+            let lp = oop_find_matching_back(toks, k, "(", ")")
+            if lp <= 0 {
+                return false
+            }
+            name_end = lp - 1
+        }
+        if name_end < 0 || !oop_is_ident_tok(toks[name_end].text) {
+            return false
+        }
+        let attr_leaf = toks[name_end].text
+        var cur = name_end - 1
+        var attr_ns = ""
+        if cur >= 1 && toks[cur].text == "." && oop_is_ident_tok(toks[cur - 1].text) {
+            attr_ns = toks[cur - 1].text
+            cur -= 2
+            while cur >= 1 && toks[cur].text == "." && oop_is_ident_tok(toks[cur - 1].text) {
+                cur -= 2
+            }
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            return false
+        }
+        if target_ns.is_empty() {
+            if attr_ns.is_empty() && attr_leaf == target_name {
+                return true
+            }
+        } else {
+            if attr_ns == target_ns && attr_leaf == target_name {
+                return true
+            }
+        }
+        k = cur - 1
+    }
+    false
+}
+
+pure fn oop_is_state_machine_trait_impl(header List[Text]) Bool {
+    let n = len(header)
+    var for_idx = -1
+    var k = 0
+    while k < n && k < 1000000 {
+        if header[k] == "for" {
+            for_idx = k
+            break
+        }
+        k += 1
+    }
+    if for_idx <= 0 {
+        return false
+    }
+    var p = for_idx - 1
+    if p >= 0 && header[p] == "]" {
+        var depth = 1
+        p -= 1
+        while p >= 0 && depth > 0 {
+            if header[p] == "]" {
+                if depth < 1000000 { depth += 1 }
+            } else if header[p] == "[" {
+                depth -= 1
+            }
+            p -= 1
+        }
+    }
+    p >= 0 && header[p] == "StateMachine"
 }
 
 pure fn oop_extract_impl_target(header List[Text]) Text {
@@ -178,23 +447,27 @@ pure fn oop_extract_impl_target(header List[Text]) Text {
 pure fn oop_collect_impl_types(
     toks List[LintToken],
     inout impl_types collections.Set[Text],
-    inout snake_map collections.Map[Text, Text]
+    inout snake_map collections.Map[Text, Text],
 ) {
     let nt = len(toks)
     var depth = 0
     var pending_impl = false
+    var pending_skip = false
     var header List[Text] = []
     var i = 0
     while i < nt {
         let tk = toks[i].text
         if pending_impl {
             if tk == "{" {
-                let target = oop_extract_impl_target(header)
-                if !target.is_empty() {
-                    impl_types.insert(target)
-                    snake_map.set(oop_to_snake_case(target), target)
+                if !pending_skip && !oop_is_state_machine_trait_impl(header) {
+                    let target = oop_extract_impl_target(header)
+                    if !target.is_empty() {
+                        impl_types.insert(target)
+                        snake_map.set(oop_to_snake_case(target), target)
+                    }
                 }
                 pending_impl = false
+                pending_skip = false
                 header = []
                 if depth < 1000000 { depth += 1 }
                 if i < 1000000000 { i += 1 } else { break }
@@ -206,6 +479,8 @@ pure fn oop_collect_impl_types(
         }
         if depth == 0 && tk == "impl" {
             pending_impl = true
+            pending_skip = oop_item_has_attr(toks, i, "verify", "model_check")
+                || oop_item_has_attr(toks, i, "", "model_check")
             header = []
             if i < 1000000000 { i += 1 } else { break }
             continue
@@ -217,10 +492,6 @@ pure fn oop_collect_impl_types(
         }
         if i < 1000000000 { i += 1 } else { break }
     }
-}
-
-pure fn oop_is_fn_mod(tok Text) Bool {
-    tok.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline")
 }
 
 pure fn oop_is_pub_top_fn(toks List[LintToken], fn_idx Int) Bool {
@@ -236,6 +507,14 @@ pure fn oop_is_pub_top_fn(toks List[LintToken], fn_idx Int) Bool {
         }
         if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
             return false
+        }
+        if k >= 1 && tk.starts_with("\"") && toks[k - 1].text == "extern" {
+            k -= 2
+            continue
+        }
+        if tk == "extern" {
+            k -= 1
+            continue
         }
         break
     }
@@ -296,8 +575,8 @@ pure fn oop_line_has_allow(src Text, byte_off Int) Bool {
 
 /// Pure-Taut OOP-style and D-54/D-76 syntax anti-backsliding linter.
 pub record OopStyleLinter {
-    pub check_oop_constructors Bool
-    pub check_oop_methods      Bool
+    pub check_oop_constructors  Bool
+    pub check_oop_methods       Bool
     pub check_deprecated_syntax Bool
 }
 
@@ -347,6 +626,7 @@ impl OopStyleLinter {
         toks List[LintToken],
         impl_types collections.Set[Text],
         snake_map collections.Map[Text, Text],
+        exempt_fns collections.Set[Text],
     ) List[LintFinding] {
         var findings List[LintFinding] = []
         let nt = len(toks)
@@ -389,69 +669,76 @@ impl OopStyleLinter {
 
             // Top-level `pub fn` OOP checks (`OOP001` / `OOP002`)
             if depth == 0 && tk == "fn" && i < 1000000000 && i + 2 < nt && oop_is_ident_tok(toks[i + 1].text)
-                && oop_is_pub_top_fn(toks, i) && !oop_line_has_allow(src, tok.start) {
+                && oop_is_pub_top_fn(toks, i)
+                && !oop_line_has_allow(src, tok.start)
+                && !oop_is_extern_fn(toks, i)
+                && !oop_item_has_attr(toks, i, "ffi", "export")
+                && !oop_item_has_attr(toks, i, "verify", "model_check")
+                && !oop_item_has_attr(toks, i, "", "model_check") {
                 let fn_tok = toks[i + 1]
                 let fname = fn_tok.text
-                var lp = i + 2
-                if lp < nt && toks[lp].text == "[" {
-                    var gd = 1
-                    lp += 1
-                    while lp < nt && lp < 1000000000 && gd > 0 {
-                        if toks[lp].text == "[" {
-                            if gd < 1000000 { gd += 1 }
-                        } else if toks[lp].text == "]" {
-                            gd -= 1
-                        }
+                if !exempt_fns.contains(fname) {
+                    var lp = i + 2
+                    if lp < nt && toks[lp].text == "[" {
+                        var gd = 1
                         lp += 1
-                    }
-                }
-                if lp < nt && toks[lp].text == "(" {
-                    if self.check_oop_constructors {
-                        if fname.ends_with("_new") && fname.len() > 4 {
-                            let stem = fname[0..(fname.len() - 4)]
-                            match snake_map.get(stem) {
-                                Some(ty_name) => {
-                                    if fn_tok.start >= 0 && fn_tok.end >= fn_tok.start {
-                                        findings.push(LintFinding.new(
-                                                "OOP001",
-                                                diag.Severity.Error,
-                                                f"procedural constructor `{fname}` duplicates `impl {ty_name}`; move to `impl {ty_name} {{ pub fn new(...) }}`",
-                                                diag.Span.new(fid, fn_tok.start, fn_tok.end),
-                                                f"use `{ty_name}.new(...)`",
-                                        ))
-                                    }
-                                }
-                                None => {}
+                        while lp < nt && lp < 1000000000 && gd > 0 {
+                            if toks[lp].text == "[" {
+                                if gd < 1000000 { gd += 1 }
+                            } else if toks[lp].text == "]" {
+                                gd -= 1
                             }
-                        } else if fname.starts_with("new_") && fname.len() > 4 {
-                            let stem = fname[4..fname.len()]
-                            match snake_map.get(stem) {
-                                Some(ty_name) => {
-                                    if fn_tok.start >= 0 && fn_tok.end >= fn_tok.start {
-                                        findings.push(LintFinding.new(
-                                                "OOP001",
-                                                diag.Severity.Error,
-                                                f"procedural constructor `{fname}` duplicates `impl {ty_name}`; move to `impl {ty_name} {{ pub fn new(...) }}`",
-                                                diag.Span.new(fid, fn_tok.start, fn_tok.end),
-                                                f"use `{ty_name}.new(...)`",
-                                        ))
-                                    }
-                                }
-                                None => {}
-                            }
+                            lp += 1
                         }
                     }
-                    if self.check_oop_methods {
-                        let first_ty = oop_first_param_type(toks, lp)
-                        if !first_ty.is_empty() && impl_types.contains(first_ty) {
-                            if fn_tok.start >= 0 && fn_tok.end >= fn_tok.start {
-                                findings.push(LintFinding.new(
-                                        "OOP002",
-                                        diag.Severity.Error,
-                                        f"top-level procedural function `{fname}` takes package `impl` type `{first_ty}` as first parameter; move into `impl {first_ty}`",
-                                        diag.Span.new(fid, fn_tok.start, fn_tok.end),
-                                        f"move to `impl {first_ty}`",
-                                ))
+                    if lp < nt && toks[lp].text == "(" {
+                        if self.check_oop_constructors {
+                            if fname.ends_with("_new") && fname.len() > 4 {
+                                let stem = fname[0..(fname.len() - 4)]
+                                match snake_map.get(stem) {
+                                    Some(ty_name) => {
+                                        if fn_tok.start >= 0 && fn_tok.end >= fn_tok.start {
+                                            findings.push(LintFinding.new(
+                                                    "OOP001",
+                                                    diag.Severity.Error,
+                                                    f"procedural constructor `{fname}` duplicates `impl {ty_name}`; move to `impl {ty_name} {{ pub fn new(...) }}`",
+                                                    diag.Span.new(fid, fn_tok.start, fn_tok.end),
+                                                    f"use `{ty_name}.new(...)`",
+                                            ))
+                                        }
+                                    }
+                                    None => {}
+                                }
+                            } else if fname.starts_with("new_") && fname.len() > 4 {
+                                let stem = fname[4..fname.len()]
+                                match snake_map.get(stem) {
+                                    Some(ty_name) => {
+                                        if fn_tok.start >= 0 && fn_tok.end >= fn_tok.start {
+                                            findings.push(LintFinding.new(
+                                                    "OOP001",
+                                                    diag.Severity.Error,
+                                                    f"procedural constructor `{fname}` duplicates `impl {ty_name}`; move to `impl {ty_name} {{ pub fn new(...) }}`",
+                                                    diag.Span.new(fid, fn_tok.start, fn_tok.end),
+                                                    f"use `{ty_name}.new(...)`",
+                                            ))
+                                        }
+                                    }
+                                    None => {}
+                                }
+                            }
+                        }
+                        if self.check_oop_methods {
+                            let first_ty = oop_first_param_type(toks, lp)
+                            if !first_ty.is_empty() && impl_types.contains(first_ty) {
+                                if fn_tok.start >= 0 && fn_tok.end >= fn_tok.start {
+                                    findings.push(LintFinding.new(
+                                            "OOP002",
+                                            diag.Severity.Error,
+                                            f"top-level procedural function `{fname}` takes package `impl` type `{first_ty}` as first parameter; move into `impl {first_ty}`",
+                                            diag.Span.new(fid, fn_tok.start, fn_tok.end),
+                                            f"move to `impl {first_ty}`",
+                                    ))
+                                }
                             }
                         }
                     }
@@ -473,28 +760,40 @@ impl OopStyleLinter {
         let toks = oop_tokenize_with_spans(src)
         var impl_types = collections.Set[Text].new()
         var snake_map = collections.Map[Text, Text].new()
+        var exempt_fns = collections.Set[Text].new()
         oop_collect_impl_types(toks, impl_types, snake_map)
-        self.lint_tokens_against(file_id, src, toks, impl_types, snake_map)
+        oop_collect_model_check_callbacks(toks, exempt_fns)
+        self.lint_tokens_against(file_id, src, toks, impl_types, snake_map, exempt_fns)
     }
 
-    /// Lints an entire multi-file directory package, collecting `impl` types across ALL files first
-    /// so cross-file procedural methods (e.g. `fn foo(x MyType, ...)`) are caught fail-closed.
+    /// Lints an entire multi-file directory package, collecting `impl` types and `@verify.model_check`
+    /// protocol callbacks across ALL files first so cross-file mirrors are caught while protocol callbacks
+    /// stay cleanly exempted.
     pub pure fn lint_package(self, file_ids List[diag.FileId], sources List[Text]) List[LintFinding] {
         let n = if len(file_ids) < len(sources) { len(file_ids) } else { len(sources) }
         var all_toks List[List[LintToken]] = []
         var impl_types = collections.Set[Text].new()
         var snake_map = collections.Map[Text, Text].new()
+        var exempt_fns = collections.Set[Text].new()
         var i = 0
         while i < n {
             let toks = oop_tokenize_with_spans(sources[i])
             oop_collect_impl_types(toks, impl_types, snake_map)
+            oop_collect_model_check_callbacks(toks, exempt_fns)
             all_toks.push(toks)
             if i < 1000000 { i += 1 } else { break }
         }
         var findings List[LintFinding] = []
         var j = 0
         while j < len(all_toks) && j < n {
-            let file_findings = self.lint_tokens_against(file_ids[j], sources[j], all_toks[j], impl_types, snake_map)
+            let file_findings = self.lint_tokens_against(
+                file_ids[j],
+                sources[j],
+                all_toks[j],
+                impl_types,
+                snake_map,
+                exempt_fns,
+            )
             for _, f in file_findings {
                 findings.push(f)
             }
