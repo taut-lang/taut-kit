@@ -12,15 +12,15 @@
 
 | Package | Role | Key Types & APIs |
 |---|---|---|
-| [`diag/`](diag/) | Unified Compiler Diagnostics, SARIF v2.1.0 & LSP | `FileId`, `SourceMap`, `SourceFile`, `Span`, `Diagnostic`, `Label`, `Severity`, `SarifReport`, `to_lsp_diagnostic_json`, `json_escape` |
-| [`verifykit/`](verifykit/) | Marmot Token Pins, Compiler-Native `verify-proofs`, Direct Lean 4 + Lake Auditor & `D-53` Receipt | `PinManifest`, `NativePinAuditConfig`, `verify_native_pins`, `Lean4AuditConfig`, `run_lean4_audit`, `verify_lake_workspace`, `VerificationReceipt` |
-| [`testkit/`](testkit/) | E2E, Differential & Pure-Taut **DocTest** Runner | `TestRunner`, `TestCase`, `TestOutcome`, `first_diff_line`, `DocTestRunner`, `extract_markdown_doctests`, `extract_taut_comment_doctests` |
+| [`diag/`](diag/) | Unified Compiler Diagnostics, SARIF v2.1.0 & LSP | `FileId`, `SourceMap`, `SourceFile`, `Span`, `Diagnostic` (`.to_lsp_json`), `Label`, `Severity`, `SarifReport`, `json_escape` |
+| [`verifykit/`](verifykit/) | Marmot Token Pins, Compiler-Native `verify-proofs`, Direct Lean 4 + Lake Auditor & `D-53` Receipt | `PinManifest` (`.verify_text`), `NativePinAuditConfig` (`.verify`), `Lean4AuditConfig` (`.run`), `LeanAxiomAudit`, `verify_lake_workspace`, `VerificationReceipt` |
+| [`testkit/`](testkit/) | E2E, Differential & Pure-Taut **DocTest** Runner | `TestRunner`, `TestCase`, `TestOutcome`, `first_diff_line`, `DocTestRunner`, `DocTestMode`, `DocTestBlock` (`.extract_markdown`/`.extract_taut_comments`) |
 | [`benchkit/`](benchkit/) | Benchmark Harness, FNV-1a Checksums, Markdown Tables & `site/metrics.json` | `BenchSample`, `BenchStats`, `BenchRow`, `MetricsReport`, `fnv1a_64_bytes`, `fnv1a_64_hex`, `format_us_as_ms`, `format_speedup_x100` |
-| [`coro_kit/`](coro_kit/) | Formally Verified 4-Stage Stackless Coroutine MIR Engine | `CallGraph` (`MaySuspend` + `StaticParam`), `CoroMirFn` (backward liveness), `pack_coro_frame` (disjoint-state union + GC `ptrdata` prefix), `@verify.checkfree` `kernels.taut` |
+| [`coro_kit/`](coro_kit/) | Formally Verified 4-Stage Stackless Coroutine MIR Engine | `CallGraph` (`MaySuspend` + `StaticParam`), `CoroMirFn` (backward liveness + `.pack_frame`/`.compile_frame` disjoint-state union & GC `ptrdata` prefix), `@verify.checkfree` `kernels.taut` |
 | [`cli_kit/`](cli_kit/) | Declarative CLI Parser (`std.os.args.argv()`), Subcommands & Terminal Tables | `CliApp` (`.parse`/`.parse_env`), `host_argv`, `host_program_args`, `Command`, `FlagSpec`, `ParsedArgs`, `Table` (Unicode/ASCII), `ProgressBar` |
-| [`lsp_kit/`](lsp_kit/) | Reusable LSP 3.17 JSON-RPC 2.0 & VFS Server Skeleton | `JsonRpcCodec`, `JsonRpcStream`, `DocumentStore`, `ServerCapabilities`, `Hover`, `Location`, `CompletionItem`, `CodeAction`, `InlayHint`, `SemanticToken`, `build_proof_goals_notification` |
-| [`fmt_lint/`](fmt_lint/) | Wadler-Lindig Pretty-Printer & Declarative Lint/Auto-Fix Engine | `Doc` (`text`/`line`/`softline`/`hardline`/`nest`/`group`/`sep_by`/`render`), `LintRule`, `LintFinding`, `TextEdit`, `FixEngine` (+ SARIF), `@verify.checkfree` `kernels.taut` |
-| [`kova_sdk/`](kova_sdk/) | Cross-OS `libkova` Dynamic FFI Loader, `.kbc` v1 Binary SSA Builder, Typed KIR Builder, Target Triples & Tiered JIT/OSR Scheduler | `LibKova` (`dlopen`/`LoadLibraryA` + `std.os.vmem` W^X `publish_kjit_exec`), `KbcBuilder` (`encode_kbc_module`), `TargetTriple`, `VRegId`, `BlockId`, `KirModuleBuilder`, `KirFuncBuilder`, `TieredJitScheduler`, `@verify.checkfree` `kernels.taut` |
+| [`lsp_kit/`](lsp_kit/) | Reusable LSP 3.17 JSON-RPC 2.0 & VFS Server Skeleton | `JsonRpcCodec` (`.build_publish_diagnostics`/`.build_proof_goals_notification`), `JsonRpcStream`, `DocumentStore`, `ServerCapabilities`, `Hover`, `Location`, `CompletionItem` (`.encode_list`), `CodeAction`, `InlayHint`, `SemanticToken` (`.encode_delta`/`.encode_json`) |
+| [`fmt_lint/`](fmt_lint/) | Wadler-Lindig Pretty-Printer, Declarative Lint/Auto-Fix & OOP Style Guard | `Doc` (`text`/`line`/`softline`/`hardline`/`nest`/`group`/`sep_by`/`render`), `LintRule`, `LintFinding`, `TextEdit`, `FixEngine` (+ SARIF), `OopStyleLinter`, `@verify.checkfree` `kernels.taut` |
+| [`kova_sdk/`](kova_sdk/) | Cross-OS `libkova` Dynamic FFI Loader, `.kbc` v1 Binary SSA Builder, Typed KIR Builder, Target Triples & Tiered JIT/OSR Scheduler | `LibKova` (`dlopen`/`LoadLibraryA`), `KjitCompiledBlob` (`.publish_exec` W^X `std.os.vmem`), `KbcBuilder` (`.encode_module`), `KbcHeaderInfo`, `TargetTriple`, `VRegId`, `BlockId`, `KirModuleBuilder`, `KirFuncBuilder`, `TieredJitScheduler`, `@verify.checkfree` `kernels.taut` |
 
 ---
 
@@ -103,7 +103,7 @@ import cli_kit
 let app = cli_kit.CliApp.new("kit", "0.2.0", "Demo")
     .with_command(
         cli_kit.Command.new("check", "Verify files")
-        .with_flag(cli_kit.FlagSpec.bool_flag("strict", "s", "Strict overflow"))
+        .with_flag(cli_kit.FlagSpec.bool_flag("strict", "s", "Strict mode"))
     )
 match app.parse(["check", "-s", "main.taut"]) {
     Ok(pa) => {
@@ -168,10 +168,11 @@ let bad = coro_kit.coro_align_up(-1, 8)
 
 ```bash
 taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
-taut check coro_kit/kernels.taut --strict-overflow
+taut check coro_kit/kernels.taut
 taut test tests/unit_test.taut --backend kova
 taut test tests/unit_test.taut --backend aot
-taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins && ./build/check_pins
+taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins && ./build/check_pins --self-test
+taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop && ./build/lint_oop
 taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4 && ./build/verify_lean4
 taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest && ./build/doctest
 taut coverage tests/unit_test.taut --backend kova --max-unknown 0

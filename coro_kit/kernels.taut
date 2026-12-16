@@ -1,6 +1,6 @@
 // coro_kit/kernels.taut — Direct-Production `@verify.checkfree` Coroutine Layout & Effect Kernels.
 //
-// Zero external/text imports so `taut check coro_kit/kernels.taut --strict-overflow --export-lean4`
+// Zero external/text imports so `taut check coro_kit/kernels.taut --export-lean4`
 // exports 100% directly to Lean 4 (`TautSpec.lean`) with ZERO detached proof mirrors and ZERO `sorry`.
 
 import std.verify
@@ -163,11 +163,11 @@ pub pure fn coro_pack_frame_header(
     try_sync Int where 0 <= self && self <= 1,
     ptr_slots Int where 0 <= self && self <= 4095,
 ) UInt32
-    ensures ((result as Int) & 65535) == state_id
-    ensures (((result as Int) >> 16) & 1) == is_mvs_push
-    ensures (((result as Int) >> 17) & 1) == is_movable
-    ensures (((result as Int) >> 18) & 1) == try_sync
-    ensures (((result as Int) >> 19) & 4095) == ptr_slots
+    ensures ((result.as(Int)) & 65535) == state_id
+    ensures (((result.as(Int)) >> 16) & 1) == is_mvs_push
+    ensures (((result.as(Int)) >> 17) & 1) == is_movable
+    ensures (((result.as(Int)) >> 18) & 1) == try_sync
+    ensures (((result.as(Int)) >> 19) & 4095) == ptr_slots
 {
     pack_bits[UInt32](
         31: 0,

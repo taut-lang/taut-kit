@@ -5,6 +5,7 @@
 // Unresolved/invalid call-graph references fail closed in `try_solve_fixed_point()` and
 // conservatively classify as `MaySuspend` in `solve_fixed_point()`.
 
+import std.core.{Default, Display, TryFrom}
 import std.ffi
 
 @ffi.repr(UInt8)
@@ -31,7 +32,16 @@ impl SuspendEffect {
         } else if v >= 2 {
             SuspendEffect.MaySuspend
         } else {
-            SuspendEffect.from_tag(v as UInt8).unwrap_or(SuspendEffect.StaticParam)
+            SuspendEffect.StaticParam
+        }
+    }
+
+    pub pure fn try_from(v Int) Option[SuspendEffect] {
+        match v {
+            0 => Some(SuspendEffect.Plain)
+            1 => Some(SuspendEffect.StaticParam)
+            2 => Some(SuspendEffect.MaySuspend)
+            _ => None
         }
     }
 
@@ -42,7 +52,14 @@ impl SuspendEffect {
             SuspendEffect.MaySuspend => "MaySuspend"
         }
     }
+
+    pub pure fn display(self) Text {
+        self.label()
+    }
 }
+
+impl Display for SuspendEffect {}
+impl TryFrom[Int] for SuspendEffect {}
 
 /// Directed call edge in the interprocedural call graph.
 /// `callback_id == -1` indicates a direct non-HOF call; `callback_id >= 0` passes `callback_id`
@@ -113,6 +130,10 @@ impl CallGraph {
             initial_effects = [],
             edges = [],
         }
+    }
+
+    pub pure fn default() CallGraph {
+        CallGraph.new()
     }
 
     pub fn add_fn(inout self, name Text, base_effect SuspendEffect) Int {
@@ -231,3 +252,5 @@ impl CallGraph {
         Ok(analysis)
     }
 }
+
+impl Default for CallGraph {}

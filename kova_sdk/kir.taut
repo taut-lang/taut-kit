@@ -3,6 +3,7 @@
 //   - Checked stack-slot allocation (`MAX_KIR_STACK_BYTES = 1073741808`, never wraps or duplicates offsets).
 //   - Sealed/terminated basic blocks reject subsequent instruction emissions and record errors for `validate()`/`try_render()`.
 
+import std.core.{Display}
 import std.ffi
 import std.text
 
@@ -10,11 +11,11 @@ import std.text
 pub const MAX_KIR_STACK_BYTES Int = 1073741808
 
 /// Zero-cost nominal handle for a KIR SSA virtual register (`%vN`).
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type VRegId = Int where self >= 0
 
 /// Zero-cost nominal handle for a basic block inside a `KirFuncBuilder`.
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type BlockId = Int where self >= 0
 
 @ffi.repr(UInt8)
@@ -43,6 +44,10 @@ impl KirType {
         }
     }
 
+    pub pure fn display(self) Text {
+        self.label()
+    }
+
     pub pure fn byte_size(self) Int {
         match self {
             KirType.Void => 0
@@ -69,6 +74,8 @@ impl KirType {
         }
     }
 }
+
+impl Display for KirType {}
 
 pub record KirVal {
     pub id Int

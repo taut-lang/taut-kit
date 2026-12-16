@@ -549,8 +549,17 @@ def SuspendEffect_to_int (self : SuspendEffect) : Int :=
 theorem taut_obl_SuspendEffect_to_int_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_to_int self); ((result ≥ 0) ∧ (result ≤ 2))) := by
   cases self <;> decide
 
+def SuspendEffect_from_int (v : Int) : SuspendEffect :=
+  (if (v ≤ 0) then SuspendEffect.Plain else (if (v ≥ 2) then SuspendEffect.MaySuspend else SuspendEffect.StaticParam))
+
+def SuspendEffect_try_from (v : Int) : (Option SuspendEffect) :=
+  (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)
+
 def SuspendEffect_label (self : SuspendEffect) : String :=
   (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
+
+def SuspendEffect_display (self : SuspendEffect) : String :=
+  (SuspendEffect_label self)
 
 def EffectAnalysis_needs_frame (self : EffectAnalysis) (fn_id : Int) : Bool :=
   (if ((fn_id ≥ 0) ∧ (fn_id < (Int.ofNat (self.effects).length))) then ((tautIdx self.effects fn_id) == 2) else true)
@@ -708,6 +717,9 @@ def CoroMirFn_new (name : String) (is_push_mvs : Bool) : CoroMirFn :=
 
 def CoroModel_label (self : CoroModel) : String :=
   (match self with | CoroModel.PullBased => "pull" | CoroModel.MvsPushBased => "mvs_push")
+
+def CoroModel_display (self : CoroModel) : String :=
+  (CoroModel_label self)
 
 def SuspendEffect_from_tag (v : Int) : (Option SuspendEffect) :=
   (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)

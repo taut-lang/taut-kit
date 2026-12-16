@@ -1,5 +1,6 @@
 // testkit/doctest.taut — Pure-Taut DocTest Extractor & Runner (`.md` + `///` `.taut` doc comments).
 
+import std.core.{Display, TryFrom}
 import std.ffi
 import std.os.fs
 import std.os.io
@@ -18,13 +19,50 @@ pub enum DocTestMode {
 impl DocTestMode {
     pub pure fn as_str(self) Text {
         match self {
-            DocTestMode.Run => "run"
-            DocTestMode.NoRun => "no_run"
-            DocTestMode.CompileFail => "compile_fail"
-            DocTestMode.Ignore => "ignore"
+            .Run => "run"
+            .NoRun => "no_run"
+            .CompileFail => "compile_fail"
+            .Ignore => "ignore"
         }
     }
+
+    pub pure fn display(self) Text {
+        self.as_str()
+    }
+
+    /// Parses fenced ```` ```taut ```` info string into a `DocTestMode` (returns `None` for non-Taut fences).
+    pub pure fn parse_fence(fence_line Text) Option[DocTestMode] {
+        let trimmed = fence_line.trim()
+        if !trimmed.starts_with("```") {
+            return None
+        }
+        let info = trimmed[3..].trim()
+        if info == "taut" {
+            return Some(.Run)
+        }
+        let is_taut = info.starts_with("taut ") || info.starts_with("taut,")
+        if !is_taut {
+            return None
+        }
+        if info.contains("ignore") {
+            return Some(.Ignore)
+        }
+        if info.contains("compile_fail") {
+            return Some(.CompileFail)
+        }
+        if info.contains("no_run") {
+            return Some(.NoRun)
+        }
+        Some(.Run)
+    }
+
+    pub pure fn try_from(fence_line Text) Option[DocTestMode] {
+        DocTestMode.parse_fence(fence_line)
+    }
 }
+
+impl Display for DocTestMode {}
+impl TryFrom[Text] for DocTestMode {}
 
 pub record DocTestBlock {
     pub source_path      Text
@@ -54,96 +92,22 @@ impl DocTestSummary {
     }
 }
 
-/// Parses fenced ```` ```taut ```` info string into a `DocTestMode` (returns `None` for non-Taut fences).
-pub pure fn parse_doctest_fence_info(fence_line Text) Option[DocTestMode] {
-    let trimmed = fence_line.trim()
-    if !trimmed.starts_with("```") {
-        return None
-    }
-    let info = trimmed[3..].trim()
-    if info == "taut" {
-        return Some(DocTestMode.Run)
-    }
-    let is_taut = info.starts_with("taut ") || info.starts_with("taut,")
-    if !is_taut {
-        return None
-    }
-    if info.contains("ignore") {
-        return Some(DocTestMode.Ignore)
-    }
-    if info.contains("compile_fail") {
-        return Some(DocTestMode.CompileFail)
-    }
-    if info.contains("no_run") {
-        return Some(DocTestMode.NoRun)
-    }
-    Some(DocTestMode.Run)
-}
+impl DocTestBlock {
+    /// Extracts all fenced ```` ```taut ```` blocks from a Markdown document with 1-indexed start lines.
+    pub pure fn extract_markdown(path Text, content Text) List[DocTestBlock] {
+        var out List[DocTestBlock] = []
+        let lines = content.split("\n")
+        let n = len(lines)
+        var i = 0
+        var in_block = false
+        var cur_mode = DocTestMode.Run
+        var cur_start = 1
+        var cur_tb = text.TextBuilder.new()
 
-/// Extracts all fenced ```` ```taut ```` blocks from a Markdown document with 1-indexed start lines.
-pub pure fn extract_markdown_doctests(path Text, content Text) List[DocTestBlock] {
-    var out List[DocTestBlock] = []
-    let lines = content.split("\n")
-    let n = len(lines)
-    var i = 0
-    var in_block = false
-    var cur_mode = DocTestMode.Run
-    var cur_start = 1
-    var cur_tb = text.TextBuilder.new()
-
-    while i < n {
-        let raw_line = strip_trailing_cr(lines[i])
-        if !in_block {
-            match parse_doctest_fence_info(raw_line) {
-                Some(m) => {
-                    in_block = true
-                    cur_mode = m
-                    cur_start = if i < 1000000000 { i + 1 } else { 1 }
-                    cur_tb = text.TextBuilder.new()
-                }
-                None => {}
-            }
-        } else {
-            if raw_line.trim() == "```" {
-                out.push(DocTestBlock {
-                        source_path = path,
-                        start_line = cur_start,
-                        mode = cur_mode,
-                        code = cur_tb.finish(),
-                        from_doc_comment = false,
-                })
-                in_block = false
-            } else {
-                cur_tb.push(raw_line)
-                cur_tb.push("\n")
-            }
-        }
-        if i < 1000000000 { i += 1 } else { break }
-    }
-    out
-}
-
-/// Extracts fenced ```` ```taut ```` blocks embedded inside `///` doc comments in a `.taut` file.
-pub pure fn extract_taut_comment_doctests(path Text, content Text) List[DocTestBlock] {
-    var out List[DocTestBlock] = []
-    let lines = content.split("\n")
-    let n = len(lines)
-    var i = 0
-    var in_block = false
-    var cur_mode = DocTestMode.Run
-    var cur_start = 1
-    var cur_tb = text.TextBuilder.new()
-
-    while i < n {
-        let trimmed = strip_trailing_cr(lines[i]).trim()
-        if trimmed.starts_with("///") {
-            let body = if trimmed.len() >= 4 && (trimmed.byte_at(3) as Int) == 32 {
-                trimmed[4..]
-            } else {
-                trimmed[3..]
-            }
+        while i < n {
+            let raw_line = strip_trailing_cr(lines[i])
             if !in_block {
-                match parse_doctest_fence_info(body) {
+                match raw_line.as?(DocTestMode) {
                     Some(m) => {
                         in_block = true
                         cur_mode = m
@@ -152,25 +116,75 @@ pub pure fn extract_taut_comment_doctests(path Text, content Text) List[DocTestB
                     }
                     None => {}
                 }
-            } else if body.trim() == "```" {
-                out.push(DocTestBlock {
-                        source_path = path,
-                        start_line = cur_start,
-                        mode = cur_mode,
-                        code = cur_tb.finish(),
-                        from_doc_comment = true,
-                })
-                in_block = false
             } else {
-                cur_tb.push(body)
-                cur_tb.push("\n")
+                if raw_line.trim() == "```" {
+                    out.push(DocTestBlock {
+                            source_path = path,
+                            start_line = cur_start,
+                            mode = cur_mode,
+                            code = cur_tb.finish(),
+                            from_doc_comment = false,
+                    })
+                    in_block = false
+                } else {
+                    cur_tb.push(raw_line)
+                    cur_tb.push("\n")
+                }
             }
-        } else {
-            in_block = false
+            if i < 1000000000 { i += 1 } else { break }
         }
-        if i < 1000000000 { i += 1 } else { break }
+        out
     }
-    out
+
+    /// Extracts fenced ```` ```taut ```` blocks embedded inside `///` doc comments in a `.taut` file.
+    pub pure fn extract_taut_comments(path Text, content Text) List[DocTestBlock] {
+        var out List[DocTestBlock] = []
+        let lines = content.split("\n")
+        let n = len(lines)
+        var i = 0
+        var in_block = false
+        var cur_mode = DocTestMode.Run
+        var cur_start = 1
+        var cur_tb = text.TextBuilder.new()
+
+        while i < n {
+            let trimmed = strip_trailing_cr(lines[i]).trim()
+            if trimmed.starts_with("///") {
+                let body = if trimmed.len() >= 4 && trimmed.byte_at(3) == 32 {
+                    trimmed[4..]
+                } else {
+                    trimmed[3..]
+                }
+                if !in_block {
+                    match body.as?(DocTestMode) {
+                        Some(m) => {
+                            in_block = true
+                            cur_mode = m
+                            cur_start = if i < 1000000000 { i + 1 } else { 1 }
+                            cur_tb = text.TextBuilder.new()
+                        }
+                        None => {}
+                    }
+                } else if body.trim() == "```" {
+                    out.push(DocTestBlock {
+                            source_path = path,
+                            start_line = cur_start,
+                            mode = cur_mode,
+                            code = cur_tb.finish(),
+                            from_doc_comment = true,
+                    })
+                    in_block = false
+                } else {
+                    cur_tb.push(body)
+                    cur_tb.push("\n")
+                }
+            } else {
+                in_block = false
+            }
+            if i < 1000000000 { i += 1 } else { break }
+        }
+        out
+    }
 }
 
 /// Wraps a snippet lacking `fn main(` into a runnable Taut program while hoisting leading `import`s.
@@ -217,7 +231,7 @@ pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) Bool {
         let ok_boundary = if i == 0 {
             true
         } else {
-            is_path_token_boundary(haystack.byte_at(i - 1) as Int)
+            is_path_token_boundary(haystack.byte_at(i - 1))
         }
         if ok_boundary && haystack[i..(i + nn)] == loc_needle {
             return true
@@ -431,9 +445,9 @@ impl DocTestRunner {
                 Ok(content) => {
                     if scanned < 1000000 { scanned += 1 }
                     let blks = if p.ends_with(".taut") {
-                        extract_taut_comment_doctests(p, content)
+                        DocTestBlock.extract_taut_comments(p, content)
                     } else {
-                        extract_markdown_doctests(p, content)
+                        DocTestBlock.extract_markdown(p, content)
                     }
                     for _, b in blks {
                         all_blocks.push(b)
@@ -471,7 +485,7 @@ impl DocTestRunner {
 
 pure fn strip_trailing_cr(line Text) Text {
     let n = line.len()
-    if n > 0 && (line.byte_at(n - 1) as Int) == 13 {
+    if n > 0 && line.byte_at(n - 1) == 13 {
         line[..n - 1]
     } else {
         line

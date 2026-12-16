@@ -1,5 +1,6 @@
 // diag/diag.taut — Diagnostic, Label, Severity & Multi-Label Terminal Caret Renderer (Plain + ANSI).
 
+import std.core.{Display}
 import std.ffi
 import std.text
 
@@ -14,7 +15,7 @@ pub enum Severity {
 pure fn ansi_sgr(seq Text) Text {
     let tb = text.TextBuilder.new()
     let esc = b"\x1b"
-    tb.push_byte(esc[0] as Int)
+    tb.push_byte(esc[0].as(Int))
     tb.push(seq)
     tb.finish()
 }
@@ -27,6 +28,10 @@ impl Severity {
             Severity.Note => "note"
             Severity.Help => "help"
         }
+    }
+
+    pub pure fn display(self) Text {
+        self.label()
     }
 
     pub pure fn sarif_level(self) Text {
@@ -59,6 +64,8 @@ impl Severity {
         }
     }
 }
+
+impl Display for Severity {}
 
 /// Annotated span attached to a `Diagnostic` (`primary = true` draws `^^^`, secondary draws `---`).
 pub record Label {

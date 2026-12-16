@@ -6,7 +6,7 @@ pure fn hex_nibble_byte(n Int) Int
     requires n >= 0 && n < 16
 {
     let hex = b"0123456789abcdef"
-    hex[n] as Int
+    hex[n].as(Int)
 }
 
 /// Strictly RFC 8259 compliant JSON string escaper (handles quotes, backslashes, and all control bytes < 0x20).
@@ -15,7 +15,7 @@ pub pure fn json_escape(s Text) Text {
     let n = s.len()
     var i = 0
     while i < n {
-        let b = s.byte_at(i) as Int
+        let b = s.byte_at(i)
         if b == 34 {
             tb.push("\\\"")
         } else if b == 92 {
@@ -49,44 +49,46 @@ pub pure fn json_str(s Text) Text {
     f"\"{esc}\""
 }
 
-/// Emits an LSP `Diagnostic` JSON object (0-indexed UTF-16 line/character range per LSP 3.17).
-pub pure fn to_lsp_diagnostic_json(d Diagnostic, sm SourceMap, source Text) Text {
-    var st_line = 0
-    var st_col = 0
-    var ed_line = 0
-    var ed_col = 0
-    match d.primary_label() {
-        Some(lbl) => {
-            let (sl, sc) = sm.lookup_span_start_utf16(lbl.span)
-            let (el, ec) = sm.lookup_span_end_utf16(lbl.span)
-            st_line = sl
-            st_col = sc
-            ed_line = el
-            ed_col = ec
+impl Diagnostic {
+    /// Emits an LSP `Diagnostic` JSON object (0-indexed UTF-16 line/character range per LSP 3.17).
+    pub pure fn to_lsp_json(self, sm SourceMap, source Text) Text {
+        var st_line = 0
+        var st_col = 0
+        var ed_line = 0
+        var ed_col = 0
+        match self.primary_label() {
+            Some(lbl) => {
+                let (sl, sc) = sm.lookup_span_start_utf16(lbl.span)
+                let (el, ec) = sm.lookup_span_end_utf16(lbl.span)
+                st_line = sl
+                st_col = sc
+                ed_line = el
+                ed_col = ec
+            }
+            None => {}
         }
-        None => {}
+        let tb = text.TextBuilder.new()
+        tb.push("{")
+        tb.push("\"range\":{\"start\":{\"line\":")
+        tb.push(f"{st_line}")
+        tb.push(",\"character\":")
+        tb.push(f"{st_col}")
+        tb.push("},\"end\":{\"line\":")
+        tb.push(f"{ed_line}")
+        tb.push(",\"character\":")
+        tb.push(f"{ed_col}")
+        tb.push("}},")
+        tb.push("\"severity\":")
+        tb.push(f"{self.severity.lsp_code()}")
+        tb.push(",\"code\":")
+        tb.push(json_str(self.code))
+        tb.push(",\"source\":")
+        tb.push(json_str(source))
+        tb.push(",\"message\":")
+        tb.push(json_str(self.message))
+        tb.push("}")
+        tb.finish()
     }
-    let tb = text.TextBuilder.new()
-    tb.push("{")
-    tb.push("\"range\":{\"start\":{\"line\":")
-    tb.push(f"{st_line}")
-    tb.push(",\"character\":")
-    tb.push(f"{st_col}")
-    tb.push("},\"end\":{\"line\":")
-    tb.push(f"{ed_line}")
-    tb.push(",\"character\":")
-    tb.push(f"{ed_col}")
-    tb.push("}},")
-    tb.push("\"severity\":")
-    tb.push(f"{d.severity.lsp_code()}")
-    tb.push(",\"code\":")
-    tb.push(json_str(d.code))
-    tb.push(",\"source\":")
-    tb.push(json_str(source))
-    tb.push(",\"message\":")
-    tb.push(json_str(d.message))
-    tb.push("}")
-    tb.finish()
 }
 
 /// SARIF v2.1.0 report builder compatible with GitHub Code Scanning & PR inline annotations.

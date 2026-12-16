@@ -1,5 +1,6 @@
 // kova_sdk/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm & Keel freestanding × ARM64 / x86_64 / RV64 / Wasm32).
 
+import std.core.{Display, TryFrom}
 import std.ffi
 import std.text
 
@@ -36,7 +37,13 @@ impl ObjectFormat {
             ObjectFormat.Wasm => "Wasm"
         }
     }
+
+    pub pure fn display(self) Text {
+        self.label()
+    }
 }
+
+impl Display for ObjectFormat {}
 
 pub record TargetTriple {
     pub os   TargetOs
@@ -105,6 +112,10 @@ impl TargetTriple {
         }
     }
 
+    pub pure fn try_from(name Text) Option[TargetTriple] {
+        TargetTriple.from_name(name).ok()
+    }
+
     pub pure fn arch_name(self) Text {
         match self.arch {
             TargetArch.Arm64 => "aarch64"
@@ -128,6 +139,10 @@ impl TargetTriple {
             TargetOs.Wasm => "wasm32"
             _ => f"{self.arch_name()}-{self.os_name()}"
         }
+    }
+
+    pub pure fn display(self) Text {
+        f"{self.name()}"
     }
 
     pub pure fn pointer_bytes(self) Int {
@@ -176,3 +191,6 @@ impl TargetTriple {
         }
     }
 }
+
+impl Display for TargetTriple {}
+impl TryFrom[Text] for TargetTriple {}

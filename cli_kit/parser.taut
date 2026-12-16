@@ -72,19 +72,11 @@ impl FlagSpec {
     }
 
     pub pure fn is_bool(self) Bool {
-        match self.kind {
-            FlagKind.Bool => true
-            FlagKind.Value => false
-            FlagKind.Repeatable => false
-        }
+        self.kind.match(.Bool)
     }
 
     pub pure fn is_repeatable(self) Bool {
-        match self.kind {
-            FlagKind.Bool => false
-            FlagKind.Value => false
-            FlagKind.Repeatable => true
-        }
+        self.kind.match(.Repeatable)
     }
 
     pub pure fn format_usage(self) Text {
@@ -232,7 +224,7 @@ pure fn split_eq(s Text) Option[(Text, Text)] {
     let n = s.len()
     var i = 0
     while i < n {
-        if (s.byte_at(i) as Int) == 61 {
+        if s.byte_at(i) == 61 {
             if i + 1 <= n {
                 return Some((s[0..i], s[(i + 1)..n]))
             }

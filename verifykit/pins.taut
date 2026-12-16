@@ -2,7 +2,7 @@
 //
 // Guarantees fail-closed linkage between verified production `.taut` functions and formal proofs:
 //   - Whitespace / comment edits produce the EXACT same SHA-256 canonical token digest.
-//   - Any 1-token semantic edit (including attributes `@verify.*`, `@linear`, `@distinct`,
+//   - Any 1-token semantic edit (including attributes `@verify.*`, `@linear`, `@derive(...)`,
 //     `@ffi.repr`, and modifiers `pub`, `pure`, `unsafe`) immediately fails verification!
 //   - Manifest verification enforces an exact 1:1 registered-key bijection (no missing, duplicate,
 //     surplus, malformed-digest, or proof_ref-drifted entries) and rejects ambiguous unqualified names.
@@ -62,7 +62,7 @@ pure fn is_canonical_sha256_hex(h Text) Bool {
     }
     var i = 0
     while i < 64 {
-        let b = h.byte_at(i) as Int
+        let b = h.byte_at(i)
         if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) {
             return false
         }
@@ -75,7 +75,7 @@ pure fn has_ascii_ws(s Text) Bool {
     let n = s.len()
     var i = 0
     while i < n {
-        let b = s.byte_at(i) as Int
+        let b = s.byte_at(i)
         if b == 32 || b == 9 || b == 10 || b == 13 {
             return true
         }
@@ -84,134 +84,134 @@ pure fn has_ascii_ws(s Text) Bool {
     false
 }
 
-/// Pure fail-closed manifest verifier checking exact key bijection, unique keys,
-/// canonical 64-char hex SHA-256 digests, matching `proof_ref`s, and zero surplus entries.
-pub pure fn verify_manifest_text(
-    computed List[(PinTarget, Text)],
-    raw_pins Text,
-    manifest_label Text,
-) Result[PinAuditReport, Text] {
-    var reg_keys = collections.Set[Text].new()
-    for _, entry in computed {
-        let (pt, _) = entry
-        let key = pt.key()
-        if pt.proof_ref.is_empty() || has_ascii_ws(pt.proof_ref) {
-            return Err(f"invalid proof_ref `{pt.proof_ref}` for registered pin `{key}`")
-        }
-        if reg_keys.contains(key) {
-            return Err(f"duplicate registered pin target `{key}`")
-        }
-        reg_keys.insert(key)
+impl PinManifest {
+    pub pure fn new(pins_file Text) PinManifest {
+        PinManifest { pins_file, targets = [] }
     }
 
-    var expected_hash = collections.Map[Text, Text].new()
-    var expected_ref = collections.Map[Text, Text].new()
-    var manifest_keys List[Text] = []
-    let lines = raw_pins.split("\n")
-    for idx, raw_ln in lines {
-        let ln_no = if idx < 1000000000 { idx + 1 } else { 1 }
-        let ln = raw_ln.trim()
-        if ln.is_empty() || ln.starts_with("#") {
-            continue
-        }
-        let parts = ln.split(" ")
-        if len(parts) != 3 {
-            return Err(
-                f"malformed pin entry in `{manifest_label}` line {ln_no}: expected `<key> <sha256> <proof_ref>`, got `{ln}`"
-            )
-        }
-        let mk = parts[0]
-        let mh = parts[1]
-        let mref = parts[2]
-        if mk.is_empty() || mref.is_empty() {
-            return Err(f"empty key or proof_ref in `{manifest_label}` line {ln_no}")
-        }
-        if !is_canonical_sha256_hex(mh) {
-            return Err(
-                f"invalid SHA-256 digest `{mh}` for `{mk}` in `{manifest_label}` line {ln_no} (expected 64 lowercase hex chars)"
-            )
-        }
-        match expected_hash.get(mk) {
-            Some(_) => {
-                return Err(f"duplicate pin key `{mk}` in `{manifest_label}` line {ln_no}")
+    /// Pure fail-closed manifest verifier checking exact key bijection, unique keys,
+    /// canonical 64-char hex SHA-256 digests, matching `proof_ref`s, and zero surplus entries.
+    pub pure fn verify_text(
+        computed List[(PinTarget, Text)],
+        raw_pins Text,
+        manifest_label Text,
+    ) Result[PinAuditReport, Text] {
+        var reg_keys = collections.Set[Text].new()
+        for _, entry in computed {
+            let (pt, _) = entry
+            let key = pt.key()
+            if pt.proof_ref.is_empty() || has_ascii_ws(pt.proof_ref) {
+                return Err(f"invalid proof_ref `{pt.proof_ref}` for registered pin `{key}`")
             }
-            None => {}
+            if reg_keys.contains(key) {
+                return Err(f"duplicate registered pin target `{key}`")
+            }
+            reg_keys.insert(key)
         }
-        expected_hash.set(mk, mh)
-        expected_ref.set(mk, mref)
-        manifest_keys.push(mk)
-    }
 
-    var matched = 0
-    var mismatched = 0
-    var drifts List[PinDrift] = []
-    for _, entry in computed {
-        let (pt, actual_h) = entry
-        let key = pt.key()
-        match expected_hash.get(key) {
-            Some(exp_h) => {
-                let exp_ref = expected_ref.get(key).unwrap_or("")
-                if exp_h != actual_h {
+        var expected_hash = collections.Map[Text, Text].new()
+        var expected_ref = collections.Map[Text, Text].new()
+        var manifest_keys List[Text] = []
+        let lines = raw_pins.split("\n")
+        for idx, raw_ln in lines {
+            let ln_no = if idx < 1000000000 { idx + 1 } else { 1 }
+            let ln = raw_ln.trim()
+            if ln.is_empty() || ln.starts_with("#") {
+                continue
+            }
+            let parts = ln.split(" ")
+            if len(parts) != 3 {
+                return Err(
+                    f"malformed pin entry in `{manifest_label}` line {ln_no}: expected `<key> <sha256> <proof_ref>`, got `{ln}`"
+                )
+            }
+            let mk = parts[0]
+            let mh = parts[1]
+            let mref = parts[2]
+            if mk.is_empty() || mref.is_empty() {
+                return Err(f"empty key or proof_ref in `{manifest_label}` line {ln_no}")
+            }
+            if !is_canonical_sha256_hex(mh) {
+                return Err(
+                    f"invalid SHA-256 digest `{mh}` for `{mk}` in `{manifest_label}` line {ln_no} (expected 64 lowercase hex chars)"
+                )
+            }
+            match expected_hash.get(mk) {
+                Some(_) => {
+                    return Err(f"duplicate pin key `{mk}` in `{manifest_label}` line {ln_no}")
+                }
+                None => {}
+            }
+            expected_hash.set(mk, mh)
+            expected_ref.set(mk, mref)
+            manifest_keys.push(mk)
+        }
+
+        var matched = 0
+        var mismatched = 0
+        var drifts List[PinDrift] = []
+        for _, entry in computed {
+            let (pt, actual_h) = entry
+            let key = pt.key()
+            match expected_hash.get(key) {
+                Some(exp_h) => {
+                    let exp_ref = expected_ref.get(key).unwrap_or("")
+                    if exp_h != actual_h {
+                        if mismatched < 1000000000 { mismatched += 1 }
+                        drifts.push(PinDrift {
+                                key,
+                                proof_ref = pt.proof_ref,
+                                expected = exp_h,
+                                actual = actual_h,
+                                missing = false,
+                        })
+                    } else if exp_ref != pt.proof_ref {
+                        if mismatched < 1000000000 { mismatched += 1 }
+                        drifts.push(PinDrift {
+                                key,
+                                proof_ref = f"proof_ref drift: manifest=`{exp_ref}` != registered=`{pt.proof_ref}`",
+                                expected = exp_ref,
+                                actual = pt.proof_ref,
+                                missing = false,
+                        })
+                    } else {
+                        if matched < 1000000000 { matched += 1 }
+                    }
+                }
+                None => {
                     if mismatched < 1000000000 { mismatched += 1 }
                     drifts.push(PinDrift {
                             key,
                             proof_ref = pt.proof_ref,
-                            expected = exp_h,
+                            expected = "",
                             actual = actual_h,
-                            missing = false,
+                            missing = true,
                     })
-                } else if exp_ref != pt.proof_ref {
-                    if mismatched < 1000000000 { mismatched += 1 }
-                    drifts.push(PinDrift {
-                            key,
-                            proof_ref = f"proof_ref drift: manifest=`{exp_ref}` != registered=`{pt.proof_ref}`",
-                            expected = exp_ref,
-                            actual = pt.proof_ref,
-                            missing = false,
-                    })
-                } else {
-                    if matched < 1000000000 { matched += 1 }
                 }
             }
-            None => {
+        }
+
+        for _, mk in manifest_keys {
+            if !reg_keys.contains(mk) {
+                let mh = expected_hash.get(mk).unwrap_or("")
+                let mref = expected_ref.get(mk).unwrap_or("")
                 if mismatched < 1000000000 { mismatched += 1 }
                 drifts.push(PinDrift {
-                        key,
-                        proof_ref = pt.proof_ref,
-                        expected = "",
-                        actual = actual_h,
-                        missing = true,
+                        key = mk,
+                        proof_ref = f"SURPLUS manifest entry (`{mref}`)",
+                        expected = mh,
+                        actual = "<unregistered>",
+                        missing = false,
                 })
             }
         }
-    }
 
-    for _, mk in manifest_keys {
-        if !reg_keys.contains(mk) {
-            let mh = expected_hash.get(mk).unwrap_or("")
-            let mref = expected_ref.get(mk).unwrap_or("")
-            if mismatched < 1000000000 { mismatched += 1 }
-            drifts.push(PinDrift {
-                    key = mk,
-                    proof_ref = f"SURPLUS manifest entry (`{mref}`)",
-                    expected = mh,
-                    actual = "<unregistered>",
-                    missing = false,
-            })
-        }
-    }
-
-    Ok(PinAuditReport {
-            total = len(computed),
-            matched,
-            mismatched,
-            drifts,
-    })
-}
-
-impl PinManifest {
-    pub pure fn new(pins_file Text) PinManifest {
-        PinManifest { pins_file, targets = [] }
+        Ok(PinAuditReport {
+                total = len(computed),
+                matched,
+                mismatched,
+                drifts,
+        })
     }
 
     pub fn add(inout self, file_path Text, fn_name Text, proof_ref Text) {
@@ -271,7 +271,7 @@ impl PinManifest {
             Ok(s) => s
             Err(e) => { return Err(f"cannot read `{self.pins_file}`: {e.message()}") }
         }
-        verify_manifest_text(computed, raw_pins, self.pins_file)
+        PinManifest.verify_text(computed, raw_pins, self.pins_file)
     }
 
     /// Standard CLI driver allowing ecosystem repos to replace `tools/check_pins` in ~10 lines.
@@ -340,12 +340,12 @@ pure fn is_pin_ident_tok(tok Text) Bool {
     if n == 0 {
         return false
     }
-    if !is_pin_ident_start_byte(tok.byte_at(0) as Int) {
+    if !is_pin_ident_start_byte(tok.byte_at(0)) {
         return false
     }
     var i = 1
     while i < n {
-        if !is_pin_ident_byte(tok.byte_at(i) as Int) {
+        if !is_pin_ident_byte(tok.byte_at(i)) {
             return false
         }
         if i < 1000000 { i += 1 } else { break }
@@ -371,22 +371,22 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
     let n = src.len()
     var i = 0
     while i < n {
-        let b = src.byte_at(i) as Int
+        let b = src.byte_at(i)
         if b == 32 || b == 9 || b == 10 || b == 13 {
             if i < 1000000000 { i += 1 } else { break }
             continue
         }
-        if b == 47 && i + 1 < n && (src.byte_at(i + 1) as Int) == 47 {
+        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
             if i < 1000000000 { i += 2 } else { break }
-            while i < n && (src.byte_at(i) as Int) != 10 {
+            while i < n && src.byte_at(i) != 10 {
                 if i < 1000000000 { i += 1 } else { break }
             }
             continue
         }
-        if b == 47 && i + 1 < n && (src.byte_at(i + 1) as Int) == 42 {
+        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
             if i < 1000000000 { i += 2 } else { break }
             while i < 1000000000 && i + 1 < n {
-                if (src.byte_at(i) as Int) == 42 && (src.byte_at(i + 1) as Int) == 47 {
+                if src.byte_at(i) == 42 && src.byte_at(i + 1) == 47 {
                     if i < 1000000000 { i += 2 } else { break }
                     break
                 }
@@ -398,7 +398,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
             let st = i
             if i < 1000000000 { i += 1 } else { break }
             while i < n {
-                let c = src.byte_at(i) as Int
+                let c = src.byte_at(i)
                 if c == 92 && i + 1 < n {
                     if i < 1000000000 { i += 2 } else { break }
                     continue
@@ -413,7 +413,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
         }
         if is_pin_ident_byte(b) {
             let st = i
-            while i < n && is_pin_ident_byte(src.byte_at(i) as Int) {
+            while i < n && is_pin_ident_byte(src.byte_at(i)) {
                 if i < 1000000000 { i += 1 } else { break }
             }
             if st >= 0 && i >= st && i <= n {
@@ -421,8 +421,13 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
             }
             continue
         }
+        if i + 2 < n && b == 46 && src.byte_at(i + 1) == 46 && src.byte_at(i + 2) == 61 {
+            toks.push(src[i..i + 3])
+            if i < 1000000000 { i += 3 } else { break }
+            continue
+        }
         if i + 1 < n {
-            let b2 = src.byte_at(i + 1) as Int
+            let b2 = src.byte_at(i + 1)
             let is_two = (b == 61 && (b2 == 61 || b2 == 62))
                 || (b == 33 && b2 == 61)
                 || (b == 60 && (b2 == 61 || b2 == 60))
@@ -432,6 +437,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
                 || (b == 43 && b2 == 61)
                 || (b == 45 && (b2 == 61 || b2 == 62))
                 || (b == 46 && b2 == 46)
+                || (b == 63 && b2 == 63)
             if is_two {
                 toks.push(src[i..i + 2])
                 if i < 1000000000 { i += 2 } else { break }
@@ -490,7 +496,7 @@ pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
 }
 
 /// Walks backward from `fn_idx` to include all attached modifiers (`pub`, `pub(pkg)`, `pure`,
-/// `unsafe`, `extern "C"`, ...) and attributes (`@verify.*`, `@linear`, `@distinct`, `@ffi.repr(...)`, etc.).
+/// `unsafe`, `extern "C"`, ...) and attributes (`@verify.*`, `@linear`, `@derive(...)`, `@ffi.repr(...)`, etc.).
 pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int {
     if min_pos < 0 || fn_idx < min_pos || fn_idx > 1000000000 {
         return fn_idx
@@ -572,6 +578,7 @@ pure fn is_contract_continuation_tok(tk Text) Bool {
         || tk == "%"
         || tk == "."
         || tk == ","
+        || tk == "??"
 }
 
 /// Grammar-aware function-body locator starting at `fn_idx` (`toks[fn_idx] == "fn"`).
@@ -630,7 +637,17 @@ pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
             continue
         }
         if in_contract {
-            if tk == "if" || tk == "match" {
+            let is_postfix_match_pred = tk == "match"
+                && j > 0
+                && toks[j - 1] == "."
+                && j < 1000000000
+                && j + 1 < nt
+                && toks[j + 1] == "("
+            let is_wrapping_block = tk == "wrapping"
+                && j < 1000000000
+                && j + 1 < nt
+                && toks[j + 1] == "{"
+            if tk == "if" || (tk == "match" && !is_postfix_match_pred) || is_wrapping_block {
                 if pending_expr_braces < 1000000 { pending_expr_braces += 1 }
                 if j < 1000000000 { j += 1 } else { break }
                 continue
@@ -903,6 +920,14 @@ pub pure fn run_pin_self_test() Result[Bool, Text] {
     if hash_fn_tokens(pkg1, "scoped")? == hash_fn_tokens(pkg2, "scoped")? {
         return Err("NEGATIVE CONTROL FAILED: removing `@verify.checkfree` before `pub(pkg)` produced identical hash")
     }
+
+    // D-54 / D-76 syntax: nominal `type`, contextual `alias`, empty `impl Trait for Type {}`,
+    // postfix `.match(Pat)` in contract, and chained `.as(T)`/`.wrapping_as(T)`/`.match { ... }`/`??.`!
+    let d76_1 = "pub type Fid = Int where self >= 0\npub alias NonNeg = Int where self >= 0\nimpl ops.Display for Fid {}\npub pure fn d76_fn(x Int) UInt8\n    requires x.match(0..=255)\n{\n    x.as(UInt8)\n}\n"
+    let d76_2 = "pub type Fid = Int where self >= 0\npub alias NonNeg = Int where self >= 0\nimpl ops.Display for Fid {}\npub pure fn d76_fn(x Int) UInt8\n    requires x.match(0..=255)\n{\n    x.wrapping_as(UInt8)\n}\n"
+    if hash_fn_tokens(d76_1, "d76_fn")? == hash_fn_tokens(d76_2, "d76_fn")? {
+        return Err("NEGATIVE CONTROL FAILED: D-76 `.as` -> `.wrapping_as` edit after `.match(Pat)` contract produced identical hash")
+    }
     Ok(true)
 }
 
@@ -1044,14 +1069,4 @@ impl NativePinAuditConfig {
                 stderr = res.stderr,
         })
     }
-}
-
-/// Convenience wrapper for downstream repos replacing local `tools/check_pins` + `tools/verify_lean4`.
-pub fn verify_native_pins(cfg NativePinAuditConfig) Result[NativePinAuditResult, Text] {
-    cfg.run()
-}
-
-/// Verifies every target in `manifest` fail-closed.
-pub fn verify_pins(manifest PinManifest) Result[PinAuditReport, Text] {
-    manifest.verify()
 }

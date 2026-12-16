@@ -2,6 +2,7 @@
 // Exact `ptrdata` Contiguous GC Prefix & Pull-Based / MVS Push-Based Coroutine Descriptor Generator.
 
 import std.collections
+import std.core.{Display}
 import std.ffi
 
 pub const CORO_MAX_HEADER_BYTES Int = 1000000
@@ -20,7 +21,13 @@ impl CoroModel {
             CoroModel.MvsPushBased => "mvs_push"
         }
     }
+
+    pub pure fn display(self) Text {
+        self.label()
+    }
 }
+
+impl Display for CoroModel {}
 
 pub record PackedSlot {
     pub val_id        Int
@@ -268,374 +275,377 @@ impl CoroFrameLayout {
     }
 }
 
-/// Packs spilled values into disjoint-state union buckets (GC pointers first in `[header..ptrdata)`,
-/// non-pointers after `ptrdata`), emitting validated Stage 3 & Stage 4 `CoroFrameLayout`.
-/// Fails closed on invalid CFG, inconsistent/incomplete spill-vs-mask partition, oversized values
-/// (`> 1,000,000` bytes), invalid alignments, out-of-domain suspend states (`>= 60`), offset
-/// overflow (`> 1,000,000,000` bytes), or post-pack invariant violation.
-pub pure fn pack_coro_frame(
-    f CoroMirFn,
-    liveness LivenessResult,
-    header_bytes Int,
-) Result[CoroFrameLayout, Text] {
-    discard f.validate_cfg()?
-    if header_bytes < 0 || header_bytes > CORO_MAX_HEADER_BYTES {
-        return Err(
-            f"coroutine `{f.name}` invalid header_bytes={header_bytes} (expected 0..={CORO_MAX_HEADER_BYTES})"
-        )
-    }
-    if liveness.suspend_state_count < 0 || liveness.suspend_state_count > CORO_MAX_SUSPEND_STATES {
-        return Err(
-            f"coroutine `{f.name}` suspend_state_count={liveness.suspend_state_count} outside [0, {CORO_MAX_SUSPEND_STATES}]"
-        )
-    }
-    if len(liveness.live_state_masks) != len(f.vals) {
-        return Err(
-            f"coroutine `{f.name}` liveness mask count {len(liveness.live_state_masks)} != value count {len(f.vals)}"
-        )
-    }
+impl CoroMirFn {
+    /// Packs spilled values into disjoint-state union buckets (GC pointers first in `[header..ptrdata)`,
+    /// non-pointers after `ptrdata`), emitting validated Stage 3 & Stage 4 `CoroFrameLayout`.
+    /// Fails closed on invalid CFG, inconsistent/incomplete spill-vs-mask partition, oversized values
+    /// (`> 1,000,000` bytes), invalid alignments, out-of-domain suspend states (`>= 60`), offset
+    /// overflow (`> 1,000,000,000` bytes), or post-pack invariant violation.
+    pub pure fn pack_frame(
+        self,
+        liveness LivenessResult,
+        header_bytes Int,
+    ) Result[CoroFrameLayout, Text] {
+        let f = self
+        discard f.validate_cfg()?
+        if header_bytes < 0 || header_bytes > CORO_MAX_HEADER_BYTES {
+            return Err(
+                f"coroutine `{f.name}` invalid header_bytes={header_bytes} (expected 0..={CORO_MAX_HEADER_BYTES})"
+            )
+        }
+        if liveness.suspend_state_count < 0 || liveness.suspend_state_count > CORO_MAX_SUSPEND_STATES {
+            return Err(
+                f"coroutine `{f.name}` suspend_state_count={liveness.suspend_state_count} outside [0, {CORO_MAX_SUSPEND_STATES}]"
+            )
+        }
+        if len(liveness.live_state_masks) != len(f.vals) {
+            return Err(
+                f"coroutine `{f.name}` liveness mask count {len(liveness.live_state_masks)} != value count {len(f.vals)}"
+            )
+        }
 
-    let safe_hdr = coro_align_up(header_bytes, 8)
-    let domain_mask = compute_state_domain_mask(liveness.suspend_state_count)
+        let safe_hdr = coro_align_up(header_bytes, 8)
+        let domain_mask = compute_state_domain_mask(liveness.suspend_state_count)
 
-    // Enforce exact partition: every nonzero mask MUST be in `spilled_val_ids`,
-    // every zero mask MUST be in `stack_only_val_ids`, with zero duplicates or overlaps.
-    var seen_spilled = collections.Set[Int].new()
-    for _, vid in liveness.spilled_val_ids {
-        if vid < 0 || vid >= len(f.vals) {
-            return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds (len={len(f.vals)})")
-        }
-        if seen_spilled.contains(vid) {
-            return Err(f"coroutine `{f.name}` duplicate spilled value index {vid}")
-        }
-        seen_spilled.insert(vid)
-    }
-    var seen_stack = collections.Set[Int].new()
-    for _, sid in liveness.stack_only_val_ids {
-        if sid < 0 || sid >= len(f.vals) {
-            return Err(f"coroutine `{f.name}` stack_only value index {sid} out of bounds (len={len(f.vals)})")
-        }
-        if seen_stack.contains(sid) {
-            return Err(f"coroutine `{f.name}` duplicate stack_only value index {sid}")
-        }
-        if seen_spilled.contains(sid) {
-            return Err(f"coroutine `{f.name}` value index {sid} listed as both spilled and stack_only")
-        }
-        seen_stack.insert(sid)
-    }
-    for vi, v in f.vals {
-        let m = liveness.mask_of(vi)
-        if m < 0 || (m & domain_mask) != m {
-            return Err(
-                f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has state_mask={m} outside suspend_state_count={liveness.suspend_state_count}"
-            )
-        }
-        if m != 0 && !seen_spilled.contains(vi) {
-            return Err(
-                f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has nonzero state_mask={m} but is missing from spilled_val_ids"
-            )
-        }
-        if m == 0 && !seen_stack.contains(vi) {
-            return Err(
-                f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has zero state_mask but is missing from stack_only_val_ids"
-            )
-        }
-    }
-
-    // Separate spilled values into GC-traced pointers vs non-pointers, validating every value & size.
-    var ptr_vals List[(Int, CoroVal, Int)] = []
-    var nonptr_vals List[(Int, CoroVal, Int)] = []
-    var naive_cursor = safe_hdr
-    var any_self_ref = false
-
-    for _, vid in liveness.spilled_val_ids {
-        let v = f.vals[vid]
-        let mask = liveness.mask_of(vid)
-        if mask <= 0 || (mask & domain_mask) != mask {
-            return Err(
-                f"coroutine `{f.name}` spilled value `{v.name}` has invalid state_mask={mask} for suspend_state_count={liveness.suspend_state_count}"
-            )
-        }
-        if v.size_bytes <= 0 || v.size_bytes > CORO_MAX_SLOT_BYTES {
-            return Err(
-                f"coroutine `{f.name}` spilled value `{v.name}` has unsupported size_bytes={v.size_bytes} (expected 1..={CORO_MAX_SLOT_BYTES})"
-            )
-        }
-        if !coro_is_pow2_align(v.align_bytes) {
-            return Err(
-                f"coroutine `{f.name}` spilled value `{v.name}` has unsupported align_bytes={v.align_bytes}"
-            )
-        }
-        let al = v.align_bytes
-        let sz = v.size_bytes
-        if v.has_self_ref {
-            any_self_ref = true
-        }
-        if naive_cursor < 0 || naive_cursor > CORO_MAX_FRAME_BYTES {
-            return Err(f"coroutine `{f.name}` naive frame size overflow before `{v.name}`")
-        }
-        let aligned_n = coro_align_up(naive_cursor, al)
-        if aligned_n > CORO_MAX_FRAME_BYTES - sz {
-            return Err(f"coroutine `{f.name}` naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
-        }
-        naive_cursor = aligned_n + sz
-        if v.is_gc_ptr {
-            ptr_vals.push((vid, v, mask))
-        } else {
-            nonptr_vals.push((vid, v, mask))
-        }
-    }
-    if naive_cursor < 0 || naive_cursor > CORO_MAX_FRAME_BYTES - 8 {
-        return Err(f"coroutine `{f.name}` aligned naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
-    }
-    let naive_bytes = coro_align_up(naive_cursor, 8)
-
-    // Stage 3a: Pack GC pointer buckets FIRST (greedy graph coloring over disjoint state masks).
-    var ptr_buckets List[SlotBucket] = []
-    var ptr_assigns List[(Int, CoroVal, Int, Int)] = []
-    var pi = 0
-    while pi < len(ptr_vals) {
-        let (vid, v, mask) = ptr_vals[pi]
-        let sz = v.size_bytes
-        let al = if v.align_bytes >= 8 { v.align_bytes } else { 8 }
-        var chosen = -1
-        var bi = 0
-        while bi < len(ptr_buckets) {
-            let bk = ptr_buckets[bi]
-            if bk.union_mask >= 0 && mask >= 0 && coro_slots_disjoint(bk.union_mask, mask) {
-                chosen = bi
-                break
+        // Enforce exact partition: every nonzero mask MUST be in `spilled_val_ids`,
+        // every zero mask MUST be in `stack_only_val_ids`, with zero duplicates or overlaps.
+        var seen_spilled = collections.Set[Int].new()
+        for _, vid in liveness.spilled_val_ids {
+            if vid < 0 || vid >= len(f.vals) {
+                return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds (len={len(f.vals)})")
             }
-            if bi < 1000000000 { bi += 1 } else { break }
+            if seen_spilled.contains(vid) {
+                return Err(f"coroutine `{f.name}` duplicate spilled value index {vid}")
+            }
+            seen_spilled.insert(vid)
         }
-        if chosen >= 0 && chosen < len(ptr_buckets) {
-            let bk = ptr_buckets[chosen]
-            let new_sz = if sz > bk.size_bytes { sz } else { bk.size_bytes }
-            let new_al = if al > bk.align_bytes { al } else { bk.align_bytes }
-            ptr_buckets[chosen] = SlotBucket {
-                offset = 0,
-                size_bytes = new_sz,
-                align_bytes = new_al,
-                union_mask = bk.union_mask | mask,
+        var seen_stack = collections.Set[Int].new()
+        for _, sid in liveness.stack_only_val_ids {
+            if sid < 0 || sid >= len(f.vals) {
+                return Err(f"coroutine `{f.name}` stack_only value index {sid} out of bounds (len={len(f.vals)})")
+            }
+            if seen_stack.contains(sid) {
+                return Err(f"coroutine `{f.name}` duplicate stack_only value index {sid}")
+            }
+            if seen_spilled.contains(sid) {
+                return Err(f"coroutine `{f.name}` value index {sid} listed as both spilled and stack_only")
+            }
+            seen_stack.insert(sid)
+        }
+        for vi, v in f.vals {
+            let m = liveness.mask_of(vi)
+            if m < 0 || (m & domain_mask) != m {
+                return Err(
+                    f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has state_mask={m} outside suspend_state_count={liveness.suspend_state_count}"
+                )
+            }
+            if m != 0 && !seen_spilled.contains(vi) {
+                return Err(
+                    f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has nonzero state_mask={m} but is missing from spilled_val_ids"
+                )
+            }
+            if m == 0 && !seen_stack.contains(vi) {
+                return Err(
+                    f"coroutine `{f.name}` value `{v.name}` (idx={vi}) has zero state_mask but is missing from stack_only_val_ids"
+                )
+            }
+        }
+
+        // Separate spilled values into GC-traced pointers vs non-pointers, validating every value & size.
+        var ptr_vals List[(Int, CoroVal, Int)] = []
+        var nonptr_vals List[(Int, CoroVal, Int)] = []
+        var naive_cursor = safe_hdr
+        var any_self_ref = false
+
+        for _, vid in liveness.spilled_val_ids {
+            let v = f.vals[vid]
+            let mask = liveness.mask_of(vid)
+            if mask <= 0 || (mask & domain_mask) != mask {
+                return Err(
+                    f"coroutine `{f.name}` spilled value `{v.name}` has invalid state_mask={mask} for suspend_state_count={liveness.suspend_state_count}"
+                )
+            }
+            if v.size_bytes <= 0 || v.size_bytes > CORO_MAX_SLOT_BYTES {
+                return Err(
+                    f"coroutine `{f.name}` spilled value `{v.name}` has unsupported size_bytes={v.size_bytes} (expected 1..={CORO_MAX_SLOT_BYTES})"
+                )
+            }
+            if !coro_is_pow2_align(v.align_bytes) {
+                return Err(
+                    f"coroutine `{f.name}` spilled value `{v.name}` has unsupported align_bytes={v.align_bytes}"
+                )
+            }
+            let al = v.align_bytes
+            let sz = v.size_bytes
+            if v.has_self_ref {
+                any_self_ref = true
+            }
+            if naive_cursor < 0 || naive_cursor > CORO_MAX_FRAME_BYTES {
+                return Err(f"coroutine `{f.name}` naive frame size overflow before `{v.name}`")
+            }
+            let aligned_n = coro_align_up(naive_cursor, al)
+            if aligned_n > CORO_MAX_FRAME_BYTES - sz {
+                return Err(f"coroutine `{f.name}` naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
+            }
+            naive_cursor = aligned_n + sz
+            if v.is_gc_ptr {
+                ptr_vals.push((vid, v, mask))
+            } else {
+                nonptr_vals.push((vid, v, mask))
+            }
+        }
+        if naive_cursor < 0 || naive_cursor > CORO_MAX_FRAME_BYTES - 8 {
+            return Err(f"coroutine `{f.name}` aligned naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
+        }
+        let naive_bytes = coro_align_up(naive_cursor, 8)
+
+        // Stage 3a: Pack GC pointer buckets FIRST (greedy graph coloring over disjoint state masks).
+        var ptr_buckets List[SlotBucket] = []
+        var ptr_assigns List[(Int, CoroVal, Int, Int)] = []
+        var pi = 0
+        while pi < len(ptr_vals) {
+            let (vid, v, mask) = ptr_vals[pi]
+            let sz = v.size_bytes
+            let al = if v.align_bytes >= 8 { v.align_bytes } else { 8 }
+            var chosen = -1
+            var bi = 0
+            while bi < len(ptr_buckets) {
+                let bk = ptr_buckets[bi]
+                if bk.union_mask >= 0 && mask >= 0 && coro_slots_disjoint(bk.union_mask, mask) {
+                    chosen = bi
+                    break
+                }
+                if bi < 1000000000 { bi += 1 } else { break }
+            }
+            if chosen >= 0 && chosen < len(ptr_buckets) {
+                let bk = ptr_buckets[chosen]
+                let new_sz = if sz > bk.size_bytes { sz } else { bk.size_bytes }
+                let new_al = if al > bk.align_bytes { al } else { bk.align_bytes }
+                ptr_buckets[chosen] = SlotBucket {
+                    offset = 0,
+                    size_bytes = new_sz,
+                    align_bytes = new_al,
+                    union_mask = bk.union_mask | mask,
+                    is_gc_ptr = true,
+                }
+                ptr_assigns.push((vid, v, mask, chosen))
+            } else {
+                let new_idx = len(ptr_buckets)
+                ptr_buckets.push(SlotBucket {
+                        offset = 0,
+                        size_bytes = sz,
+                        align_bytes = al,
+                        union_mask = mask,
+                        is_gc_ptr = true,
+                })
+                ptr_assigns.push((vid, v, mask, new_idx))
+            }
+            if pi < 1000000000 { pi += 1 } else { break }
+        }
+
+        // Assign concrete byte offsets to GC pointer buckets -> defines exact `ptrdata_bytes`.
+        var cursor = safe_hdr
+        var pbi = 0
+        while pbi < len(ptr_buckets) {
+            let bk = ptr_buckets[pbi]
+            if !coro_is_pow2_align(bk.align_bytes) || bk.align_bytes < 8 {
+                return Err(f"coroutine `{f.name}` internal invalid GC pointer bucket alignment {bk.align_bytes}")
+            }
+            if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES {
+                return Err(f"coroutine `{f.name}` GC pointer prefix cursor overflow")
+            }
+            let off = coro_align_up(cursor, bk.align_bytes)
+            if bk.size_bytes <= 0 || bk.size_bytes > CORO_MAX_SLOT_BYTES || off > CORO_MAX_FRAME_BYTES - bk.size_bytes {
+                return Err(f"coroutine `{f.name}` GC pointer bucket overflows {CORO_MAX_FRAME_BYTES}B frame limit")
+            }
+            ptr_buckets[pbi] = SlotBucket {
+                offset = off,
+                size_bytes = bk.size_bytes,
+                align_bytes = bk.align_bytes,
+                union_mask = bk.union_mask,
                 is_gc_ptr = true,
             }
-            ptr_assigns.push((vid, v, mask, chosen))
+            cursor = off + bk.size_bytes
+            if pbi < 1000000000 { pbi += 1 } else { break }
+        }
+        let ptrdata_bytes = if len(ptr_buckets) == 0 {
+            0
         } else {
-            let new_idx = len(ptr_buckets)
-            ptr_buckets.push(SlotBucket {
-                    offset = 0,
-                    size_bytes = sz,
-                    align_bytes = al,
-                    union_mask = mask,
-                    is_gc_ptr = true,
-            })
-            ptr_assigns.push((vid, v, mask, new_idx))
-        }
-        if pi < 1000000000 { pi += 1 } else { break }
-    }
-
-    // Assign concrete byte offsets to GC pointer buckets -> defines exact `ptrdata_bytes`.
-    var cursor = safe_hdr
-    var pbi = 0
-    while pbi < len(ptr_buckets) {
-        let bk = ptr_buckets[pbi]
-        if !coro_is_pow2_align(bk.align_bytes) || bk.align_bytes < 8 {
-            return Err(f"coroutine `{f.name}` internal invalid GC pointer bucket alignment {bk.align_bytes}")
-        }
-        if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES {
-            return Err(f"coroutine `{f.name}` GC pointer prefix cursor overflow")
-        }
-        let off = coro_align_up(cursor, bk.align_bytes)
-        if bk.size_bytes <= 0 || bk.size_bytes > CORO_MAX_SLOT_BYTES || off > CORO_MAX_FRAME_BYTES - bk.size_bytes {
-            return Err(f"coroutine `{f.name}` GC pointer bucket overflows {CORO_MAX_FRAME_BYTES}B frame limit")
-        }
-        ptr_buckets[pbi] = SlotBucket {
-            offset = off,
-            size_bytes = bk.size_bytes,
-            align_bytes = bk.align_bytes,
-            union_mask = bk.union_mask,
-            is_gc_ptr = true,
-        }
-        cursor = off + bk.size_bytes
-        if pbi < 1000000000 { pbi += 1 } else { break }
-    }
-    let ptrdata_bytes = if len(ptr_buckets) == 0 {
-        0
-    } else {
-        if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES - 8 {
-            return Err(f"coroutine `{f.name}` aligned ptrdata_bytes exceeds {CORO_MAX_FRAME_BYTES}B limit")
-        }
-        coro_align_up(cursor, 8)
-    }
-    let nonptr_start = if ptrdata_bytes > safe_hdr { ptrdata_bytes } else { safe_hdr }
-
-    // Stage 3b: Pack non-pointer buckets AFTER `ptrdata_bytes` using Disjoint-State Union coloring.
-    var np_buckets List[SlotBucket] = []
-    var np_assigns List[(Int, CoroVal, Int, Int)] = []
-    var ni = 0
-    while ni < len(nonptr_vals) {
-        let (vid, v, mask) = nonptr_vals[ni]
-        let sz = v.size_bytes
-        let al = v.align_bytes
-        var chosen = -1
-        var bi = 0
-        while bi < len(np_buckets) {
-            let bk = np_buckets[bi]
-            if bk.union_mask >= 0 && mask >= 0 && coro_slots_disjoint(bk.union_mask, mask) {
-                chosen = bi
-                break
+            if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES - 8 {
+                return Err(f"coroutine `{f.name}` aligned ptrdata_bytes exceeds {CORO_MAX_FRAME_BYTES}B limit")
             }
-            if bi < 1000000000 { bi += 1 } else { break }
+            coro_align_up(cursor, 8)
         }
-        if chosen >= 0 && chosen < len(np_buckets) {
-            let bk = np_buckets[chosen]
-            let new_sz = if sz > bk.size_bytes { sz } else { bk.size_bytes }
-            let new_al = if al > bk.align_bytes { al } else { bk.align_bytes }
-            np_buckets[chosen] = SlotBucket {
-                offset = 0,
-                size_bytes = new_sz,
-                align_bytes = new_al,
-                union_mask = bk.union_mask | mask,
+        let nonptr_start = if ptrdata_bytes > safe_hdr { ptrdata_bytes } else { safe_hdr }
+
+        // Stage 3b: Pack non-pointer buckets AFTER `ptrdata_bytes` using Disjoint-State Union coloring.
+        var np_buckets List[SlotBucket] = []
+        var np_assigns List[(Int, CoroVal, Int, Int)] = []
+        var ni = 0
+        while ni < len(nonptr_vals) {
+            let (vid, v, mask) = nonptr_vals[ni]
+            let sz = v.size_bytes
+            let al = v.align_bytes
+            var chosen = -1
+            var bi = 0
+            while bi < len(np_buckets) {
+                let bk = np_buckets[bi]
+                if bk.union_mask >= 0 && mask >= 0 && coro_slots_disjoint(bk.union_mask, mask) {
+                    chosen = bi
+                    break
+                }
+                if bi < 1000000000 { bi += 1 } else { break }
+            }
+            if chosen >= 0 && chosen < len(np_buckets) {
+                let bk = np_buckets[chosen]
+                let new_sz = if sz > bk.size_bytes { sz } else { bk.size_bytes }
+                let new_al = if al > bk.align_bytes { al } else { bk.align_bytes }
+                np_buckets[chosen] = SlotBucket {
+                    offset = 0,
+                    size_bytes = new_sz,
+                    align_bytes = new_al,
+                    union_mask = bk.union_mask | mask,
+                    is_gc_ptr = false,
+                }
+                np_assigns.push((vid, v, mask, chosen))
+            } else {
+                let new_idx = len(np_buckets)
+                np_buckets.push(SlotBucket {
+                        offset = 0,
+                        size_bytes = sz,
+                        align_bytes = al,
+                        union_mask = mask,
+                        is_gc_ptr = false,
+                })
+                np_assigns.push((vid, v, mask, new_idx))
+            }
+            if ni < 1000000000 { ni += 1 } else { break }
+        }
+
+        var np_cursor = nonptr_start
+        var npbi = 0
+        while npbi < len(np_buckets) {
+            let bk = np_buckets[npbi]
+            if !coro_is_pow2_align(bk.align_bytes) {
+                return Err(f"coroutine `{f.name}` internal invalid scalar bucket alignment {bk.align_bytes}")
+            }
+            if np_cursor < 0 || np_cursor > CORO_MAX_FRAME_BYTES {
+                return Err(f"coroutine `{f.name}` scalar frame cursor overflow")
+            }
+            let off = coro_align_up(np_cursor, bk.align_bytes)
+            if bk.size_bytes <= 0 || bk.size_bytes > CORO_MAX_SLOT_BYTES || off > CORO_MAX_FRAME_BYTES - bk.size_bytes {
+                return Err(f"coroutine `{f.name}` scalar bucket overflows {CORO_MAX_FRAME_BYTES}B frame limit")
+            }
+            np_buckets[npbi] = SlotBucket {
+                offset = off,
+                size_bytes = bk.size_bytes,
+                align_bytes = bk.align_bytes,
+                union_mask = bk.union_mask,
                 is_gc_ptr = false,
             }
-            np_assigns.push((vid, v, mask, chosen))
-        } else {
-            let new_idx = len(np_buckets)
-            np_buckets.push(SlotBucket {
-                    offset = 0,
-                    size_bytes = sz,
-                    align_bytes = al,
-                    union_mask = mask,
-                    is_gc_ptr = false,
-            })
-            np_assigns.push((vid, v, mask, new_idx))
+            np_cursor = off + bk.size_bytes
+            if npbi < 1000000000 { npbi += 1 } else { break }
         }
-        if ni < 1000000000 { ni += 1 } else { break }
-    }
+        if np_cursor < 0 || np_cursor > CORO_MAX_FRAME_BYTES - 8 {
+            return Err(f"coroutine `{f.name}` aligned total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
+        }
+        let total_bytes = coro_align_up(np_cursor, 8)
 
-    var np_cursor = nonptr_start
-    var npbi = 0
-    while npbi < len(np_buckets) {
-        let bk = np_buckets[npbi]
-        if !coro_is_pow2_align(bk.align_bytes) {
-            return Err(f"coroutine `{f.name}` internal invalid scalar bucket alignment {bk.align_bytes}")
-        }
-        if np_cursor < 0 || np_cursor > CORO_MAX_FRAME_BYTES {
-            return Err(f"coroutine `{f.name}` scalar frame cursor overflow")
-        }
-        let off = coro_align_up(np_cursor, bk.align_bytes)
-        if bk.size_bytes <= 0 || bk.size_bytes > CORO_MAX_SLOT_BYTES || off > CORO_MAX_FRAME_BYTES - bk.size_bytes {
-            return Err(f"coroutine `{f.name}` scalar bucket overflows {CORO_MAX_FRAME_BYTES}B frame limit")
-        }
-        np_buckets[npbi] = SlotBucket {
-            offset = off,
-            size_bytes = bk.size_bytes,
-            align_bytes = bk.align_bytes,
-            union_mask = bk.union_mask,
-            is_gc_ptr = false,
-        }
-        np_cursor = off + bk.size_bytes
-        if npbi < 1000000000 { npbi += 1 } else { break }
-    }
-    if np_cursor < 0 || np_cursor > CORO_MAX_FRAME_BYTES - 8 {
-        return Err(f"coroutine `{f.name}` aligned total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
-    }
-    let total_bytes = coro_align_up(np_cursor, 8)
-
-    // Materialize `PackedSlot` records using the single validated `v.size_bytes`.
-    var slots List[PackedSlot] = []
-    var pai = 0
-    while pai < len(ptr_assigns) {
-        let (vid, v, mask, bk_idx) = ptr_assigns[pai]
-        if bk_idx >= 0 && bk_idx < len(ptr_buckets) {
-            let bk = ptr_buckets[bk_idx]
-            slots.push(PackedSlot {
-                    val_id = vid,
-                    name = v.name,
-                    offset = bk.offset,
-                    size_bytes = v.size_bytes,
-                    align_bytes = bk.align_bytes,
-                    is_gc_ptr = true,
-                    state_mask = mask,
-                    shared_bucket = bk_idx,
-            })
-        }
-        if pai < 1000000000 { pai += 1 } else { break }
-    }
-    let ptr_bk_count = len(ptr_buckets)
-    var npai = 0
-    while npai < len(np_assigns) {
-        let (vid, v, mask, bk_idx) = np_assigns[npai]
-        if bk_idx >= 0 && bk_idx < len(np_buckets) {
-            let bk = np_buckets[bk_idx]
-            let global_bk = if ptr_bk_count < 1000000 && bk_idx < 1000000 { ptr_bk_count + bk_idx } else { bk_idx }
-            slots.push(PackedSlot {
-                    val_id = vid,
-                    name = v.name,
-                    offset = bk.offset,
-                    size_bytes = v.size_bytes,
-                    align_bytes = bk.align_bytes,
-                    is_gc_ptr = false,
-                    state_mask = mask,
-                    shared_bucket = global_bk,
-            })
-        }
-        if npai < 1000000000 { npai += 1 } else { break }
-    }
-
-    // Stage 4: Build per-state exact GC pointer offset maps + Pull/MVS-Push descriptor metadata.
-    var gc_maps List[StateGcMap] = []
-    var st = 0
-    while st < liveness.suspend_state_count {
-        let sbit = coro_state_bit(st)
-        var offs List[Int] = []
-        for _, sl in slots {
-            if sl.is_gc_ptr && (sl.state_mask & sbit) != 0 {
-                offs.push(sl.offset)
+        // Materialize `PackedSlot` records using the single validated `v.size_bytes`.
+        var slots List[PackedSlot] = []
+        var pai = 0
+        while pai < len(ptr_assigns) {
+            let (vid, v, mask, bk_idx) = ptr_assigns[pai]
+            if bk_idx >= 0 && bk_idx < len(ptr_buckets) {
+                let bk = ptr_buckets[bk_idx]
+                slots.push(PackedSlot {
+                        val_id = vid,
+                        name = v.name,
+                        offset = bk.offset,
+                        size_bytes = v.size_bytes,
+                        align_bytes = bk.align_bytes,
+                        is_gc_ptr = true,
+                        state_mask = mask,
+                        shared_bucket = bk_idx,
+                })
             }
+            if pai < 1000000000 { pai += 1 } else { break }
         }
-        gc_maps.push(StateGcMap {
-                state_id = st,
-                gc_ptr_offsets = offs,
-        })
-        st += 1
+        let ptr_bk_count = len(ptr_buckets)
+        var npai = 0
+        while npai < len(np_assigns) {
+            let (vid, v, mask, bk_idx) = np_assigns[npai]
+            if bk_idx >= 0 && bk_idx < len(np_buckets) {
+                let bk = np_buckets[bk_idx]
+                let global_bk = if ptr_bk_count < 1000000 && bk_idx < 1000000 { ptr_bk_count + bk_idx } else { bk_idx }
+                slots.push(PackedSlot {
+                        val_id = vid,
+                        name = v.name,
+                        offset = bk.offset,
+                        size_bytes = v.size_bytes,
+                        align_bytes = bk.align_bytes,
+                        is_gc_ptr = false,
+                        state_mask = mask,
+                        shared_bucket = global_bk,
+                })
+            }
+            if npai < 1000000000 { npai += 1 } else { break }
+        }
+
+        // Stage 4: Build per-state exact GC pointer offset maps + Pull/MVS-Push descriptor metadata.
+        var gc_maps List[StateGcMap] = []
+        var st = 0
+        while st < liveness.suspend_state_count {
+            let sbit = coro_state_bit(st)
+            var offs List[Int] = []
+            for _, sl in slots {
+                if sl.is_gc_ptr && (sl.state_mask & sbit) != 0 {
+                    offs.push(sl.offset)
+                }
+            }
+            gc_maps.push(StateGcMap {
+                    state_id = st,
+                    gc_ptr_offsets = offs,
+            })
+            st += 1
+        }
+
+        let savings = if naive_bytes > 0 && naive_bytes <= CORO_MAX_FRAME_BYTES && total_bytes >= 0
+            && total_bytes <= naive_bytes {
+            coro_frame_savings_pct(naive_bytes, total_bytes)
+        } else {
+            0
+        }
+        let movable = coro_mvs_trivially_movable(any_self_ref, f.has_pinned_borrow)
+        let model = if f.is_push_mvs { CoroModel.MvsPushBased } else { CoroModel.PullBased }
+        let try_sync = movable && total_bytes <= 4096
+
+        let layout = CoroFrameLayout {
+            fn_name = f.name,
+            model,
+            header_bytes = safe_hdr,
+            ptrdata_bytes,
+            total_bytes,
+            naive_bytes,
+            savings_pct = savings,
+            slots,
+            stack_only_count = len(liveness.stack_only_val_ids),
+            state_gc_maps = gc_maps,
+            is_trivially_movable = movable,
+            try_sync_eligible = try_sync,
+        }
+
+        if !layout.verify_against_liveness(f, liveness) {
+            return Err(f"coroutine `{f.name}` packed frame failed post-pack invariant verification")
+        }
+        Ok(layout)
     }
 
-    let savings = if naive_bytes > 0 && naive_bytes <= CORO_MAX_FRAME_BYTES && total_bytes >= 0
-        && total_bytes <= naive_bytes {
-        coro_frame_savings_pct(naive_bytes, total_bytes)
-    } else {
-        0
+    /// Complete fail-closed coroutine frame pipeline:
+    /// `self.validate_cfg() -> self.compute_liveness() -> self.pack_frame(...) -> verify_against_liveness()`.
+    pub pure fn compile_frame(self, header_bytes Int) Result[CoroFrameLayout, Text] {
+        discard self.validate_cfg()?
+        let liveness = self.compute_liveness()?
+        self.pack_frame(liveness, header_bytes)
     }
-    let movable = coro_mvs_trivially_movable(any_self_ref, f.has_pinned_borrow)
-    let model = if f.is_push_mvs { CoroModel.MvsPushBased } else { CoroModel.PullBased }
-    let try_sync = movable && total_bytes <= 4096
-
-    let layout = CoroFrameLayout {
-        fn_name = f.name,
-        model,
-        header_bytes = safe_hdr,
-        ptrdata_bytes,
-        total_bytes,
-        naive_bytes,
-        savings_pct = savings,
-        slots,
-        stack_only_count = len(liveness.stack_only_val_ids),
-        state_gc_maps = gc_maps,
-        is_trivially_movable = movable,
-        try_sync_eligible = try_sync,
-    }
-
-    if !layout.verify_against_liveness(f, liveness) {
-        return Err(f"coroutine `{f.name}` packed frame failed post-pack invariant verification")
-    }
-    Ok(layout)
-}
-
-/// Complete fail-closed coroutine frame pipeline:
-/// `CoroMirFn -> validate_cfg() -> compute_liveness() -> pack_coro_frame() -> verify_against_liveness()`.
-pub pure fn compile_coro_frame(f CoroMirFn, header_bytes Int) Result[CoroFrameLayout, Text] {
-    discard f.validate_cfg()?
-    let liveness = f.compute_liveness()?
-    pack_coro_frame(f, liveness, header_bytes)
 }

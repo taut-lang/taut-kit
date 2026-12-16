@@ -29,21 +29,30 @@ jobs:
       - name: Check Taut Formatting
         run: taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
 
-      - name: Tier-1 Formal Verification (All 9 Packages + 3 Tools + `--strict-overflow`)
+      - name: Tier-1 Formal Verification (All 9 Packages + 4 Tools, Unified D-08 Checked Overflow)
         run: |
-          taut check coro_kit/kernels.taut --strict-overflow
+          taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages
           # (`diag`, `verifykit`, `testkit`, `benchkit`, `coro_kit`, `cli_kit`, `lsp_kit`, `fmt_lint`, `kova_sdk`).
           taut check tests/unit_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
+          taut check tools/lint_oop/main.taut
+
+      - name: OOP Style & D-54/D-76 Anti-Backsliding Lint (9 Packages)
+        run: |
+          mkdir -p build
+          taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
+          ./build/lint_oop
 
       - name: Marmot Source Token-Hash Pins (38/38 + --self-test)
         run: |
           mkdir -p build
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
+          taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
+          ./build/lint_oop
 
       - name: Pure-Taut Unit Tests (9 Packages — Kova + LLVM AOT Perceus live=0)
         run: |
@@ -97,7 +106,7 @@ jobs:
       - name: Check Formatting & Tier-1 Verification (All 9 Packages)
         run: |
           taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
-          taut check coro_kit/kernels.taut --strict-overflow
+          taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut
 
@@ -108,6 +117,8 @@ jobs:
           ./build/verify_lean4
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
+          taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
+          ./build/lint_oop
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |
@@ -149,7 +160,7 @@ jobs:
       - name: Verify, Pins, Unit Tests & DocTests
         run: |
           mkdir -p build
-          taut check coro_kit/kernels.taut --strict-overflow
+          taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
@@ -185,7 +196,7 @@ jobs:
           function Check-Exit([string]$label) {
             if ($LASTEXITCODE -ne 0) { throw "$label failed with exit code $LASTEXITCODE" }
           }
-          taut check coro_kit/kernels.taut --strict-overflow; Check-Exit "check coro_kit kernels"
+          taut check coro_kit/kernels.taut; Check-Exit "check coro_kit kernels"
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut; Check-Exit "check all 9 packages via unit_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
