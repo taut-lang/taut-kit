@@ -93,19 +93,19 @@ impl TargetTriple {
 
     pub pure fn from_name(name Text) Result[TargetTriple, Text] {
         let s = name.trim()
-        if s == "macos-arm64" || s == "aarch64-macos" || s == "arm64-apple-darwin" {
+        if s.match("macos-arm64" | "aarch64-macos" | "arm64-apple-darwin") {
             Ok(TargetTriple.macos_arm64())
-        } else if s == "linux-x86_64" || s == "x86_64-linux" || s == "x86_64-unknown-linux-gnu" {
+        } else if s.match("linux-x86_64" | "x86_64-linux" | "x86_64-unknown-linux-gnu") {
             Ok(TargetTriple.linux_x86_64())
-        } else if s == "linux-arm64" || s == "aarch64-linux" || s == "aarch64-unknown-linux-gnu" {
+        } else if s.match("linux-arm64" | "aarch64-linux" | "aarch64-unknown-linux-gnu") {
             Ok(TargetTriple.linux_arm64())
-        } else if s == "linux-riscv64" || s == "riscv64-linux" || s == "riscv64gc-unknown-linux-gnu" {
+        } else if s.match("linux-riscv64" | "riscv64-linux" | "riscv64gc-unknown-linux-gnu") {
             Ok(TargetTriple.linux_riscv64())
-        } else if s == "windows-x86_64" || s == "windows-amd64" || s == "x86_64-windows" {
+        } else if s.match("windows-x86_64" | "windows-amd64" | "x86_64-windows") {
             Ok(TargetTriple.windows_x86_64())
         } else if s == "windows-arm64" || s == "aarch64-windows" {
             Ok(TargetTriple.windows_arm64())
-        } else if s == "wasm32" || s == "wasm32-unknown-unknown" || s == "wasm32-wasi" {
+        } else if s.match("wasm32" | "wasm32-unknown-unknown" | "wasm32-wasi") {
             Ok(TargetTriple.wasm32())
         } else {
             Err(f"unsupported Kova target triple `{s}`")

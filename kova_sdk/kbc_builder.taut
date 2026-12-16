@@ -174,31 +174,28 @@ record KbcBr {
 /// Derives and verifies the canonical operand encoding mode for a `.kbc` v1 opcode so callers
 /// cannot pass `MK_RAW` to bypass register or branch target validation.
 pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
-    if op == K_OP_CONST_INT || op == K_OP_CONST_FLT || op == K_OP_STACK_SLOT || op == K_OP_UNREACH {
+    if op.match(K_OP_CONST_INT | K_OP_CONST_FLT | K_OP_STACK_SLOT | K_OP_UNREACH) {
         if requested_mk != MK_RAW {
             return Err(f"KBC op {op} requires MK_RAW operand mode (got {requested_mk})")
         }
         return Ok(MK_RAW)
     }
-    if op == K_OP_LOAD || op == K_OP_ZEXT || op == K_OP_SEXT || op == K_OP_TRUNC
-        || op == K_OP_FNEG || op == K_OP_SITOFP || op == K_OP_FPTOSI || op == K_OP_BITCAST
-    {
+    if op.match(K_OP_LOAD | K_OP_ZEXT | K_OP_SEXT | K_OP_TRUNC | K_OP_FNEG | K_OP_SITOFP | K_OP_FPTOSI | K_OP_BITCAST) {
         if requested_mk != MK_A0_VID {
             return Err(f"KBC op {op} requires MK_A0_VID operand mode (got {requested_mk})")
         }
         return Ok(MK_A0_VID)
     }
-    if op == K_OP_ADD || op == K_OP_SUB || op == K_OP_MUL || op == K_OP_SDIV || op == K_OP_SREM
-        || op == K_OP_AND || op == K_OP_OR || op == K_OP_XOR || op == K_OP_SHL || op == K_OP_LSHR
-        || op == K_OP_ASHR || op == K_OP_ICMP || op == K_OP_PTR_ADD || op == K_OP_STORE
-        || op == K_OP_FADD || op == K_OP_FSUB || op == K_OP_FMUL || op == K_OP_FDIV || op == K_OP_FCMP
-    {
+    if op.match(
+        K_OP_ADD | K_OP_SUB | K_OP_MUL | K_OP_SDIV | K_OP_SREM | K_OP_AND | K_OP_OR | K_OP_XOR | K_OP_SHL | K_OP_LSHR
+        | K_OP_ASHR | K_OP_ICMP | K_OP_PTR_ADD | K_OP_STORE | K_OP_FADD | K_OP_FSUB | K_OP_FMUL | K_OP_FDIV | K_OP_FCMP
+    ) {
         if requested_mk != MK_A0_A1_VID {
             return Err(f"KBC op {op} requires MK_A0_A1_VID operand mode (got {requested_mk})")
         }
         return Ok(MK_A0_A1_VID)
     }
-    if op == K_OP_CALL || op == K_OP_RET || op == K_OP_SELECT || op == K_OP_INTRIN {
+    if op.match(K_OP_CALL | K_OP_RET | K_OP_SELECT | K_OP_INTRIN) {
         if requested_mk != MK_POOL_A0_A1 {
             return Err(f"KBC op {op} requires MK_POOL_A0_A1 operand mode (got {requested_mk})")
         }
@@ -397,7 +394,7 @@ impl KbcBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
-        if (canonical_mk == MK_A0_VID || canonical_mk == MK_BR || canonical_mk == MK_CALL_IND) && a0 == vid {
+        if canonical_mk.match(MK_A0_VID | MK_BR | MK_CALL_IND) && a0 == vid {
             let msg = f"KBC emit failed in `{self.fn_name}`: self-referential operand v{a0}"
             self.errors.push(msg)
             return Err(msg)

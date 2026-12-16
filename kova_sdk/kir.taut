@@ -209,7 +209,7 @@ impl KirFuncBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
-        if !(align == 1 || align == 2 || align == 4 || align == 8 || align == 16) {
+        if !align.match(1 | 2 | 4 | 8 | 16) {
             let msg = f"KIR stack slot `{name}` alignment {align} must be power of two in 1..=16"
             self.errors.push(msg)
             return Err(msg)

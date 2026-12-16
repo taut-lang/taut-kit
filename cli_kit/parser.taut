@@ -152,17 +152,11 @@ pub record ParsedArgs {
 
 impl ParsedArgs {
     pub pure fn has_flag(self, long_name Text) Bool {
-        match self.bool_flags.get(long_name) {
-            Some(v) => v
-            None => false
-        }
+        self.bool_flags.get(long_name) ?? false
     }
 
     pub pure fn get_values(self, long_name Text) List[Text] {
-        match self.value_flags.get(long_name) {
-            Some(vs) => vs
-            None => []
-        }
+        self.value_flags.get(long_name) ?? []
     }
 
     pub pure fn get_value(self, long_name Text) Option[Text] {
@@ -433,10 +427,7 @@ impl CliApp {
                                 i += 1
                                 v = argv[i]
                             }
-                            var cur = match vals.get(spec.long_name) {
-                                Some(xs) => xs
-                                None => []
-                            }
+                            var cur = vals.get(spec.long_name) ?? []
                             if spec.is_repeatable() {
                                 cur.push(v)
                             } else {
@@ -464,10 +455,7 @@ impl CliApp {
                             }
                             i += 1
                             let v = argv[i]
-                            var cur = match vals.get(spec.long_name) {
-                                Some(xs) => xs
-                                None => []
-                            }
+                            var cur = vals.get(spec.long_name) ?? []
                             if spec.is_repeatable() {
                                 cur.push(v)
                             } else {

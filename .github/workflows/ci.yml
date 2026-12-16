@@ -29,7 +29,7 @@ jobs:
       - name: Check Taut Formatting
         run: taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_sdk tests tools
 
-      - name: Tier-1 Formal Verification (All 9 Packages + 4 Tools, Unified D-08 Checked Overflow)
+      - name: Tier-1 Formal Verification (All 9 Packages + 5 Tools, Unified D-08 Checked Overflow)
         run: |
           taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages
@@ -39,20 +39,21 @@ jobs:
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
           taut check tools/lint_oop/main.taut
+          taut check tools/lint_style/main.taut
 
-      - name: OOP Style & D-54/D-76 Anti-Backsliding Lint (9 Packages)
+      - name: OOP & Idiomatic Style Lint (S001–S041, All Packages & Tools)
         run: |
           mkdir -p build
           taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
           ./build/lint_oop
+          taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
+          ./build/lint_style .
 
       - name: Marmot Source Token-Hash Pins (38/38 + --self-test)
         run: |
           mkdir -p build
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
-          taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
-          ./build/lint_oop
 
       - name: Pure-Taut Unit Tests (9 Packages — Kova + LLVM AOT Perceus live=0)
         run: |
@@ -119,6 +120,8 @@ jobs:
           ./build/check_pins --self-test
           taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
           ./build/lint_oop
+          taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
+          ./build/lint_style .
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |

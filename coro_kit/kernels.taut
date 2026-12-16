@@ -8,6 +8,7 @@ import std.verify
 /// Validates supported coroutine slot power-of-two alignments (1..=64 bytes).
 @verify.checkfree
 pub pure fn coro_is_pow2_align(align Int) Bool {
+    // lint:allow(S011)
     align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64
 }
 
@@ -18,7 +19,7 @@ pub pure fn coro_align_up(
     off Int where 0 <= self && self <= 1000000000,
     align Int where 1 <= self && self <= 64
 ) Int
-    requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64
+    requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 // lint:allow(S011)
     ensures result >= off && result < off + align && (result % align) == 0
 {
     if align == 1 {
