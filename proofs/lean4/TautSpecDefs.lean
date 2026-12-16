@@ -535,12 +535,24 @@ def SuspendEffect_tag (self : SuspendEffect) : Int :=
 theorem taut_obl_SuspendEffect_tag_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_tag self); ((result ≥ 0) ∧ (result ≤ 2))) := by
   cases self <;> decide
 
+def SuspendEffect_from_tag (v : Int) : (Option SuspendEffect) :=
+  (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)
+
+def SuspendEffect_name (self : SuspendEffect) : String :=
+  (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
+
 def CoroModel_tag (self : CoroModel) : Int :=
   (match self with | CoroModel.PullBased => 0 | CoroModel.MvsPushBased => 1)
 
 -- Taut Obligation: CoroModel_tag::ensures_0 [ensures] sha256=5a1167258722ed19
 theorem taut_obl_CoroModel_tag_ensures_0 (self : CoroModel) : (let result := (CoroModel_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
   cases self <;> decide
+
+def CoroModel_from_tag (v : Int) : (Option CoroModel) :=
+  (match v with | 0 => (Option.some CoroModel.PullBased) | 1 => (Option.some CoroModel.MvsPushBased) | _ => Option.none)
+
+def CoroModel_name (self : CoroModel) : String :=
+  (match self with | CoroModel.PullBased => "PullBased" | CoroModel.MvsPushBased => "MvsPushBased")
 
 def SuspendEffect_to_int (self : SuspendEffect) : Int :=
   (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
@@ -651,7 +663,7 @@ def coro_pack_frame_header (state_id : Int) (is_mvs_push : Int) (is_movable : In
 theorem taut_obl_coro_pack_frame_header_ensures_0 (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) (h_ref_state_id : ((0 ≤ state_id) ∧ (state_id < 60))) (h_ref_is_mvs_push : ((0 ≤ is_mvs_push) ∧ (is_mvs_push ≤ 1))) (h_ref_is_movable : ((0 ≤ is_movable) ∧ (is_movable ≤ 1))) (h_ref_try_sync : ((0 ≤ try_sync) ∧ (try_sync ≤ 1))) (h_ref_ptr_slots : ((0 ≤ ptr_slots) ∧ (ptr_slots ≤ 4095))) : (let result := (coro_pack_frame_header state_id is_mvs_push is_movable try_sync ptr_slots); ((tautBand result 65535) = state_id)) := by
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
-  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_and_or]
+  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_and_or]
   rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi0 _ 19 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 18 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 17 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 16 16 (by omega) (by omega), taut_bv_extract_self0 state_id 16 (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
@@ -659,7 +671,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_0 (state_id : Int) (is_mvs_push 
 theorem taut_obl_coro_pack_frame_header_ensures_1 (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) (h_ref_state_id : ((0 ≤ state_id) ∧ (state_id < 60))) (h_ref_is_mvs_push : ((0 ≤ is_mvs_push) ∧ (is_mvs_push ≤ 1))) (h_ref_is_movable : ((0 ≤ is_movable) ∧ (is_movable ≤ 1))) (h_ref_try_sync : ((0 ≤ try_sync) ∧ (try_sync ≤ 1))) (h_ref_ptr_slots : ((0 ≤ ptr_slots) ∧ (ptr_slots ≤ 4095))) : (let result := (coro_pack_frame_header state_id is_mvs_push is_movable try_sync ptr_slots); ((tautBand (tautShr result 16) 1) = is_mvs_push)) := by
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
-  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
+  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
   rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 16 1 (by omega) (by omega), taut_bv_disjoint_hi _ 18 16 1 (by omega) (by omega), taut_bv_disjoint_hi _ 17 16 1 (by omega) (by omega), taut_bv_extract_masked_self is_mvs_push 16 1 (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 16 1 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
@@ -667,7 +679,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_1 (state_id : Int) (is_mvs_push 
 theorem taut_obl_coro_pack_frame_header_ensures_2 (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) (h_ref_state_id : ((0 ≤ state_id) ∧ (state_id < 60))) (h_ref_is_mvs_push : ((0 ≤ is_mvs_push) ∧ (is_mvs_push ≤ 1))) (h_ref_is_movable : ((0 ≤ is_movable) ∧ (is_movable ≤ 1))) (h_ref_try_sync : ((0 ≤ try_sync) ∧ (try_sync ≤ 1))) (h_ref_ptr_slots : ((0 ≤ ptr_slots) ∧ (ptr_slots ≤ 4095))) : (let result := (coro_pack_frame_header state_id is_mvs_push is_movable try_sync ptr_slots); ((tautBand (tautShr result 17) 1) = is_movable)) := by
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
-  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
+  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
   rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 17 1 (by omega) (by omega), taut_bv_disjoint_hi _ 18 17 1 (by omega) (by omega), taut_bv_extract_masked_self is_movable 17 1 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 17 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 17 1 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
@@ -675,7 +687,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_2 (state_id : Int) (is_mvs_push 
 theorem taut_obl_coro_pack_frame_header_ensures_3 (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) (h_ref_state_id : ((0 ≤ state_id) ∧ (state_id < 60))) (h_ref_is_mvs_push : ((0 ≤ is_mvs_push) ∧ (is_mvs_push ≤ 1))) (h_ref_is_movable : ((0 ≤ is_movable) ∧ (is_movable ≤ 1))) (h_ref_try_sync : ((0 ≤ try_sync) ∧ (try_sync ≤ 1))) (h_ref_ptr_slots : ((0 ≤ ptr_slots) ∧ (ptr_slots ≤ 4095))) : (let result := (coro_pack_frame_header state_id is_mvs_push is_movable try_sync ptr_slots); ((tautBand (tautShr result 18) 1) = try_sync)) := by
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
-  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
+  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
   rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 18 1 (by omega) (by omega), taut_bv_extract_masked_self try_sync 18 1 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 17 18 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 18 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 18 1 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
@@ -683,7 +695,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_3 (state_id : Int) (is_mvs_push 
 theorem taut_obl_coro_pack_frame_header_ensures_4 (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) (h_ref_state_id : ((0 ≤ state_id) ∧ (state_id < 60))) (h_ref_is_mvs_push : ((0 ≤ is_mvs_push) ∧ (is_mvs_push ≤ 1))) (h_ref_is_movable : ((0 ≤ is_movable) ∧ (is_movable ≤ 1))) (h_ref_try_sync : ((0 ≤ try_sync) ∧ (try_sync ≤ 1))) (h_ref_ptr_slots : ((0 ≤ ptr_slots) ∧ (ptr_slots ≤ 4095))) : (let result := (coro_pack_frame_header state_id is_mvs_push is_movable try_sync ptr_slots); ((tautBand (tautShr result 19) 4095) = ptr_slots)) := by
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
-  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
+  simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
   rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_extract_masked_self ptr_slots 19 12 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 18 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 17 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 19 12 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
@@ -720,17 +732,5 @@ def CoroModel_label (self : CoroModel) : String :=
 
 def CoroModel_display (self : CoroModel) : String :=
   (CoroModel_label self)
-
-def SuspendEffect_from_tag (v : Int) : (Option SuspendEffect) :=
-  (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)
-
-def SuspendEffect_name (self : SuspendEffect) : String :=
-  (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
-
-def CoroModel_from_tag (v : Int) : (Option CoroModel) :=
-  (match v with | 0 => (Option.some CoroModel.PullBased) | 1 => (Option.some CoroModel.MvsPushBased) | _ => Option.none)
-
-def CoroModel_name (self : CoroModel) : String :=
-  (match self with | CoroModel.PullBased => "PullBased" | CoroModel.MvsPushBased => "MvsPushBased")
 
 end kernels
