@@ -9,7 +9,7 @@ on:
 jobs:
   macos-arm64:
     name: macOS ARM64 (Fmt, Verify 9 Pkgs, Pins 38/38, DocTests, Kova + AOT live=0)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
