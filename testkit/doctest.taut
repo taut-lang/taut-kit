@@ -217,7 +217,7 @@ pub pure fn wrap_doctest_snippet(code Text) Text {
 }
 
 pure fn is_path_token_boundary(b Int) Bool {
-    b == 47 || b == 92 || b == 32 || b == 9 || b == 39 || b == 34 || b == 96
+    b.match(47 | 92 | 32 | 9 | 39 | 34 | 96)
 }
 
 pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) Bool {

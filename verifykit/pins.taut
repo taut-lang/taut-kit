@@ -76,7 +76,7 @@ pure fn has_ascii_ws(s Text) Bool {
     var i = 0
     while i < n {
         let b = s.byte_at(i)
-        if b == 32 || b == 9 || b == 10 || b == 13 {
+        if b.match(32 | 9 | 10 | 13) {
             return true
         }
         if i < 1000000 { i += 1 } else { break }
@@ -354,15 +354,7 @@ pure fn is_pin_ident_tok(tok Text) Bool {
 }
 
 pure fn is_fn_modifier_tok(tok Text) Bool {
-    tok == "pub"
-        || tok == "pure"
-        || tok == "async"
-        || tok == "unsafe"
-        || tok == "extern"
-        || tok == "comptime"
-        || tok == "ghost"
-        || tok == "proof"
-        || tok == "inline"
+    tok.match("pub" | "pure" | "async" | "unsafe" | "extern" | "comptime" | "ghost" | "proof" | "inline")
 }
 
 /// Tokenizes Taut source stripping all whitespace and `//` / `/* ... */` comments.
@@ -372,7 +364,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
     var i = 0
     while i < n {
         let b = src.byte_at(i)
-        if b == 32 || b == 9 || b == 10 || b == 13 {
+        if b.match(32 | 9 | 10 | 13) {
             if i < 1000000000 { i += 1 } else { break }
             continue
         }
@@ -555,30 +547,14 @@ pure fn skip_balanced_pair(toks List[Text], open_idx Int, open_tok Text, close_t
 }
 
 pure fn is_contract_clause_kw(tk Text) Bool {
-    tk == "requires" || tk == "ensures" || tk == "where" || tk == "decreases"
+    tk.match("requires" | "ensures" | "where" | "decreases")
 }
 
 pure fn is_contract_continuation_tok(tk Text) Bool {
-    tk == "{"
-        || tk == "else"
-        || is_contract_clause_kw(tk)
-        || tk == "&&"
-        || tk == "||"
-        || tk == "=="
-        || tk == "!="
-        || tk == "=>"
-        || tk == "<"
-        || tk == "<="
-        || tk == ">"
-        || tk == ">="
-        || tk == "+"
-        || tk == "-"
-        || tk == "*"
-        || tk == "/"
-        || tk == "%"
-        || tk == "."
-        || tk == ","
-        || tk == "??"
+    is_contract_clause_kw(tk)
+        || tk.match(
+        "{" | "else" | "&&" | "||" | "==" | "!=" | "=>" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%" | "." | "," | "??"
+    )
 }
 
 /// Grammar-aware function-body locator starting at `fn_idx` (`toks[fn_idx] == "fn"`).

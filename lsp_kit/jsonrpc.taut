@@ -190,12 +190,7 @@ impl JsonRpcStream {
         } else {
             ""
         }
-        let content_len = match JsonRpcCodec.parse_content_length(header_block) {
-            Ok(n) => n
-            Err(e) => {
-                return Err(e)
-            }
-        }
+        let content_len = JsonRpcCodec.parse_content_length(header_block)?
         if hdr_end > 100000000 {
             return Err("frame header offset overflow")
         }

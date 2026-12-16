@@ -71,7 +71,7 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
     var i = 0
     while i < n {
         let b = src.byte_at(i)
-        if b == 32 || b == 9 || b == 10 || b == 13 {
+        if b.match(32 | 9 | 10 | 13) {
             if i < 1000000000 { i += 1 } else { break }
             continue
         }
@@ -220,14 +220,7 @@ pure fn oop_collect_impl_types(
 }
 
 pure fn oop_is_fn_mod(tok Text) Bool {
-    tok == "pub"
-        || tok == "pure"
-        || tok == "async"
-        || tok == "unsafe"
-        || tok == "comptime"
-        || tok == "ghost"
-        || tok == "proof"
-        || tok == "inline"
+    tok.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline")
 }
 
 pure fn oop_is_pub_top_fn(toks List[LintToken], fn_idx Int) Bool {

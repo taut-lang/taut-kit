@@ -883,17 +883,10 @@ pub pure fn strip_lean_comments(src Text) Text {
 }
 
 pub pure fn is_forbidden_lean_ident(tok Text) Bool {
-    tok == "sorry"
-        || tok == "admit"
-        || tok == "axiom"
-        || tok == "unsafe"
-        || tok == "native_decide"
-        || tok == "implemented_by"
-        || tok == "sorryAx"
-        || tok == "Lean.trustCompiler"
-        || tok == "Lean.ofReduceBool"
-        || tok == "trustCompiler"
-        || tok == "ofReduceBool"
+    tok.match(
+        "sorry" | "admit" | "axiom" | "unsafe" | "native_decide" | "implemented_by"
+        | "sorryAx" | "Lean.trustCompiler" | "Lean.ofReduceBool" | "trustCompiler" | "ofReduceBool"
+    )
 }
 
 /// Scans comment-stripped Lean 4 source for forbidden tokens, preserving dot-qualified Lean
@@ -1078,7 +1071,7 @@ pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text] {
 }
 
 pub pure fn is_allowed_lean_axiom(ax Text) Bool {
-    ax == "propext" || ax == "Classical.choice" || ax == "Quot.sound"
+    ax.match("propext" | "Classical.choice" | "Quot.sound")
 }
 
 pure fn strip_trailing_cr_lean(s Text) Text {

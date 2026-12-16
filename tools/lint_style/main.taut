@@ -1,0 +1,395 @@
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S041`).
+//
+// Usage:
+//   lint_style [--fix] [--sarif] [--rules S001,S003,...] [--exclude <substr>] [--list-rules] <dir_or_file>...
+
+import cli_kit
+import diag
+import fmt_lint
+import std.collections
+import std.os.fs
+import std.os.io
+import std.os.path
+import std.text
+import std.time
+
+pure fn is_skipped_dir_name(name Text) Bool {
+    name.match("." | ".." | ".git" | "target" | "build" | ".lake" | "node_modules")
+}
+
+pure fn is_excluded_path(p Text, excludes List[Text]) Bool {
+    for _, ex in excludes {
+        if !ex.is_empty() && p.contains(ex) {
+            return true
+        }
+    }
+    false
+}
+
+pure fn join_child_path(dir Text, entry Text) Text {
+    if dir == "." || dir.is_empty() {
+        entry
+    } else if dir.ends_with("/") {
+        f"{dir}{entry}"
+    } else {
+        f"{dir}/{entry}"
+    }
+}
+
+pure fn dir_group_key(file_path Text) Text {
+    let parent = path.Path.parent(file_path)
+    if parent.is_empty() { "." } else { parent }
+}
+
+fn is_symlink_path(p Text) Bool {
+    match fs.lstat(p) {
+        Ok(st) => st.is_symlink
+        Err(_) => false
+    }
+}
+
+fn collect_taut_files(
+    target Text,
+    excludes List[Text],
+    fix_mode Bool,
+    depth Int,
+    inout out List[Text],
+) Result[Bool, Text] {
+    if depth > 64 {
+        return Ok(true)
+    }
+    if is_excluded_path(target, excludes) {
+        return Ok(true)
+    }
+    if is_symlink_path(target) {
+        if depth == 0 && fix_mode {
+            return Err(f"refusing to `--fix` symlink `{target}`")
+        }
+        return Ok(true)
+    }
+    let meta = fs.stat(target)
+    if !meta.exists {
+        return Err(f"path not found: `{target}`")
+    }
+    if meta.is_file {
+        if target.ends_with(".taut") {
+            out.push(target)
+        }
+        return Ok(true)
+    }
+    if meta.is_dir {
+        let entries = fs.read_dir(target)
+        for _, entry in entries {
+            if is_skipped_dir_name(entry) {
+                continue
+            }
+            let child = join_child_path(target, entry)
+            if is_excluded_path(child, excludes) || is_symlink_path(child) {
+                continue
+            }
+            let cmeta = fs.stat(child)
+            if cmeta.is_dir {
+                discard collect_taut_files(child, excludes, fix_mode, depth + 1, out)?
+            } else if cmeta.is_file && entry.ends_with(".taut") {
+                out.push(child)
+            }
+        }
+    }
+    Ok(true)
+}
+
+pure fn sort_paths_unique(paths List[Text]) List[Text] {
+    var arr = paths
+    let n = len(arr)
+    var i = 1
+    while i < n && i < 1000000 {
+        let key = arr[i]
+        var j = i
+        while j > 0 {
+            if arr[j - 1] > key {
+                arr[j] = arr[j - 1]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        arr[j] = key
+        i += 1
+    }
+    var uniq List[Text] = []
+    for _, p in arr {
+        if len(uniq) == 0 || uniq[len(uniq) - 1] != p {
+            uniq.push(p)
+        }
+    }
+    uniq
+}
+
+fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
+    var file_mode = 420
+    match fs.lstat(file_path) {
+        Ok(st) => {
+            if st.is_symlink {
+                return Err(f"refusing atomic `--fix` write to symlink `{file_path}`")
+            }
+            let perms = st.mode & 511
+            if perms > 0 {
+                file_mode = perms
+            }
+        }
+        Err(_) => {}
+    }
+
+    let stamp = time.monotonic_ns()
+    let open_flags = fs.O_WRONLY | fs.O_CREAT | fs.O_EXCL | fs.O_NOFOLLOW
+    var tmp_path = ""
+    var fd = -1
+    var attempt = 0
+    while attempt < 64 {
+        let cand = f"{file_path}.taut_style_tmp_{stamp}_{attempt}"
+        if fs.exists(cand) || is_symlink_path(cand) {
+            attempt += 1
+            continue
+        }
+        match fs.openat(fs.AT_FDCWD, cand, open_flags, file_mode) {
+            Ok(opened_fd) => {
+                tmp_path = cand
+                fd = opened_fd
+                break
+            }
+            Err(pe) => {
+                if pe.kind == fs.ERR_EEXIST {
+                    attempt += 1
+                    continue
+                }
+                return Err(f"cannot create temp file `{cand}` (errno={pe.errno})")
+            }
+        }
+    }
+    if fd < 0 || tmp_path.is_empty() {
+        return Err(f"exhausted unique temp file attempts for `{file_path}`")
+    }
+
+    let payload = Bytes.from_text(content)
+    let total = payload.len()
+    var written = 0
+    while written < total && written < 1000000000 {
+        let chunk = if written == 0 {
+            payload
+        } else {
+            var sub = Bytes.with_capacity(total - written)
+            var bi = written
+            while bi < total && bi < 1000000000 {
+                sub.push(payload[bi])
+                bi += 1
+            }
+            sub
+        }
+        match fs.write_fd(fd, chunk) {
+            Ok(n) => {
+                if n <= 0 {
+                    discard fs.close_fd(fd)
+                    discard fs.remove_file(tmp_path)
+                    return Err(f"short/zero write to temp file `{tmp_path}`")
+                }
+                if written <= 1000000000 - n {
+                    written += n
+                } else {
+                    break
+                }
+            }
+            Err(pe) => {
+                discard fs.close_fd(fd)
+                discard fs.remove_file(tmp_path)
+                return Err(f"failed writing temp file `{tmp_path}` (errno={pe.errno})")
+            }
+        }
+    }
+
+    match fs.close_fd(fd) {
+        Ok(_) => {}
+        Err(pe) => {
+            discard fs.remove_file(tmp_path)
+            return Err(f"failed closing temp file `{tmp_path}` (errno={pe.errno})")
+        }
+    }
+    if !fs.rename(tmp_path, file_path) {
+        discard fs.remove_file(tmp_path)
+        return Err(f"atomic rename `{tmp_path}` -> `{file_path}` failed")
+    }
+    Ok(true)
+}
+
+pub fn main() Int {
+    let app = cli_kit.CliApp.new(
+        "lint_style",
+        "0.2.0",
+        "Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer (S001-S041)",
+    )
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S003)"))
+    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("exclude", "", "SUBSTR", "Exclude paths containing SUBSTR"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("list-rules", "", "List all registered style rules and exit"))
+
+    let pa = match app.parse_env() {
+        Ok(parsed) => parsed
+        Err(msg) => {
+            io.eprintln(f"error: {msg}")
+            return 1
+        }
+    }
+
+    if pa.help_requested {
+        io.println(app.render_help())
+        return 0
+    }
+    if pa.version_requested {
+        io.println(app.render_version())
+        return 0
+    }
+    if pa.has_flag("list-rules") {
+        for _, r in fmt_lint.StyleLinter.rules() {
+            let status = if r.default_enabled { "enabled" } else { "compiler-delegated" }
+            io.println(f"[{r.id}] ({r.severity.label()}, {status}) {r.summary}")
+        }
+        return 0
+    }
+
+    let fix_mode = pa.has_flag("fix")
+    let sarif_mode = pa.has_flag("sarif")
+    let excludes = pa.get_values("exclude")
+
+    let linter = match pa.get_value("rules") {
+        Some(csv) => {
+            let parts = csv.split(",")
+            match fmt_lint.StyleLinter.from_rule_filter(parts) {
+                Ok(l) => l
+                Err(msg) => {
+                    io.eprintln(f"error: {msg}")
+                    return 1
+                }
+            }
+        }
+        None => fmt_lint.StyleLinter.new()
+    }
+
+    let targets = if len(pa.positionals) == 0 { ["."] } else { pa.positionals }
+    var raw_files List[Text] = []
+    for _, t in targets {
+        match collect_taut_files(t, excludes, fix_mode, 0, raw_files) {
+            Ok(_) => {}
+            Err(msg) => {
+                io.eprintln(f"error: {msg}")
+                return 1
+            }
+        }
+    }
+    let files = sort_paths_unique(raw_files)
+
+    // Group files by parent package directory so `S020` catches cross-file procedural mirrors.
+    var dir_order List[Text] = []
+    var dir_files = collections.Map[Text, List[Text]].new()
+    for _, fpath in files {
+        let dk = dir_group_key(fpath)
+        match dir_files.get(dk) {
+            Some(existing) => {
+                var next = existing
+                next.push(fpath)
+                dir_files.set(dk, next)
+            }
+            None => {
+                dir_order.push(dk)
+                dir_files.set(dk, [fpath])
+            }
+        }
+    }
+
+    var sm = diag.SourceMap.new()
+    var sarif_eng = fmt_lint.FixEngine.new()
+    for _, r in fmt_lint.StyleLinter.rules() {
+        sarif_eng.register_rule(r)
+    }
+
+    var total_files = 0
+    var total_fixes = 0
+    var fixed_files = 0
+    var total_findings = 0
+
+    for _, dk in dir_order {
+        let grp = dir_files.get(dk) ?? []
+        var fids List[diag.FileId] = []
+        var srcs List[Text] = []
+
+        for _, fpath in grp {
+            var src = match fs.read(fpath) {
+                Ok(s) => s
+                Err(e) => {
+                    io.eprintln(f"error: cannot read `{fpath}`: {e.message()}")
+                    return 1
+                }
+            }
+            if fix_mode {
+                let tmp_fid = diag.FileId.from(0)
+                match linter.fix_file(tmp_fid, src) {
+                    Ok(fres) => {
+                        if fres.applied_fixes > 0 && fres.patched_src != src {
+                            match atomic_write_text(fpath, fres.patched_src) {
+                                Ok(_) => {}
+                                Err(msg) => {
+                                    io.eprintln(f"error: {msg}")
+                                    return 1
+                                }
+                            }
+                            src = fres.patched_src
+                            if total_fixes <= 1000000000 - fres.applied_fixes {
+                                total_fixes += fres.applied_fixes
+                            }
+                            if fixed_files < 1000000000 { fixed_files += 1 }
+                        }
+                    }
+                    Err(msg) => {
+                        io.eprintln(f"error: auto-fix validation failed on `{fpath}`: {msg}")
+                        return 1
+                    }
+                }
+            }
+
+            let raw_fid = sm.add_file(fpath, src)
+            fids.push(diag.FileId.from(raw_fid))
+            srcs.push(src)
+            if total_files < 1000000000 { total_files += 1 }
+        }
+
+        let findings = linter.lint_package(fids, srcs)
+        for _, f in findings {
+            if total_findings < 1000000000 { total_findings += 1 }
+            if sarif_mode {
+                sarif_eng.add_finding(f)
+            } else {
+                let lc = sm.lookup_span_start(f.span)
+                let fpath = match sm.get_file(f.span.file_id) {
+                    Some(sf) => sf.path
+                    None => "<unknown>"
+                }
+                io.eprintln(f"{fpath}:{lc.line}: [{f.rule_id}] {f.message}")
+            }
+        }
+    }
+
+    if sarif_mode {
+        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.2.0", "https://github.com/taut-lang/taut-kit")
+        io.println(sarif.to_json(sm))
+        return if total_findings == 0 { 0 } else { 1 }
+    }
+
+    if fix_mode && total_fixes > 0 {
+        io.println(f"STYLE LINT FIX: applied {total_fixes} fix(es) across {fixed_files} file(s)")
+    }
+    if total_findings > 0 {
+        io.eprintln(f"STYLE LINT FAIL: {total_findings} violation(s) across {total_files} file(s)")
+        return 1
+    }
+    io.println(f"STYLE LINT PASS: 0 violation(s) across {total_files} file(s)")
+    0
+}

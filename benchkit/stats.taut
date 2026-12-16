@@ -197,10 +197,10 @@ pub pure fn format_speedup_x100(x100 Int) Text {
 
 /// Deterministic 64-bit FNV-1a checksum over a zero-copy byte `Span[UInt8]` using wrapping modular arithmetic.
 pub pure fn fnv1a_64_bytes(data mem.Span[UInt8]) UInt64 {
-    let hi = (0xcbf29ce4.as(UInt64)) << 32
-    let lo = 0x84222325.as(UInt64)
+    let hi = (0xcbf29ce4u64) << 32
+    let lo = 0x84222325u64
     var h UInt64 = hi | lo
-    let prime UInt64 = 1099511628211.as(UInt64)
+    let prime UInt64 = 1099511628211u64
     let n = data.len()
     var i = 0
     while i < n {
@@ -219,7 +219,7 @@ pub pure fn format_u64_hex(v UInt64) Text {
     let tb = text.TextBuilder.new()
     var shift = 60
     while shift >= 0 {
-        let nib = ((v >> (shift.as(UInt64))) & (15.as(UInt64))).as(Int)
+        let nib = ((v >> (shift.as(UInt64))) & (15u64)).as(Int)
         tb.push_byte(hex[nib].as(Int))
         shift -= 4
     }
@@ -228,10 +228,10 @@ pub pure fn format_u64_hex(v UInt64) Text {
 
 /// Computes a deterministic 16-char lowercase FNV-1a 64-bit hex checksum over a `Text` workload output.
 pub pure fn fnv1a_64_hex(s Text) Text {
-    let hi = (0xcbf29ce4.as(UInt64)) << 32
-    let lo = 0x84222325.as(UInt64)
+    let hi = (0xcbf29ce4u64) << 32
+    let lo = 0x84222325u64
     var h UInt64 = hi | lo
-    let prime UInt64 = 1099511628211.as(UInt64)
+    let prime UInt64 = 1099511628211u64
     let n = s.len()
     var i = 0
     while i < n {

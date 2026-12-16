@@ -107,7 +107,7 @@ pub pure fn jit_twc_cache_eligible(
 @verify.checkfree
 pub pure fn kir_stack_slot_align(off Int, align Int) Int
     requires off >= 0 && off <= 1073741824
-    requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16
+    requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 // lint:allow(S011)
     ensures result >= off && result % align == 0 && result < off + align
 {
     if align == 1 {

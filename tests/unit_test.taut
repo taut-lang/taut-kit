@@ -1703,3 +1703,119 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         Err(msg) => { assert msg.contains("missing required command") }
     }
 }
+
+@test
+fn test_style_linter_s001_to_s041_and_fix_idempotence() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // 1. Rule catalog (S001..S041) & fail-closed rule filter
+    let catalog = fmt_lint.StyleLinter.rules()
+    assert len(catalog) == 9
+    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040"]).is_ok()
+    match fmt_lint.StyleLinter.from_rule_filter(["S999"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unknown style lint rule") }
+    }
+
+    // 2. S001 (literal-cast): positive + edge-case negatives (tuple `.0`, hex-float, float->int, unary `-` unsigned, byte lit, `.as(Int)`)
+    let s001_pos = "let a = 8.as(UInt64)\nlet b = 0xFF.as(UInt8)\nlet c = 0.as(USize)\nlet d = 1.5.as(Float32)\n"
+    let f_s001 = linter.lint_file(fid, s001_pos)
+    assert len(f_s001) == 4
+    assert f_s001[0].rule_id == "S001" && f_s001[3].rule_id == "S001"
+    let s001_neg = "let a = v.0.as(UInt64)\nlet b = 0xFF.as(Float32)\nlet c = 1.5.as(Int32)\nlet d = 8u64.as(UInt32)\nlet e = 0.as(Int)\nlet f = -1.as(UInt64)\nlet g = b'a'.as(UInt8)\n"
+    assert len(linter.lint_file(fid, s001_neg)) == 0
+
+    // 3. S003 (prefer-wrapping-as): positive + semantic-preserving negative (wrapping arithmetic inside block)
+    let f_s003 = linter.lint_file(fid, "let w = wrapping { x.as(UInt64) }\n")
+    assert len(f_s003) == 1 && f_s003[0].rule_id == "S003"
+    assert len(linter.lint_file(fid, "let w = wrapping { (a + b).as(UInt32) }\nwrapping { h = (h ^ b) * p }\n")) == 0
+
+    // 4. S004 (no-legacy-syntax): positive (@distinct, infix as, prefix await, size_of/offset_of) + negative
+    let s004_pos = "@distinct\npub type OldId = Int\nlet a = x as Int32\nlet b = await fut\nlet c = size_of[Int]()\nlet d = offset_of[Rec, f]()\n"
+    let f_s004 = linter.lint_file(fid, s004_pos)
+    assert len(f_s004) == 5
+    assert f_s004[0].rule_id == "S004" && f_s004[4].rule_id == "S004"
+    let s004_neg = "import std.core as types\npub type CleanId = Int\nlet a = x.as(Int32)\nlet b = fut.await\nlet c = Int.type.size\nlet d = doc.offset_of(pos)\n"
+    assert len(linter.lint_file(fid, s004_neg)) == 0
+
+    // 5. S010 (prefer-coalesce): positive + negatives (non-identity body, block return)
+    let f_s010 = linter.lint_file(fid, "let v = match opt { Some(x) => x, None => 42 }\n")
+    assert len(f_s010) == 1 && f_s010[0].rule_id == "S010"
+    let s010_neg = "let v = match opt { Some(x) => x + 1, None => 0 }\nlet w = match opt {\n    Some(x) => x\n    None => {\n        return Err(\"no\")\n    }\n}\n"
+    assert len(linter.lint_file(fid, s010_neg)) == 0
+
+    // 6. S011 (prefer-postfix-match): positive (3+ arms) + negatives (2 arms, mixed receivers, lowercase vars)
+    let f_s011 = linter.lint_file(fid, "let ok = x == A || x == B || x == C\n")
+    assert len(f_s011) == 1 && f_s011[0].rule_id == "S011"
+    assert f_s011[0].message.contains("x.match(A | B | C)")
+    let s011_neg = "let a = x == A || x == B\nlet b = x == 1 || y == 2 || x == 3\nlet c = x == u || x == v || x == w\n"
+    assert len(linter.lint_file(fid, s011_neg)) == 0
+
+    // 7. S012 (prefer-try-propagate): positive + negative (wrapped Err)
+    let f_s012 = linter.lint_file(fid, "let v = match res { Ok(x) => x, Err(e) => return Err(e) }\n")
+    assert len(f_s012) == 1 && f_s012[0].rule_id == "S012"
+    let s012_neg = "let v = match res {\n    Ok(x) => x\n    Err(e) => {\n        return Err(f\"wrap: {e}\")\n    }\n}\n"
+    assert len(linter.lint_file(fid, s012_neg)) == 0
+
+    // 8. S020 (no-oop-procedural-mirror via OopStyleLinter): positive + negative
+    let s020_pos = "pub record Gizmo { pub x Int }\nimpl Gizmo { pub pure fn new(x Int) Gizmo { Gizmo { x } } }\npub pure fn gizmo_new(x Int) Gizmo { Gizmo.new(x) }\n"
+    let f_s020 = linter.lint_file(fid, s020_pos)
+    assert len(f_s020) == 1 && f_s020[0].rule_id == "S020"
+    let s020_neg = "pub record Gizmo { pub x Int }\nimpl Gizmo { pub pure fn new(x Int) Gizmo { Gizmo { x } } }\npub pure fn add(a Int, b Int) Int { a + b }\n"
+    assert len(linter.lint_file(fid, s020_neg)) == 0
+
+    // 9. S041 (retired flag / mutate / @verify.induct): positive + negative
+    let retired_ovf = f"--strict-{"overflow"}"
+    let s041_pos = f"let f = \"{retired_ovf}\"\nmutate rec {{ rec.x = 1 }}\n@verify.induct\npub pure fn g(n Int) Int {{ n }}\n"
+    let f_s041 = linter.lint_file(fid, s041_pos)
+    assert len(f_s041) == 3 && f_s041[0].rule_id == "S041" && f_s041[1].rule_id == "S041" && f_s041[2].rule_id == "S041"
+    assert len(linter.lint_file(fid, "let mutate = 1\n")) == 0
+
+    // 10. Comment / string / f-string / c-string / b-string / raw-string / suppression safety (ZERO false positives!)
+    let safe_src = "// 8.as(UInt64) wrapping { x.as(UInt64) } @distinct x as Int await f\n/* 8.as(UInt64) match opt { Some(v) => v, None => 0 } */\nlet s1 = \"8.as(UInt64) @distinct x as Int await f\"\nlet s2 = f\"val {1} 8.as(UInt64) x as Int\"\nlet s3 = c\"8.as(UInt64) await f\"\nlet s4 = b\"8.as(UInt64) @distinct\"\nlet s5 = r#\"8.as(UInt64) wrapping { x.as(UInt64) }\"#\nlet ok1 = 8.as(UInt64) // lint:allow(S001)\n// lint:allow(S003)\nlet ok2 = wrapping { x.as(UInt64) }\n@allow(S001)\npub pure fn sup() UInt64 { 9.as(UInt64) }\n"
+    assert len(linter.lint_file(fid, safe_src)) == 0
+
+    // 11. Round-trip `--fix` (including nested S010 + S001) & strict idempotence check
+    let dirty = "@distinct\npub type Id = Int\nlet a = 8.as(UInt64)\nlet b = 0xFF.as(UInt8)\nlet c = 0.as(USize)\nlet d = 1.5.as(Float32)\nlet w = wrapping { x.as(UInt64) }\nlet m = match opt { Some(v) => v, None => 0.as(UInt64) }\n"
+    let expected = "pub type Id = Int\nlet a = 8u64\nlet b = 0xFFu8\nlet c = 0usize\nlet d = 1.5f32\nlet w = x.wrapping_as(UInt64)\nlet m = opt ?? 0u64\n"
+    match linter.fix_file(fid, dirty) {
+        Ok(res1) => {
+            assert res1.patched_src == expected
+            assert res1.applied_fixes >= 7
+            assert len(res1.findings) == 0
+            // Second pass MUST be a strict 0-edit no-op (idempotent!)
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == expected
+                    assert res2.applied_fixes == 0
+                    assert len(res2.findings) == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 12. R1 soundness regressions:
+    // (a) S003 rejects top-level binary ops & multi-statement blocks
+    let s003_r1 = "let x = 2 * wrapping { a / b.as(Int) }\nlet y = wrapping {\n    log()\n    x.as(UInt8)\n}\n"
+    assert len(linter.lint_file(fid, s003_r1)) == 0
+    // (b) S001 rejects out-of-range integer literals & parenthesized casts inside `wrapping { ... }`
+    let s001_r1 = "let a = 256.as(UInt8)\nlet b = 128.as(Int8)\nlet c = wrapping { (256.as(UInt8)) }\n"
+    assert len(linter.lint_file(fid, s001_r1)) == 0
+    // (c) f-string with nested raw string `r#"..."#` containing `}` and `"` never breaks interpolation scan
+    let fstr_raw_r1 = "let s = f\"{r#\"a } \\\" b\"#} 8.as(UInt64)\"\n"
+    assert len(linter.lint_file(fid, fstr_raw_r1)) == 0
+    // (d) S010 preserves grouping for nested `??`, trailing postfix `?`, and never erases inner comments
+    let s010_r1_src = "let a = match x ?? y { Some(v) => v, None => z }\nlet b = match x { Some(v) => v, None => y ?? z }\nlet c = match opt { Some(v) => v, None => fb }?\nlet d = match opt {\n    // keep comment\n    Some(v) => v\n    None => 0\n}\n"
+    let s010_r1_exp = "let a = (x ?? y) ?? z\nlet b = x ?? (y ?? z)\nlet c = (opt ?? fb)?\nlet d = match opt {\n    // keep comment\n    Some(v) => v\n    None => 0\n}\n"
+    match linter.fix_file(fid, s010_r1_src) {
+        Ok(r1) => {
+            assert r1.patched_src == s010_r1_exp
+            assert r1.applied_fixes == 3
+            assert len(r1.findings) == 1 && r1.findings[0].rule_id == "S010" && r1.findings[0].fix.match(None)
+        }
+        Err(_) => { assert false }
+    }
+}
