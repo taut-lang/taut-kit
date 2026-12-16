@@ -180,7 +180,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     - name: Fast-path download rolling nightly Taut prebuilt (Unix, SHA-256 verified)
       id: taut_nightly_unix
@@ -247,6 +247,7 @@ runs:
         STD_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std" | head -n 1 || true)
         STD_META_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std_meta" | head -n 1 || true)
         API_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/api" | head -n 1 || true)
+        PACKAGES_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/packages" | head -n 1 || true)
         if [ -z "$TAUT_BIN" ] || [ -z "$STD_DIR" ]; then
           echo "Unexpected archive layout in ${ARCHIVE}; falling back to source build."
           echo "hit=false" >> "$GITHUB_OUTPUT"
@@ -263,6 +264,10 @@ runs:
         fi
         if [ -n "$API_DIR" ]; then
           cp -R "$API_DIR" "$PREFIX/share/taut/api"
+        fi
+        if [ -n "$PACKAGES_DIR" ]; then
+          cp -R "$PACKAGES_DIR" "$PREFIX/share/taut/packages"
+          echo "Preserved bundled share/taut/packages from nightly archive."
         fi
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/taut" --version >/dev/null 2>&1; then
@@ -316,6 +321,7 @@ runs:
           $stdDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std$" } | Select-Object -First 1
           $stdMetaDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std_meta$" } | Select-Object -First 1
           $apiDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]api$" } | Select-Object -First 1
+          $packagesDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]packages$" } | Select-Object -First 1
           if (-not $tautBin -or -not $stdDir) {
             Write-Host "Unexpected archive layout in $Archive; falling back to source build."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -331,6 +337,10 @@ runs:
           }
           if ($apiDir) {
             Copy-Item -Recurse $apiDir.FullName "$Prefix\share\taut\api"
+          }
+          if ($packagesDir) {
+            Copy-Item -Recurse $packagesDir.FullName "$Prefix\share\taut\packages"
+            Write-Host "Preserved bundled share/taut/packages from nightly archive."
           }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\taut.exe" --version | Out-Null
@@ -384,6 +394,21 @@ runs:
         if [ -d "$TAUT_SRC/api" ]; then
           cp -R "$TAUT_SRC/api" "$PREFIX/share/taut/api"
         fi
+        if [ -d "$TAUT_SRC/packages" ]; then
+          mkdir -p "$PREFIX/share/taut/packages"
+          for pkg in taut-kernel taut-pkg taut-polyglot taut-evolve taut-wasm taut-gpu; do
+            if [ -d "$TAUT_SRC/packages/$pkg" ]; then
+              cp -R "$TAUT_SRC/packages/$pkg" "$PREFIX/share/taut/packages/$pkg"
+            fi
+          done
+          if [ -d "$TAUT_SRC/packages/taut-compiler/syntax" ]; then
+            mkdir -p "$PREFIX/share/taut/packages/taut-compiler"
+            cp -R "$TAUT_SRC/packages/taut-compiler/syntax" "$PREFIX/share/taut/packages/taut-compiler/syntax"
+            if [ -f "$TAUT_SRC/packages/taut-compiler/taut.toml" ]; then
+              cp "$TAUT_SRC/packages/taut-compiler/taut.toml" "$PREFIX/share/taut/packages/taut-compiler/taut.toml"
+            fi
+          fi
+        fi
         if command -v z3 >/dev/null 2>&1; then
           TAUT_STD_DIR="$PREFIX/share/taut/std" "$PREFIX/bin/taut" check --prewarm-std-cache "$PREFIX/share/taut/std_meta" || true
         fi
@@ -414,6 +439,21 @@ runs:
         if (Test-Path "$TautSrc\api") {
           Copy-Item -Recurse "$TautSrc\api" "$Prefix\share\taut\api"
         }
+        if (Test-Path "$TautSrc\packages") {
+          New-Item -ItemType Directory -Force -Path "$Prefix\share\taut\packages" | Out-Null
+          foreach ($pkg in @("taut-kernel", "taut-pkg", "taut-polyglot", "taut-evolve", "taut-wasm", "taut-gpu")) {
+            if (Test-Path "$TautSrc\packages\$pkg") {
+              Copy-Item -Recurse "$TautSrc\packages\$pkg" "$Prefix\share\taut\packages\$pkg"
+            }
+          }
+          if (Test-Path "$TautSrc\packages\taut-compiler\syntax") {
+            New-Item -ItemType Directory -Force -Path "$Prefix\share\taut\packages\taut-compiler" | Out-Null
+            Copy-Item -Recurse "$TautSrc\packages\taut-compiler\syntax" "$Prefix\share\taut\packages\taut-compiler\syntax"
+            if (Test-Path "$TautSrc\packages\taut-compiler\taut.toml") {
+              Copy-Item "$TautSrc\packages\taut-compiler\taut.toml" "$Prefix\share\taut\packages\taut-compiler\taut.toml"
+            }
+          }
+        }
         if (Get-Command z3.exe -ErrorAction SilentlyContinue) {
           $env:TAUT_STD_DIR = "$Prefix\share\taut\std"
           & "$Prefix\bin\taut.exe" check --prewarm-std-cache "$Prefix\share\taut\std_meta"
@@ -422,7 +462,7 @@ runs:
             if (Test-Path "$Prefix\share\taut\std_meta") { Remove-Item -Recurse -Force "$Prefix\share\taut\std_meta" }
           }
         }
-        Remove-Item -Recurse -Force $TautSrc
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TautSrc
         Remove-Item -Force -ErrorAction SilentlyContinue "$env:CARGO_TARGET_DIR\release\taut.exe", "$env:CARGO_TARGET_DIR\release\taut.pdb"
 
     # =========================================================================
@@ -632,7 +672,7 @@ runs:
         $KovaSrc = "${{ runner.temp }}\kova-src"
         $env:PATH = "$TautPrefix\bin;$env:PATH"
         $env:TAUT_STD_DIR = "$TautPrefix\share\taut\std"
-        if (Test-Path $KovaSrc) { Remove-Item -Recurse -Force $KovaSrc }
+        if (Test-Path $KovaSrc) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $KovaSrc }
         if (Test-Path $KovaPrefix) { Remove-Item -Recurse -Force $KovaPrefix }
         New-Item -ItemType Directory -Force -Path $KovaSrc, "$KovaPrefix\bin", "$KovaPrefix\lib" | Out-Null
         git -C $KovaSrc init -q
@@ -643,7 +683,7 @@ runs:
         & "$TautPrefix\bin\taut.exe" build main.taut --target windows-x86_64 --opt O2 -o "$KovaPrefix\bin\kova.exe"
         if ($LASTEXITCODE -ne 0) { throw "kova.exe build failed" }
         Pop-Location
-        Remove-Item -Recurse -Force $KovaSrc
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $KovaSrc
 
     # =========================================================================
     # 4. Optional Cached Lean 4 (elan) Setup
