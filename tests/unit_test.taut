@@ -1796,4 +1796,26 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
         }
         Err(_) => { assert false }
     }
+
+    // 12. R1 soundness regressions:
+    // (a) S003 rejects top-level binary ops & multi-statement blocks
+    let s003_r1 = "let x = 2 * wrapping { a / b.as(Int) }\nlet y = wrapping {\n    log()\n    x.as(UInt8)\n}\n"
+    assert len(linter.lint_file(fid, s003_r1)) == 0
+    // (b) S001 rejects out-of-range integer literals & parenthesized casts inside `wrapping { ... }`
+    let s001_r1 = "let a = 256.as(UInt8)\nlet b = 128.as(Int8)\nlet c = wrapping { (256.as(UInt8)) }\n"
+    assert len(linter.lint_file(fid, s001_r1)) == 0
+    // (c) f-string with nested raw string `r#"..."#` containing `}` and `"` never breaks interpolation scan
+    let fstr_raw_r1 = "let s = f\"{r#\"a } \\\" b\"#} 8.as(UInt64)\"\n"
+    assert len(linter.lint_file(fid, fstr_raw_r1)) == 0
+    // (d) S010 preserves grouping for nested `??`, trailing postfix `?`, and never erases inner comments
+    let s010_r1_src = "let a = match x ?? y { Some(v) => v, None => z }\nlet b = match x { Some(v) => v, None => y ?? z }\nlet c = match opt { Some(v) => v, None => fb }?\nlet d = match opt {\n    // keep comment\n    Some(v) => v\n    None => 0\n}\n"
+    let s010_r1_exp = "let a = (x ?? y) ?? z\nlet b = x ?? (y ?? z)\nlet c = (opt ?? fb)?\nlet d = match opt {\n    // keep comment\n    Some(v) => v\n    None => 0\n}\n"
+    match linter.fix_file(fid, s010_r1_src) {
+        Ok(r1) => {
+            assert r1.patched_src == s010_r1_exp
+            assert r1.applied_fixes == 3
+            assert len(r1.findings) == 1 && r1.findings[0].rule_id == "S010" && r1.findings[0].fix.match(None)
+        }
+        Err(_) => { assert false }
+    }
 }

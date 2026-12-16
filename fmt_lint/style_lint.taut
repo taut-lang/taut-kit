@@ -50,6 +50,7 @@ record SpanPair {
 record LexOutput {
     tokens        List[StyleToken]
     comment_allow List[CommentAllow]
+    comment_spans List[SpanPair]
 }
 
 record ParsePatResult {
@@ -216,6 +217,7 @@ pure fn sl_peek_suffix_len(src Text, pos Int, allow_int Bool, allow_float Bool) 
 pure fn sl_lex(src Text) LexOutput {
     var toks List[StyleToken] = []
     var allows List[CommentAllow] = []
+    var cspans List[SpanPair] = []
     let n = src.len()
     var i = 0
     var line = 1
@@ -243,6 +245,7 @@ pure fn sl_lex(src Text) LexOutput {
                 i += 1
             }
             if cs >= 0 && i >= cs && i <= n {
+                cspans.push(SpanPair { start = cs, end = i })
                 let ctext = src[cs..i]
                 let found = sl_extract_comment_allows(ctext)
                 if len(found) > 0 {
@@ -277,6 +280,7 @@ pure fn sl_lex(src Text) LexOutput {
                 i += 1
             }
             if cs >= 0 && i >= cs && i <= n {
+                cspans.push(SpanPair { start = cs, end = i })
                 let ctext = src[cs..i]
                 let found = sl_extract_comment_allows(ctext)
                 if len(found) > 0 {
@@ -376,6 +380,36 @@ pure fn sl_lex(src Text) LexOutput {
                             i += 1
                         }
                         continue
+                    }
+                    if c == 114 && (i == st || !sl_is_ident_byte(src.byte_at(i - 1)))
+                        && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
+                        var rp = i + 1
+                        var rhashes = 0
+                        while rp < n && rp < 1000000000 && src.byte_at(rp) == 35 {
+                            if rhashes < 64 { rhashes += 1 }
+                            rp += 1
+                        }
+                        if rp < n && src.byte_at(rp) == 34 {
+                            i = rp + 1
+                            while i < n && i < 1000000000 {
+                                let rc = src.byte_at(i)
+                                if rc == 10 && line < 1000000000 { line += 1 }
+                                if rc == 34 {
+                                    var rh = 0
+                                    var rq = i + 1
+                                    while rh < rhashes && rq < n && rq < 1000000000 && src.byte_at(rq) == 35 {
+                                        rh += 1
+                                        rq += 1
+                                    }
+                                    if rh == rhashes {
+                                        i = rq
+                                        break
+                                    }
+                                }
+                                i += 1
+                            }
+                            continue
+                        }
                     }
                     if c == 34 {
                         in_expr_str = true
@@ -663,7 +697,7 @@ pure fn sl_lex(src Text) LexOutput {
         ai -= 1
     }
 
-    LexOutput { tokens = toks, comment_allow = allows }
+    LexOutput { tokens = toks, comment_allow = allows, comment_spans = cspans }
 }
 
 pure fn sl_find_matching(toks List[StyleToken], open_idx Int, open_ch Text, close_ch Text) Int {
@@ -877,14 +911,206 @@ pure fn sl_span_in_pairs(start Int, end Int, pairs List[SpanPair]) Bool {
     false
 }
 
+pure fn sl_s003_group_no_wrapping_ops(toks List[StyleToken], start Int, end Int) Bool {
+    let nt = len(toks)
+    if start < 0 || end < start || end > nt {
+        return false
+    }
+    var k = start
+    while k < end && k < 1000000000 {
+        let tk = toks[k].text
+        if tk.match(";" | "=" | "+=" | "-=" | "*=" | "/=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | "+" | "*" | "{" |
+            "}") {
+            return false
+        }
+        if tk == "-" {
+            // Only allow unary `-` directly before an integer literal (e.g. `(-1)`).
+            let is_neg_lit = k + 1 < end
+                && toks[k + 1].kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT)
+                && (k == start || toks[k - 1].text == "(")
+            if !is_neg_lit {
+                return false
+            }
+        }
+        if tk == "as" && k > start && toks[k - 1].text == "." {
+            return false
+        }
+        if toks[k].kind == STK_IDENT
+            && tk.match("let" | "var" | "return" | "while" | "for" | "if" | "match" | "break" | "continue" | "defer" |
+            "unsafe" | "wrapping") {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+pure fn sl_is_s003_single_postfix_expr(toks List[StyleToken], start Int, end Int) Bool {
+    let nt = len(toks)
+    if start < 0 || end <= start || end > nt {
+        return false
+    }
+    var p = start
+    let first = toks[p]
+    // Must start with a single primary atom: `(expr)` or identifier / integer / byte literal.
+    if first.text == "(" {
+        let rp = sl_find_matching(toks, p, "(", ")")
+        if rp <= p || rp >= end {
+            return false
+        }
+        if !sl_s003_group_no_wrapping_ops(toks, p + 1, rp) {
+            return false
+        }
+        p = rp + 1
+    } else if first.kind.match(STK_IDENT | STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_BYTE_LIT) {
+        if first.kind == STK_IDENT
+            && first.text.match("let" | "var" | "return" | "while" | "for" | "if" | "match" | "break" | "continue" |
+            "defer" | "unsafe" | "wrapping") {
+            return false
+        }
+        p += 1
+    } else {
+        return false
+    }
+
+    // Only allow strict postfix continuations (`.field`, `(...)`, `[...]`) — zero top-level binary ops or multi-statements.
+    while p < end && p < 1000000000 {
+        let tk = toks[p].text
+        if tk == "." {
+            if p + 1 >= end || toks[p + 1].kind != STK_IDENT {
+                return false
+            }
+            if toks[p + 1].text == "as" {
+                return false
+            }
+            p += 2
+        } else if tk == "(" {
+            if p > start && toks[p].line != toks[p - 1].line {
+                return false
+            }
+            let rp = sl_find_matching(toks, p, "(", ")")
+            if rp <= p || rp >= end {
+                return false
+            }
+            if !sl_s003_group_no_wrapping_ops(toks, p + 1, rp) {
+                return false
+            }
+            p = rp + 1
+        } else if tk == "[" {
+            if p > start && toks[p].line != toks[p - 1].line {
+                return false
+            }
+            let rb = sl_find_matching(toks, p, "[", "]")
+            if rb <= p || rb >= end {
+                return false
+            }
+            if !sl_s003_group_no_wrapping_ops(toks, p + 1, rb) {
+                return false
+            }
+            p = rb + 1
+        } else {
+            return false
+        }
+    }
+    p == end
+}
+
+pure fn sl_collect_wrapping_spans(toks List[StyleToken]) List[SpanPair] {
+    var spans List[SpanPair] = []
+    let nt = len(toks)
+    var i = 0
+    while i < nt && i < 1000000000 {
+        if toks[i].kind == STK_IDENT && toks[i].text == "wrapping" && i + 1 < nt && toks[i + 1].text == "{" {
+            if i == 0 || toks[i - 1].text != "." {
+                let close_idx = sl_find_matching(toks, i + 1, "{", "}")
+                if close_idx > i + 1 && close_idx < nt {
+                    spans.push(SpanPair { start = toks[i].start, end = toks[close_idx].end })
+                }
+            }
+        }
+        i += 1
+    }
+    spans
+}
+
+pure fn sl_digit_value(b Int) Int {
+    if b >= 48 && b <= 57 {
+        b - 48
+    } else if b >= 65 && b <= 70 {
+        b - 55
+    } else if b >= 97 && b <= 102 {
+        b - 87
+    } else {
+        -1
+    }
+}
+
+pure fn sl_int_lit_fits_type(kind Int, lit Text, ty_name Text) Bool {
+    let n = lit.len()
+    let radix_i = if kind == STK_HEX_INT {
+        16
+    } else if kind == STK_BIN_INT {
+        2
+    } else if kind == STK_OCT_INT {
+        8
+    } else if kind == STK_DEC_INT {
+        10
+    } else {
+        return false
+    }
+    let start_i = if kind == STK_DEC_INT { 0 } else { 2 }
+    if start_i >= n {
+        return false
+    }
+    let radix = radix_i.as(UInt64)
+    let u64_max = 0xFFFFFFFFFFFFFFFFu64
+    var acc = 0u64
+    var digits = 0
+    var i = start_i
+    while i < n && i < 1000000 {
+        let b = lit.byte_at(i)
+        if b == 95 {
+            i += 1
+            continue
+        }
+        let dv = sl_digit_value(b)
+        if dv < 0 || dv >= radix_i {
+            return false
+        }
+        let du = dv.as(UInt64)
+        if acc > (u64_max - du) / radix {
+            return false
+        }
+        acc = acc * radix + du
+        if digits < 1000000 { digits += 1 }
+        i += 1
+    }
+    if digits == 0 {
+        return false
+    }
+    match ty_name {
+        "UInt8" => acc <= 255u64
+        "Int8" => acc <= 127u64
+        "UInt16" => acc <= 65535u64
+        "Int16" => acc <= 32767u64
+        "UInt32" => acc <= 4294967295u64
+        "Int32" => acc <= 2147483647u64
+        "USize" => acc <= 4294967295u64
+        "ISize" => acc <= 2147483647u64
+        "Int64" => acc <= 9223372036854775807u64
+        "UInt64" => true
+        _ => false
+    }
+}
+
 pure fn sl_check_s003(
     fid Int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
     inout findings List[LintFinding],
-    inout claimed_spans List[SpanPair],
 ) {
     let nt = len(toks)
     let slen = src.len()
@@ -904,75 +1130,27 @@ pure fn sl_check_s003(
                     if is_tail_as {
                         let expr_start_idx = i + 2
                         let expr_end_idx = close_idx - 5
-                        var safe = expr_end_idx > expr_start_idx
-                        // Reject float literal cast inside wrapping
-                        if expr_end_idx - expr_start_idx == 1 && toks[expr_start_idx].kind == STK_FLOAT {
-                            safe = false
-                        }
-                        var pd = 0
-                        var bd = 0
-                        var cd = 0
-                        var k = expr_start_idx
-                        while safe && k < expr_end_idx && k < 1000000000 {
-                            let tk = toks[k].text
-                            if tk == "(" {
-                                if pd < 1000000 { pd += 1 }
-                            } else if tk == ")" {
-                                pd -= 1
-                                if pd < 0 { safe = false }
-                            } else if tk == "[" {
-                                if bd < 1000000 { bd += 1 }
-                            } else if tk == "]" {
-                                bd -= 1
-                                if bd < 0 { safe = false }
-                            } else if tk == "{" {
-                                if cd < 1000000 { cd += 1 }
-                            } else if tk == "}" {
-                                cd -= 1
-                                if cd < 0 { safe = false }
-                            }
-                            if tk.match(";" | "=" | "+=" | "-=" | "*=" | "/=" | "&=" | "|=" | "^=" | "<<=" | ">>=" |
-                                "+" | "*") {
-                                safe = false
-                            }
-                            if tk == "-" {
-                                // Only allow unary `-` directly before an integer literal (e.g. `(-1)`).
-                                let is_neg_lit = k + 1 < expr_end_idx
-                                    && toks[k + 1].kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT)
-                                    && (k == expr_start_idx || toks[k - 1].text == "(")
-                                if !is_neg_lit {
-                                    safe = false
-                                }
-                            }
-                            if tk == "as" && k > expr_start_idx && toks[k - 1].text == "." {
-                                safe = false
-                            }
-                            if toks[k].kind == STK_IDENT
-                                && tk.match("let" | "var" | "return" | "while" | "for" | "if" | "match" | "break" |
-                                "continue" | "defer" | "unsafe" | "wrapping") {
-                                safe = false
-                            }
-                            k += 1
-                        }
-                        if safe && pd == 0 && bd == 0 && cd == 0 {
+                        if sl_is_s003_single_postfix_expr(toks, expr_start_idx, expr_end_idx) {
                             let st = toks[i].start
                             let ed = toks[close_idx].end
                             let es = toks[expr_start_idx].start
                             let ee = toks[expr_end_idx - 1].end
                             if fid >= 0 && st >= 0 && ed >= st && es >= 0 && ee >= es && ee <= slen {
-                                claimed_spans.push(SpanPair { start = st, end = ed })
                                 if !sl_is_suppressed("S003", st, toks[i].line, comment_allows, range_allows) {
                                     let expr_src = src[es..ee].trim()
                                     let repl = f"{expr_src}.wrapping_as({ty_tok.text})"
-                                    findings.push(
-                                        LintFinding.new(
-                                            "S003",
-                                            diag.Severity.Warning,
-                                            f"prefer `{repl}` over single-expression `wrapping {{ ... .as({ty_tok.text}) }}`",
-                                            diag.Span.new(fid, st, ed),
-                                            f"replace with `{repl}`",
-                                        ).with_fix(TextEdit.new(st, ed, repl))
+                                    let base_finding = LintFinding.new(
+                                        "S003",
+                                        diag.Severity.Warning,
+                                        f"prefer `{repl}` over single-expression `wrapping {{ ... .as({ty_tok.text}) }}`",
+                                        diag.Span.new(fid, st, ed),
+                                        f"replace with `{repl}`",
                                     )
+                                    if sl_span_in_pairs(st, ed, comment_spans) {
+                                        findings.push(base_finding)
+                                    } else {
+                                        findings.push(base_finding.with_fix(TextEdit.new(st, ed, repl)))
+                                    }
                                 }
                             }
                             i = close_idx + 1
@@ -991,7 +1169,7 @@ pure fn sl_check_s001(
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
-    s003_spans List[SpanPair],
+    wrapping_spans List[SpanPair],
     inout findings List[LintFinding],
 ) {
     let nt = len(toks)
@@ -1015,10 +1193,12 @@ pure fn sl_check_s001(
                 let bad_radix_float = is_flt_ty && is_radix_int
                 let bad_float_to_int = !is_flt_ty && tok.kind == STK_FLOAT
                 let bad_neg_unsigned = sl_is_unsigned_type_name(ty_name) && sl_is_unary_minus_before(toks, i)
+                let fits_range = if is_flt_ty { true } else { sl_int_lit_fits_type(tok.kind, tok.text, ty_name) }
                 let st = tok.start
                 let ed = toks[i + 5].end
-                let in_s003 = sl_span_in_pairs(st, ed, s003_spans)
-                if !prev_is_dot && !bad_radix_float && !bad_float_to_int && !bad_neg_unsigned && !in_s003 {
+                let in_wrapping = sl_span_in_pairs(st, ed, wrapping_spans)
+                if !prev_is_dot && !bad_radix_float && !bad_float_to_int && !bad_neg_unsigned && fits_range
+                    && !in_wrapping {
                     if fid >= 0 && st >= 0 && ed >= st
                         && !sl_is_suppressed("S001", st, tok.line, comment_allows, range_allows) {
                         let repl = f"{tok.text}{sfx}"
@@ -1351,6 +1531,37 @@ pure fn sl_body_is_return_err(toks List[StyleToken], start Int, end Int, err_ide
         && toks[p + 3].text == ")"
 }
 
+pure fn sl_has_top_level_coalesce(toks List[StyleToken], start Int, end Int) Bool {
+    let nt = len(toks)
+    if start < 0 || end <= start || end > nt {
+        return false
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var k = start
+    while k < end && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 }
+        } else if tk == "??" && pd == 0 && bd == 0 && cd == 0 {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
 pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx Int, close_idx Int) Bool {
     let nt = len(toks)
     if match_idx > 0 {
@@ -1361,9 +1572,13 @@ pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx Int, clo
         }
     }
     if close_idx + 1 < nt {
-        let next = toks[close_idx + 1].text
-        if next.match("." | "[" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" | "!=" | "<" |
-            "<=" | ">" | ">=" | "&&" | "||" | "++" | "??") {
+        let nxt_tok = toks[close_idx + 1]
+        let next = nxt_tok.text
+        if next.match("?" | "." | "[" | "as" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" |
+            "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "++" | "??") {
+            return true
+        }
+        if next == "(" && nxt_tok.line == toks[close_idx].line {
             return true
         }
     }
@@ -1378,6 +1593,7 @@ pure fn sl_check_s010_s012(
     check_s012 Bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
     inout findings List[LintFinding],
 ) {
     let nt = len(toks)
@@ -1497,21 +1713,34 @@ pure fn sl_check_s010_s012(
                                                     range_allows
                                                 ) {
                                                     let def_src = src[ds..de].trim()
-                                                    let raw_repl = f"{scrut_src} ?? {def_src}"
+                                                    let lhs_src = if sl_has_top_level_coalesce(toks, i + 1, lb) {
+                                                        f"({scrut_src})"
+                                                    } else {
+                                                        scrut_src
+                                                    }
+                                                    let rhs_src = if sl_has_top_level_coalesce(toks, ns, ne) {
+                                                        f"({def_src})"
+                                                    } else {
+                                                        def_src
+                                                    }
+                                                    let raw_repl = f"{lhs_src} ?? {rhs_src}"
                                                     let repl = if sl_match_needs_coalesce_parens(toks, i, rb) {
                                                         f"({raw_repl})"
                                                     } else {
                                                         raw_repl
                                                     }
-                                                    findings.push(
-                                                        LintFinding.new(
-                                                            "S010",
-                                                            diag.Severity.Warning,
-                                                            f"prefer null-coalescing `{repl}` over verbose `match` on `Option`",
-                                                            diag.Span.new(fid, st, ed),
-                                                            f"replace with `{repl}`",
-                                                        ).with_fix(TextEdit.new(st, ed, repl))
+                                                    let base_finding = LintFinding.new(
+                                                        "S010",
+                                                        diag.Severity.Warning,
+                                                        f"prefer null-coalescing `{repl}` over verbose `match` on `Option`",
+                                                        diag.Span.new(fid, st, ed),
+                                                        f"replace with `{repl}`",
                                                     )
+                                                    if sl_span_in_pairs(st, ed, comment_spans) {
+                                                        findings.push(base_finding)
+                                                    } else {
+                                                        findings.push(base_finding.with_fix(TextEdit.new(st, ed, repl)))
+                                                    }
                                                 }
                                             }
                                         }
@@ -1988,21 +2217,22 @@ impl StyleLinter {
         let lexed = sl_lex(src)
         let toks = lexed.tokens
         let c_allows = lexed.comment_allow
+        let c_spans = lexed.comment_spans
         let r_allows = sl_collect_attr_allows(toks, src.len())
+        let wrapping_spans = sl_collect_wrapping_spans(toks)
         var findings List[LintFinding] = []
-        var s003_spans List[SpanPair] = []
 
         if self.check_s003 {
-            sl_check_s003(fid, src, toks, c_allows, r_allows, findings, s003_spans)
+            sl_check_s003(fid, src, toks, c_allows, r_allows, c_spans, findings)
         }
         if self.check_s001 {
-            sl_check_s001(fid, toks, c_allows, r_allows, s003_spans, findings)
+            sl_check_s001(fid, toks, c_allows, r_allows, wrapping_spans, findings)
         }
         if self.check_s004 {
             sl_check_s004(fid, src, toks, c_allows, r_allows, findings)
         }
         if self.check_s010 || self.check_s012 {
-            sl_check_s010_s012(fid, src, toks, self.check_s010, self.check_s012, c_allows, r_allows, findings)
+            sl_check_s010_s012(fid, src, toks, self.check_s010, self.check_s012, c_allows, r_allows, c_spans, findings)
         }
         if self.check_s011 {
             sl_check_s011(fid, src, toks, c_allows, r_allows, findings)

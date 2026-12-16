@@ -11,6 +11,7 @@ import std.os.fs
 import std.os.io
 import std.os.path
 import std.text
+import std.time
 
 pure fn is_skipped_dir_name(name Text) Bool {
     name.match("." | ".." | ".git" | "target" | "build" | ".lake" | "node_modules")
@@ -40,9 +41,17 @@ pure fn dir_group_key(file_path Text) Text {
     if parent.is_empty() { "." } else { parent }
 }
 
+fn is_symlink_path(p Text) Bool {
+    match fs.lstat(p) {
+        Ok(st) => st.is_symlink
+        Err(_) => false
+    }
+}
+
 fn collect_taut_files(
     target Text,
     excludes List[Text],
+    fix_mode Bool,
     depth Int,
     inout out List[Text],
 ) Result[Bool, Text] {
@@ -50,6 +59,12 @@ fn collect_taut_files(
         return Ok(true)
     }
     if is_excluded_path(target, excludes) {
+        return Ok(true)
+    }
+    if is_symlink_path(target) {
+        if depth == 0 && fix_mode {
+            return Err(f"refusing to `--fix` symlink `{target}`")
+        }
         return Ok(true)
     }
     let meta = fs.stat(target)
@@ -69,12 +84,12 @@ fn collect_taut_files(
                 continue
             }
             let child = join_child_path(target, entry)
-            if is_excluded_path(child, excludes) {
+            if is_excluded_path(child, excludes) || is_symlink_path(child) {
                 continue
             }
             let cmeta = fs.stat(child)
             if cmeta.is_dir {
-                discard collect_taut_files(child, excludes, depth + 1, out)?
+                discard collect_taut_files(child, excludes, fix_mode, depth + 1, out)?
             } else if cmeta.is_file && entry.ends_with(".taut") {
                 out.push(child)
             }
@@ -111,11 +126,91 @@ pure fn sort_paths_unique(paths List[Text]) List[Text] {
 }
 
 fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
-    let tmp_path = f"{file_path}.taut_style_tmp"
-    match fs.write(tmp_path, content) {
+    var file_mode = 420
+    match fs.lstat(file_path) {
+        Ok(st) => {
+            if st.is_symlink {
+                return Err(f"refusing atomic `--fix` write to symlink `{file_path}`")
+            }
+            let perms = st.mode & 511
+            if perms > 0 {
+                file_mode = perms
+            }
+        }
+        Err(_) => {}
+    }
+
+    let stamp = time.monotonic_ns()
+    let open_flags = fs.O_WRONLY | fs.O_CREAT | fs.O_EXCL | fs.O_NOFOLLOW
+    var tmp_path = ""
+    var fd = -1
+    var attempt = 0
+    while attempt < 64 {
+        let cand = f"{file_path}.taut_style_tmp_{stamp}_{attempt}"
+        if fs.exists(cand) || is_symlink_path(cand) {
+            attempt += 1
+            continue
+        }
+        match fs.openat(fs.AT_FDCWD, cand, open_flags, file_mode) {
+            Ok(opened_fd) => {
+                tmp_path = cand
+                fd = opened_fd
+                break
+            }
+            Err(pe) => {
+                if pe.kind == fs.ERR_EEXIST {
+                    attempt += 1
+                    continue
+                }
+                return Err(f"cannot create temp file `{cand}` (errno={pe.errno})")
+            }
+        }
+    }
+    if fd < 0 || tmp_path.is_empty() {
+        return Err(f"exhausted unique temp file attempts for `{file_path}`")
+    }
+
+    let payload = Bytes.from_text(content)
+    let total = payload.len()
+    var written = 0
+    while written < total && written < 1000000000 {
+        let chunk = if written == 0 {
+            payload
+        } else {
+            var sub = Bytes.with_capacity(total - written)
+            var bi = written
+            while bi < total && bi < 1000000000 {
+                sub.push(payload[bi])
+                bi += 1
+            }
+            sub
+        }
+        match fs.write_fd(fd, chunk) {
+            Ok(n) => {
+                if n <= 0 {
+                    discard fs.close_fd(fd)
+                    discard fs.remove_file(tmp_path)
+                    return Err(f"short/zero write to temp file `{tmp_path}`")
+                }
+                if written <= 1000000000 - n {
+                    written += n
+                } else {
+                    break
+                }
+            }
+            Err(pe) => {
+                discard fs.close_fd(fd)
+                discard fs.remove_file(tmp_path)
+                return Err(f"failed writing temp file `{tmp_path}` (errno={pe.errno})")
+            }
+        }
+    }
+
+    match fs.close_fd(fd) {
         Ok(_) => {}
-        Err(e) => {
-            return Err(f"cannot write temp file `{tmp_path}`: {e.message()}")
+        Err(pe) => {
+            discard fs.remove_file(tmp_path)
+            return Err(f"failed closing temp file `{tmp_path}` (errno={pe.errno})")
         }
     }
     if !fs.rename(tmp_path, file_path) {
@@ -182,7 +277,7 @@ pub fn main() Int {
     let targets = if len(pa.positionals) == 0 { ["."] } else { pa.positionals }
     var raw_files List[Text] = []
     for _, t in targets {
-        match collect_taut_files(t, excludes, 0, raw_files) {
+        match collect_taut_files(t, excludes, fix_mode, 0, raw_files) {
             Ok(_) => {}
             Err(msg) => {
                 io.eprintln(f"error: {msg}")
