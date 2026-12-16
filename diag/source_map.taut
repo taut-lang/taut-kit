@@ -1,9 +1,10 @@
 // diag/source_map.taut — Verified SourceMap, SourceFile & Span with binary-search line/col lookup.
 
+import std.core.{Default}
 import std.text
 
 /// Zero-cost nominal handle identifying a file registered in a `SourceMap`.
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type FileId = Int where self >= 0
 
 /// Half-open byte span `[start, end)` within a registered `SourceFile`.
@@ -69,7 +70,7 @@ pure fn compute_line_starts(src Text) List[Int] {
     let n = src.len()
     var i = 0
     while i < n {
-        if (src.byte_at(i) as Int) == 10 {
+        if src.byte_at(i) == 10 {
             if i < 1000000000 {
                 starts.push(i + 1)
             }
@@ -151,10 +152,10 @@ impl SourceFile {
         }
         let st = self.line_starts[line_idx]
         var ed = if line_idx + 1 < n { self.line_starts[line_idx + 1] } else { total }
-        if ed > st && ed <= total && (self.content.byte_at(ed - 1) as Int) == 10 {
+        if ed > st && ed <= total && self.content.byte_at(ed - 1) == 10 {
             ed -= 1
         }
-        if ed > st && ed <= total && (self.content.byte_at(ed - 1) as Int) == 13 {
+        if ed > st && ed <= total && self.content.byte_at(ed - 1) == 13 {
             ed -= 1
         }
         if ed >= 0 { ed } else { 0 }
@@ -183,8 +184,10 @@ impl SourceFile {
         }
         var cur = clamped_start
         var units = 0
-        while cur < clamped_end && units < utf16_col {
-            let b = self.content.byte_at(cur) as Int
+        while cur < clamped_end && units < utf16_col
+            invariant cur >= 0 && units >= 0
+        {
+            let b = self.content.byte_at(cur)
             let seq_bytes = utf8_seq_byte_len(b)
             let seq_u16 = utf8_seq_utf16_len(b)
             if units <= 1000000000 - seq_u16 && units + seq_u16 > utf16_col {
@@ -228,7 +231,7 @@ impl SourceFile {
         var cur = clamped_start
         var units = 0
         while cur < target && cur < total {
-            let b = self.content.byte_at(cur) as Int
+            let b = self.content.byte_at(cur)
             let seq_bytes = utf8_seq_byte_len(b)
             let seq_u16 = utf8_seq_utf16_len(b)
             if cur <= 1000000000 - seq_bytes && cur + seq_bytes <= target {
@@ -254,10 +257,10 @@ impl SourceFile {
         let idx = line_no - 1
         let st = self.line_starts[idx]
         var ed = if idx + 1 < n { self.line_starts[idx + 1] } else { self.content.len() }
-        if ed > st && ed <= self.content.len() && (self.content.byte_at(ed - 1) as Int) == 10 {
+        if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == 10 {
             ed -= 1
         }
-        if ed > st && ed <= self.content.len() && (self.content.byte_at(ed - 1) as Int) == 13 {
+        if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == 13 {
             ed -= 1
         }
         if st >= 0 && ed >= st && ed <= self.content.len() {
@@ -276,6 +279,10 @@ pub record SourceMap {
 impl SourceMap {
     pub pure fn new() SourceMap {
         SourceMap { files = [] }
+    }
+
+    pub pure fn default() SourceMap {
+        SourceMap.new()
     }
 
     pub fn add_file(inout self, path Text, content Text) Int
@@ -332,6 +339,8 @@ impl SourceMap {
         }
     }
 }
+
+impl Default for SourceMap {}
 
 pure fn utf8_seq_byte_len(lead_byte Int) Int
     ensures result >= 1 && result <= 4

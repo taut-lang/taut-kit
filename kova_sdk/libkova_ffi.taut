@@ -3,13 +3,14 @@
 // Single source of truth for `carve`, `gantry`, `pivot`, and `wasmvm`:
 //   - Dynamically loads `libkova.{dylib,so,dll}` via POSIX `dlopen`/`dlsym` (macOS/Linux) or
 //     Win32 `LoadLibraryA`/`GetProcAddress` (Windows) + Taut's built-in `c_call_ptr` (ZERO `.c` shims!).
-//   - Zero-cost nominal `@distinct` handles (`DlHandle`, `NativeFnPtr`, `KovaAbiVer`, `NativeCodeAddr`)
+//   - Zero-cost nominal `type` handles (`DlHandle`, `NativeFnPtr`, `KovaAbiVer`, `NativeCodeAddr`)
 //     and `@ffi.repr(UInt8)` status/target/opt enums.
 //   - Enforces `D-63` capability encapsulation: raw `DlHandle` & function pointers are strictly
 //     package-private inside `LibKova`, preventing external forgery.
 //   - Bridges `kova_jit_compile_kbc_buf` directly to `std.os.vmem`'s `@linear` W^X `ExecCodeMem`
 //     for compile-time leak-proof & W^X-safe JIT code publication across macOS, Linux, and Windows.
 
+import std.core.{Default, TryFrom}
 import std.ffi
 import std.os.env
 import std.os.fs
@@ -26,19 +27,19 @@ pub const KJIT_MAGIC_U32 UInt32 = 0x54494A4Bu32
 pub const KJIT_MAGIC_INT Int = 1414089291
 
 /// Nominal dynamic-library handle returned by `dlopen` / `LoadLibraryA` (`0` = null).
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type DlHandle = Int
 
 /// Nominal foreign C symbol pointer returned by `dlsym` / `GetProcAddress` (`0` = unresolved).
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type NativeFnPtr = Int
 
 /// Nominal `libkova` ABI version returned by `kova_abi_version()`.
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type KovaAbiVer = Int
 
 /// Nominal native executable code pointer address (`0` = null).
-@distinct @derive(Eq, Ord, Hash, Display)
+@derive(Eq, Ord, Hash, Display)
 pub type NativeCodeAddr = Int
 
 impl DlHandle {
@@ -201,6 +202,8 @@ impl LibKovaLoadOptions {
     }
 }
 
+impl Default for LibKovaLoadOptions {}
+
 /// Validated KJIT v1 raw machine-code blob & entry-point offset returned by `jit_compile_kbc`.
 pub record KjitCompiledBlob {
     pub code        Bytes
@@ -255,17 +258,17 @@ fn host_libkova_ext() Text { "so" }
 fn host_libkova_ext() Text { "dll" }
 
 @target(os = "macos", arch = "aarch64")
-pub pure fn kova_host_target() KovaTargetId { KovaTargetId.DarwinArm64 }
+pure fn host_kova_target() KovaTargetId { KovaTargetId.DarwinArm64 }
 @target(os = "macos", arch = "x86_64")
-pub pure fn kova_host_target() KovaTargetId { KovaTargetId.DarwinAmd64 }
+pure fn host_kova_target() KovaTargetId { KovaTargetId.DarwinAmd64 }
 @target(os = "linux", arch = "x86_64")
-pub pure fn kova_host_target() KovaTargetId { KovaTargetId.LinuxAmd64 }
+pure fn host_kova_target() KovaTargetId { KovaTargetId.LinuxAmd64 }
 @target(os = "linux", arch = "aarch64")
-pub pure fn kova_host_target() KovaTargetId { KovaTargetId.LinuxArm64 }
+pure fn host_kova_target() KovaTargetId { KovaTargetId.LinuxArm64 }
 @target(os = "windows", arch = "x86_64")
-pub pure fn kova_host_target() KovaTargetId { KovaTargetId.WindowsAmd64 }
+pure fn host_kova_target() KovaTargetId { KovaTargetId.WindowsAmd64 }
 @target(os = "windows", arch = "aarch64")
-pub pure fn kova_host_target() KovaTargetId { KovaTargetId.WindowsArm64 }
+pure fn host_kova_target() KovaTargetId { KovaTargetId.WindowsArm64 }
 
 @target(os = "linux", arch = "aarch64")
 fn host_is_linux_arm64() Bool { true }
@@ -325,33 +328,39 @@ fn os_dlclose(handle DlHandle) {
 
 impl KovaTargetId {
     pub pure fn host() KovaTargetId {
-        kova_host_target()
+        host_kova_target()
     }
 
     pub pure fn from_target_triple(t TargetTriple) Option[KovaTargetId] {
         match t.os {
-            TargetOs.MacOs => match t.arch {
-                TargetArch.Arm64 => Some(KovaTargetId.DarwinArm64)
-                TargetArch.X86_64 => Some(KovaTargetId.DarwinAmd64)
+            .MacOs => match t.arch {
+                .Arm64 => Some(.DarwinArm64)
+                .X86_64 => Some(.DarwinAmd64)
                 _ => None
             }
-            TargetOs.Linux => match t.arch {
-                TargetArch.X86_64 => Some(KovaTargetId.LinuxAmd64)
-                TargetArch.Arm64 => Some(KovaTargetId.LinuxArm64)
+            .Linux => match t.arch {
+                .X86_64 => Some(.LinuxAmd64)
+                .Arm64 => Some(.LinuxArm64)
                 _ => None
             }
-            TargetOs.Windows => match t.arch {
-                TargetArch.X86_64 => Some(KovaTargetId.WindowsAmd64)
-                TargetArch.Arm64 => Some(KovaTargetId.WindowsArm64)
+            .Windows => match t.arch {
+                .X86_64 => Some(.WindowsAmd64)
+                .Arm64 => Some(.WindowsArm64)
                 _ => None
             }
-            TargetOs.Wasm => match t.arch {
-                TargetArch.Wasm32 => Some(KovaTargetId.Wasm32Target)
+            .Wasm => match t.arch {
+                .Wasm32 => Some(.Wasm32Target)
                 _ => None
             }
         }
     }
+
+    pub pure fn try_from(t TargetTriple) Option[KovaTargetId] {
+        KovaTargetId.from_target_triple(t)
+    }
 }
+
+impl TryFrom[TargetTriple] for KovaTargetId {}
 
 fn env_flag_enabled(prefix Text, suffix Text) Bool {
     if prefix.is_empty() {
@@ -383,55 +392,57 @@ pure fn read_u32_le_bytes(buf Bytes, off Int) Int {
     if off < 0 || off > 1000000000 || off + 4 > n {
         return 0
     }
-    let b0 = buf[off] as Int
-    let b1 = buf[off + 1] as Int
-    let b2 = buf[off + 2] as Int
-    let b3 = buf[off + 3] as Int
+    let b0 = buf[off].as(Int)
+    let b1 = buf[off + 1].as(Int)
+    let b2 = buf[off + 2].as(Int)
+    let b3 = buf[off + 3].as(Int)
     b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
-/// Validates and parses a KJIT v1 binary metadata buffer (`meta`) paired with `code_len` bytes.
-/// Returns `(fn_count, reloc_count, fn0_offset)` on success, or a structured `LibKovaError`.
-pub pure fn parse_kjit_v1_meta(meta Bytes, code_len Int) Result[(Int, Int, Int), LibKovaError] {
-    if code_len <= 0 || code_len > 1073741824 || len(meta) < 32 {
-        return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 metadata buffer truncated"))
-    }
-    let magic = read_u32_le_bytes(meta, 0)
-    let ver = read_u32_le_bytes(meta, 4)
-    let n_fn = read_u32_le_bytes(meta, 8)
-    let n_rel = read_u32_le_bytes(meta, 12)
-    let fn0_off = read_u32_le_bytes(meta, 28)
-    if !kjit_meta_header_valid(magic, ver, n_fn, n_rel, fn0_off, code_len) {
-        return Err(
-            LibKovaError.new(
-                LibKovaStatus.InvalidKjitMeta,
-                f"invalid KJIT v1 metadata (magic={magic}, ver={ver}, n_fn={n_fn}, n_rel={n_rel}, fn0_off={fn0_off})",
-            )
-        )
-    }
-    Ok((n_fn, n_rel, fn0_off))
-}
-
-/// Publishes a compiled `KjitCompiledBlob` into a compile-time linear (`E0821`) W^X `ExecCodeMem`
-/// region via `std.os.vmem` (macOS `MAP_JIT`, Linux `mmap`+`mprotect`, Windows `VirtualAlloc`+`VirtualProtect`).
-pub fn publish_kjit_exec(blob KjitCompiledBlob) Result[vmem.ExecCodeMem, LibKovaError] {
-    let n = len(blob.code)
-    if n <= 0 {
-        return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
-    }
-    var wmem = match vmem.WritableCodeMem.alloc(n) {
-        Ok(m) => m
-        Err(rc) => {
-            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.alloc({n}) failed (rc={rc})"))
+impl KjitCompiledBlob {
+    /// Validates and parses a KJIT v1 binary metadata buffer (`meta`) paired with `code_len` bytes.
+    /// Returns `(fn_count, reloc_count, fn0_offset)` on success, or a structured `LibKovaError`.
+    pub pure fn parse_v1_meta(meta Bytes, code_len Int) Result[(Int, Int, Int), LibKovaError] {
+        if code_len <= 0 || code_len > 1073741824 || len(meta) < 32 {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 metadata buffer truncated"))
         }
+        let magic = read_u32_le_bytes(meta, 0)
+        let ver = read_u32_le_bytes(meta, 4)
+        let n_fn = read_u32_le_bytes(meta, 8)
+        let n_rel = read_u32_le_bytes(meta, 12)
+        let fn0_off = read_u32_le_bytes(meta, 28)
+        if !kjit_meta_header_valid(magic, ver, n_fn, n_rel, fn0_off, code_len) {
+            return Err(
+                LibKovaError.new(
+                    LibKovaStatus.InvalidKjitMeta,
+                    f"invalid KJIT v1 metadata (magic={magic}, ver={ver}, n_fn={n_fn}, n_rel={n_rel}, fn0_off={fn0_off})",
+                )
+            )
+        }
+        Ok((n_fn, n_rel, fn0_off))
     }
-    if !wmem.write_bytes(0, blob.code) {
-        wmem.release()
-        return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "WritableCodeMem.write_bytes failed"))
-    }
-    match wmem.seal_exec() {
-        Ok(xmem) => Ok(xmem)
-        Err(rc) => Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.seal_exec failed (rc={rc})"))
+
+    /// Publishes this compiled `KjitCompiledBlob` into a compile-time linear (`E0821`) W^X `ExecCodeMem`
+    /// region via `std.os.vmem` (macOS `MAP_JIT`, Linux `mmap`+`mprotect`, Windows `VirtualAlloc`+`VirtualProtect`).
+    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError] {
+        let n = len(self.code)
+        if n <= 0 {
+            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
+        }
+        var wmem = match vmem.WritableCodeMem.alloc(n) {
+            Ok(m) => m
+            Err(rc) => {
+                return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.alloc({n}) failed (rc={rc})"))
+            }
+        }
+        if !wmem.write_bytes(0, self.code) {
+            wmem.release()
+            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "WritableCodeMem.write_bytes failed"))
+        }
+        match wmem.seal_exec() {
+            Ok(xmem) => Ok(xmem)
+            Err(rc) => Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.seal_exec failed (rc={rc})"))
+        }
     }
 }
 
@@ -542,13 +553,13 @@ impl LibKova {
         if self.fn_supports_target.is_null() {
             return false
         }
-        let rc = unsafe { c_call_ptr(self.fn_supports_target.raw(), triple.as_cstr_ptr() as Int) }
+        let rc = unsafe { c_call_ptr(self.fn_supports_target.raw(), triple.as_cstr_ptr().as(Int)) }
         rc != 0
     }
 
     /// Verifies a KIR text module completely in-process (`Ok(fn_count)` on success).
     pub fn verify_kir(self, kir_text Text) Result[Int, LibKovaError] {
-        let rc = unsafe { c_call_ptr(self.fn_verify_kir.raw(), kir_text.as_cstr_ptr() as Int) }
+        let rc = unsafe { c_call_ptr(self.fn_verify_kir.raw(), kir_text.as_cstr_ptr().as(Int)) }
         if rc < 0 {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_verify_kir_cstr failed (rc={rc})"))
         }
@@ -566,10 +577,10 @@ impl LibKova {
         let rc = unsafe {
             c_call_ptr(
                 self.fn_compile_kir_file.raw(),
-                kir_text.as_cstr_ptr() as Int,
-                target.tag() as Int,
-                opt_level.tag() as Int,
-                out_path.as_cstr_ptr() as Int,
+                kir_text.as_cstr_ptr().as(Int),
+                target.tag().as(Int),
+                opt_level.tag().as(Int),
+                out_path.as_cstr_ptr().as(Int),
             )
         }
         if rc < 0 {
@@ -595,12 +606,12 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
         let fn_ptr = self.fn_compile_kbc_buf.raw()
-        let tid = target.tag() as Int
-        let opt = opt_level.tag() as Int
+        let tid = target.tag().as(Int)
+        let opt = opt_level.tag().as(Int)
         let out_buf = Bytes.zeroed(out_cap)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                 ffi.with_bytes_slice(out_buf, |op, oc| {
-                        unsafe { c_call_ptr(fn_ptr, kp as Int, kl, tid, opt, op as Int, oc) }
+                        unsafe { c_call_ptr(fn_ptr, kp.as(Int), kl, tid, opt, op.as(Int), oc) }
                 })
         })
         if rc <= 0 || rc > out_cap {
@@ -628,21 +639,21 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
         let fn_ptr = self.fn_jit_compile_kbc.raw()
-        let tid = target.tag() as Int
-        let opt = opt_level.tag() as Int
+        let tid = target.tag().as(Int)
+        let opt = opt_level.tag().as(Int)
         let code_buf = Bytes.zeroed(code_cap)
         let meta_buf = Bytes.zeroed(meta_cap)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                 ffi.with_bytes_slice(code_buf, |cp, cc| {
                         ffi.with_bytes_slice(meta_buf, |mp, mc| {
-                                unsafe { c_call_ptr(fn_ptr, kp as Int, kl, tid, opt, cp as Int, cc, mp as Int, mc) }
+                                unsafe { c_call_ptr(fn_ptr, kp.as(Int), kl, tid, opt, cp.as(Int), cc, mp.as(Int), mc) }
                         })
                 })
         })
         if rc <= 0 || rc > code_cap {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_jit_compile_kbc_buf failed (rc={rc})"))
         }
-        let (n_fn, n_rel, fn0_off) = parse_kjit_v1_meta(meta_buf, rc)?
+        let (n_fn, n_rel, fn0_off) = KjitCompiledBlob.parse_v1_meta(meta_buf, rc)?
         if fn0_off < 0 || n_fn < 1 || n_rel != 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
         }

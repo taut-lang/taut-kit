@@ -13,17 +13,11 @@ pub enum TestOutcome {
 
 impl TestOutcome {
     pub pure fn is_pass(self) Bool {
-        match self {
-            TestOutcome.Pass => true
-            _ => false
-        }
+        self.match(.Pass)
     }
 
     pub pure fn is_fail(self) Bool {
-        match self {
-            TestOutcome.Fail(_) => true
-            _ => false
-        }
+        self.match(.Fail(_))
     }
 }
 

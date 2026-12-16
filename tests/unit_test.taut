@@ -62,10 +62,12 @@ fn test_diag_sourcemap_caret_sarif_and_lsp() {
     assert sjson.contains("\"startLine\": 2")
 
     // LSP 0-indexed Diagnostic JSON
-    let lsp = diag.to_lsp_diagnostic_json(d, sm, "taut")
+    let lsp = d.to_lsp_json(sm, "taut")
     assert lsp.contains("\"line\":1,\"character\":16")
     assert lsp.contains("\"severity\":1")
     assert lsp.contains("\"code\":\"E0205\"")
+    assert diag.Severity.Error.display() == "error"
+    assert diag.SourceMap.default().file_count() == 0
 
     // Warning/note helpers + SourceFile.line_count + control-char escaping
     let w = diag.Diagnostic.warning("W0001", "unused value")
@@ -109,16 +111,15 @@ fn test_verifykit_pins_lean_audit_helpers_and_d53_receipt() {
     }
 
     let ax_ok = "'T.th1' does not depend on any axioms\n'T.th2' depends on axioms: [propext, Quot.sound]\n"
-    match verifykit.audit_lean_axioms_output(ax_ok) {
-        Ok(pair) => {
-            let (cnt, axs) = pair
-            assert cnt == 2
-            assert len(axs) == 2
+    match verifykit.LeanAxiomAudit.parse(ax_ok) {
+        Ok(aud) => {
+            assert aud.theorem_count() == 2
+            assert len(aud.axioms) == 2
         }
         Err(_) => { assert false }
     }
     let ax_bad = "'T.bad' depends on axioms: [propext, sorryAx]\n"
-    match verifykit.audit_lean_axioms_output(ax_bad) {
+    match verifykit.LeanAxiomAudit.parse(ax_bad) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("sorryAx") }
     }
@@ -158,19 +159,20 @@ fn test_testkit_diff_doctest_extractor_and_readme_dogfood() {
 
     // 2. Markdown & `///` doc-comment DocTest extraction + snippet wrapping
     let md = "# Doc\n```taut\nlet x = 1 + 2\nassert x == 3\n```\n```taut,ignore\ninvalid_syntax()\n```\n```taut,no_run\nlet y = 42\n```\n```taut,compile_fail\nlet z Int = \"bad\"\n```\n"
-    let blocks = testkit.extract_markdown_doctests("sample.md", md)
+    let blocks = testkit.DocTestBlock.extract_markdown("sample.md", md)
     assert len(blocks) == 4
     assert blocks[0].mode.as_str() == "run" && blocks[0].start_line == 2
     assert blocks[1].mode.as_str() == "ignore"
     assert blocks[2].mode.as_str() == "no_run"
     assert blocks[3].mode.as_str() == "compile_fail"
+    assert "```taut,compile_fail".as?(testkit.DocTestMode).match(Some(.CompileFail))
 
     let wrapped = testkit.wrap_doctest_snippet("import diag\nlet s = diag.Span.point(0, 0)\nassert s.is_empty()\n")
     assert wrapped.starts_with("import diag\n")
     assert wrapped.contains("pub fn main() Int")
 
     let doc_src = "/// Example:\n/// ```taut\n/// assert 2 + 2 == 4\n/// ```\npub fn f() Int { 1 }\n"
-    let cblocks = testkit.extract_taut_comment_doctests("ex.taut", doc_src)
+    let cblocks = testkit.DocTestBlock.extract_taut_comments("ex.taut", doc_src)
     assert len(cblocks) == 1 && cblocks[0].from_doc_comment && cblocks[0].start_line == 2
 
     // 3. Dogfood DocTestRunner on a temporary snippet file (fast, self-contained!)
@@ -315,7 +317,7 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     assert live.mask_of(0) == 1 && live.mask_of(1) == 2 && live.mask_of(2) == 4
     assert live.mask_of(6) == 0
 
-    let layout = match coro_kit.pack_coro_frame(cm, live, 16) {
+    let layout = match cm.pack_frame(live, 16) {
         Ok(lay) => lay
         Err(_) => {
             assert false
@@ -344,9 +346,9 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
 
     // Direct-production bit-packed coroutine descriptor word roundtrip
     let hdr_word = coro_kit.coro_pack_frame_header(42, 1, 1, 1, 3)
-    assert ((hdr_word as Int) & 65535) == 42
-    assert (((hdr_word as Int) >> 16) & 1) == 1
-    assert (((hdr_word as Int) >> 19) & 4095) == 3
+    assert ((hdr_word.as(Int)) & 65535) == 42
+    assert (((hdr_word.as(Int)) >> 16) & 1) == 1
+    assert (((hdr_word.as(Int)) >> 19) & 4095) == 3
 
     // Pull-based pinned-borrow / self-ref negative check (not trivially movable!)
     var cm_pull = coro_kit.CoroMirFn.new("cpp20_pull", false)
@@ -354,7 +356,7 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     discard cm_pull.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
     discard cm_pull.add_segment(coro_kit.CfgSegment.new(1, false, -1))
     discard cm_pull.add_val(coro_kit.CoroVal.new(0, "self_ptr", 8, 8, true, 0).with_use(1).with_self_ref(true))
-    let lay_pull = match coro_kit.compile_coro_frame(cm_pull, 16) {
+    let lay_pull = match cm_pull.compile_frame(16) {
         Ok(lp) => lp
         Err(_) => {
             assert false
@@ -363,7 +365,10 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     }
     assert lay_pull.verify_invariants()
     assert lay_pull.model.label() == "pull"
+    assert lay_pull.model.display() == "pull"
     assert !lay_pull.is_trivially_movable
+    assert 2.as?(coro_kit.SuspendEffect).match(Some(.MaySuspend))
+    assert 9.as?(coro_kit.SuspendEffect).match(None)
 }
 
 @test
@@ -504,14 +509,14 @@ fn test_lsp_kit_jsonrpc_vfs_and_protocol_317() {
 
     let d = diag.Diagnostic.error("E0402", "postcondition failed")
     .with_label(diag.Label.primary(diag.Span.new(fid, 17, 27), "here"))
-    let pub_diag = lsp_kit.build_publish_diagnostics("file:///main.taut", 2, [d], sm, "taut")
+    let pub_diag = lsp_kit.JsonRpcCodec.build_publish_diagnostics("file:///main.taut", 2, [d], sm, "taut")
     assert pub_diag.contains("textDocument/publishDiagnostics") && pub_diag.contains("E0402")
 
     let hov = lsp_kit.Hover.markdown("`x : Int`").with_range(edit_range).to_json()
     assert hov.contains("\"kind\":\"markdown\"") && hov.contains("\"range\"")
     let loc = lsp_kit.Location.new("file:///main.taut", edit_range).to_json()
     assert loc.contains("file:///main.taut")
-    let comp = lsp_kit.encode_completion_list([lsp_kit.CompletionItem.new("coro_align_up", 3, "pure fn", "coro_align_up($1)")], false)
+    let comp = lsp_kit.CompletionItem.encode_list([lsp_kit.CompletionItem.new("coro_align_up", 3, "pure fn", "coro_align_up($1)")], false)
     assert comp.contains("coro_align_up")
     let ca = lsp_kit.CodeAction.quickfix(
         "Fix value",
@@ -527,12 +532,12 @@ fn test_lsp_kit_jsonrpc_vfs_and_protocol_317() {
         lsp_kit.SemanticToken.new(0, 3, 1, 1, 1),
         lsp_kit.SemanticToken.new(1, 4, 3, 0, 0),
     ]
-    let delta = lsp_kit.encode_semantic_tokens_delta(toks)
+    let delta = lsp_kit.SemanticToken.encode_delta(toks)
     assert len(delta) == 15
     assert delta[0] == 0 && delta[1] == 0 && delta[5] == 0 && delta[6] == 3 && delta[10] == 1 && delta[11] == 4
-    assert lsp_kit.encode_semantic_tokens_json(toks).contains("\"data\":[0,0,2,0,0,0,3,1,1,1,1,4,3,0,0]")
+    assert lsp_kit.SemanticToken.encode_json(toks).contains("\"data\":[0,0,2,0,0,0,3,1,1,1,1,4,3,0,0]")
 
-    let pg = lsp_kit.build_proof_goals_notification(
+    let pg = lsp_kit.JsonRpcCodec.build_proof_goals_notification(
         "file:///main.taut",
         "f",
         [lsp_kit.ProofGoal.new("g0", "L0Fast", "proved", 2, "x == 42", "x >= 0")],
@@ -608,6 +613,20 @@ fn test_fmt_lint_wadler_lindig_and_disjoint_fix_engine() {
         Ok(_) => { assert false }
         Err(e) => { assert e.contains("out of bounds") }
     }
+
+    // 3. OopStyleLinter anti-backsliding checks (OOP001, OOP002, SYN001, and clean D-54/D-76 code)
+    let oop_linter = fmt_lint.OopStyleLinter.default()
+    let clean_d76 = "pub type ItemId = Int where self >= 0\npub alias Count = Int\npub record Boxed { pub v Int }\nimpl Boxed { pub pure fn new(v Int) Boxed { Boxed { v } } }\nimpl Default for Boxed {}\npub pure fn pure_math(a Int, b Int) Int { a + b }\n"
+    assert len(oop_linter.lint_file(diag.FileId.from(0), clean_d76)) == 0
+
+    let bad_oop = "pub record Widget { pub x Int }\nimpl Widget { pub pure fn new(x Int) Widget { Widget { x } } }\npub pure fn widget_new(x Int) Widget { Widget.new(x) }\npub pure fn widget_bump(w Widget) Int { w.x }\n"
+    let oop_findings = oop_linter.lint_file(diag.FileId.from(0), bad_oop)
+    assert len(oop_findings) == 2
+    assert oop_findings[0].rule_id == "OOP001" && oop_findings[1].rule_id == "OOP002"
+
+    let bad_syn = "@distinct\npub type LegacyId = Int\n"
+    let syn_findings = oop_linter.lint_file(diag.FileId.from(0), bad_syn)
+    assert len(syn_findings) == 1 && syn_findings[0].rule_id == "SYN001"
 }
 
 @test
@@ -638,6 +657,10 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
         Ok(_) => { assert false }
         Err(e) => { assert e.contains("unsupported") }
     }
+    assert "macos-arm64".as?(kova_sdk.TargetTriple).match(Some(_))
+    assert "pdp11-bsd".as?(kova_sdk.TargetTriple).match(None)
+    assert 3.as?(kova_sdk.JitTier).match(Some(.Tier2Ready))
+    assert 9.as?(kova_sdk.JitTier).match(None)
 
     // 2. Typed KirModuleBuilder & KirFuncBuilder (with verified 16-byte ABI frame alignment!)
     var modb = kova_sdk.KirModuleBuilder.new("demo_jit", kova_sdk.TargetTriple.macos_arm64())
@@ -716,7 +739,7 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
 
 @test
 fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
-    // 1. Nominal `@distinct` handles & `@ffi.repr(UInt8)` enum sanity
+    // 1. Nominal `type` handles & `@ffi.repr(UInt8)` enum sanity
     assert kova_sdk.DlHandle.null().is_null()
     assert kova_sdk.NativeFnPtr.null().is_null()
     assert kova_sdk.NativeCodeAddr.null().is_null()
@@ -725,16 +748,17 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
     assert kova_sdk.KbcType.KbcI64.tag() == 5u8 && kova_sdk.KbcType.KbcF64.tag() == 9u8
     assert kova_sdk.KovaOptLevel.O2.tag() == 2u8
     assert kova_sdk.LibKovaStatus.Loaded.tag() == 0u8
-    match kova_sdk.KovaTargetId.from_target_triple(kova_sdk.TargetTriple.macos_arm64()) {
-        Some(tid) => { assert tid == kova_sdk.KovaTargetId.DarwinArm64 }
-        None => { assert false }
-    }
-    match kova_sdk.KovaTargetId.from_target_triple(kova_sdk.TargetTriple.windows_x86_64()) {
-        Some(tid) => { assert tid == kova_sdk.KovaTargetId.WindowsAmd64 }
-        None => { assert false }
-    }
+    assert kova_sdk.TargetTriple.macos_arm64().as?(kova_sdk.KovaTargetId).match(Some(.DarwinArm64))
+    assert kova_sdk.TargetTriple.windows_x86_64().as?(kova_sdk.KovaTargetId).match(Some(.WindowsAmd64))
 
     // 2. Build a real `.kbc` v1 binary SSA function `add_pair(a: i64, b: i64) -> i64 { a + b }`
+    // Also exercise negative `const_i64(-42)` & negative `const_f64(-3.5)` bit-exact `.wrapping_as(UInt64)`!
+    var neg_kb = kova_sdk.KbcBuilder.new("neg_consts", [], [kova_sdk.K_TY_I64])
+    let neg_i = neg_kb.const_i64(-42)
+    discard neg_kb.const_f64(-3.5f64)
+    neg_kb.emit_ret1(neg_i)
+    assert neg_kb.encode_single_fn("neg_mod").is_ok()
+
     var kb = kova_sdk.KbcBuilder.new(
         "add_pair",
         [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
@@ -746,21 +770,21 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
     let sum = kb.emit_binop(kova_sdk.K_OP_ADD, kova_sdk.K_TY_I64, p0, p1)
     kb.emit_ret1(sum)
     assert kb.is_sealed()
-    let kbc_bytes = match kova_sdk.encode_kbc_single_fn("taut_kit_jit", kb) {
+    let kbc_bytes = match kb.encode_single_fn("taut_kit_jit") {
         Ok(bs) => bs
         Err(_) => {
             assert false
             return
         }
     }
-    match kova_sdk.kbc_validate_header(kbc_bytes) {
+    match kova_sdk.KbcHeaderInfo.validate(kbc_bytes) {
         Ok(hdr) => {
             assert hdr.version == 1 && hdr.flags == kova_sdk.KBC_FLAG_EXT_META && hdr.fn_count == 1
         }
         Err(_) => { assert false }
     }
     // Negative control: truncated `.kbc` rejected fail-closed
-    match kova_sdk.kbc_validate_header(Bytes.zeroed(4)) {
+    match kova_sdk.KbcHeaderInfo.validate(Bytes.zeroed(4)) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("truncated") }
     }
@@ -775,14 +799,14 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
     good_meta.push_u32_le(0)
     good_meta.push_u32_le(0)
     good_meta.push_u32_le(0)
-    match kova_sdk.parse_kjit_v1_meta(good_meta, 64) {
+    match kova_sdk.KjitCompiledBlob.parse_v1_meta(good_meta, 64) {
         Ok(triple) => {
             let (n_fn, n_rel, fn0_off) = triple
             assert n_fn == 1 && n_rel == 0 && fn0_off == 0
         }
         Err(_) => { assert false }
     }
-    match kova_sdk.parse_kjit_v1_meta(Bytes.zeroed(32), 64) {
+    match kova_sdk.KjitCompiledBlob.parse_v1_meta(Bytes.zeroed(32), 64) {
         Ok(_) => { assert false }
         Err(err) => { assert err.status == kova_sdk.LibKovaStatus.InvalidKjitMeta }
     }
@@ -811,7 +835,7 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
                 Ok(blob) => {
                     assert blob.fn_count == 1 && blob.reloc_count == 0 && len(blob.code) > 0
                     let entry_off = blob.fn0_offset
-                    match kova_sdk.publish_kjit_exec(blob) {
+                    match blob.publish_exec() {
                         Ok(xmem) => {
                             let entry = wrapping { xmem.addr() + entry_off }
                             let got = unsafe { c_call_ptr(entry, 19, 23) }
@@ -858,52 +882,52 @@ fn test_verifykit_native_pins_wrapper_and_cli_kit_host_argv() {
 fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
     // P0-04a: Duplicate theorem identity in `#print axioms` output MUST fail closed!
     let dup_axioms = "'T.th1' depends on axioms: [propext]\n'T.th1' depends on axioms: [propext]\n"
-    match verifykit.audit_lean_axioms_output(dup_axioms) {
+    match verifykit.LeanAxiomAudit.parse(dup_axioms) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("duplicate") }
     }
 
     // P0-04b: Multi-line wrapped axiom output containing `sorryAx` on continuation line MUST fail closed!
     let multiline_bad = "'T.bad' depends on axioms: [propext,\n sorryAx]\n"
-    match verifykit.audit_lean_axioms_output(multiline_bad) {
+    match verifykit.LeanAxiomAudit.parse(multiline_bad) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("sorryAx") }
     }
 
     // P0-04c: Valid multi-line axiom output with allowed axioms ONLY succeeds!
     let multiline_ok = "'T.good' depends on axioms: [propext,\n Quot.sound,\n Classical.choice]\n"
-    match verifykit.audit_lean_axioms_output(multiline_ok) {
-        Ok((cnt, axs)) => { assert cnt == 1 && len(axs) == 3 }
+    match verifykit.LeanAxiomAudit.parse(multiline_ok) {
+        Ok(aud) => { assert aud.theorem_count() == 1 && len(aud.axioms) == 3 }
         Err(_) => { assert false }
     }
 
     // P0-04d: Unterminated `[` axiom list and unrecognized/malformed lines MUST fail closed!
-    match verifykit.audit_lean_axioms_output("'T.trunc' depends on axioms: [propext,\n") {
+    match verifykit.LeanAxiomAudit.parse("'T.trunc' depends on axioms: [propext,\n") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("unterminated") }
     }
-    match verifykit.audit_lean_axioms_output("'T.empty' depends on axioms: []\n") {
+    match verifykit.LeanAxiomAudit.parse("'T.empty' depends on axioms: []\n") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("empty") }
     }
-    match verifykit.audit_lean_axioms_output("bogus stray output line\n") {
+    match verifykit.LeanAxiomAudit.parse("bogus stray output line\n") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("unrecognized") }
     }
 
     // P0-04e: Exact set equality of fully-qualified theorem names (rejects missing, surplus, AND suffix spoofs!)
     let partial_out = "'T.th1' does not depend on any axioms\n"
-    match verifykit.audit_lean_axioms_for_theorems(partial_out, ["T.th1", "T.th2"]) {
+    match verifykit.LeanAxiomAudit.parse_for_theorems(partial_out, ["T.th1", "T.th2"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("T.th2") }
     }
     let suffix_spoof = "'Other.T.foo' does not depend on any axioms\n"
-    match verifykit.audit_lean_axioms_for_theorems(suffix_spoof, ["T.foo"]) {
+    match verifykit.LeanAxiomAudit.parse_for_theorems(suffix_spoof, ["T.foo"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("missing expected theorem `T.foo`") }
     }
     let surplus_out = "'T.foo' does not depend on any axioms\n'T.extra' does not depend on any axioms\n"
-    match verifykit.audit_lean_axioms_for_theorems(surplus_out, ["T.foo"]) {
+    match verifykit.LeanAxiomAudit.parse_for_theorems(surplus_out, ["T.foo"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("surplus theorem `T.extra`") }
     }
@@ -918,19 +942,19 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
         Err(msg) => { assert msg.contains("Alpha.Beta.extra") }
     }
 
-    // P1-01b: `parse_verify_proofs_report_json` rejects static-only fallback & count mismatches, accepts `lean4-kernel`!
+    // P1-01b: `VerifyProofsCertReport.parse_json` rejects static-only fallback & count mismatches, accepts `lean4-kernel`!
     let static_fallback = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-static-auditor\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
-    match verifykit.parse_verify_proofs_report_json(static_fallback, 16, "rep.json") {
+    match verifykit.VerifyProofsCertReport.parse_json(static_fallback, 16, "rep.json") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("lean4-static-auditor") }
     }
     let mismatch_cnt = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-kernel\",\"total\":15,\"verified\":15,\"failed\":[]}}}"
-    match verifykit.parse_verify_proofs_report_json(mismatch_cnt, 16, "rep.json") {
+    match verifykit.VerifyProofsCertReport.parse_json(mismatch_cnt, 16, "rep.json") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("count mismatch") }
     }
     let good_kernel = "{\"ok\":true,\"layers\":{\"proof_certificates\":{\"ok\":true,\"solver\":\"lean4-kernel\",\"total\":16,\"verified\":16,\"failed\":[]}}}"
-    match verifykit.parse_verify_proofs_report_json(good_kernel, 16, "rep.json") {
+    match verifykit.VerifyProofsCertReport.parse_json(good_kernel, 16, "rep.json") {
         Ok(rep) => { assert rep.solver == "lean4-kernel" && rep.verified == 16 && rep.ok }
         Err(_) => { assert false }
     }
@@ -1054,31 +1078,31 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
     let pt = verifykit.PinTarget.new("a.taut", "kernel", "Lean4:ProofA")
     let comp List[(verifykit.PinTarget, Text)] = [(pt, h_full)]
     let ok_manifest = f"a.taut::kernel {h_full} Lean4:ProofA\n"
-    match verifykit.verify_manifest_text(comp, ok_manifest, "pins.txt") {
+    match verifykit.PinManifest.verify_text(comp, ok_manifest, "pins.txt") {
         Ok(rep) => { assert rep.is_ok() && rep.matched == 1 }
         Err(_) => { assert false }
     }
     // Tampered proof_ref MUST fail!
     let bad_ref_manifest = f"a.taut::kernel {h_full} Lean4:WrongRef\n"
-    match verifykit.verify_manifest_text(comp, bad_ref_manifest, "pins.txt") {
+    match verifykit.PinManifest.verify_text(comp, bad_ref_manifest, "pins.txt") {
         Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
         Err(_) => { assert false }
     }
     // Surplus unregistered entry MUST fail!
     let surplus_manifest = f"a.taut::kernel {h_full} Lean4:ProofA\nb.taut::stale {h_full} Lean4:Stale\n"
-    match verifykit.verify_manifest_text(comp, surplus_manifest, "pins.txt") {
+    match verifykit.PinManifest.verify_text(comp, surplus_manifest, "pins.txt") {
         Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
         Err(_) => { assert false }
     }
     // Duplicate key in manifest MUST fail!
     let dup_key_manifest = f"a.taut::kernel {h_full} Lean4:ProofA\na.taut::kernel {h_full} Lean4:ProofA\n"
-    match verifykit.verify_manifest_text(comp, dup_key_manifest, "pins.txt") {
+    match verifykit.PinManifest.verify_text(comp, dup_key_manifest, "pins.txt") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("duplicate") }
     }
     // Non-64-hex digest MUST fail!
     let bad_hex_manifest = "a.taut::kernel not_a_valid_sha256 Lean4:ProofA\n"
-    match verifykit.verify_manifest_text(comp, bad_hex_manifest, "pins.txt") {
+    match verifykit.PinManifest.verify_text(comp, bad_hex_manifest, "pins.txt") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("invalid SHA-256") }
     }
@@ -1121,7 +1145,7 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
     discard cm59.add_segment(coro_kit.CfgSegment.new(0, true, 59).with_succ(1))
     discard cm59.add_segment(coro_kit.CfgSegment.new(1, false, -1))
     discard cm59.add_val(coro_kit.CoroVal.new(0, "p59", 8, 8, true, 0).with_use(1))
-    match coro_kit.compile_coro_frame(cm59, 16) {
+    match cm59.compile_frame(16) {
         Ok(lay) => {
             assert lay.verify_invariants()
             assert len(lay.state_gc_maps) == 60
@@ -1151,7 +1175,7 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
     discard cm_big.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
     discard cm_big.add_segment(coro_kit.CfgSegment.new(1, false, -1))
     discard cm_big.add_val(coro_kit.CoroVal.new(0, "huge", 1048576, 8, false, 0).with_use(1))
-    match coro_kit.compile_coro_frame(cm_big, 16) {
+    match cm_big.compile_frame(16) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("size_bytes") }
     }
@@ -1288,7 +1312,7 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
         stack_only_val_ids = [],
         suspend_state_count = 1,
     }
-    match coro_kit.pack_coro_frame(cm_part, forged_live, 16) {
+    match cm_part.pack_frame(forged_live, 16) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("missing from spilled_val_ids") }
     }
@@ -1338,7 +1362,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     var bad_callee = kova_sdk.KbcBuilder.new("bad_call", [], [kova_sdk.K_TY_I64])
     let r_call = bad_callee.emit_call(65536, kova_sdk.K_TY_I64, [])
     assert r_call == -1 && bad_callee.has_errors()
-    match kova_sdk.encode_kbc_single_fn("m", bad_callee) {
+    match bad_callee.encode_single_fn("m") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("overflow") }
     }
@@ -1357,7 +1381,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("already-sealed") }
     }
-    match kova_sdk.encode_kbc_single_fn("m", bad_sealed) {
+    match bad_sealed.encode_single_fn("m") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("already-sealed") }
     }
@@ -1365,7 +1389,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     var bad_vreg = kova_sdk.KbcBuilder.new("bad_vreg", [], [kova_sdk.K_TY_I64])
     let bad_add = bad_vreg.emit_binop(kova_sdk.K_OP_ADD, kova_sdk.K_TY_I64, 99, 100)
     bad_vreg.emit_ret1(bad_add)
-    match kova_sdk.encode_kbc_single_fn("m", bad_vreg) {
+    match bad_vreg.encode_single_fn("m") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("KBC virtual register") }
     }
@@ -1416,7 +1440,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         kova_sdk.MK_A0_A1_VID,
     )
     bad_voidref.emit_ret1(void_vid)
-    match kova_sdk.encode_kbc_single_fn("m", bad_voidref) {
+    match bad_voidref.encode_single_fn("m") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("void") }
     }
@@ -1446,7 +1470,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     bad_f0_env.push_u32_le(0)
     bad_f0_env.push_u32_le(1)
     bad_f0_env.push_u32_le(0)
-    match kova_sdk.kbc_validate_header(bad_f0_env) {
+    match kova_sdk.KbcHeaderInfo.validate(bad_f0_env) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("minimum envelope") }
     }
@@ -1466,7 +1490,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     bad_flags.push_u32_le(0)
     bad_flags.push_u32_le(0)
     bad_flags.push_u32_le(0)
-    match kova_sdk.kbc_validate_header(bad_flags) {
+    match kova_sdk.KbcHeaderInfo.validate(bad_flags) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("flags") }
     }
@@ -1483,7 +1507,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     bad_nlen.push_u32_le(0)
     bad_nlen.push_u32_le(0)
     bad_nlen.push_u32_le(0)
-    match kova_sdk.kbc_validate_header(bad_nlen) {
+    match kova_sdk.KbcHeaderInfo.validate(bad_nlen) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("module name length") }
     }
@@ -1551,7 +1575,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     var sm_u16 = diag.SourceMap.new()
     let fid_u16 = sm_u16.add_file("u.taut", "éxy")
     let du = diag.Diagnostic.error("E1", "msg").with_label(diag.Label.primary(diag.Span.new(fid_u16, 3, 4), "y"))
-    let lsp_du = diag.to_lsp_diagnostic_json(du, sm_u16, "taut")
+    let lsp_du = du.to_lsp_json(sm_u16, "taut")
     assert lsp_du.contains("\"start\":{\"line\":0,\"character\":2}")
     assert lsp_du.contains("\"end\":{\"line\":0,\"character\":3}")
     assert lsp_kit.ServerCapabilities.full_default().to_initialize_result_json("s", "1").contains("\"positionEncoding\":\"utf-16\"")

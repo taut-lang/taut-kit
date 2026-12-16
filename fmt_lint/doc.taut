@@ -1,5 +1,6 @@
 // fmt_lint/doc.taut — Linear-Time Wadler-Lindig Pretty-Printer (`Doc` Combinators & Layout Engine).
 
+import std.core.{Default}
 import std.ffi
 import std.text
 
@@ -15,7 +16,7 @@ enum DocKind {
     Group = 7
 }
 
-@distinct @derive(Eq, Ord, Hash)
+@derive(Eq, Ord, Hash)
 type DocNodeId = Int
 
 const NO_DOC_NODE DocNodeId = DocNodeId.from(-1)
@@ -40,25 +41,27 @@ pub record Doc {
     root  Int
 }
 
-pure fn shift_node(n DocNode, offset Int) DocNode {
-    let lr = n.left.raw()
-    let rr = n.right.raw()
-    let l = if lr >= 0 && offset >= 0 && lr <= 100000000 && offset <= 100000000 {
-        DocNodeId.from(lr + offset)
-    } else {
-        n.left
-    }
-    let r = if rr >= 0 && offset >= 0 && rr <= 100000000 && offset <= 100000000 {
-        DocNodeId.from(rr + offset)
-    } else {
-        n.right
-    }
-    DocNode {
-        kind = n.kind,
-        text = n.text,
-        arg = n.arg,
-        left = l,
-        right = r,
+impl DocNode {
+    pure fn shifted(self, offset Int) DocNode {
+        let lr = self.left.raw()
+        let rr = self.right.raw()
+        let l = if lr >= 0 && offset >= 0 && lr <= 100000000 && offset <= 100000000 {
+            DocNodeId.from(lr + offset)
+        } else {
+            self.left
+        }
+        let r = if rr >= 0 && offset >= 0 && rr <= 100000000 && offset <= 100000000 {
+            DocNodeId.from(rr + offset)
+        } else {
+            self.right
+        }
+        DocNode {
+            kind = self.kind,
+            text = self.text,
+            arg = self.arg,
+            left = l,
+            right = r,
+        }
     }
 }
 
@@ -136,6 +139,10 @@ impl Doc {
         }
     }
 
+    pub pure fn default() Doc {
+        Doc.nil()
+    }
+
     pub pure fn text(s Text) Doc {
         Doc {
             nodes = [DocNode { kind = DocKind.Text, text = s, arg = 0, left = NO_DOC_NODE, right = NO_DOC_NODE }],
@@ -171,7 +178,7 @@ impl Doc {
         var nodes = a.nodes
         let offset = len(nodes)
         for _, bn in b.nodes {
-            nodes.push(shift_node(bn, offset))
+            nodes.push(bn.shifted(offset))
         }
         let b_root = if b.root >= 0 && offset >= 0 && b.root <= 100000000 && offset <= 100000000 {
             b.root + offset
@@ -326,3 +333,5 @@ impl Doc {
         tb.finish()
     }
 }
+
+impl Default for Doc {}

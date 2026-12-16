@@ -1,6 +1,7 @@
 // lsp_kit/jsonrpc.taut — LSP 3.17 JSON-RPC 2.0 Content-Length Framing, Incremental Stream & Builders.
 
 import diag
+import std.core.{Default}
 import std.text
 
 const MAX_RPC_CONTENT_LENGTH Int = 33554432
@@ -18,7 +19,7 @@ pure fn parse_nonneg_int_ascii(s Text) Option[Int] {
     var acc = 0
     var i = 0
     while i < n {
-        let b = trimmed.byte_at(i) as Int
+        let b = trimmed.byte_at(i)
         if b < 48 || b > 57 {
             return None
         }
@@ -37,10 +38,10 @@ pure fn find_crlfcrlf(buf Text) Int {
     let n = buf.len()
     var i = 0
     while i < 100000000 && i + 3 < n {
-        if (buf.byte_at(i) as Int) == (sep[0] as Int)
-            && (buf.byte_at(i + 1) as Int) == (sep[1] as Int)
-            && (buf.byte_at(i + 2) as Int) == (sep[2] as Int)
-            && (buf.byte_at(i + 3) as Int) == (sep[3] as Int) {
+        if buf.byte_at(i) == sep[0].as(Int)
+            && buf.byte_at(i + 1) == sep[1].as(Int)
+            && buf.byte_at(i + 2) == sep[2].as(Int)
+            && buf.byte_at(i + 3) == sep[3].as(Int) {
             return i
         }
         if i < 100000000 { i += 1 } else { break }
@@ -53,7 +54,7 @@ pure fn to_ascii_lower(s Text) Text {
     let n = s.len()
     var i = 0
     while i < n {
-        tb.push_byte(ascii_lower_byte(s.byte_at(i) as Int))
+        tb.push_byte(ascii_lower_byte(s.byte_at(i)))
         if i < 100000000 { i += 1 } else { break }
     }
     tb.finish()
@@ -166,6 +167,10 @@ impl JsonRpcStream {
         JsonRpcStream { buffer = "" }
     }
 
+    pub pure fn default() JsonRpcStream {
+        JsonRpcStream.new()
+    }
+
     pub pure fn buffered_len(self) Int {
         self.buffer.len()
     }
@@ -208,3 +213,5 @@ impl JsonRpcStream {
         Ok(Some(payload))
     }
 }
+
+impl Default for JsonRpcStream {}

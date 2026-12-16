@@ -1,6 +1,7 @@
 // fmt_lint/lint.taut — Declarative Lint Rules, Verified Non-Overlapping TextEdit Patch Engine & SARIF Export.
 
 import diag
+import std.core.{Default}
 import std.text
 
 /// Half-open byte-range replacement `[start, end) -> replacement`.
@@ -146,6 +147,10 @@ impl FixEngine {
             edits = [],
             scoped_edits = [],
         }
+    }
+
+    pub pure fn default() FixEngine {
+        FixEngine.new()
     }
 
     pub fn register_rule(inout self, rule LintRule) {
@@ -317,3 +322,5 @@ impl FixEngine {
         rep
     }
 }
+
+impl Default for FixEngine {}

@@ -8,6 +8,7 @@
 // identities, strict multi-line axiom reassembly, and `root_dir`-anchored subprocess execution).
 
 import std.collections
+import std.core.{Display}
 import std.encoding.json
 import std.ffi
 import std.os.env
@@ -25,11 +26,17 @@ pub enum LakeCheckStatus {
 impl LakeCheckStatus {
     pub pure fn label(self) Text {
         match self {
-            LakeCheckStatus.Passed => "passed"
-            LakeCheckStatus.SkippedNoLake => "skipped_no_lake"
+            .Passed => "passed"
+            .SkippedNoLake => "skipped_no_lake"
         }
     }
+
+    pub pure fn display(self) Text {
+        self.label()
+    }
 }
+
+impl Display for LakeCheckStatus {}
 
 pub record LeanAxiomAudit {
     pub theorems List[Text]
@@ -46,7 +53,6 @@ pub record VerifyProofsCertReport {
 pub record Lean4AuditConfig {
     pub root_dir                         Text
     pub prod_targets                     List[Text]
-    pub prod_target_strict               List[Bool]
     pub prod_target_min_obligations      List[Int]
     pub prod_target_expected_obligations List[List[Text]]
     pub export_dir                       Text
@@ -56,7 +62,6 @@ pub record Lean4AuditConfig {
     pub min_exported_modules             Int
     pub min_exported_obligations         Int
     pub min_metatheory_thms              Int
-    pub strict_overflow                  Bool
     pub taut_bin                         Text
     pub lean_bin                         Text
 }
@@ -78,9 +83,9 @@ pure fn is_abs_path(path Text) Bool {
         return true
     }
     if path.len() >= 3 {
-        let b0 = path.byte_at(0) as Int
-        let b1 = path.byte_at(1) as Int
-        let b2 = path.byte_at(2) as Int
+        let b0 = path.byte_at(0)
+        let b1 = path.byte_at(1)
+        let b2 = path.byte_at(2)
         let is_alpha = (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122)
         if is_alpha && b1 == 58 && (b2 == 47 || b2 == 92) {
             return true
@@ -171,7 +176,7 @@ pure fn is_valid_sha256_digest(s Text) Bool {
     }
     var i = 0
     while i < 64 {
-        if !is_hex_lower_or_digit(s.byte_at(i) as Int) {
+        if !is_hex_lower_or_digit(s.byte_at(i)) {
             return false
         }
         i += 1
@@ -231,7 +236,6 @@ impl Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir,
             prod_targets = [],
-            prod_target_strict = [],
             prod_target_min_obligations = [],
             prod_target_expected_obligations = [],
             export_dir,
@@ -241,7 +245,6 @@ impl Lean4AuditConfig {
             min_exported_modules = 0,
             min_exported_obligations = 0,
             min_metatheory_thms = 0,
-            strict_overflow = true,
             taut_bin = discover_tool_bin("taut"),
             lean_bin = discover_tool_bin("lean"),
         }
@@ -249,21 +252,12 @@ impl Lean4AuditConfig {
 
     pub fn add_prod_target(inout self, path Text) {
         self.prod_targets.push(path)
-        self.prod_target_strict.push(self.strict_overflow)
         self.prod_target_min_obligations.push(0)
         self.prod_target_expected_obligations.push([])
     }
 
-    pub fn add_prod_target_with_strict(inout self, path Text, strict_overflow Bool) {
+    pub fn add_prod_target_checked(inout self, path Text, min_obligations Int) {
         self.prod_targets.push(path)
-        self.prod_target_strict.push(strict_overflow)
-        self.prod_target_min_obligations.push(0)
-        self.prod_target_expected_obligations.push([])
-    }
-
-    pub fn add_prod_target_checked(inout self, path Text, strict_overflow Bool, min_obligations Int) {
-        self.prod_targets.push(path)
-        self.prod_target_strict.push(strict_overflow)
         self.prod_target_min_obligations.push(if min_obligations > 0 { min_obligations } else { 0 })
         self.prod_target_expected_obligations.push([])
     }
@@ -271,11 +265,9 @@ impl Lean4AuditConfig {
     pub fn add_prod_target_with_inventory(
         inout self,
         path Text,
-        strict_overflow Bool,
         expected_obligations List[Text],
     ) {
         self.prod_targets.push(path)
-        self.prod_target_strict.push(strict_overflow)
         self.prod_target_min_obligations.push(len(expected_obligations))
         self.prod_target_expected_obligations.push(expected_obligations)
     }
@@ -292,7 +284,6 @@ impl Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
-            prod_target_strict = self.prod_target_strict,
             prod_target_min_obligations = self.prod_target_min_obligations,
             prod_target_expected_obligations = self.prod_target_expected_obligations,
             export_dir = self.export_dir,
@@ -302,7 +293,6 @@ impl Lean4AuditConfig {
             min_exported_modules = min_mods,
             min_exported_obligations = self.min_exported_obligations,
             min_metatheory_thms = min_thms,
-            strict_overflow = self.strict_overflow,
             taut_bin = self.taut_bin,
             lean_bin = self.lean_bin,
         }
@@ -312,7 +302,6 @@ impl Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
-            prod_target_strict = self.prod_target_strict,
             prod_target_min_obligations = self.prod_target_min_obligations,
             prod_target_expected_obligations = self.prod_target_expected_obligations,
             export_dir = self.export_dir,
@@ -322,7 +311,6 @@ impl Lean4AuditConfig {
             min_exported_modules = self.min_exported_modules,
             min_exported_obligations = min_obs,
             min_metatheory_thms = self.min_metatheory_thms,
-            strict_overflow = self.strict_overflow,
             taut_bin = self.taut_bin,
             lean_bin = self.lean_bin,
         }
@@ -332,7 +320,6 @@ impl Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
-            prod_target_strict = self.prod_target_strict,
             prod_target_min_obligations = self.prod_target_min_obligations,
             prod_target_expected_obligations = self.prod_target_expected_obligations,
             export_dir = self.export_dir,
@@ -342,7 +329,6 @@ impl Lean4AuditConfig {
             min_exported_modules = self.min_exported_modules,
             min_exported_obligations = self.min_exported_obligations,
             min_metatheory_thms = self.min_metatheory_thms,
-            strict_overflow = self.strict_overflow,
             taut_bin = self.taut_bin,
             lean_bin = self.lean_bin,
         }
@@ -352,7 +338,6 @@ impl Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
-            prod_target_strict = self.prod_target_strict,
             prod_target_min_obligations = self.prod_target_min_obligations,
             prod_target_expected_obligations = self.prod_target_expected_obligations,
             export_dir = self.export_dir,
@@ -362,7 +347,6 @@ impl Lean4AuditConfig {
             min_exported_modules = self.min_exported_modules,
             min_exported_obligations = self.min_exported_obligations,
             min_metatheory_thms = self.min_metatheory_thms,
-            strict_overflow = self.strict_overflow,
             taut_bin = bin,
             lean_bin = self.lean_bin,
         }
@@ -383,11 +367,6 @@ impl Lean4AuditConfig {
         // Step 1: Direct-production `--export-lean4` + `taut verify-proofs --solver lean4 --report-json`
         for pi, tgt in self.prod_targets {
             let resolved_tgt = resolve_under_root(abs_root, tgt)
-            let use_strict = if pi < len(self.prod_target_strict) {
-                self.prod_target_strict[pi]
-            } else {
-                self.strict_overflow
-            }
             let min_target_obs = if pi < len(self.prod_target_min_obligations) {
                 self.prod_target_min_obligations[pi]
             } else {
@@ -402,12 +381,7 @@ impl Lean4AuditConfig {
             if !fs.mkdir_all(sub_dir) {
                 return Err(f"FAIL: cannot create export directory `{sub_dir}`")
             }
-            var check_args List[Text] = ["check", resolved_tgt]
-            if use_strict {
-                check_args.push("--strict-overflow")
-            }
-            check_args.push("--export-lean4")
-            check_args.push(sub_dir)
+            let check_args List[Text] = ["check", resolved_tgt, "--export-lean4", sub_dir]
 
             let r_exp = spawn_capture_in_dir(abs_root, self.taut_bin, check_args)?
             if r_exp.exit_code != 0 {
@@ -449,7 +423,7 @@ impl Lean4AuditConfig {
                     )
                 }
             }
-            discard parse_verify_proofs_report_json(rep_raw, obs_delta, report_path)?
+            discard VerifyProofsCertReport.parse_json(rep_raw, obs_delta, report_path)?
 
             if exported_mods < 1000000 { exported_mods += 1 }
             if exported_obs < 1000000 && obs_delta >= 0 && obs_delta <= 1000000 {
@@ -486,7 +460,7 @@ impl Lean4AuditConfig {
             if r_lean.exit_code != 0 {
                 return Err(f"FAIL: `lean {resolved_mf}` rejected proof:\n{r_lean.stdout}\n{r_lean.stderr}")
             }
-            let audit = audit_lean_axioms_detailed(r_lean.stdout)?
+            let audit = LeanAxiomAudit.parse(r_lean.stdout)?
             if self.require_all_declared_theorems {
                 let declared = extract_declared_lean_theorems(clean)
                 discard verify_exact_theorem_set(
@@ -541,97 +515,95 @@ impl Lean4AuditConfig {
     }
 }
 
-pub fn run_lean4_audit(cfg Lean4AuditConfig) Result[Lean4AuditReport, Text] {
-    cfg.run()
-}
-
-/// Validates a `taut verify-proofs --solver lean4 --report-json` output fail-closed:
-///   - Requires top-level `ok == true` and `layers.proof_certificates.ok == true`.
-///   - Requires `solver == "lean4-kernel"` (explicitly rejects `"lean4-static-auditor"` fallback!).
-///   - Requires `failed == []` and `verified == total == expected_manifest_count`.
-pub pure fn parse_verify_proofs_report_json(
-    raw Text,
-    expected_manifest_count Int,
-    label Text,
-) Result[VerifyProofsCertReport, Text] {
-    let doc = match json.JsonValue.parse(raw) {
-        Err(e) => {
-            return Err(f"FAIL: malformed verify-proofs JSON report `{label}` at byte {e.pos}: {e.message}")
+impl VerifyProofsCertReport {
+    /// Validates a `taut verify-proofs --solver lean4 --report-json` output fail-closed:
+    ///   - Requires top-level `ok == true` and `layers.proof_certificates.ok == true`.
+    ///   - Requires `solver == "lean4-kernel"` (explicitly rejects `"lean4-static-auditor"` fallback!).
+    ///   - Requires `failed == []` and `verified == total == expected_manifest_count`.
+    pub pure fn parse_json(
+        raw Text,
+        expected_manifest_count Int,
+        label Text,
+    ) Result[VerifyProofsCertReport, Text] {
+        let doc = match json.JsonValue.parse(raw) {
+            Err(e) => {
+                return Err(f"FAIL: malformed verify-proofs JSON report `{label}` at byte {e.pos}: {e.message}")
+            }
+            Ok(v) => v
         }
-        Ok(v) => v
-    }
-    let top_ok = match doc.get("ok") {
-        Some(v) => v.as_bool().unwrap_or(false)
-        None => false
-    }
-    if !top_ok {
-        return Err(f"FAIL: verify-proofs JSON report `{label}` top-level `ok` is not true")
-    }
-    let layers = match doc.get("layers") {
-        Some(v) => v
-        None => {
-            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers`")
+        let top_ok = match doc.get("ok") {
+            Some(v) => v.as_bool().unwrap_or(false)
+            None => false
         }
-    }
-    let certs = match layers.get("proof_certificates") {
-        Some(v) => v
-        None => {
-            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers.proof_certificates`")
+        if !top_ok {
+            return Err(f"FAIL: verify-proofs JSON report `{label}` top-level `ok` is not true")
         }
-    }
-    let cert_ok = match certs.get("ok") {
-        Some(v) => v.as_bool().unwrap_or(false)
-        None => false
-    }
-    if !cert_ok {
-        return Err(f"FAIL: verify-proofs JSON report `{label}` `proof_certificates.ok` is not true")
-    }
-    let solver = match certs.get_str("solver") {
-        Some(s) => s
-        None => {
-            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `solver`")
-        }
-    }
-    if solver != "lean4-kernel" {
-        return Err(
-            f"FAIL: verify-proofs report `{label}` used solver `{solver}` instead of required `lean4-kernel` (static-only fallback rejected fail-closed)"
-        )
-    }
-    let failed_val = match certs.get("failed") {
-        Some(v) => v
-        None => {
-            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `failed` array")
-        }
-    }
-    match failed_val {
-        json.JsonValue.JArr(fs) => {
-            if len(fs) != 0 {
-                return Err(f"FAIL: verify-proofs report `{label}` has {len(fs)} failed certificate(s)")
+        let layers = match doc.get("layers") {
+            Some(v) => v
+            None => {
+                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers`")
             }
         }
-        _ => {
-            return Err(f"FAIL: verify-proofs report `{label}` `failed` is not an array")
+        let certs = match layers.get("proof_certificates") {
+            Some(v) => v
+            None => {
+                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers.proof_certificates`")
+            }
         }
+        let cert_ok = match certs.get("ok") {
+            Some(v) => v.as_bool().unwrap_or(false)
+            None => false
+        }
+        if !cert_ok {
+            return Err(f"FAIL: verify-proofs JSON report `{label}` `proof_certificates.ok` is not true")
+        }
+        let solver = match certs.get_str("solver") {
+            Some(s) => s
+            None => {
+                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `solver`")
+            }
+        }
+        if solver != "lean4-kernel" {
+            return Err(
+                f"FAIL: verify-proofs report `{label}` used solver `{solver}` instead of required `lean4-kernel` (static-only fallback rejected fail-closed)"
+            )
+        }
+        let failed_val = match certs.get("failed") {
+            Some(v) => v
+            None => {
+                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `failed` array")
+            }
+        }
+        match failed_val {
+            json.JsonValue.JArr(fs) => {
+                if len(fs) != 0 {
+                    return Err(f"FAIL: verify-proofs report `{label}` has {len(fs)} failed certificate(s)")
+                }
+            }
+            _ => {
+                return Err(f"FAIL: verify-proofs report `{label}` `failed` is not an array")
+            }
+        }
+        let total = match certs.get("total") {
+            Some(v) => v.as_int().unwrap_or(-1)
+            None => -1
+        }
+        let verified = match certs.get("verified") {
+            Some(v) => v.as_int().unwrap_or(-1)
+            None => -1
+        }
+        if total < 0 || verified < 0 || verified != total || total != expected_manifest_count {
+            return Err(
+                f"FAIL: verify-proofs report `{label}` count mismatch (verified={verified}, total={total}, manifest={expected_manifest_count})"
+            )
+        }
+        Ok(VerifyProofsCertReport {
+                solver,
+                total,
+                verified,
+                ok = true,
+        })
     }
-    let total = match certs.get("total") {
-        Some(v) => v.as_int().unwrap_or(-1)
-        None => -1
-    }
-    let verified = match certs.get("verified") {
-        Some(v) => v.as_int().unwrap_or(-1)
-        None => -1
-    }
-    if total < 0 || verified < 0 || verified != total || total != expected_manifest_count {
-        return Err(
-            f"FAIL: verify-proofs report `{label}` count mismatch (verified={verified}, total={total}, manifest={expected_manifest_count})"
-        )
-    }
-    Ok(VerifyProofsCertReport {
-            solver,
-            total,
-            verified,
-            ok = true,
-    })
 }
 
 /// Parses and validates `lean4_manifest.json` fail-closed, returning unique exported Lean theorem names.
@@ -848,8 +820,8 @@ pub pure fn strip_lean_comments(src Text) Text {
     var in_str = false
 
     while i < n {
-        let b = src.byte_at(i) as Int
-        let nb = if i + 1 < n { src.byte_at(i + 1) as Int } else { 0 }
+        let b = src.byte_at(i)
+        let nb = if i + 1 < n { src.byte_at(i + 1) } else { 0 }
 
         if in_line {
             if b == 10 {
@@ -930,13 +902,13 @@ pub pure fn find_forbidden_lean_token(clean_src Text) Option[Text] {
     let n = clean_src.len()
     var i = 0
     while i < n {
-        if is_lean_ident_byte(clean_src.byte_at(i) as Int) {
+        if is_lean_ident_byte(clean_src.byte_at(i)) {
             let start = i
             while i < n {
-                let b = clean_src.byte_at(i) as Int
+                let b = clean_src.byte_at(i)
                 if is_lean_ident_byte(b) {
                     if i < 1000000000 { i += 1 } else { break }
-                } else if b == 46 && i + 1 < n && is_lean_ident_byte(clean_src.byte_at(i + 1) as Int) {
+                } else if b == 46 && i + 1 < n && is_lean_ident_byte(clean_src.byte_at(i + 1)) {
                     if i < 1000000000 { i += 1 } else { break }
                 } else {
                     break
@@ -970,7 +942,7 @@ pure fn read_leading_lean_ident(s Text) Text {
     var end_idx = 0
     let rn = s.len()
     while end_idx < rn {
-        let b = s.byte_at(end_idx) as Int
+        let b = s.byte_at(end_idx)
         if is_lean_ident_byte(b) || b == 46 {
             if end_idx < 1000000 { end_idx += 1 } else { break }
         } else {
@@ -1014,7 +986,7 @@ pure fn strip_lean_decl_prefixes(line Text) Text {
             var j = 1
             var close_idx = -1
             while j < n {
-                let b = cur.byte_at(j) as Int
+                let b = cur.byte_at(j)
                 if b == 91 {
                     if depth < 1000000 { depth += 1 }
                 } else if b == 93 {
@@ -1111,7 +1083,7 @@ pub pure fn is_allowed_lean_axiom(ax Text) Bool {
 
 pure fn strip_trailing_cr_lean(s Text) Text {
     let n = s.len()
-    if n > 0 && (s.byte_at(n - 1) as Int) == 13 {
+    if n > 0 && s.byte_at(n - 1) == 13 {
         s[0..(n - 1)]
     } else {
         s
@@ -1125,7 +1097,7 @@ pure fn is_valid_theorem_ident(name Text) Bool {
     }
     var i = 0
     while i < n {
-        let b = name.byte_at(i) as Int
+        let b = name.byte_at(i)
         if !(is_lean_ident_byte(b) || b == 46) {
             return false
         }
@@ -1169,133 +1141,132 @@ pure fn validate_and_record_axioms(
     Ok(true)
 }
 
-/// Parses `#print axioms` output from `lean` stdout fail-closed:
-///   - Reassembles multi-line `'T.name' depends on axioms: [propext,\n sorryAx]` blocks completely.
-///   - Tracks exact unique theorem identities and rejects duplicates.
-///   - Rejects unterminated bracket lists, trailing garbage, empty lists, unrecognized lines,
-///     and ANY axiom outside `{propext, Classical.choice, Quot.sound}`.
-pub pure fn audit_lean_axioms_detailed(stdout Text) Result[LeanAxiomAudit, Text] {
-    let lines = stdout.split("\n")
-    var seen_theorems = collections.Set[Text].new()
-    var theorems List[Text] = []
-    var seen_axioms = collections.Set[Text].new()
-    var seen_list List[Text] = []
+impl LeanAxiomAudit {
+    pub pure fn theorem_count(self) Int {
+        len(self.theorems)
+    }
 
-    var in_pending = false
-    var pending_thm = ""
-    var pending_buf = text.TextBuilder.new()
+    /// Parses `#print axioms` output from `lean` stdout fail-closed:
+    ///   - Reassembles multi-line `'T.name' depends on axioms: [propext,\n sorryAx]` blocks completely.
+    ///   - Tracks exact unique theorem identities and rejects duplicates.
+    ///   - Rejects unterminated bracket lists, trailing garbage, empty lists, unrecognized lines,
+    ///     and ANY axiom outside `{propext, Classical.choice, Quot.sound}`.
+    pub pure fn parse(stdout Text) Result[LeanAxiomAudit, Text] {
+        let lines = stdout.split("\n")
+        var seen_theorems = collections.Set[Text].new()
+        var theorems List[Text] = []
+        var seen_axioms = collections.Set[Text].new()
+        var seen_list List[Text] = []
 
-    for _, raw_line in lines {
-        let line = strip_trailing_cr_lean(raw_line).trim()
-        if in_pending {
+        var in_pending = false
+        var pending_thm = ""
+        var pending_buf = text.TextBuilder.new()
+
+        for _, raw_line in lines {
+            let line = strip_trailing_cr_lean(raw_line).trim()
+            if in_pending {
+                if line.is_empty() {
+                    continue
+                }
+                if line.contains("depends on axioms:") || line.contains("does not depend on any axioms") {
+                    return Err(f"unterminated Lean 4 axiom list for `{pending_thm}` before `{line}`")
+                }
+                if line.contains("]") {
+                    let close_parts = line.split("]")
+                    if len(close_parts) != 2 || !close_parts[1].trim().is_empty() {
+                        return Err(f"malformed closing `]` in Lean 4 axiom continuation line: `{line}`")
+                    }
+                    pending_buf.push(" ")
+                    pending_buf.push(close_parts[0])
+                    let full_inside = pending_buf.finish()
+                    discard validate_and_record_axioms(pending_thm, full_inside, seen_axioms, seen_list)?
+                    in_pending = false
+                    pending_thm = ""
+                    pending_buf = text.TextBuilder.new()
+                } else {
+                    pending_buf.push(" ")
+                    pending_buf.push(line)
+                }
+                continue
+            }
+
             if line.is_empty() {
                 continue
             }
-            if line.contains("depends on axioms:") || line.contains("does not depend on any axioms") {
-                return Err(f"unterminated Lean 4 axiom list for `{pending_thm}` before `{line}`")
-            }
-            if line.contains("]") {
-                let close_parts = line.split("]")
-                if len(close_parts) != 2 || !close_parts[1].trim().is_empty() {
-                    return Err(f"malformed closing `]` in Lean 4 axiom continuation line: `{line}`")
+
+            let no_ax_suffix = "' does not depend on any axioms"
+            let dep_marker = "' depends on axioms: ["
+            if line.ends_with(no_ax_suffix) && line.starts_with("'") {
+                let end_pos = line.len() - no_ax_suffix.len()
+                if end_pos <= 1 {
+                    return Err(f"malformed Lean 4 axiom line (empty theorem name): `{line}`")
                 }
-                pending_buf.push(" ")
-                pending_buf.push(close_parts[0])
-                let full_inside = pending_buf.finish()
-                discard validate_and_record_axioms(pending_thm, full_inside, seen_axioms, seen_list)?
-                in_pending = false
-                pending_thm = ""
-                pending_buf = text.TextBuilder.new()
-            } else {
-                pending_buf.push(" ")
-                pending_buf.push(line)
-            }
-            continue
-        }
-
-        if line.is_empty() {
-            continue
-        }
-
-        let no_ax_suffix = "' does not depend on any axioms"
-        let dep_marker = "' depends on axioms: ["
-        if line.ends_with(no_ax_suffix) && line.starts_with("'") {
-            let end_pos = line.len() - no_ax_suffix.len()
-            if end_pos <= 1 {
-                return Err(f"malformed Lean 4 axiom line (empty theorem name): `{line}`")
-            }
-            let thm_name = line[1..end_pos]
-            if !is_valid_theorem_ident(thm_name) {
-                return Err(f"malformed Lean 4 theorem name `{thm_name}` in `{line}`")
-            }
-            if seen_theorems.contains(thm_name) {
-                return Err(f"duplicate Lean 4 axiom audit entry for theorem `{thm_name}`")
-            }
-            seen_theorems.insert(thm_name)
-            theorems.push(thm_name)
-        } else if line.starts_with("'") && line.contains(dep_marker) {
-            let parts = line.split(dep_marker)
-            if len(parts) != 2 {
-                return Err(f"malformed Lean 4 axiom line: `{line}`")
-            }
-            let head = parts[0]
-            if head.len() <= 1 || !head.starts_with("'") {
-                return Err(f"malformed Lean 4 theorem header in `{line}`")
-            }
-            let thm_name = head[1..head.len()]
-            if !is_valid_theorem_ident(thm_name) {
-                return Err(f"malformed Lean 4 theorem name `{thm_name}` in `{line}`")
-            }
-            if seen_theorems.contains(thm_name) {
-                return Err(f"duplicate Lean 4 axiom audit entry for theorem `{thm_name}`")
-            }
-            seen_theorems.insert(thm_name)
-            theorems.push(thm_name)
-
-            let rest = parts[1]
-            if rest.contains("]") {
-                let close_parts = rest.split("]")
-                if len(close_parts) != 2 || !close_parts[1].trim().is_empty() {
-                    return Err(f"malformed closing `]` in Lean 4 axiom line: `{line}`")
+                let thm_name = line[1..end_pos]
+                if !is_valid_theorem_ident(thm_name) {
+                    return Err(f"malformed Lean 4 theorem name `{thm_name}` in `{line}`")
                 }
-                discard validate_and_record_axioms(thm_name, close_parts[0], seen_axioms, seen_list)?
+                if seen_theorems.contains(thm_name) {
+                    return Err(f"duplicate Lean 4 axiom audit entry for theorem `{thm_name}`")
+                }
+                seen_theorems.insert(thm_name)
+                theorems.push(thm_name)
+            } else if line.starts_with("'") && line.contains(dep_marker) {
+                let parts = line.split(dep_marker)
+                if len(parts) != 2 {
+                    return Err(f"malformed Lean 4 axiom line: `{line}`")
+                }
+                let head = parts[0]
+                if head.len() <= 1 || !head.starts_with("'") {
+                    return Err(f"malformed Lean 4 theorem header in `{line}`")
+                }
+                let thm_name = head[1..head.len()]
+                if !is_valid_theorem_ident(thm_name) {
+                    return Err(f"malformed Lean 4 theorem name `{thm_name}` in `{line}`")
+                }
+                if seen_theorems.contains(thm_name) {
+                    return Err(f"duplicate Lean 4 axiom audit entry for theorem `{thm_name}`")
+                }
+                seen_theorems.insert(thm_name)
+                theorems.push(thm_name)
+
+                let rest = parts[1]
+                if rest.contains("]") {
+                    let close_parts = rest.split("]")
+                    if len(close_parts) != 2 || !close_parts[1].trim().is_empty() {
+                        return Err(f"malformed closing `]` in Lean 4 axiom line: `{line}`")
+                    }
+                    discard validate_and_record_axioms(thm_name, close_parts[0], seen_axioms, seen_list)?
+                } else {
+                    in_pending = true
+                    pending_thm = thm_name
+                    pending_buf = text.TextBuilder.new()
+                    pending_buf.push(rest)
+                }
             } else {
-                in_pending = true
-                pending_thm = thm_name
-                pending_buf = text.TextBuilder.new()
-                pending_buf.push(rest)
+                return Err(f"unrecognized or malformed Lean 4 axiom output line: `{line}`")
             }
-        } else {
-            return Err(f"unrecognized or malformed Lean 4 axiom output line: `{line}`")
         }
+
+        if in_pending {
+            return Err(f"unterminated Lean 4 axiom list for theorem `{pending_thm}` (missing closing `]`)")
+        }
+
+        Ok(LeanAxiomAudit {
+                theorems,
+                axioms = seen_list,
+        })
     }
 
-    if in_pending {
-        return Err(f"unterminated Lean 4 axiom list for theorem `{pending_thm}` (missing closing `]`)")
+    /// Parses `#print axioms` output and verifies exact 1:1 set equality against fully-qualified `expected_theorems`
+    /// (rejecting missing, duplicate, surplus, or suffix-only mismatched theorem names).
+    pub pure fn parse_for_theorems(
+        stdout Text,
+        expected_theorems List[Text],
+    ) Result[LeanAxiomAudit, Text] {
+        let audit = LeanAxiomAudit.parse(stdout)?
+        discard verify_exact_theorem_set(audit.theorems, expected_theorems, "Lean 4 axiom output")?
+        Ok(audit)
     }
-
-    Ok(LeanAxiomAudit {
-            theorems,
-            axioms = seen_list,
-    })
-}
-
-/// Parses `#print axioms` output and verifies exact 1:1 set equality against fully-qualified `expected_theorems`
-/// (rejecting missing, duplicate, surplus, or suffix-only mismatched theorem names).
-pub pure fn audit_lean_axioms_for_theorems(
-    stdout Text,
-    expected_theorems List[Text],
-) Result[LeanAxiomAudit, Text] {
-    let audit = audit_lean_axioms_detailed(stdout)?
-    discard verify_exact_theorem_set(audit.theorems, expected_theorems, "Lean 4 axiom output")?
-    Ok(audit)
-}
-
-/// Parses `#print axioms` lines from `lean` stdout, rejecting duplicates, malformed/unterminated
-/// multi-line records, and ANY axiom outside `{propext, Classical.choice, Quot.sound}` fail-closed.
-pub pure fn audit_lean_axioms_output(stdout Text) Result[(Int, List[Text]), Text] {
-    let audit = audit_lean_axioms_detailed(stdout)?
-    Ok((len(audit.theorems), audit.axioms))
 }
 
 pure fn format_csv(xs List[Text]) Text {

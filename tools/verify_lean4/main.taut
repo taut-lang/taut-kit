@@ -10,7 +10,6 @@ pub fn main() Int {
     var cfg = verifykit.Lean4AuditConfig.new(cwd, "build/lean4_export")
     cfg.add_prod_target_with_inventory(
         "coro_kit/kernels.taut",
-        true,
         [
             "taut_obl_SuspendEffect_tag_ensures_0",
             "taut_obl_CoroModel_tag_ensures_0",
@@ -32,7 +31,6 @@ pub fn main() Int {
     )
     cfg.add_prod_target_with_inventory(
         "fmt_lint/kernels.taut",
-        false,
         [
             "taut_obl_Severity_tag_ensures_0",
             "taut_obl_DocKind_tag_ensures_0",
@@ -52,7 +50,6 @@ pub fn main() Int {
     )
     cfg.add_prod_target_with_inventory(
         "kova_sdk/kernels.taut",
-        false,
         [
             "taut_obl_KbcType_tag_ensures_0",
             "taut_obl_KirType_tag_ensures_0",
@@ -140,7 +137,7 @@ pub fn main() Int {
     cfg.min_metatheory_thms = 41
     cfg.require_all_declared_theorems = true
 
-    match verifykit.run_lean4_audit(cfg) {
+    match cfg.run() {
         Ok(_) => match verifykit.verify_lake_workspace(
             f"{cwd}/proofs/lean4/TautSpecDefs.lean",
             f"{cwd}/build/lean4_export/mod_0/TautSpec.lean",

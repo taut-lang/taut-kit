@@ -1,6 +1,7 @@
 // lsp_kit/protocol.taut — Typed LSP 3.17 Builders (Initialize, Diagnostics, Hover, GotoDef, Completion, CodeAction, InlayHint, SemanticTokens, taut/proofGoals).
 
 import diag
+import std.core.{Default}
 import std.text
 
 pub record ServerCapabilities {
@@ -38,6 +39,10 @@ impl ServerCapabilities {
         }
     }
 
+    pub pure fn default() ServerCapabilities {
+        ServerCapabilities.full_default()
+    }
+
     pub pure fn to_initialize_result_json(self, server_name Text, server_version Text) Text {
         let sync_kind = if self.incremental_sync { 2 } else { 1 }
         let tb = text.TextBuilder.new()
@@ -71,24 +76,28 @@ impl ServerCapabilities {
     }
 }
 
-/// Builds a `textDocument/publishDiagnostics` JSON-RPC 2.0 notification from `diag.Diagnostic`s.
-pub pure fn build_publish_diagnostics(
-    uri Text,
-    version Int,
-    diags List[diag.Diagnostic],
-    sm diag.SourceMap,
-    source_name Text,
-) Text {
-    let params = text.TextBuilder.new()
-    params.push("{\"uri\":")
-    params.push(diag.json_str(uri))
-    params.push(f",\"version\":{version},\"diagnostics\":[")
-    for i, d in diags {
-        if i > 0 { params.push(",") }
-        params.push(diag.to_lsp_diagnostic_json(d, sm, source_name))
+impl Default for ServerCapabilities {}
+
+impl JsonRpcCodec {
+    /// Builds a `textDocument/publishDiagnostics` JSON-RPC 2.0 notification from `diag.Diagnostic`s.
+    pub pure fn build_publish_diagnostics(
+        uri Text,
+        version Int,
+        diags List[diag.Diagnostic],
+        sm diag.SourceMap,
+        source_name Text,
+    ) Text {
+        let params = text.TextBuilder.new()
+        params.push("{\"uri\":")
+        params.push(diag.json_str(uri))
+        params.push(f",\"version\":{version},\"diagnostics\":[")
+        for i, d in diags {
+            if i > 0 { params.push(",") }
+            params.push(d.to_lsp_json(sm, source_name))
+        }
+        params.push("]}")
+        JsonRpcCodec.build_notification("textDocument/publishDiagnostics", params.finish())
     }
-    params.push("]}")
-    JsonRpcCodec.build_notification("textDocument/publishDiagnostics", params.finish())
 }
 
 pub record Hover {
@@ -160,17 +169,17 @@ impl CompletionItem {
         tb.push("}")
         tb.finish()
     }
-}
 
-pub pure fn encode_completion_list(items List[CompletionItem], is_incomplete Bool) Text {
-    let tb = text.TextBuilder.new()
-    tb.push(f"{{\"isIncomplete\":{is_incomplete},\"items\":[")
-    for i, item in items {
-        if i > 0 { tb.push(",") }
-        tb.push(item.to_json())
+    pub pure fn encode_list(items List[CompletionItem], is_incomplete Bool) Text {
+        let tb = text.TextBuilder.new()
+        tb.push(f"{{\"isIncomplete\":{is_incomplete},\"items\":[")
+        for i, item in items {
+            if i > 0 { tb.push(",") }
+            tb.push(item.to_json())
+        }
+        tb.push("]}")
+        tb.finish()
     }
-    tb.push("]}")
-    tb.finish()
 }
 
 pub record LspTextEdit {
@@ -255,41 +264,41 @@ impl SemanticToken {
     {
         SemanticToken { line, start_char, length, token_type, modifiers }
     }
-}
 
-/// Encodes sorted `SemanticToken`s into the LSP 3.17 relative 5-integer array `[dLine, dStart, len, type, mod]`.
-pub pure fn encode_semantic_tokens_delta(tokens List[SemanticToken]) List[Int] {
-    var data List[Int] = []
-    var prev_line = 0
-    var prev_start = 0
-    for _, t in tokens {
-        let d_line = if prev_line >= 0 && t.line >= prev_line { t.line - prev_line } else { 0 }
-        let d_start = if d_line == 0 {
-            if prev_start >= 0 && t.start_char >= prev_start { t.start_char - prev_start } else { 0 }
-        } else {
-            t.start_char
+    /// Encodes sorted `SemanticToken`s into the LSP 3.17 relative 5-integer array `[dLine, dStart, len, type, mod]`.
+    pub pure fn encode_delta(tokens List[SemanticToken]) List[Int] {
+        var data List[Int] = []
+        var prev_line = 0
+        var prev_start = 0
+        for _, t in tokens {
+            let d_line = if prev_line >= 0 && t.line >= prev_line { t.line - prev_line } else { 0 }
+            let d_start = if d_line == 0 {
+                if prev_start >= 0 && t.start_char >= prev_start { t.start_char - prev_start } else { 0 }
+            } else {
+                t.start_char
+            }
+            data.push(d_line)
+            data.push(d_start)
+            data.push(t.length)
+            data.push(t.token_type)
+            data.push(t.modifiers)
+            prev_line = t.line
+            prev_start = t.start_char
         }
-        data.push(d_line)
-        data.push(d_start)
-        data.push(t.length)
-        data.push(t.token_type)
-        data.push(t.modifiers)
-        prev_line = t.line
-        prev_start = t.start_char
+        data
     }
-    data
-}
 
-pub pure fn encode_semantic_tokens_json(tokens List[SemanticToken]) Text {
-    let data = encode_semantic_tokens_delta(tokens)
-    let tb = text.TextBuilder.new()
-    tb.push("{\"data\":[")
-    for i, v in data {
-        if i > 0 { tb.push(",") }
-        tb.push(f"{v}")
+    pub pure fn encode_json(tokens List[SemanticToken]) Text {
+        let data = SemanticToken.encode_delta(tokens)
+        let tb = text.TextBuilder.new()
+        tb.push("{\"data\":[")
+        for i, v in data {
+            if i > 0 { tb.push(",") }
+            tb.push(f"{v}")
+        }
+        tb.push("]}")
+        tb.finish()
     }
-    tb.push("]}")
-    tb.finish()
 }
 
 /// Verification proof goal item for Taut's custom `taut/proofGoals` LSP notification.
@@ -333,18 +342,20 @@ impl ProofGoal {
     }
 }
 
-/// Builds a custom `taut/proofGoals` JSON-RPC 2.0 notification for live IDE proof infoviews.
-pub pure fn build_proof_goals_notification(uri Text, fn_name Text, goals List[ProofGoal]) Text {
-    let params = text.TextBuilder.new()
-    params.push("{\"uri\":")
-    params.push(diag.json_str(uri))
-    params.push(",\"function\":")
-    params.push(diag.json_str(fn_name))
-    params.push(",\"goals\":[")
-    for i, g in goals {
-        if i > 0 { params.push(",") }
-        params.push(g.to_json())
+impl JsonRpcCodec {
+    /// Builds a custom `taut/proofGoals` JSON-RPC 2.0 notification for live IDE proof infoviews.
+    pub pure fn build_proof_goals_notification(uri Text, fn_name Text, goals List[ProofGoal]) Text {
+        let params = text.TextBuilder.new()
+        params.push("{\"uri\":")
+        params.push(diag.json_str(uri))
+        params.push(",\"function\":")
+        params.push(diag.json_str(fn_name))
+        params.push(",\"goals\":[")
+        for i, g in goals {
+            if i > 0 { params.push(",") }
+            params.push(g.to_json())
+        }
+        params.push("]}")
+        JsonRpcCodec.build_notification("taut/proofGoals", params.finish())
     }
-    params.push("]}")
-    JsonRpcCodec.build_notification("taut/proofGoals", params.finish())
 }

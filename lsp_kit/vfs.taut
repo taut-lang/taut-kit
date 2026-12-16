@@ -2,6 +2,7 @@
 
 import diag
 import std.collections
+import std.core.{Default}
 import std.text
 
 /// 0-indexed LSP document position (`line`, `character`).
@@ -142,15 +143,16 @@ impl DocumentStore {
         }
     }
 
+    pub pure fn default() DocumentStore {
+        DocumentStore.new()
+    }
+
     pub pure fn len(self) Int {
         len(self.uris)
     }
 
     pub fn open(inout self, uri Text, language_id Text, version Int, content Text) {
-        let existed = match self.docs.get(uri) {
-            Some(_) => true
-            None => false
-        }
+        let existed = self.docs.get(uri).match(Some(_))
         self.docs.set(uri, TextDocument.new(uri, language_id, version, content))
         if !existed {
             self.uris.push(uri)
@@ -172,11 +174,7 @@ impl DocumentStore {
     }
 
     pub fn close(inout self, uri Text) Bool {
-        let existed = match self.docs.get(uri) {
-            Some(_) => true
-            None => false
-        }
-        if !existed {
+        if !self.docs.get(uri).match(Some(_)) {
             return false
         }
         discard self.docs.remove(uri)
@@ -210,3 +208,5 @@ impl DocumentStore {
         (sm, ids)
     }
 }
+
+impl Default for DocumentStore {}

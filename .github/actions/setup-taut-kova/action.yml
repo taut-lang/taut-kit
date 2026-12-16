@@ -65,6 +65,9 @@ outputs:
   taut_std_dir:
     description: Absolute path to installed Taut std directory
     value: ${{ steps.export_unix.outputs.taut_std_dir || steps.export_win.outputs.taut_std_dir }}
+  taut_std_meta_dir:
+    description: Absolute path to installed prewarmed Taut std_meta directory (if bundled)
+    value: ${{ steps.export_unix.outputs.taut_std_meta_dir || steps.export_win.outputs.taut_std_meta_dir }}
   kova_bin:
     description: Absolute path to installed kova binary
     value: ${{ steps.export_unix.outputs.kova_bin || steps.export_win.outputs.kova_bin }}
@@ -177,7 +180,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     - name: Fast-path download rolling nightly Taut prebuilt (Unix, SHA-256 verified)
       id: taut_nightly_unix
@@ -242,6 +245,8 @@ runs:
         tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${DL_DIR}/unpack"
         TAUT_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/taut" | head -n 1 || true)
         STD_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std" | head -n 1 || true)
+        STD_META_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std_meta" | head -n 1 || true)
+        API_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/api" | head -n 1 || true)
         if [ -z "$TAUT_BIN" ] || [ -z "$STD_DIR" ]; then
           echo "Unexpected archive layout in ${ARCHIVE}; falling back to source build."
           echo "hit=false" >> "$GITHUB_OUTPUT"
@@ -252,6 +257,13 @@ runs:
         cp "$TAUT_BIN" "$PREFIX/bin/taut"
         chmod +x "$PREFIX/bin/taut"
         cp -R "$STD_DIR" "$PREFIX/share/taut/std"
+        if [ -n "$STD_META_DIR" ]; then
+          cp -R "$STD_META_DIR" "$PREFIX/share/taut/std_meta"
+          echo "Preserved bundled share/taut/std_meta from nightly archive."
+        fi
+        if [ -n "$API_DIR" ]; then
+          cp -R "$API_DIR" "$PREFIX/share/taut/api"
+        fi
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/taut" --version >/dev/null 2>&1; then
           echo "Downloaded taut binary failed smoke check; falling back to source build."
@@ -302,6 +314,8 @@ runs:
           Expand-Archive -Path "$DlDir\$Archive" -DestinationPath "$DlDir\unpack" -Force
           $tautBin = Get-ChildItem -Path "$DlDir\unpack" -Filter "taut.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
           $stdDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std$" } | Select-Object -First 1
+          $stdMetaDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std_meta$" } | Select-Object -First 1
+          $apiDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]api$" } | Select-Object -First 1
           if (-not $tautBin -or -not $stdDir) {
             Write-Host "Unexpected archive layout in $Archive; falling back to source build."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -311,6 +325,13 @@ runs:
           New-Item -ItemType Directory -Force -Path "$Prefix\bin", "$Prefix\share\taut" | Out-Null
           Copy-Item $tautBin.FullName "$Prefix\bin\taut.exe"
           Copy-Item -Recurse $stdDir.FullName "$Prefix\share\taut\std"
+          if ($stdMetaDir) {
+            Copy-Item -Recurse $stdMetaDir.FullName "$Prefix\share\taut\std_meta"
+            Write-Host "Preserved bundled share/taut/std_meta from nightly archive."
+          }
+          if ($apiDir) {
+            Copy-Item -Recurse $apiDir.FullName "$Prefix\share\taut\api"
+          }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\taut.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
@@ -360,6 +381,12 @@ runs:
         cp "${CARGO_TARGET_DIR}/release/taut" "$PREFIX/bin/taut"
         chmod +x "$PREFIX/bin/taut"
         cp -R "$TAUT_SRC/std" "$PREFIX/share/taut/std"
+        if [ -d "$TAUT_SRC/api" ]; then
+          cp -R "$TAUT_SRC/api" "$PREFIX/share/taut/api"
+        fi
+        if command -v z3 >/dev/null 2>&1; then
+          TAUT_STD_DIR="$PREFIX/share/taut/std" "$PREFIX/bin/taut" check --prewarm-std-cache "$PREFIX/share/taut/std_meta" || true
+        fi
         rm -rf "$TAUT_SRC" "${CARGO_TARGET_DIR}/release/taut" "${CARGO_TARGET_DIR}/release/taut.d" "${CARGO_TARGET_DIR}/release/incremental"
 
     - name: Build Taut from exact resolved SHA (Windows, zero -lcurl fallback)
@@ -384,6 +411,17 @@ runs:
         Pop-Location
         Copy-Item "$env:CARGO_TARGET_DIR\release\taut.exe" "$Prefix\bin\taut.exe"
         Copy-Item -Recurse "$TautSrc\std" "$Prefix\share\taut\std"
+        if (Test-Path "$TautSrc\api") {
+          Copy-Item -Recurse "$TautSrc\api" "$Prefix\share\taut\api"
+        }
+        if (Get-Command z3.exe -ErrorAction SilentlyContinue) {
+          $env:TAUT_STD_DIR = "$Prefix\share\taut\std"
+          & "$Prefix\bin\taut.exe" check --prewarm-std-cache "$Prefix\share\taut\std_meta"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Note: optional std_meta prewarm exited with $LASTEXITCODE; continuing without bundled std_meta."
+            if (Test-Path "$Prefix\share\taut\std_meta") { Remove-Item -Recurse -Force "$Prefix\share\taut\std_meta" }
+          }
+        }
         Remove-Item -Recurse -Force $TautSrc
         Remove-Item -Force -ErrorAction SilentlyContinue "$env:CARGO_TARGET_DIR\release\taut.exe", "$env:CARGO_TARGET_DIR\release\taut.pdb"
 
@@ -651,6 +689,10 @@ runs:
         KOVA_PREFIX="${{ runner.temp }}/kova-prefix"
         TAUT_BIN="${TAUT_PREFIX}/bin/taut"
         TAUT_STD="${TAUT_PREFIX}/share/taut/std"
+        TAUT_STD_META=""
+        if [ -d "${TAUT_PREFIX}/share/taut/std_meta" ]; then
+          TAUT_STD_META="${TAUT_PREFIX}/share/taut/std_meta"
+        fi
         KOVA_BIN="${KOVA_PREFIX}/bin/kova"
         LIBKOVA=""
         if [ "${{ runner.os }}" = "macOS" ] && [ -f "${KOVA_PREFIX}/lib/libkova.dylib" ]; then
@@ -666,6 +708,9 @@ runs:
         echo "${TAUT_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "${KOVA_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "TAUT_STD_DIR=${TAUT_STD}" >> "$GITHUB_ENV"
+        if [ -n "$TAUT_STD_META" ]; then
+          echo "TAUT_STD_META_DIR=${TAUT_STD_META}" >> "$GITHUB_ENV"
+        fi
         echo "KOVA_BIN=${KOVA_BIN}" >> "$GITHUB_ENV"
         if [ -z "${TAUT_CACHE_DIR:-}" ]; then
           mkdir -p "${{ runner.temp }}/taut-cache"
@@ -697,6 +742,7 @@ runs:
         {
           echo "taut_bin=${TAUT_BIN}"
           echo "taut_std_dir=${TAUT_STD}"
+          echo "taut_std_meta_dir=${TAUT_STD_META}"
           echo "kova_bin=${KOVA_BIN}"
           echo "libkova_path=${LIBKOVA}"
         } >> "$GITHUB_OUTPUT"
@@ -717,6 +763,10 @@ runs:
         $KovaPrefix = "${{ runner.temp }}\kova-prefix"
         $TautBin = "$TautPrefix\bin\taut.exe"
         $TautStd = "$TautPrefix\share\taut\std"
+        $TautStdMeta = ""
+        if (Test-Path "$TautPrefix\share\taut\std_meta") {
+          $TautStdMeta = "$TautPrefix\share\taut\std_meta"
+        }
         $KovaBin = "$KovaPrefix\bin\kova.exe"
         $LibKova = ""
         if (Test-Path "$KovaPrefix\lib\libkova.dll") {
@@ -726,6 +776,9 @@ runs:
         "$TautPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         "$KovaPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         "TAUT_STD_DIR=$TautStd" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        if ($TautStdMeta) {
+          "TAUT_STD_META_DIR=$TautStdMeta" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        }
         "KOVA_BIN=$KovaBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         if (-not $env:TAUT_CACHE_DIR) {
           $CacheDir = "${{ runner.temp }}\taut-cache"
@@ -747,6 +800,7 @@ runs:
 
         "taut_bin=$TautBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "taut_std_dir=$TautStd" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "taut_std_meta_dir=$TautStdMeta" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "kova_bin=$KovaBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "libkova_path=$LibKova" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
