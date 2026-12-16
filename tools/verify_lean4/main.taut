@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 62 direct-exported obligations and all 41 metatheory theorems.
+// with exact independent inventories for all 64 direct-exported obligations and all 41 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -52,6 +52,8 @@ pub fn main() Int {
         "kova_sdk/kernels.taut",
         [
             "taut_obl_KbcType_tag_ensures_0",
+            "taut_obl_KbcDataKind_tag_ensures_0",
+            "taut_obl_KbcRelocKind_tag_ensures_0",
             "taut_obl_KirType_tag_ensures_0",
             "taut_obl_KovaOptLevel_tag_ensures_0",
             "taut_obl_KovaTargetId_tag_ensures_0",
@@ -133,7 +135,7 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 3
-    cfg.min_exported_obligations = 62
+    cfg.min_exported_obligations = 64
     cfg.min_metatheory_thms = 41
     cfg.require_all_declared_theorems = true
 

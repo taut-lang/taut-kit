@@ -1,0 +1,129 @@
+// tests/style_s020_test.taut — Dedicated Unit Tests for `S020` / `OopStyleLinter` Exemptions & False-Positive Guards.
+//
+// Verifies:
+//   (a) Genuine procedural mirrors `foo_bar(s MyType)` and `my_type_new(...)` ARE flagged by `S020`.
+//   (b) `@verify.model_check(init=..., events=..., step=..., fault_step=..., invariants=[...], witnesses=[...])`
+//       callbacks taking `s MyState` are NOT flagged by `S020` (both same-file and cross-file!).
+//   (c) `@verify.model_check(...) impl StateMachine for ProtoState` harnesses without inherent `impl` do NOT flag
+//       pure model-check helpers like `mcu_bus_exec(s ProtoState, ...)`.
+//   (d) `@ffi.export` / `extern "C"` top-level C-ABI functions are NOT flagged by `S020`.
+//   (e) `S011` exempts formal verification contract clauses (`requires`/`ensures`/`invariant`/`where`),
+//       and `S010` does not rewrite diverging `None => panic(...)` arms.
+
+import diag
+import fmt_lint
+
+pub fn verify_s020_model_check_ffi_and_contract_exemptions() {
+    let linter = fmt_lint.StyleLinter.default()
+    let oop_linter = fmt_lint.OopStyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // (a) Genuine procedural mirror `foo_bar(s MyType)` and `my_type_new(...)` MUST be flagged by S020!
+    let genuine_mirror = "pub record MyType { pub v Int }\nimpl MyType { pub pure fn new(v Int) MyType { MyType { v } } }\npub pure fn foo_bar(s MyType) Int { s.v }\npub pure fn my_type_new(v Int) MyType { MyType.new(v) }\n"
+    let f_mirror = linter.lint_file(fid, genuine_mirror)
+    assert len(f_mirror) == 2
+    assert f_mirror[0].rule_id == "S020" && f_mirror[0].message.contains("foo_bar")
+    assert f_mirror[1].rule_id == "S020" && f_mirror[1].message.contains("my_type_new")
+
+    // (b) `@verify.model_check(step = my_step, invariants = [inv_ok])` callbacks taking `s MyState`
+    // MUST NOT be flagged even when `MyState` ALSO defines an inherent `impl MyState`!
+    let mc_with_impl = """pub record MyState { pub x Int }
+impl MyState {
+    pub pure fn new() MyState { MyState { x = 0 } }
+}
+pub pure fn my_init() MyState { MyState.new() }
+pub pure fn my_events(s MyState) List[Int] { discard s; [1] }
+pub pure fn my_step(s MyState, ev Int) Result[MyState, Text] { discard ev; Ok(s) }
+pub pure fn my_fault_step(s MyState, ev Int) Result[MyState, Text] { discard ev; Ok(s) }
+pub pure fn inv_ok(s MyState) Bool { s.x >= 0 }
+pub pure fn wit_done(s MyState) Bool { s.x == 1 }
+@verify.model_check(
+    name = "my_proto",
+    init = my_init,
+    events = my_events,
+    step = my_step,
+    fault_step = my_fault_step,
+    invariants = [inv_ok],
+    witnesses = [wit_done],
+    max_states = 32
+)
+pub pure fn check_proto() Bool { true }
+"""
+    assert len(linter.lint_file(fid, mc_with_impl)) == 0
+    assert len(oop_linter.lint_file(fid, mc_with_impl)) == 0
+
+    // Same file with ONE unreferenced procedural mirror `rogue_mirror(s MyState)` MUST flag ONLY `rogue_mirror`!
+    let mc_plus_rogue = f"{mc_with_impl}pub pure fn rogue_mirror(s MyState) Int {{ s.x }}\n"
+    let f_rogue = linter.lint_file(fid, mc_plus_rogue)
+    assert len(f_rogue) == 1 && f_rogue[0].rule_id == "S020" && f_rogue[0].message.contains("rogue_mirror")
+
+    // (c) `@verify.model_check(...) impl StateMachine for RomfsReadOnlyState` harness (Keel M4 pattern):
+    // neither protocol callbacks nor helper `mcu_bus_exec(s RomfsReadOnlyState, ...)` may be flagged!
+    let keel_m4_pattern = """pub record RomfsReadOnlyState { pub flash_reads Int }
+pub pure fn init_ro() RomfsReadOnlyState { RomfsReadOnlyState { flash_reads = 0 } }
+pub pure fn ro_events(s RomfsReadOnlyState) List[Int] { discard s; [0] }
+pub pure fn mcu_bus_exec(s RomfsReadOnlyState, addr UInt32) RomfsReadOnlyState { discard addr; s }
+pub pure fn inv_zero_sram(s RomfsReadOnlyState) Bool { s.flash_reads >= 0 }
+pub pure fn wit_all_xip(s RomfsReadOnlyState) Bool { s.flash_reads == 57 }
+@verify.model_check(
+    name = "keel_romfs_readonly_safe",
+    init = init_ro,
+    events = ro_events,
+    invariants = [inv_zero_sram],
+    witnesses = [wit_all_xip],
+    max_states = 512
+)
+impl StateMachine for RomfsReadOnlyState {
+    pub pure fn step(self, ev Int) Result[RomfsReadOnlyState, Text] {
+        discard ev
+        Ok(mcu_bus_exec(self, 0u32))
+    }
+}
+"""
+    assert len(linter.lint_file(fid, keel_m4_pattern)) == 0
+    assert len(oop_linter.lint_file(fid, keel_m4_pattern)) == 0
+
+    // (d) Cross-file `lint_package`: callback referenced by `@verify.model_check` in file 1 is exempted in file 0,
+    // while unreferenced procedural mirror `bad_cross(s SharedState)` in file 0 IS caught!
+    let pkg_f0 = "pub record SharedState { pub n Int }\nimpl SharedState { pub pure fn new() SharedState { SharedState { n = 0 } } }\npub pure fn inv_cross(s SharedState) Bool { s.n >= 0 }\npub pure fn bad_cross(s SharedState) Int { s.n }\n"
+    let pkg_f1 = "@verify.model_check(name = \"x\", init = init_x, invariants = [inv_cross])\npub pure fn run_x() Bool { true }\n"
+    let f_pkg = linter.lint_package([diag.FileId.from(0), diag.FileId.from(1)], [pkg_f0, pkg_f1])
+    assert len(f_pkg) == 1 && f_pkg[0].rule_id == "S020" && f_pkg[0].message.contains("bad_cross")
+
+    // (e) `@ffi.export`, `extern "C"`, and direct `@verify.model_check` on `pub pure fn` are exempted from S020!
+    let ffi_and_direct_mc = """pub record Handle { pub id Int }
+impl Handle { pub pure fn new(id Int) Handle { Handle { id } } }
+@ffi.export("c_handle_get")
+pub fn c_handle_get(h Handle) Int { h.id }
+pub extern "C" fn ext_handle_drop(h Handle) Int
+@verify.model_check(name = "direct", init = init_h)
+pub pure fn direct_step(h Handle, ev Int) Result[Handle, Text] { discard ev; Ok(h) }
+"""
+    assert len(linter.lint_file(fid, ffi_and_direct_mc)) == 0
+    assert len(oop_linter.lint_file(fid, ffi_and_direct_mc)) == 0
+
+    // (f) Other false-positive guards:
+    //   - `S011` exempts formal contract clauses (`requires`, `ensures`, `invariant`, `where`) while still flagging bodies.
+    //   - `S010` does not rewrite diverging `None => panic(...)` into `?? panic(...)`.
+    //   - Byte literal `b'"'` never desynchronizes `OopStyleLinter` string scanning.
+    let contract_src = """pub pure fn align_ok(a Int) Int
+    requires a == 1 || a == 2 || a == 4 || a == 8
+    ensures result == 1 || result == 2 || result == 4 || result == 8
+{
+    let q = b'"'
+    discard q
+    let v = match opt { Some(s) => s, None => panic("missing") }
+    discard v
+    a
+}
+"""
+    assert len(linter.lint_file(fid, contract_src)) == 0
+    let body_chain_src = "pub pure fn check_body(a Int) Bool\n    requires a == 1 || a == 2 || a == 4 || a == 8\n{\n    a == 1 || a == 2 || a == 4\n}\n"
+    let f_body = linter.lint_file(fid, body_chain_src)
+    assert len(f_body) == 1 && f_body[0].rule_id == "S011"
+}
+
+@test
+fn test_s020_model_check_ffi_and_contract_exemptions() {
+    verify_s020_model_check_ffi_and_contract_exemptions()
+}

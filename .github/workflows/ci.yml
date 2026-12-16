@@ -35,6 +35,8 @@ jobs:
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages
           # (`diag`, `verifykit`, `testkit`, `benchkit`, `coro_kit`, `cli_kit`, `lsp_kit`, `fmt_lint`, `kova_sdk`).
           taut check tests/unit_test.taut
+          taut check tests/style_s020_test.taut
+          taut check tests/kbc_roundtrip_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
@@ -57,8 +59,8 @@ jobs:
 
       - name: Pure-Taut Unit Tests (9 Packages — Kova + LLVM AOT Perceus live=0)
         run: |
-          taut test tests/unit_test.taut --backend kova
-          taut test tests/unit_test.taut --backend aot
+          taut test tests/ --backend kova
+          taut test tests/ --backend aot
 
       - name: Dogfood Pure-Taut DocTests on README.md
         run: |
@@ -67,7 +69,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   linux-x86_64:
-    name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 103 Thms, 4-Layer Coverage SARIF/LCOV)
+    name: Linux x86_64 (Verify 9 Pkgs, Lean 4 v4.36.0 105 Thms, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -110,8 +112,10 @@ jobs:
           taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut
+          taut check tests/style_s020_test.taut
+          taut check tests/kbc_roundtrip_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (62 Direct + 41 Metatheory = 103 Thms, 0 sorry) & Pins (38/38)
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (64 Direct + 41 Metatheory = 105 Thms, 0 sorry) & Pins (38/38)
         run: |
           mkdir -p build
           taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4
@@ -125,8 +129,8 @@ jobs:
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |
-          taut test tests/unit_test.taut --backend kova
-          taut test tests/unit_test.taut --backend aot
+          taut test tests/ --backend kova
+          taut test tests/ --backend aot
           taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
@@ -166,10 +170,12 @@ jobs:
           taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
           taut check tests/unit_test.taut
+          taut check tests/style_s020_test.taut
+          taut check tests/kbc_roundtrip_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
-          taut test tests/unit_test.taut --backend kova
-          taut test tests/unit_test.taut --backend aot
+          taut test tests/ --backend kova
+          taut test tests/ --backend aot
           taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
@@ -201,10 +207,12 @@ jobs:
           }
           taut check coro_kit/kernels.taut; Check-Exit "check coro_kit kernels"
           # `tests/unit_test.taut` transitively imports and verifies all 9 packages.
-          taut check tests/unit_test.taut; Check-Exit "check all 9 packages via unit_test"
+          taut check tests/unit_test.taut; Check-Exit "check unit_test"
+          taut check tests/style_s020_test.taut; Check-Exit "check style_s020_test"
+          taut check tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"
-          taut test tests/unit_test.taut --backend kova; Check-Exit "unit_test kova"
+          taut test tests/ --backend kova; Check-Exit "tests kova"
           Write-Host "ALL WINDOWS X86_64 TAUT-KIT CHECKS PASSED"
           exit 0

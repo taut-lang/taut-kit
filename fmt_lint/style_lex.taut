@@ -1,0 +1,710 @@
+// fmt_lint/style_lex.taut — Comment/String/Raw-String/F-String-Safe Lexer & Token Helpers for `StyleLinter`.
+//
+// Produces byte-accurate `StyleToken` streams, inline/stacked `// lint:allow(...)` directives,
+// and comment byte-range tables so `S001`–`S041` rules and auto-fixes never touch comments or strings.
+
+import std.text
+
+const STK_IDENT Int = 1
+const STK_DEC_INT Int = 2
+const STK_HEX_INT Int = 3
+const STK_BIN_INT Int = 4
+const STK_OCT_INT Int = 5
+const STK_FLOAT Int = 6
+const STK_STR Int = 7
+const STK_BYTE_LIT Int = 8
+const STK_LABEL Int = 9
+const STK_PUNCT Int = 10
+
+record StyleToken {
+    kind       Int
+    text       Text
+    start      Int
+    end        Int
+    line       Int
+    has_suffix Bool
+}
+
+record CommentAllow {
+    line        Int
+    target_line Int
+    standalone  Bool
+    rules       List[Text]
+}
+
+record RangeAllow {
+    start Int
+    end   Int
+    rules List[Text]
+}
+
+record SpanPair {
+    start Int
+    end   Int
+}
+
+record LexOutput {
+    tokens        List[StyleToken]
+    comment_allow List[CommentAllow]
+    comment_spans List[SpanPair]
+}
+
+pure fn sl_is_ascii_alpha(b Int) Bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+pure fn sl_is_ascii_upper(b Int) Bool {
+    b >= 65 && b <= 90
+}
+
+pure fn sl_is_ascii_digit(b Int) Bool {
+    b >= 48 && b <= 57
+}
+
+pure fn sl_is_hex_digit(b Int) Bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+pure fn sl_is_ident_start(b Int) Bool {
+    sl_is_ascii_alpha(b) || b == 95
+}
+
+pure fn sl_is_ident_byte(b Int) Bool {
+    sl_is_ascii_alpha(b) || sl_is_ascii_digit(b) || b == 95
+}
+
+pure fn sl_is_int_suffix(s Text) Bool {
+    s.match("i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize")
+}
+
+pure fn sl_is_float_suffix(s Text) Bool {
+    s.match("f16" | "bf16" | "f32" | "f64")
+}
+
+pure fn sl_normalize_rule_token(raw Text) Text {
+    let trimmed = raw.trim()
+    let tb = text.TextBuilder.new()
+    let n = trimmed.len()
+    var i = 0
+    while i < n && i < 1000 {
+        let b = trimmed.byte_at(i)
+        if b >= 65 && b <= 90 {
+            tb.push_byte(b + 32)
+        } else if b == 45 {
+            tb.push_byte(95)
+        } else {
+            tb.push_byte(b)
+        }
+        i += 1
+    }
+    tb.finish()
+}
+
+pure fn sl_parse_csv_rules(raw Text) List[Text] {
+    var out List[Text] = []
+    for _, part in raw.split(",") {
+        let norm = sl_normalize_rule_token(part)
+        if !norm.is_empty() {
+            out.push(norm)
+        }
+    }
+    out
+}
+
+pure fn sl_extract_comment_allows(comment Text) List[Text] {
+    var out List[Text] = []
+    let needle = "lint:allow("
+    let n = comment.len()
+    let m = needle.len()
+    if n < m {
+        return out
+    }
+    var i = 0
+    while i < n && i <= n - m && i < 1000000 {
+        if comment[i..(i + m)] == needle {
+            let body_start = i + m
+            var j = body_start
+            while j < n && j < 1000000 && comment.byte_at(j) != 41 {
+                j += 1
+            }
+            if j < n && comment.byte_at(j) == 41 && body_start <= j {
+                let inner = comment[body_start..j]
+                for _, item in sl_parse_csv_rules(inner) {
+                    out.push(item)
+                }
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pure fn sl_peek_suffix_len(src Text, pos Int, allow_int Bool, allow_float Bool) Int {
+    let n = src.len()
+    if pos < 0 || pos >= n || !sl_is_ident_start(src.byte_at(pos)) {
+        return 0
+    }
+    var end = pos
+    while end < n && end < 1000000000 && sl_is_ident_byte(src.byte_at(end)) {
+        end += 1
+    }
+    if end <= pos || end > n {
+        return 0
+    }
+    let word = src[pos..end]
+    if allow_int && sl_is_int_suffix(word) {
+        return end - pos
+    }
+    if allow_float && sl_is_float_suffix(word) {
+        return end - pos
+    }
+    0
+}
+
+pure fn sl_lex(src Text) LexOutput {
+    var toks List[StyleToken] = []
+    var allows List[CommentAllow] = []
+    var cspans List[SpanPair] = []
+    let n = src.len()
+    var i = 0
+    var line = 1
+    var last_code_line = 0
+
+    while i < n && i < 1000000000 {
+        let b = src.byte_at(i)
+
+        // Whitespace
+        if b.match(32 | 9 | 13) {
+            i += 1
+            continue
+        }
+        if b == 10 {
+            if line < 1000000000 { line += 1 }
+            i += 1
+            continue
+        }
+
+        // Line comment `// ...`
+        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
+            let cs = i
+            i += 2
+            while i < n && i < 1000000000 && src.byte_at(i) != 10 {
+                i += 1
+            }
+            if cs >= 0 && i >= cs && i <= n {
+                cspans.push(SpanPair { start = cs, end = i })
+                let ctext = src[cs..i]
+                let found = sl_extract_comment_allows(ctext)
+                if len(found) > 0 {
+                    let is_stand = last_code_line != line
+                    allows.push(
+                        CommentAllow {
+                            line,
+                            target_line = if is_stand && line < 1000000000 { line + 1 } else { line },
+                            standalone = is_stand,
+                            rules = found,
+                        }
+                    )
+                }
+            }
+            continue
+        }
+
+        // Block comment `/* ... */`
+        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
+            let cs = i
+            let cline = line
+            i += 2
+            while i < n && i < 1000000000 {
+                let c0 = src.byte_at(i)
+                if c0 == 42 && i + 1 < n && src.byte_at(i + 1) == 47 {
+                    i += 2
+                    break
+                }
+                if c0 == 10 {
+                    if line < 1000000000 { line += 1 }
+                }
+                i += 1
+            }
+            if cs >= 0 && i >= cs && i <= n {
+                cspans.push(SpanPair { start = cs, end = i })
+                let ctext = src[cs..i]
+                let found = sl_extract_comment_allows(ctext)
+                if len(found) > 0 {
+                    let is_stand = last_code_line != cline
+                    allows.push(
+                        CommentAllow {
+                            line = cline,
+                            target_line = if is_stand && cline < 1000000000 { cline + 1 } else { cline },
+                            standalone = is_stand,
+                            rules = found,
+                        }
+                    )
+                }
+            }
+            continue
+        }
+
+        // Raw string literal `r"..."` or `r#"..."#`
+        if b == 114 && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
+            let st = i
+            let sline = line
+            var p = i + 1
+            var hashes = 0
+            while p < n && p < 1000000000 && src.byte_at(p) == 35 {
+                if hashes < 64 { hashes += 1 }
+                p += 1
+            }
+            if p < n && src.byte_at(p) == 34 {
+                i = p + 1
+                while i < n && i < 1000000000 {
+                    let c = src.byte_at(i)
+                    if c == 10 {
+                        if line < 1000000000 { line += 1 }
+                    }
+                    if c == 34 {
+                        var h = 0
+                        var q = i + 1
+                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == 35 {
+                            h += 1
+                            q += 1
+                        }
+                        if h == hashes {
+                            i = q
+                            break
+                        }
+                    }
+                    i += 1
+                }
+                if st >= 0 && i >= st && i <= n {
+                    toks.push(StyleToken { kind = STK_STR, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                    last_code_line = sline
+                }
+                continue
+            }
+        }
+
+        // Interpolated string `f"..."` or `f"""..."""`
+        if b == 102 && i + 1 < n && src.byte_at(i + 1) == 34 {
+            let st = i
+            let sline = line
+            let is_triple = i + 3 < n && src.byte_at(i + 2) == 34 && src.byte_at(i + 3) == 34
+            if is_triple {
+                i += 4
+            } else {
+                i += 2
+            }
+            var brace_depth = 0
+            var in_expr_str = false
+            while i < n && i < 1000000000 {
+                let c = src.byte_at(i)
+                if brace_depth > 0 {
+                    if in_expr_str {
+                        if c == 92 && i + 1 < n {
+                            if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
+                            i += 2
+                            continue
+                        }
+                        if c == 34 {
+                            in_expr_str = false
+                        } else if c == 10 && line < 1000000000 {
+                            line += 1
+                        }
+                        i += 1
+                        continue
+                    }
+                    if c == 98 && i + 1 < n && src.byte_at(i + 1) == 39 {
+                        i += 2
+                        if i < n && src.byte_at(i) == 92 {
+                            i += 2
+                            if i - 1 < n && src.byte_at(i - 1) == 120 && i + 2 <= n {
+                                i += 2
+                            }
+                        } else if i < n && src.byte_at(i) != 39 {
+                            i += 1
+                        }
+                        if i < n && src.byte_at(i) == 39 {
+                            i += 1
+                        }
+                        continue
+                    }
+                    if c == 114 && (i == st || !sl_is_ident_byte(src.byte_at(i - 1)))
+                        && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
+                        var rp = i + 1
+                        var rhashes = 0
+                        while rp < n && rp < 1000000000 && src.byte_at(rp) == 35 {
+                            if rhashes < 64 { rhashes += 1 }
+                            rp += 1
+                        }
+                        if rp < n && src.byte_at(rp) == 34 {
+                            i = rp + 1
+                            while i < n && i < 1000000000 {
+                                let rc = src.byte_at(i)
+                                if rc == 10 && line < 1000000000 { line += 1 }
+                                if rc == 34 {
+                                    var rh = 0
+                                    var rq = i + 1
+                                    while rh < rhashes && rq < n && rq < 1000000000 && src.byte_at(rq) == 35 {
+                                        rh += 1
+                                        rq += 1
+                                    }
+                                    if rh == rhashes {
+                                        i = rq
+                                        break
+                                    }
+                                }
+                                i += 1
+                            }
+                            continue
+                        }
+                    }
+                    if c == 34 {
+                        in_expr_str = true
+                    } else if c == 123 {
+                        if brace_depth < 1000000 { brace_depth += 1 }
+                    } else if c == 125 {
+                        brace_depth -= 1
+                    } else if c == 10 && line < 1000000000 {
+                        line += 1
+                    }
+                    i += 1
+                    continue
+                }
+                if is_triple {
+                    if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                        i += 3
+                        break
+                    }
+                } else {
+                    if c == 34 {
+                        i += 1
+                        break
+                    }
+                }
+                if c == 123 {
+                    if i + 1 < n && src.byte_at(i + 1) == 123 {
+                        i += 2
+                        continue
+                    }
+                    brace_depth = 1
+                    i += 1
+                    continue
+                }
+                if c == 92 && i + 1 < n {
+                    if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
+                    i += 2
+                    continue
+                }
+                if c == 10 && line < 1000000000 {
+                    line += 1
+                }
+                i += 1
+            }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind = STK_STR, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Static `c"..."` or `b"..."` literal
+        if (b == 99 || b == 98) && i + 1 < n && src.byte_at(i + 1) == 34 {
+            let st = i
+            let sline = line
+            i += 2
+            while i < n && i < 1000000000 {
+                let c = src.byte_at(i)
+                if c == 92 && i + 1 < n {
+                    if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
+                    i += 2
+                    continue
+                }
+                if c == 10 && line < 1000000000 { line += 1 }
+                i += 1
+                if c == 34 { break }
+            }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind = STK_STR, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Byte literal `b'...'`
+        if b == 98 && i + 1 < n && src.byte_at(i + 1) == 39 {
+            let st = i
+            let sline = line
+            i += 2
+            if i < n && src.byte_at(i) == 92 {
+                i += 1
+                if i < n {
+                    let esc = src.byte_at(i)
+                    i += 1
+                    if esc == 120 && i + 2 <= n {
+                        i += 2
+                    }
+                }
+            } else if i < n && src.byte_at(i) != 39 {
+                i += 1
+            }
+            if i < n && src.byte_at(i) == 39 {
+                i += 1
+            }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind = STK_BYTE_LIT, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Normal `"..."` or triple `"""..."""` string literal
+        if b == 34 {
+            let st = i
+            let sline = line
+            if i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                i += 3
+                while i < n && i < 1000000000 {
+                    let c = src.byte_at(i)
+                    if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                        i += 3
+                        break
+                    }
+                    if c == 10 && line < 1000000000 { line += 1 }
+                    i += 1
+                }
+            } else {
+                i += 1
+                while i < n && i < 1000000000 {
+                    let c = src.byte_at(i)
+                    if c == 92 && i + 1 < n {
+                        if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
+                        i += 2
+                        continue
+                    }
+                    if c == 10 && line < 1000000000 { line += 1 }
+                    i += 1
+                    if c == 34 { break }
+                }
+            }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind = STK_STR, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Numeric literal (hex/bin/oct/dec/float + optional attached suffix)
+        if sl_is_ascii_digit(b) {
+            let st = i
+            let sline = line
+            if b == 48 && i + 1 < n && src.byte_at(i + 1).match(120 | 88 | 98 | 66 | 111 | 79) {
+                let rad_ch = src.byte_at(i + 1)
+                let kind = if rad_ch == 120 || rad_ch == 88 {
+                    STK_HEX_INT
+                } else if rad_ch == 98 || rad_ch == 66 {
+                    STK_BIN_INT
+                } else {
+                    STK_OCT_INT
+                }
+                i += 2
+                while i < n && i < 1000000000 {
+                    let c = src.byte_at(i)
+                    let ok_digit = if c == 95 {
+                        true
+                    } else if kind == STK_HEX_INT {
+                        sl_is_hex_digit(c)
+                    } else if kind == STK_BIN_INT {
+                        c == 48 || c == 49
+                    } else {
+                        c >= 48 && c <= 55
+                    }
+                    if ok_digit {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                let sfx_len = sl_peek_suffix_len(src, i, true, false)
+                let has_sfx = sfx_len > 0
+                if has_sfx && i <= 1000000000 - sfx_len {
+                    i += sfx_len
+                }
+                if st >= 0 && i >= st && i <= n {
+                    toks.push(StyleToken { kind, text = src[st..i], start = st, end = i, line = sline, has_suffix = has_sfx })
+                    last_code_line = sline
+                }
+                continue
+            }
+
+            var is_float = false
+            while i < n && i < 1000000000 && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) {
+                i += 1
+            }
+            if i + 1 < n && src.byte_at(i) == 46 && sl_is_ascii_digit(src.byte_at(i + 1)) {
+                is_float = true
+                i += 1
+                while i < n && i < 1000000000 && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) {
+                    i += 1
+                }
+            }
+            if i < n && (src.byte_at(i) == 101 || src.byte_at(i) == 69) {
+                var look = i + 1
+                if look < n && (src.byte_at(look) == 43 || src.byte_at(look) == 45) {
+                    look += 1
+                }
+                if look < n && sl_is_ascii_digit(src.byte_at(look)) {
+                    is_float = true
+                    i = look
+                    while i < n && i < 1000000000 && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) {
+                        i += 1
+                    }
+                }
+            }
+            let sfx_len = sl_peek_suffix_len(src, i, !is_float, true)
+            let has_sfx = sfx_len > 0
+            if has_sfx && i <= 1000000000 - sfx_len {
+                i += sfx_len
+            }
+            let kind = if is_float { STK_FLOAT } else { STK_DEC_INT }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind, text = src[st..i], start = st, end = i, line = sline, has_suffix = has_sfx })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Identifier / keyword
+        if sl_is_ident_start(b) {
+            let st = i
+            let sline = line
+            while i < n && i < 1000000000 && sl_is_ident_byte(src.byte_at(i)) {
+                i += 1
+            }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind = STK_IDENT, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Loop label `'outer`
+        if b == 39 && i + 1 < n && sl_is_ident_start(src.byte_at(i + 1)) {
+            let st = i
+            let sline = line
+            i += 1
+            while i < n && i < 1000000000 && sl_is_ident_byte(src.byte_at(i)) {
+                i += 1
+            }
+            if st >= 0 && i >= st && i <= n {
+                toks.push(StyleToken { kind = STK_LABEL, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                last_code_line = sline
+            }
+            continue
+        }
+
+        // Multi-char & single-char punctuation / operators
+        let st = i
+        let sline = line
+        var tok_len = 1
+        if i + 2 < n {
+            let tri = src[i..(i + 3)]
+            if tri.match("..." | "..=" | "<<=" | ">>=") {
+                tok_len = 3
+            }
+        }
+        if tok_len == 1 && i + 1 < n {
+            let bi = src[i..(i + 2)]
+            if bi.match(
+                ".." | "<<" | ">>" | "??" | "==" | "!=" | "<=" | ">=" | "&&" | "||" | "=>" | "++" | "+=" | "-=" | "*=" | "/=" | "&=" | "|=" | "^="
+            ) {
+                tok_len = 2
+            }
+        }
+        let ed = i + tok_len
+        if st >= 0 && ed >= st && ed <= n {
+            toks.push(StyleToken { kind = STK_PUNCT, text = src[st..ed], start = st, end = ed, line = sline, has_suffix = false })
+            last_code_line = sline
+        }
+        i = ed
+    }
+
+    // Propagate target line across consecutively stacked standalone `// lint:allow(...)` lines.
+    var ai = len(allows) - 2
+    while ai >= 0 {
+        let cur = allows[ai]
+        let nxt = allows[ai + 1]
+        if cur.standalone && nxt.standalone && nxt.line == cur.line + 1 {
+            allows[ai] = CommentAllow {
+                line = cur.line,
+                target_line = nxt.target_line,
+                standalone = cur.standalone,
+                rules = cur.rules,
+            }
+        }
+        ai -= 1
+    }
+
+    LexOutput { tokens = toks, comment_allow = allows, comment_spans = cspans }
+}
+
+pure fn sl_find_matching(toks List[StyleToken], open_idx Int, open_ch Text, close_ch Text) Int {
+    let nt = len(toks)
+    if open_idx < 0 || open_idx >= nt || toks[open_idx].text != open_ch {
+        return -1
+    }
+    var depth = 1
+    var k = open_idx + 1
+    while k < nt && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == open_ch {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == close_ch {
+            depth -= 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k += 1
+    }
+    -1
+}
+
+pure fn sl_span_in_pairs(start Int, end Int, pairs List[SpanPair]) Bool {
+    for _, sp in pairs {
+        if start < sp.end && end > sp.start {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_slice_tokens_text(src Text, toks List[StyleToken], start Int, end Int) Text {
+    let nt = len(toks)
+    let slen = src.len()
+    if start < 0 || end <= start || end > nt {
+        return ""
+    }
+    let bs = toks[start].start
+    let be = toks[end - 1].end
+    if bs >= 0 && be >= bs && be <= slen {
+        src[bs..be].trim()
+    } else {
+        ""
+    }
+}
+
+pure fn sl_line_for_offset(src Text, off Int) Int {
+    let n = src.len()
+    let lim = if off < 0 { 0 } else if off > n { n } else { off }
+    var line = 1
+    var i = 0
+    while i < lim && i < 1000000000 {
+        if src.byte_at(i) == 10 && line < 1000000000 {
+            line += 1
+        }
+        i += 1
+    }
+    line
+}

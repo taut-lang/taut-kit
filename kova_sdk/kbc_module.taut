@@ -1,0 +1,745 @@
+// kova_sdk/kbc_module.taut — Multi-Function `.kbc` v1 Binary Module Encoder, Data-Blob / Relocation Trailer & Header Validator.
+//
+// Serializes `KbcBuilder` functions (including block-param SSA args, `OP_SWITCH`, `OP_SYM_ADDR`, extern decls),
+// static `.rodata`/`.data`/`.bss`/`.tls` blobs with `KbcDataReloc` entries, and `pinned_reg_count` into exact
+// `kova/ir/binary.taut` v1 binary wire format.
+
+pure fn kbc_push_text_lp(inout buf Bytes, s Text) {
+    let raw = s.to_bytes()
+    buf.push_u32_le(len(raw))
+    buf.append(raw)
+}
+
+pure fn kbc_push_u64_le(inout buf Bytes, v UInt64) {
+    buf.push_u32_le((v & 0xFFFFFFFFu64).as(Int))
+    buf.push_u32_le(((v >> 32u64) & 0xFFFFFFFFu64).as(Int))
+}
+
+pure fn kbc_pack_pair_checked(lo Int, hi Int, ctx Text) Result[Int, Text] {
+    if lo < 0 || lo > 65535 || hi < 0 || hi > 65535 {
+        return Err(f"KBC u16 operand overflow in {ctx}: lo={lo}, hi={hi} (must be in 0..=65535)")
+    }
+    Ok(kbc_pack_u16_pair(lo, hi))
+}
+
+pure fn kbc_map_vid_checked(vid_to_flat List[Int], v Int, self_vid Int, ctx Text) Result[Int, Text] {
+    if v == self_vid {
+        return Err(f"self-referential KBC virtual register v{v} in {ctx}")
+    }
+    if v < 0 || v >= len(vid_to_flat) || vid_to_flat[v] < 0 {
+        return Err(f"invalid, void, or unreachable KBC virtual register v{v} in {ctx}")
+    }
+    Ok(vid_to_flat[v])
+}
+
+pure fn kbc_map_bb_checked(old_to_new List[Int], b Int, ctx Text) Result[Int, Text] {
+    if b < 0 || b >= len(old_to_new) || old_to_new[b] < 0 {
+        return Err(f"invalid or unreachable KBC target block bb{b} in {ctx}")
+    }
+    Ok(old_to_new[b])
+}
+
+impl KbcBuilder {
+    pure fn encode_body(inout self) Result[Bytes, Text] {
+        if len(self.errors) > 0 {
+            return Err(self.errors[0])
+        }
+        if self.cc < 0 || self.cc > 65535 {
+            return Err(f"KBC function `{self.fn_name}` calling convention {self.cc} outside u16 range")
+        }
+        for pi, pt in self.param_tys {
+            if pt < 0 || pt > 65535 {
+                return Err(f"KBC function `{self.fn_name}` param_tys[{pi}]={pt} outside u16 range")
+            }
+        }
+        for ri, rt in self.ret_tys {
+            if rt < 0 || rt > 65535 {
+                return Err(f"KBC function `{self.fn_name}` ret_tys[{ri}]={rt} outside u16 range")
+            }
+        }
+
+        let cc_word = (self.cc & 65535) | (if self.is_extern { 65536 } else { 0 })
+        if self.is_extern {
+            var ext_bytes = Bytes.with_capacity(64)
+            kbc_push_text_lp(ext_bytes, self.fn_name)
+            ext_bytes.push_u32_le(cc_word)
+            ext_bytes.push_u32_le(len(self.param_tys))
+            for _, pt in self.param_tys { ext_bytes.push_u16_le(pt) }
+            ext_bytes.push_u32_le(len(self.ret_tys))
+            for _, rt in self.ret_tys { ext_bytes.push_u16_le(rt) }
+            ext_bytes.push_u32_le(0) // consts
+            ext_bytes.push_u32_le(0) // arg_pool
+            ext_bytes.push_u32_le(0) // blocks
+            ext_bytes.push_u32_le(0) // insts
+            return Ok(ext_bytes)
+        }
+
+        let nb_orig = len(self.blk_insts)
+        var bi = 0
+        while bi < nb_orig {
+            if bi < len(self.blk_sealed) && !self.blk_sealed[bi] {
+                self.switch_to(bi)
+                discard self.try_emit(K_OP_UNREACH, K_FLAG_NONE, K_TY_VOID, 0, 0, 0, MK_RAW)?
+            }
+            if bi < 1000000 { bi += 1 } else { break }
+        }
+
+        // BFS from bb0 so only reachable basic blocks are serialized, validating terminator structure & targets.
+        var visited = List.filled(nb_orig, false)
+        var order List[Int] = []
+        if nb_orig > 0 {
+            order.push(0)
+            visited[0] = true
+        }
+        var qh = 0
+        while qh < len(order) {
+            let b = order[qh]
+            if qh < 1000000 { qh += 1 } else { break }
+            if b >= 0 && b < len(self.blk_insts) {
+                let insts = self.blk_insts[b]
+                let n_ins = len(insts)
+                if n_ins == 0 {
+                    return Err(f"KBC function `{self.fn_name}` reachable block bb{b} is empty")
+                }
+                var ii = 0
+                while ii < 1000000 && ii + 1 < n_ins {
+                    if kbc_is_terminator_op(insts[ii].op.as(Int)) {
+                        return Err(
+                            f"KBC function `{self.fn_name}` block bb{b} contains instruction(s) after terminator"
+                        )
+                    }
+                    ii += 1
+                }
+                let term = insts[n_ins - 1]
+                if !kbc_is_terminator_op(term.op.as(Int)) {
+                    return Err(f"KBC function `{self.fn_name}` block bb{b} does not end with a terminator")
+                }
+                let mk = kbc_canonical_mode_for_op(term.op.as(Int), term.mode.as(Int))?
+                if mk == MK_JMP {
+                    let tb = term.extra.as(Int)
+                    if tb < 0 || tb >= nb_orig {
+                        return Err(
+                            f"KBC function `{self.fn_name}` bb{b} jump target bb{tb} out of bounds (blocks={nb_orig})"
+                        )
+                    }
+                    if !visited[tb] {
+                        visited[tb] = true
+                        order.push(tb)
+                    }
+                } else if mk == MK_BR {
+                    let bdi = term.a1.as(Int)
+                    if bdi < 0 || bdi >= len(self.br_descs) {
+                        return Err(f"KBC function `{self.fn_name}` bb{b} invalid branch descriptor index {bdi}")
+                    }
+                    let bd = self.br_descs[bdi]
+                    let tb = bd.tbb.as(Int)
+                    let fbb = bd.fbb.as(Int)
+                    if tb < 0 || tb >= nb_orig || fbb < 0 || fbb >= nb_orig {
+                        return Err(
+                            f"KBC function `{self.fn_name}` bb{b} branch targets ({tb}, {fbb}) out of bounds (blocks={nb_orig})"
+                        )
+                    }
+                    if !visited[tb] {
+                        visited[tb] = true
+                        order.push(tb)
+                    }
+                    if !visited[fbb] {
+                        visited[fbb] = true
+                        order.push(fbb)
+                    }
+                } else if mk == MK_SWITCH {
+                    let sdi = term.a1.as(Int)
+                    if sdi < 0 || sdi >= len(self.sw_descs) {
+                        return Err(f"KBC function `{self.fn_name}` bb{b} invalid switch descriptor index {sdi}")
+                    }
+                    let sd = self.sw_descs[sdi]
+                    let db = sd.def_bb.as(Int)
+                    if db < 0 || db >= nb_orig {
+                        return Err(f"KBC function `{self.fn_name}` bb{b} switch default bb{db} out of bounds")
+                    }
+                    if !visited[db] {
+                        visited[db] = true
+                        order.push(db)
+                    }
+                    let ss = sd.start.as(Int)
+                    let sc = sd.cnt.as(Int)
+                    if ss < 0 || sc < 0 || ss > len(self.sw_bbs) || sc > len(self.sw_bbs) - ss {
+                        return Err(f"KBC function `{self.fn_name}` bb{b} switch table slice out of bounds")
+                    }
+                    var si = 0
+                    while si < sc && si < 1000000 {
+                        let cb = self.sw_bbs[ss + si].as(Int)
+                        if cb < 0 || cb >= nb_orig {
+                            return Err(f"KBC function `{self.fn_name}` bb{b} switch case target bb{cb} out of bounds")
+                        }
+                        if !visited[cb] {
+                            visited[cb] = true
+                            order.push(cb)
+                        }
+                        si += 1
+                    }
+                }
+            }
+        }
+
+        let nb = len(order)
+        if nb > 65535 {
+            return Err(f"KBC function `{self.fn_name}` reachable block count {nb} exceeds u16 limit 65535")
+        }
+        var old_to_new = List.filled(nb_orig, -1)
+        for oi, ob in order {
+            if ob >= 0 && ob < nb_orig {
+                old_to_new[ob] = oi
+            }
+        }
+
+        let raw_next = self.next_vid.id()
+        let vid_cap = if raw_next >= 0 && raw_next < 1000000000 { raw_next + 1 } else { 1000000001 }
+        // Sentinel `-1` guarantees references to undefined or unreachable vregs fail closed (never map to `0`).
+        var vid_to_flat = List.filled(vid_cap, -1)
+        var blk_starts List[Int] = []
+        var blk_counts List[Int] = []
+        var blk_pcounts List[Int] = []
+        var flat_total = 0
+        for _, ob in order {
+            blk_starts.push(flat_total)
+            var pc = 0
+            if ob >= 0 && ob < len(self.blk_param_vids) {
+                let pvs = self.blk_param_vids[ob]
+                let ptys = if ob < len(self.blk_param_tys) { self.blk_param_tys[ob] } else { [] }
+                pc = len(pvs)
+                for p_idx, pv in pvs {
+                    let pty = if p_idx < len(ptys) { ptys[p_idx] } else { K_TY_VOID }
+                    if pty != K_TY_VOID && pv >= 0 && pv < len(vid_to_flat) {
+                        vid_to_flat[pv] = flat_total
+                    }
+                    if flat_total < 1000000000 { flat_total += 1 }
+                }
+            }
+            blk_pcounts.push(pc)
+            var ic = 0
+            if ob >= 0 && ob < len(self.blk_insts) {
+                let binsts = self.blk_insts[ob]
+                ic = len(binsts)
+                for _, ins in binsts {
+                    let iv = ins.vid.as(Int)
+                    let is_value_def = (ins.ty.as(Int)) != K_TY_VOID && !kbc_is_terminator_op(ins.op.as(Int))
+                    if is_value_def && iv >= 0 && iv < len(vid_to_flat) {
+                        vid_to_flat[iv] = flat_total
+                    }
+                    if flat_total < 1000000000 { flat_total += 1 }
+                }
+            }
+            let blk_total = if pc >= 0 && ic >= 0 && pc <= 1000000000 && ic <= 1000000000 { pc + ic } else { 0 }
+            blk_counts.push(blk_total)
+        }
+
+        var flat_pool List[Int32] = []
+        let inst_cap = if flat_total > 0 && flat_total <= 67108864 { flat_total * 16 } else { 16 }
+        var inst_bytes = Bytes.with_capacity(inst_cap)
+        for oi, ob in order {
+            if ob >= 0 && ob < len(self.blk_param_tys) {
+                let ptys = self.blk_param_tys[ob]
+                for pi, pty in ptys {
+                    let w0 = kbc_pack_pair_checked(K_OP_PARAM, K_FLAG_NONE, f"{self.fn_name}:param")?
+                    let w1 = kbc_pack_pair_checked(pty, 0, f"{self.fn_name}:param_ty")?
+                    inst_bytes.push_u32_le(w0)
+                    inst_bytes.push_u32_le(w1)
+                    inst_bytes.push_u32_le(pi)
+                    inst_bytes.push_u32_le(oi)
+                }
+            }
+            if ob >= 0 && ob < len(self.blk_insts) {
+                let binsts = self.blk_insts[ob]
+                for _, ins in binsts {
+                    let self_vid = ins.vid.as(Int)
+                    let op = ins.op.as(Int)
+                    let fl = ins.flags.as(Int)
+                    let ty = ins.ty.as(Int)
+                    var ex = ins.extra.as(Int)
+                    var a0 = ins.a0.as(Int)
+                    var a1 = ins.a1.as(Int)
+                    let ctx = f"{self.fn_name}:bb{ob}:op{op}"
+                    let mk = kbc_canonical_mode_for_op(op, ins.mode.as(Int))?
+                    if mk == MK_A0_VID {
+                        a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                    } else if mk == MK_A0_A1_VID {
+                        a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                        a1 = kbc_map_vid_checked(vid_to_flat, a1, self_vid, ctx)?
+                    } else if mk == MK_POOL_A0_A1 {
+                        if a0 < 0 || a1 < 0 || a0 > len(self.pool_vids) || a1 > len(self.pool_vids) - a0 {
+                            return Err(f"KBC pool slice [{a0}..+{a1}] out of bounds in {ctx}")
+                        }
+                        let ps = len(flat_pool)
+                        var k = 0
+                        while k < a1 {
+                            let mapped = kbc_map_vid_checked(
+                                vid_to_flat,
+                                self.pool_vids[a0 + k].as(Int),
+                                self_vid,
+                                ctx
+                            )?
+                            if mapped < 0 || mapped > 2147483647 {
+                                return Err(f"KBC mapped vreg {mapped} out of Int32 range in {ctx}")
+                            }
+                            flat_pool.push(mapped.as(Int32))
+                            if k < 1000000 { k += 1 } else { break }
+                        }
+                        a0 = ps
+                    } else if mk == MK_JMP {
+                        ex = kbc_map_bb_checked(old_to_new, ex, ctx)?
+                        if a0 < 0 || a1 < 0 || a0 > len(self.pool_vids) || a1 > len(self.pool_vids) - a0 {
+                            return Err(f"KBC jmp arg slice [{a0}..+{a1}] out of bounds in {ctx}")
+                        }
+                        let ps = len(flat_pool)
+                        var k = 0
+                        while k < a1 {
+                            let mapped = kbc_map_vid_checked(
+                                vid_to_flat,
+                                self.pool_vids[a0 + k].as(Int),
+                                self_vid,
+                                ctx
+                            )?
+                            if mapped < 0 || mapped > 2147483647 {
+                                return Err(f"KBC mapped jmp arg vreg {mapped} out of Int32 range in {ctx}")
+                            }
+                            flat_pool.push(mapped.as(Int32))
+                            if k < 1000000 { k += 1 } else { break }
+                        }
+                        a0 = ps
+                    } else if mk == MK_BR {
+                        a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                        if a1 < 0 || a1 >= len(self.br_descs) {
+                            return Err(f"KBC branch descriptor index {a1} out of bounds in {ctx}")
+                        }
+                        let bd = self.br_descs[a1]
+                        let t_mapped = kbc_map_bb_checked(old_to_new, bd.tbb.as(Int), ctx)?
+                        let f_mapped = kbc_map_bb_checked(old_to_new, bd.fbb.as(Int), ctx)?
+                        let tcnt = bd.tcnt.as(Int)
+                        let fcnt = bd.fcnt.as(Int)
+                        let ts_in = bd.tstart.as(Int)
+                        let fs_in = bd.fstart.as(Int)
+                        if ts_in < 0 || tcnt < 0 || ts_in > len(self.pool_vids) || tcnt > len(self.pool_vids) - ts_in {
+                            return Err(f"KBC branch true-arg slice out of bounds in {ctx}")
+                        }
+                        if fs_in < 0 || fcnt < 0 || fs_in > len(self.pool_vids) || fcnt > len(self.pool_vids) - fs_in {
+                            return Err(f"KBC branch false-arg slice out of bounds in {ctx}")
+                        }
+                        let ts_out = if tcnt > 0 { len(flat_pool) } else { 0 }
+                        var tk = 0
+                        while tk < tcnt {
+                            let mv = kbc_map_vid_checked(
+                                vid_to_flat,
+                                self.pool_vids[ts_in + tk].as(Int),
+                                self_vid,
+                                ctx
+                            )?
+                            if mv < 0 || mv > 2147483647 {
+                                return Err(f"KBC mapped br arg vreg {mv} out of Int32 range in {ctx}")
+                            }
+                            flat_pool.push(mv.as(Int32))
+                            if tk < 1000000 { tk += 1 } else { break }
+                        }
+                        let fs_out = if fcnt > 0 { len(flat_pool) } else { 0 }
+                        var fk = 0
+                        while fk < fcnt {
+                            let mv = kbc_map_vid_checked(
+                                vid_to_flat,
+                                self.pool_vids[fs_in + fk].as(Int),
+                                self_vid,
+                                ctx
+                            )?
+                            if mv < 0 || mv > 2147483647 {
+                                return Err(f"KBC mapped br arg vreg {mv} out of Int32 range in {ctx}")
+                            }
+                            flat_pool.push(mv.as(Int32))
+                            if fk < 1000000 { fk += 1 } else { break }
+                        }
+                        let dp = len(flat_pool)
+                        if t_mapped < 0 || t_mapped > 2147483647 || f_mapped < 0 || f_mapped > 2147483647
+                            || ts_out > 2147483647 || fs_out > 2147483647 {
+                            return Err(f"KBC mapped branch descriptor out of Int32 range in {ctx}")
+                        }
+                        flat_pool.push(t_mapped.as(Int32))
+                        flat_pool.push(ts_out.as(Int32))
+                        flat_pool.push(bd.tcnt)
+                        flat_pool.push(f_mapped.as(Int32))
+                        flat_pool.push(fs_out.as(Int32))
+                        flat_pool.push(bd.fcnt)
+                        a1 = dp
+                    } else if mk == MK_CALL_IND {
+                        a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                        if a1 < 0 || ex < 0 || a1 > len(self.pool_vids) || ex > len(self.pool_vids) - a1 {
+                            return Err(f"KBC indirect-call arg slice [{a1}..+{ex}] out of bounds in {ctx}")
+                        }
+                        let ps = len(flat_pool)
+                        var k = 0
+                        while k < ex {
+                            let mapped = kbc_map_vid_checked(
+                                vid_to_flat,
+                                self.pool_vids[a1 + k].as(Int),
+                                self_vid,
+                                ctx
+                            )?
+                            if mapped < 0 || mapped > 2147483647 {
+                                return Err(f"KBC mapped vreg {mapped} out of Int32 range in {ctx}")
+                            }
+                            flat_pool.push(mapped.as(Int32))
+                            if k < 1000000 { k += 1 } else { break }
+                        }
+                        a1 = ps
+                    } else if mk == MK_SWITCH {
+                        a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                        if a1 < 0 || a1 >= len(self.sw_descs) {
+                            return Err(f"KBC switch descriptor index {a1} out of bounds in {ctx}")
+                        }
+                        let sd = self.sw_descs[a1]
+                        let def_mapped = kbc_map_bb_checked(old_to_new, sd.def_bb.as(Int), ctx)?
+                        let dp = len(flat_pool)
+                        if def_mapped < 0 || def_mapped > 2147483647 {
+                            return Err(f"KBC mapped switch default bb {def_mapped} out of Int32 range in {ctx}")
+                        }
+                        flat_pool.push(def_mapped.as(Int32))
+                        let ss = sd.start.as(Int)
+                        let sc = sd.cnt.as(Int)
+                        var si = 0
+                        while si < sc && si < 1000000 {
+                            let cbb = kbc_map_bb_checked(old_to_new, self.sw_bbs[ss + si].as(Int), ctx)?
+                            if cbb < 0 || cbb > 2147483647 {
+                                return Err(f"KBC mapped switch case bb {cbb} out of Int32 range in {ctx}")
+                            }
+                            flat_pool.push(self.sw_vals[ss + si])
+                            flat_pool.push(cbb.as(Int32))
+                            si += 1
+                        }
+                        a1 = dp
+                    }
+                    let w0 = kbc_pack_pair_checked(op, fl, ctx)?
+                    let w1 = kbc_pack_pair_checked(ty, ex, ctx)?
+                    inst_bytes.push_u32_le(w0)
+                    inst_bytes.push_u32_le(w1)
+                    inst_bytes.push_u32_le(a0)
+                    inst_bytes.push_u32_le(a1)
+                }
+            }
+        }
+
+        let c_bytes = if len(self.consts) <= 67108864 { len(self.consts) * 8 } else { 0 }
+        let p_bytes = if len(flat_pool) <= 67108864 { len(flat_pool) * 4 } else { 0 }
+        let b_bytes = if nb >= 0 && nb <= 65535 { nb * 16 } else { 0 }
+        let i_bytes = if len(inst_bytes) <= 536870912 { len(inst_bytes) } else { 0 }
+        var fn_bytes = Bytes.with_capacity(128 + c_bytes + p_bytes + b_bytes + i_bytes)
+        kbc_push_text_lp(fn_bytes, self.fn_name)
+        fn_bytes.push_u32_le(cc_word)
+        fn_bytes.push_u32_le(len(self.param_tys))
+        for _, pt in self.param_tys { fn_bytes.push_u16_le(pt) }
+        fn_bytes.push_u32_le(len(self.ret_tys))
+        for _, rt in self.ret_tys { fn_bytes.push_u16_le(rt) }
+        fn_bytes.push_u32_le(len(self.consts))
+        for _, cv in self.consts { kbc_push_u64_le(fn_bytes, cv) }
+        fn_bytes.push_u32_le(len(flat_pool))
+        for _, pv in flat_pool { fn_bytes.push_u32_le(pv.as(Int)) }
+        fn_bytes.push_u32_le(nb)
+        var i = 0
+        while i < nb {
+            if i < len(blk_starts) && i < len(blk_counts) && i < len(blk_pcounts) {
+                fn_bytes.push_u32_le(blk_starts[i])
+                fn_bytes.push_u32_le(blk_counts[i])
+                fn_bytes.push_u32_le(blk_pcounts[i])
+                fn_bytes.push_u32_le(0)
+            }
+            if i < 1000000 { i += 1 } else { break }
+        }
+        fn_bytes.push_u32_le(flat_total)
+        fn_bytes.append(inst_bytes)
+        Ok(fn_bytes)
+    }
+
+    /// Encodes a multi-function `.kbc` v1 binary module with extended metadata (`KBC_FLAG_EXT_META`),
+    /// failing closed on any builder error, operand width overflow, or invalid register/block reference.
+    pub pure fn encode_module(module_name Text, inout fbs List[KbcBuilder]) Result[Bytes, Text] {
+        var modb = KbcModuleBuilder.new(module_name)
+        var fi = 0
+        while fi < len(fbs) && fi < 1000000 {
+            discard modb.add_func(fbs[fi])
+            fi += 1
+        }
+        let out = modb.encode()?
+        fi = 0
+        while fi < len(fbs) && fi < len(modb.funcs) && fi < 1000000 {
+            fbs[fi] = modb.funcs[fi]
+            fi += 1
+        }
+        Ok(out)
+    }
+
+    /// Encodes this `KbcBuilder` function into a standalone `.kbc` v1 binary module fail-closed.
+    pub pure fn encode_single_fn(inout self, module_name Text) Result[Bytes, Text] {
+        var fbs List[KbcBuilder] = [self]
+        let out = KbcBuilder.encode_module(module_name, fbs)?
+        self = fbs[0]
+        Ok(out)
+    }
+}
+
+/// Multi-function `.kbc` v1 binary module builder supporting pinned context registers (`0..=4`),
+/// static `.rodata`/`.data`/`.bss`/`.tls` blobs, and symbolic `KbcDataReloc` (`Abs64`/`Rel32`) entries.
+pub record KbcModuleBuilder {
+    module_name      Text
+    pinned_reg_count Int
+    funcs            List[KbcBuilder]
+    data_blobs       List[KbcDataBlob]
+} where pinned_reg_count >= 0 && pinned_reg_count <= 4
+
+impl KbcModuleBuilder {
+    pub pure fn new(module_name Text) KbcModuleBuilder {
+        KbcModuleBuilder {
+            module_name,
+            pinned_reg_count = 0,
+            funcs = [],
+            data_blobs = [],
+        }
+    }
+
+    pub pure fn with_pinned_regs(self, count Int) KbcModuleBuilder
+        requires count >= 0 && count <= 4
+    {
+        KbcModuleBuilder { ..self, pinned_reg_count = count }
+    }
+
+    pub pure fn name(self) Text { self.module_name }
+    pub pure fn func_count(self) Int { len(self.funcs) }
+    pub pure fn data_blob_count(self) Int { len(self.data_blobs) }
+    pub pure fn pinned_regs(self) Int { self.pinned_reg_count }
+
+    pub pure fn add_func(inout self, fb KbcBuilder) KbcFuncId {
+        let idx = len(self.funcs)
+        self.funcs.push(fb)
+        KbcFuncId.from(idx)
+    }
+
+    pub pure fn add_extern_func(inout self, name Text, param_tys List[Int], ret_tys List[Int]) KbcFuncId {
+        self.add_func(KbcBuilder.new_extern(name, param_tys, ret_tys))
+    }
+
+    pub pure fn add_rodata(inout self, name Text, bytes Bytes, align Int) KbcDataId
+        requires align >= 1 && align <= 65535
+    {
+        let idx = len(self.data_blobs)
+        self.data_blobs.push(KbcDataBlob { name, kind = KbcDataKind.Rodata, align, bytes, bss_size = 0, relocs = [] })
+        KbcDataId.from(idx)
+    }
+
+    pub pure fn add_mut_data(inout self, name Text, bytes Bytes, align Int) KbcDataId
+        requires align >= 1 && align <= 65535
+    {
+        let idx = len(self.data_blobs)
+        self.data_blobs.push(KbcDataBlob { name, kind = KbcDataKind.Data, align, bytes, bss_size = 0, relocs = [] })
+        KbcDataId.from(idx)
+    }
+
+    pub pure fn add_bss(inout self, name Text, size_bytes Int, align Int) KbcDataId
+        requires size_bytes >= 0 && align >= 1 && align <= 65535
+    {
+        let idx = len(self.data_blobs)
+        self.data_blobs.push(
+            KbcDataBlob { name, kind = KbcDataKind.Bss, align, bytes = Bytes.new(0), bss_size = size_bytes, relocs = [] }
+        )
+        KbcDataId.from(idx)
+    }
+
+    pub pure fn add_data_reloc(inout self, blob_id KbcDataId, reloc KbcDataReloc) Result[Bool, Text] {
+        let idx = blob_id.index()
+        if idx < 0 || idx >= len(self.data_blobs) {
+            return Err(f"KBC add_data_reloc: invalid data blob id {idx}")
+        }
+        var db = self.data_blobs[idx]
+        if db.kind == KbcDataKind.Bss {
+            return Err(f"KBC add_data_reloc: cannot attach relocation to zero-initialized BSS blob `{db.name}`")
+        }
+        let blob_len = len(db.bytes)
+        let reloc_width = reloc.kind.width_bytes()
+        if reloc.offset < 0 || reloc_width > blob_len || reloc.offset > blob_len - reloc_width {
+            return Err(
+                f"KBC add_data_reloc: relocation at offset {reloc.offset} (width {reloc_width}) exceeds blob `{db.name}` length {blob_len}"
+            )
+        }
+        db.relocs.push(reloc)
+        self.data_blobs[idx] = db
+        Ok(true)
+    }
+
+    /// Serializes this complete multi-function module (including data blobs, data relocations,
+    /// `pinned_reg_count`, and per-function symbol flags) into canonical `.kbc` v1 binary bytes.
+    pub pure fn encode(inout self) Result[Bytes, Text] {
+        let nf = len(self.funcs)
+        if nf > 65535 {
+            return Err(f"KBC module `{self.module_name}` function count {nf} exceeds u16 limit 65535")
+        }
+        let nd = len(self.data_blobs)
+        if nd > 65535 {
+            return Err(f"KBC module `{self.module_name}` data blob count {nd} exceeds u16 limit 65535")
+        }
+        var has_data_reloc_ext = false
+        var chk_di = 0
+        while chk_di < nd {
+            let db = self.data_blobs[chk_di]
+            match db.kind {
+                .Bss => {
+                    if db.bss_size <= 0 || db.bss_size > 4294967295 {
+                        return Err(
+                            f"KBC module `{self.module_name}` BSS blob `{db.name}` size {db.bss_size} out of u32 range 1..=4294967295"
+                        )
+                    }
+                    if len(db.relocs) > 0 {
+                        return Err(f"KBC module `{self.module_name}` BSS blob `{db.name}` cannot carry relocations")
+                    }
+                }
+                .Rodata | .Data | .Tls => {
+                    let blen = len(db.bytes)
+                    if blen > 4294967295 {
+                        return Err(
+                            f"KBC module `{self.module_name}` data blob `{db.name}` size {blen} exceeds u32 limit 4294967295"
+                        )
+                    }
+                    for _, dr in db.relocs {
+                        let rw = dr.kind.width_bytes()
+                        if dr.offset < 0 || rw > blen || dr.offset > blen - rw {
+                            return Err(
+                                f"KBC module `{self.module_name}` relocation at offset {dr.offset} (width {rw}) exceeds blob `{db.name}` length {blen}"
+                            )
+                        }
+                        if dr.kind != KbcRelocKind.Abs64 || dr.base_sym.len() > 0 {
+                            has_data_reloc_ext = true
+                        }
+                    }
+                }
+            }
+            if chk_di < 1000000 { chk_di += 1 } else { break }
+        }
+        let hdr_flags = if has_data_reloc_ext {
+            KBC_FLAG_EXT_META | KBC_FLAG_DATA_RELOC_EXT
+        } else {
+            KBC_FLAG_EXT_META
+        }
+        var kbc = Bytes.with_capacity(64 + nf * 256 + nd * 64)
+        let magic = b"KBC"
+        kbc.push(magic[0])
+        kbc.push(magic[1])
+        kbc.push(magic[2])
+        kbc.push(0u8)
+        kbc.push_u32_le(KBC_VER_VAL)
+        kbc.push_u32_le(hdr_flags)
+        kbc.push_u32_le(nf)
+        kbc_push_text_lp(kbc, self.module_name)
+        var fi = 0
+        while fi < nf {
+            var fb = self.funcs[fi]
+            let fbytes = fb.encode_body()?
+            self.funcs[fi] = fb
+            kbc.append(fbytes)
+            if fi < 1000000 { fi += 1 } else { break }
+        }
+        // DataBlob section
+        kbc.push_u32_le(nd)
+        var di = 0
+        while di < nd {
+            let db = self.data_blobs[di]
+            kbc_push_text_lp(kbc, db.name)
+            let kind_align = (((db.kind.tag().as(Int)) & 255) << 16) | (db.align & 65535)
+            kbc.push_u32_le(kind_align)
+            match db.kind {
+                .Bss => { kbc.push_u32_le(db.bss_size) }
+                .Rodata | .Data | .Tls => {
+                    kbc.push_u32_le(len(db.bytes))
+                    kbc.append(db.bytes)
+                }
+            }
+            if di < 1000000 { di += 1 } else { break }
+        }
+        // Extended metadata trailer (`KBC_FLAG_EXT_META`)
+        kbc.push_u32_le(self.pinned_reg_count)
+        fi = 0
+        while fi < nf {
+            kbc.push_u32_le(self.funcs[fi].sym_flags)
+            kbc.push_u32_le(-1) // fixed_param_count = -1 (non-variadic)
+            kbc.push_u32_le(0)  // param_attrs len
+            kbc.push_u32_le(0)  // ret_attrs len
+            if fi < 1000000 { fi += 1 } else { break }
+        }
+        di = 0
+        while di < nd {
+            let rels = self.data_blobs[di].relocs
+            kbc.push_u32_le(len(rels))
+            for _, dr in rels {
+                kbc.push_u32_le(dr.offset)
+                kbc_push_text_lp(kbc, dr.target_sym)
+                kbc_push_u64_le(kbc, dr.addend.wrapping_as(UInt64))
+            }
+            if di < 1000000 { di += 1 } else { break }
+        }
+        kbc.push_u32_le(0) // target_op_names len
+        // Additive Phase 2A data relocation extension trailer (`KBC_FLAG_DATA_RELOC_EXT = 32`):
+        // emitted iff any relocation uses `kind != Abs64 || base_sym.len() > 0`, keeping plain
+        // `Abs64` modules 100% wire-compatible with `KBC_FLAG_EXT_META` (`1`).
+        if has_data_reloc_ext {
+            di = 0
+            while di < nd {
+                let rels = self.data_blobs[di].relocs
+                for _, dr in rels {
+                    kbc.push(dr.kind.tag())
+                    kbc_push_text_lp(kbc, dr.base_sym)
+                }
+                if di < 1000000 { di += 1 } else { break }
+            }
+        }
+        Ok(kbc)
+    }
+}
+
+impl KbcHeaderInfo {
+    /// Validates the binary `.kbc` v1 magic, version, flags, function count, declared module-name length,
+    /// and minimum size envelope fail-closed.
+    pub pure fn validate(buf Bytes) Result[KbcHeaderInfo, Text] {
+        let n = len(buf)
+        if n < 20 {
+            return Err(f"truncated .kbc buffer ({n} bytes < 20)")
+        }
+        let magic = (buf[0].as(Int)) | ((buf[1].as(Int)) << 8) | ((buf[2].as(Int)) << 16) | ((buf[3].as(Int)) << 24)
+        if magic != KBC_MAGIC_VAL {
+            return Err(f"invalid .kbc magic 0x{magic} (expected KBC\\0)")
+        }
+        let ver = (buf[4].as(Int)) | ((buf[5].as(Int)) << 8) | ((buf[6].as(Int)) << 16) | ((buf[7].as(Int)) << 24)
+        if ver != KBC_VER_VAL {
+            return Err(f"unsupported .kbc version {ver} (expected {KBC_VER_VAL})")
+        }
+        let flags = (buf[8].as(Int)) | ((buf[9].as(Int)) << 8) | ((buf[10].as(Int)) << 16) | ((buf[11].as(Int)) << 24)
+        let ext_reloc_flags = KBC_FLAG_EXT_META | KBC_FLAG_DATA_RELOC_EXT
+        if flags != 0 && flags != KBC_FLAG_EXT_META && flags != ext_reloc_flags {
+            return Err(
+                f"unsupported .kbc header flags {flags} (allowed: 0, {KBC_FLAG_EXT_META}, or {ext_reloc_flags})"
+            )
+        }
+        let fn_count = (buf[12].as(Int)) | ((buf[13].as(Int)) << 8) | ((buf[14].as(Int)) << 16) | ((buf[15].as(Int)) << 24)
+        if fn_count < 0 || fn_count > 1048576 {
+            return Err(f"invalid .kbc function count {fn_count}")
+        }
+        let fn_bodies_min = fn_count * 32
+        let has_ext_meta = (flags & KBC_FLAG_EXT_META) != 0
+        let min_envelope = if has_ext_meta {
+            kbc_module_min_bytes(fn_count) + fn_bodies_min
+        } else {
+            20 + fn_bodies_min
+        }
+        if n < min_envelope {
+            return Err(f"invalid .kbc size {n} bytes < minimum envelope {min_envelope} for {fn_count} function(s)")
+        }
+        let name_len = (buf[16].as(Int)) | ((buf[17].as(Int)) << 8) | ((buf[18].as(Int)) << 16) | ((buf[19].as(Int)) << 24)
+        if name_len < 0 || name_len > 1048576 || name_len > n - min_envelope {
+            return Err(
+                f"invalid .kbc module name length {name_len} exceeds available envelope ({n - min_envelope} bytes)"
+            )
+        }
+        Ok(KbcHeaderInfo { version = ver, flags, fn_count })
+    }
+}

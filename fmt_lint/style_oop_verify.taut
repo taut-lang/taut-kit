@@ -1,0 +1,128 @@
+// fmt_lint/style_oop_verify.taut — OOP Procedural Mirror Bridge (`S020`) & Retired Verification/Flag Rules (`S041`).
+
+import diag
+
+pure fn sl_check_s041(
+    fid Int,
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let nt = len(toks)
+    let retired_ovf = f"--strict-{"overflow"}"
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+        let tk = tok.text
+
+        // Retired `--strict-overflow` string literal (`D-08`)
+        if tok.kind == STK_STR && tk.contains(retired_ovf) {
+            if fid >= 0 && tok.start >= 0 && tok.end >= tok.start
+                && !sl_is_suppressed("S041", tok.start, tok.line, comment_allows, range_allows) {
+                findings.push(
+                    LintFinding.new(
+                        "S041",
+                        diag.Severity.Error,
+                        f"retired `{retired_ovf}` flag literal (`D-08`: unified checked overflow is always enabled)",
+                        diag.Span.new(fid, tok.start, tok.end),
+                        "remove retired flag",
+                    )
+                )
+            }
+        }
+
+        // Retired `mutate <ident> { ... }` (`D-65`)
+        if tok.kind == STK_IDENT && tk == "mutate" && i + 2 < nt
+            && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == "{" {
+            let prev_blocks = i > 0
+                && toks[i - 1].text.match("." | "fn" | "let" | "var" | "pub" | "record" | "enum" | "type" | "alias")
+            let st = tok.start
+            let ed = toks[i + 1].end
+            if !prev_blocks && fid >= 0 && st >= 0 && ed >= st
+                && !sl_is_suppressed("S041", st, tok.line, comment_allows, range_allows) {
+                findings.push(
+                    LintFinding.new(
+                        "S041",
+                        diag.Severity.Error,
+                        f"retired `mutate {toks[i + 1].text} {{ ... }}` block (`D-65`: `where` invariant restoration is automatic)",
+                        diag.Span.new(fid, st, ed),
+                        "mutate fields directly",
+                    )
+                )
+            }
+        }
+
+        // Deprecated `@verify.induct` attribute
+        if tk == "@" && i + 3 < nt
+            && toks[i + 1].text == "verify" && toks[i + 2].text == "." && toks[i + 3].text == "induct" {
+            let st = tok.start
+            let ed = toks[i + 3].end
+            if fid >= 0 && st >= 0 && ed >= st
+                && !sl_is_suppressed("S041", st, tok.line, comment_allows, range_allows) {
+                findings.push(
+                    LintFinding.new(
+                        "S041",
+                        diag.Severity.Warning,
+                        "deprecated `@verify.induct` attribute (structurally well-founded recursion uses automatic induction)",
+                        diag.Span.new(fid, st, ed),
+                        "remove `@verify.induct`",
+                    )
+                )
+            }
+            i += 4
+            continue
+        }
+
+        i += 1
+    }
+}
+
+pure fn sl_check_s020_file(file_id diag.FileId, src Text, inout findings List[LintFinding]) {
+    let lexed = sl_lex(src)
+    let c_allows = lexed.comment_allow
+    let r_allows = sl_collect_attr_allows(lexed.tokens, src.len())
+    let oop = OopStyleLinter {
+        check_oop_constructors = true,
+        check_oop_methods = true,
+        check_deprecated_syntax = false,
+    }
+    let oop_findings = oop.lint_file(file_id, src)
+    for _, f in oop_findings {
+        let line_no = sl_line_for_offset(src, f.span.start)
+        if !sl_is_suppressed("S020", f.span.start, line_no, c_allows, r_allows) {
+            findings.push(LintFinding.new("S020", f.severity, f.message, f.span, f.label_msg))
+        }
+    }
+}
+
+pure fn sl_check_s020_package(
+    file_ids List[diag.FileId],
+    sources List[Text],
+    n Int,
+    inout findings List[LintFinding],
+) {
+    let oop = OopStyleLinter {
+        check_oop_constructors = true,
+        check_oop_methods = true,
+        check_deprecated_syntax = false,
+    }
+    let oop_findings = oop.lint_package(file_ids, sources)
+    for _, f in oop_findings {
+        var src_for_f = ""
+        var k = 0
+        while k < n && k < 1000000 {
+            if file_ids[k].raw() == f.span.file_id {
+                src_for_f = sources[k]
+                break
+            }
+            k += 1
+        }
+        let lexed = sl_lex(src_for_f)
+        let r_allows = sl_collect_attr_allows(lexed.tokens, src_for_f.len())
+        let line_no = sl_line_for_offset(src_for_f, f.span.start)
+        if !sl_is_suppressed("S020", f.span.start, line_no, lexed.comment_allow, r_allows) {
+            findings.push(LintFinding.new("S020", f.severity, f.message, f.span, f.label_msg))
+        }
+    }
+}

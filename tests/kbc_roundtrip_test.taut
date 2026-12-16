@@ -1,0 +1,570 @@
+// tests/kbc_roundtrip_test.taut — Formal-Discovery-First Live Round-Trip Verification for `kova_sdk` KBC v1 & `libkova`.
+//
+// Encodes real `.kbc` v1 modules via `kova_sdk` covering every ecosystem capability needed by `pivot` & `wasmvm`:
+//   1. Scalar SSA block-param loop (`add_block_param` + `emit_jmp_args` + `emit_br_args`), `OP_SWITCH`, & `SMULH`
+//   2. 128-bit SIMD `v128` FMA + load/store + horizontal reduction (`f64x2` & `i32x4`)
+//   3. Multi-function `CALL_INDIRECT` dispatch with KJIT v1 multi-function entry resolution
+//   4a. Relocatable `Abs64` module (`KbcDataBlob` + `KbcDataReloc.abs64` + `OP_SYM_ADDR` + `extern` call +
+//       `pinned_reg_count`) — keeps `KBC_FLAG_EXT_META` (`1`) with zero extra trailer and compiles cleanly via live
+//       `kova check` + lock-free reentrant `kova_compile_kbc_mem_reentrant` across ELF64 / PE-COFF / host Mach-O
+//   4b. Phase 2A `Rel32` + `rel32_from` module — asserts exact header flag `33` (`KBC_FLAG_EXT_META |
+//       KBC_FLAG_DATA_RELOC_EXT`) and exact `(kind.tag(), base_sym)` trailer bytes + fail-closed bounds/BSS controls
+// Verifies every module through live `kova check` (when installed) AND live in-process `libkova` + W^X `ExecCodeMem` (`live=0`)!
+
+import kova_sdk
+import std.os.env
+import std.os.fs
+import std.os.process
+
+fn resolve_kova_cli() Option[Text] {
+    let from_env = env.Env.get("KOVA_BIN").unwrap_or("")
+    if !from_env.is_empty() && fs.exists(from_env) {
+        return Some(from_env)
+    }
+    let home = env.Env.get("HOME").unwrap_or(env.Env.get("USERPROFILE").unwrap_or(""))
+    if !home.is_empty() {
+        let local_bin = f"{home}/.local/bin/kova"
+        if fs.exists(local_bin) {
+            return Some(local_bin)
+        }
+        let local_exe = f"{home}/.local/bin/kova.exe"
+        if fs.exists(local_exe) {
+            return Some(local_exe)
+        }
+    }
+    None
+}
+
+fn verify_kbc_with_live_kova_cli(tag Text, kbc Bytes) {
+    match resolve_kova_cli() {
+        Some(kova_bin) => {
+            let cwd = env.Env.cwd()
+            let tmp_dir = f"{cwd}/build/unit_kbc_rt_tmp"
+            assert fs.mkdir_all(tmp_dir)
+            let tmp_path = f"{tmp_dir}/{tag}.kbc"
+            assert fs.write_bytes(tmp_path, kbc).is_ok()
+            let out = process.Process.spawn_capture(kova_bin, ["check", tmp_path])
+            discard fs.remove_file(tmp_path)
+            discard fs.remove_dir_all(tmp_dir)
+            assert out.exit_code == 0
+        }
+        None => {}
+    }
+}
+
+pure fn build_scalar_loop_switch_smulh_kbc() Result[Bytes, Text] {
+    var modb = kova_sdk.KbcModuleBuilder.new("rt_scalar_mod")
+
+    // fn 0: sum_to_n(n i64) -> i64 using SSA block parameters (`add_block_param` + `emit_jmp_args` + `emit_br_args`)
+    var f_sum = kova_sdk.KbcBuilder.new("sum_to_n", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let n_vid = f_sum.param_vid(0)
+    let c0 = f_sum.const_i64(0)
+    let c1 = f_sum.const_i64(1)
+    let hdr_bb = f_sum.new_block()
+    let i_phi = f_sum.add_block_param(hdr_bb, kova_sdk.K_TY_I64)
+    let acc_phi = f_sum.add_block_param(hdr_bb, kova_sdk.K_TY_I64)
+    let body_bb = f_sum.new_block()
+    let done_bb = f_sum.new_block()
+    f_sum.emit_jmp_args(hdr_bb, [c1, c0])
+
+    f_sum.switch_to(hdr_bb)
+    let cond = f_sum.emit_icmp(kova_sdk.K_ICMP_SLE, i_phi, n_vid)
+    f_sum.emit_br(cond, body_bb, done_bb)
+
+    f_sum.switch_to(body_bb)
+    let next_acc = f_sum.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, acc_phi, i_phi)
+    let next_i = f_sum.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, i_phi, c1)
+    f_sum.emit_jmp_args(hdr_bb, [next_i, next_acc])
+
+    f_sum.switch_to(done_bb)
+    f_sum.emit_ret1(acc_phi)
+    discard modb.add_func(f_sum)
+
+    // fn 1: hi_mul(a i64, b i64) -> i64 via `K_INTRIN_SMULH`
+    var f_smulh = kova_sdk.KbcBuilder.new(
+        "hi_mul",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let hi = f_smulh.emit_smulh(kova_sdk.K_TY_I64, f_smulh.param_vid(0), f_smulh.param_vid(1))
+    f_smulh.emit_ret1(hi)
+    discard modb.add_func(f_smulh)
+
+    // fn 2: sw_dispatch(k i64) -> i64 via `OP_SWITCH`
+    var f_sw = kova_sdk.KbcBuilder.new("sw_dispatch", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let bb_c0 = f_sw.new_block()
+    let bb_c1 = f_sw.new_block()
+    let bb_def = f_sw.new_block()
+    f_sw.emit_switch(f_sw.param_vid(0), bb_def, [0, 1], [bb_c0, bb_c1])
+    f_sw.switch_to(bb_c0)
+    let r10 = f_sw.const_i64(10)
+    f_sw.emit_ret1(r10)
+    f_sw.switch_to(bb_c1)
+    let r20 = f_sw.const_i64(20)
+    f_sw.emit_ret1(r20)
+    f_sw.switch_to(bb_def)
+    let r99 = f_sw.const_i64(99)
+    f_sw.emit_ret1(r99)
+    discard modb.add_func(f_sw)
+
+    modb.encode()
+}
+
+pure fn build_v128_simd_fma_kbc() Result[Bytes, Text] {
+    var modb = kova_sdk.KbcModuleBuilder.new("rt_simd_mod")
+
+    // fn 0: simd_fma_sum(a i64, b i64, c i64) -> i64
+    // Computes 2x f64 FMA `[a, a] * [b, b] + [c, c]`, round-trips via `v128_store`/`v128_load`,
+    // and reduces horizontally via `v128_reduce_add_f64` -> `2 * (a * b + c)`.
+    var f_fma = kova_sdk.KbcBuilder.new(
+        "simd_fma_sum",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let fa = f_fma.emit_unop(kova_sdk.K_OP_SITOFP, kova_sdk.K_TY_F64, f_fma.param_vid(0))
+    let fb = f_fma.emit_unop(kova_sdk.K_OP_SITOFP, kova_sdk.K_TY_F64, f_fma.param_vid(1))
+    let fc = f_fma.emit_unop(kova_sdk.K_OP_SITOFP, kova_sdk.K_TY_F64, f_fma.param_vid(2))
+    let va = f_fma.emit_v128_splat_f64(fa)
+    let vb = f_fma.emit_v128_splat_f64(fb)
+    let vc = f_fma.emit_v128_splat_f64(fc)
+    let vfma = f_fma.emit_v128_fma_f64(va, vb, vc)
+    let slot = f_fma.stack_slot(16, 16)
+    f_fma.emit_v128_store(slot, vfma)
+    let vrel = f_fma.emit_v128_load(slot)
+    let rsum = f_fma.emit_v128_reduce_add_f64(vrel)
+    let ri = f_fma.emit_unop(kova_sdk.K_OP_FPTOSI, kova_sdk.K_TY_I64, rsum)
+    f_fma.emit_ret1(ri)
+    discard modb.add_func(f_fma)
+
+    // fn 1: simd_i32_add_lane(a i64, b i64) -> i64 via core `OP_V128_SPLAT_I32`/`ADD_I32`/`EXTRACT_I32`
+    var f_i32 = kova_sdk.KbcBuilder.new(
+        "simd_i32_add_lane",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let a32 = f_i32.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I32, f_i32.param_vid(0))
+    let b32 = f_i32.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I32, f_i32.param_vid(1))
+    let va32 = f_i32.emit_v128_splat_i32(a32)
+    let vb32 = f_i32.emit_v128_splat_i32(b32)
+    let vadd = f_i32.emit_v128_add_i32(va32, vb32)
+    let lane2 = f_i32.emit_v128_extract_i32(vadd, 2)
+    let out64 = f_i32.emit_unop(kova_sdk.K_OP_SEXT, kova_sdk.K_TY_I64, lane2)
+    f_i32.emit_ret1(out64)
+    discard modb.add_func(f_i32)
+
+    modb.encode()
+}
+
+pure fn build_call_indirect_kbc() Result[Bytes, Text] {
+    var modb = kova_sdk.KbcModuleBuilder.new("rt_call_ind_mod")
+
+    // fn 0: dispatch_ind(fp ptr, x i64) -> i64
+    var f_disp = kova_sdk.KbcBuilder.new(
+        "dispatch_ind",
+        [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let res = f_disp.emit_call_ind(f_disp.param_vid(0), kova_sdk.K_TY_I64, [f_disp.param_vid(1)])
+    f_disp.emit_ret1(res)
+    discard modb.add_func(f_disp)
+
+    // fn 1: triple_plus_seven(x i64) -> i64
+    var f_tgt = kova_sdk.KbcBuilder.new("triple_plus_seven", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let c3 = f_tgt.const_i64(3)
+    let c7 = f_tgt.const_i64(7)
+    let prod = f_tgt.emit_binop_flags(
+        kova_sdk.K_OP_MUL,
+        kova_sdk.K_FLAG_WRAP,
+        kova_sdk.K_TY_I64,
+        f_tgt.param_vid(0),
+        c3
+    )
+    let sum = f_tgt.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, prod, c7)
+    f_tgt.emit_ret1(sum)
+    discard modb.add_func(f_tgt)
+
+    modb.encode()
+}
+
+pure fn build_reloc_abs64_and_pinned_kbc() Result[Bytes, Text] {
+    var modb = kova_sdk.KbcModuleBuilder.new("rt_reloc_mod").with_pinned_regs(2)
+    let ro_id = modb.add_rodata("fn_vtable", Bytes.zeroed(8), 8)
+    let rel = kova_sdk.KbcDataReloc.abs64(0, "target_fn", 0)
+    assert rel.kind == kova_sdk.KbcRelocKind.Abs64 && !rel.kind.is_pc_relative() && rel.kind.width_bytes() == 8
+    assert rel.base_sym == ""
+    discard modb.add_data_reloc(ro_id, rel)?
+
+    let ext_id = modb.add_extern_func("ext_sink", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+
+    var f_tgt = kova_sdk.KbcBuilder.new("target_fn", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let one = f_tgt.const_i64(1)
+    let inc = f_tgt.emit_binop_flags(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_WRAP,
+        kova_sdk.K_TY_I64,
+        f_tgt.param_vid(0),
+        one
+    )
+    f_tgt.emit_ret1(inc)
+    let tgt_id = modb.add_func(f_tgt)
+
+    var f_caller = kova_sdk.KbcBuilder.new("caller_reloc", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let ctx_p = f_caller.emit_pinned_get(0, kova_sdk.K_TY_PTR)
+    f_caller.emit_pinned_set(1, ctx_p)
+    let tbl_p = f_caller.emit_sym_addr_data(ro_id.index())
+    let fn_p = f_caller.emit_sym_addr_fn(tgt_id.index())
+    let t_int = f_caller.emit_ptr_to_int(tbl_p)
+    let f_int = f_caller.emit_ptr_to_int(fn_p)
+    let mix = f_caller.emit_binop(kova_sdk.K_OP_XOR, kova_sdk.K_TY_I64, t_int, f_int)
+    let arg = f_caller.emit_binop(kova_sdk.K_OP_XOR, kova_sdk.K_TY_I64, mix, f_caller.param_vid(0))
+    let ext_r = f_caller.emit_call(ext_id.index(), kova_sdk.K_TY_I64, [arg])
+    f_caller.emit_ret1(ext_r)
+    discard modb.add_func(f_caller)
+
+    modb.encode()
+}
+
+pure fn build_reloc_rel32_ext_kbc() Result[Bytes, Text] {
+    var modb = kova_sdk.KbcModuleBuilder.new("rt_rel32_ext_mod")
+    let ro0 = modb.add_rodata("fn_vtable", Bytes.zeroed(8), 4)
+    let ro1 = modb.add_rodata("abs_table", Bytes.zeroed(8), 8)
+    let r_self = kova_sdk.KbcDataReloc.rel32(0, "target_fn", 0)
+    let r_base = kova_sdk.KbcDataReloc.rel32_from(4, "target_fn", "anchor_tbl", -4)
+    let r_abs = kova_sdk.KbcDataReloc.abs64(0, "target_fn", 16)
+    assert r_self.kind == kova_sdk.KbcRelocKind.Rel32 && r_self.kind.is_pc_relative() && r_self.kind.width_bytes() == 4
+    assert r_self.base_sym == "" && r_base.base_sym == "anchor_tbl"
+    discard modb.add_data_reloc(ro0, r_self)?
+    discard modb.add_data_reloc(ro0, r_base)?
+    discard modb.add_data_reloc(ro1, r_abs)?
+
+    var f_tgt = kova_sdk.KbcBuilder.new("target_fn", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    f_tgt.emit_ret1(f_tgt.param_vid(0))
+    discard modb.add_func(f_tgt)
+
+    modb.encode()
+}
+
+pure fn verify_rel32_ext_wire_encoding(kbc_rel32 Bytes) {
+    match kova_sdk.KbcHeaderInfo.validate(kbc_rel32) {
+        Ok(hdr) => {
+            assert hdr.version == 1
+            assert hdr.flags == 33
+            assert (hdr.flags & kova_sdk.KBC_FLAG_DATA_RELOC_EXT) != 0
+            assert hdr.fn_count == 1
+        }
+        Err(_) => { assert false }
+    }
+    // Exact trailer after `target_op_names` (`0u32`):
+    //   blob 0 reloc 0: kind=1u8 (Rel32) + base_sym="" (4B len 0)               -> 5B
+    //   blob 0 reloc 1: kind=1u8 (Rel32) + base_sym="anchor_tbl" (4B len 10+10) -> 15B
+    //   blob 1 reloc 0: kind=0u8 (Abs64) + base_sym="" (4B len 0)               -> 5B
+    // Total trailer = 25B, preceded by 4B `target_op_names = 0u32`.
+    let n = len(kbc_rel32)
+    assert n >= 29
+    let t = n - 29
+    // `target_op_names` count == 0u32
+    assert kbc_rel32[t] == 0u8 && kbc_rel32[t + 1] == 0u8 && kbc_rel32[t + 2] == 0u8 && kbc_rel32[t + 3] == 0u8
+    // Blob 0 reloc 0: Rel32 (1u8) + "" (len 0)
+    assert kbc_rel32[t + 4] == 1u8
+    assert kbc_rel32[t + 5] == 0u8 && kbc_rel32[t + 6] == 0u8 && kbc_rel32[t + 7] == 0u8 && kbc_rel32[t + 8] == 0u8
+    // Blob 0 reloc 1: Rel32 (1u8) + "anchor_tbl" (len 10)
+    assert kbc_rel32[t + 9] == 1u8
+    assert kbc_rel32[t + 10] == 10u8 && kbc_rel32[t + 11] == 0u8 && kbc_rel32[t + 12] == 0u8
+        && kbc_rel32[t + 13] == 0u8
+    let exp_base = "anchor_tbl".to_bytes()
+    var bi = 0
+    while bi < len(exp_base) {
+        assert kbc_rel32[t + 14 + bi] == exp_base[bi]
+        bi += 1
+    }
+    // Blob 1 reloc 0: Abs64 (0u8) + "" (len 0)
+    assert kbc_rel32[t + 24] == 0u8
+    assert kbc_rel32[t + 25] == 0u8 && kbc_rel32[t + 26] == 0u8 && kbc_rel32[t + 27] == 0u8
+        && kbc_rel32[t + 28] == 0u8
+}
+
+pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
+    // 1. Encode all 4 canonical `.kbc` v1 modules and validate headers fail-closed
+    let kbc_scalar = match build_scalar_loop_switch_smulh_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let kbc_simd = match build_v128_simd_fma_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let kbc_cind = match build_call_indirect_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let kbc_reloc = match build_reloc_abs64_and_pinned_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let kbc_rel32 = match build_reloc_rel32_ext_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    assert kova_sdk.KbcHeaderInfo.validate(kbc_scalar).is_ok()
+    assert kova_sdk.KbcHeaderInfo.validate(kbc_simd).is_ok()
+    assert kova_sdk.KbcHeaderInfo.validate(kbc_cind).is_ok()
+    match kova_sdk.KbcHeaderInfo.validate(kbc_reloc) {
+        Ok(hdr) => {
+            assert hdr.flags == kova_sdk.KBC_FLAG_EXT_META && (hdr.flags & kova_sdk.KBC_FLAG_DATA_RELOC_EXT) == 0
+        }
+        Err(_) => { assert false }
+    }
+    verify_rel32_ext_wire_encoding(kbc_rel32)
+
+    // 1b. Fail-closed negative controls on KBC v1 builder, reloc bounds (P1 #2), BSS u32 limit (P1 #3), & flags (P1 #1)
+    var neg_ext = kova_sdk.KbcBuilder.new_extern("ext_fn", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    assert neg_ext.is_extern_decl()
+    match neg_ext.try_emit(kova_sdk.K_OP_UNREACH, kova_sdk.K_FLAG_NONE, kova_sdk.K_TY_VOID, 0, 0, 0, kova_sdk.MK_RAW) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("extern declaration") }
+    }
+    var neg_pin = kova_sdk.KbcBuilder.new("bad_pin", [], [kova_sdk.K_TY_PTR])
+    assert neg_pin.emit_pinned_get(4, kova_sdk.K_TY_PTR) == -1 && neg_pin.has_errors()
+    var neg_lane = kova_sdk.KbcBuilder.new("bad_lane", [kova_sdk.K_TY_V128], [kova_sdk.K_TY_I32])
+    assert neg_lane.emit_v128_extract_i32(neg_lane.param_vid(0), 4) == -1 && neg_lane.has_errors()
+
+    // P1 #2: relocation bounds MUST enforce `offset + reloc_width <= len(db.bytes)` for both Abs64 (8B) and Rel32 (4B)
+    var neg_mod = kova_sdk.KbcModuleBuilder.new("bad_reloc")
+    let bss_id = neg_mod.add_bss("zero_bss", 16, 8)
+    match neg_mod.add_data_reloc(bss_id, kova_sdk.KbcDataReloc.rel32(0, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("BSS") }
+    }
+    let ro_8 = neg_mod.add_rodata("blob8", Bytes.zeroed(8), 8)
+    let ro_4 = neg_mod.add_rodata("blob4", Bytes.zeroed(4), 4)
+    let ro_3 = neg_mod.add_rodata("blob3", Bytes.zeroed(3), 1)
+    // Abs64 (8B): offset == len (8), offset + 8 > 8 (4), and blob too short (len 4 at offset 0) MUST fail closed
+    match neg_mod.add_data_reloc(ro_8, kova_sdk.KbcDataReloc.abs64(8, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds") }
+    }
+    match neg_mod.add_data_reloc(ro_8, kova_sdk.KbcDataReloc.abs64(4, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds") }
+    }
+    match neg_mod.add_data_reloc(ro_4, kova_sdk.KbcDataReloc.abs64(0, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds") }
+    }
+    // Rel32 (4B): offset == len (8), offset + 4 > 8 (5), and blob too short (len 3 at offset 0) MUST fail closed
+    match neg_mod.add_data_reloc(ro_8, kova_sdk.KbcDataReloc.rel32(8, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds") }
+    }
+    match neg_mod.add_data_reloc(ro_8, kova_sdk.KbcDataReloc.rel32(5, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds") }
+    }
+    match neg_mod.add_data_reloc(ro_3, kova_sdk.KbcDataReloc.rel32(0, "sym", 0)) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("exceeds") }
+    }
+    // Exact upper boundaries succeed: Abs64 at 0 on 8B blob, Rel32 at 4 on 8B blob
+    assert neg_mod.add_data_reloc(ro_8, kova_sdk.KbcDataReloc.abs64(0, "sym", 0)).is_ok()
+    assert neg_mod.add_data_reloc(ro_8, kova_sdk.KbcDataReloc.rel32(4, "sym", 0)).is_ok()
+
+    // P1 #3: `add_bss` MUST fail closed in `encode()` when `size_bytes > 0xFFFFFFFF` or `size_bytes == 0`
+    var big_bss_mod = kova_sdk.KbcModuleBuilder.new("big_bss_mod")
+    discard big_bss_mod.add_bss("big", 4294967304, 8)
+    match big_bss_mod.encode() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("u32 range") }
+    }
+    var zero_bss_mod = kova_sdk.KbcModuleBuilder.new("zero_bss_mod")
+    discard zero_bss_mod.add_bss("zero", 0, 8)
+    match zero_bss_mod.encode() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("u32 range") }
+    }
+    var max_bss_mod = kova_sdk.KbcModuleBuilder.new("max_bss_mod")
+    discard max_bss_mod.add_bss("max_u32", 4294967295, 8)
+    match max_bss_mod.encode() {
+        Ok(bs) => { assert kova_sdk.KbcHeaderInfo.validate(bs).is_ok() }
+        Err(_) => { assert false }
+    }
+
+    // P1 #1 header flag negative control: `flags == 32` without `KBC_FLAG_EXT_META` (1) MUST fail closed
+    var bad_f32 = Bytes.with_capacity(48)
+    let km32 = b"KBC"
+    bad_f32.push(km32[0])
+    bad_f32.push(km32[1])
+    bad_f32.push(km32[2])
+    bad_f32.push(0u8)
+    bad_f32.push_u32_le(1)
+    bad_f32.push_u32_le(kova_sdk.KBC_FLAG_DATA_RELOC_EXT)
+    bad_f32.push_u32_le(0)
+    bad_f32.push_u32_le(0)
+    bad_f32.push_u32_le(0)
+    bad_f32.push_u32_le(0)
+    bad_f32.push_u32_le(0)
+    bad_f32.push_u32_le(0)
+    match kova_sdk.KbcHeaderInfo.validate(bad_f32) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("flags") }
+    }
+
+    assert kova_sdk.KbcRelocKind.Abs64.tag() == 0u8 && kova_sdk.KbcRelocKind.Rel32.tag() == 1u8
+    assert kova_sdk.TargetTriple.linux_riscv64().as?(kova_sdk.KovaTargetId).match(Some(.LinuxRiscv64))
+    assert kova_sdk.KovaTargetId.LinuxAmd64.triple_name() == "x86_64-linux"
+
+    // 2. Formal-Discovery-First live `kova check` verification on ALL 4 backwards-compatible modules!
+    verify_kbc_with_live_kova_cli("scalar_loop_switch_smulh", kbc_scalar)
+    verify_kbc_with_live_kova_cli("v128_simd_fma", kbc_simd)
+    verify_kbc_with_live_kova_cli("call_indirect", kbc_cind)
+    verify_kbc_with_live_kova_cli("reloc_abs64_pinned", kbc_reloc)
+
+    // 3. Live in-process `libkova` verification: W^X JIT execution + lock-free `kova_compile_kbc_mem_reentrant`!
+    let jit_opts = kova_sdk.LibKovaLoadOptions.default().with_require_kbc_jit(true)
+    match kova_sdk.LibKova.try_load_with(jit_opts) {
+        Ok(lib) => {
+            let host_tid = kova_sdk.KovaTargetId.host()
+
+            // 3a. Execute Scalar SSA loop + SMULH + OP_SWITCH natively in W^X ExecCodeMem!
+            match lib.jit_compile_kbc_module(kbc_scalar, host_tid, kova_sdk.KovaOptLevel.O2) {
+                Ok(cm) => {
+                    assert len(cm.funcs) == 3
+                    assert cm.funcs[0].name == "sum_to_n" && cm.funcs[1].name == "hi_mul"
+                        && cm.funcs[2].name == "sw_dispatch"
+                    let off0 = cm.func_offset(0) ?? -1
+                    let off1 = cm.func_offset(1) ?? -1
+                    let off2 = cm.func_offset(2) ?? -1
+                    assert off0 >= 0 && off1 >= 0 && off2 >= 0
+                    match cm.publish_exec() {
+                        Ok(xmem) => {
+                            let base = xmem.addr()
+                            let s10 = unsafe { c_call_ptr(wrapping { base + off0 }, 10) }
+                            let hi1 = unsafe { c_call_ptr(wrapping { base + off1 }, 0x4000000000000000, 4) }
+                            let sw0 = unsafe { c_call_ptr(wrapping { base + off2 }, 0) }
+                            let sw1 = unsafe { c_call_ptr(wrapping { base + off2 }, 1) }
+                            let sw7 = unsafe { c_call_ptr(wrapping { base + off2 }, 7) }
+                            xmem.release()
+                            assert s10 == 55 && hi1 == 1 && sw0 == 10 && sw1 == 20 && sw7 == 99
+                        }
+                        Err(_) => { assert false }
+                    }
+                }
+                Err(_) => { assert false }
+            }
+
+            // 3b. Execute 128-bit SIMD `v128` FMA + load/store + horizontal reduce + `v128` i32x4 natively!
+            match lib.jit_compile_kbc_module(kbc_simd, host_tid, kova_sdk.KovaOptLevel.O2) {
+                Ok(cm) => {
+                    assert len(cm.funcs) == 2
+                    let off0 = cm.func_offset(0) ?? -1
+                    let off1 = cm.func_offset(1) ?? -1
+                    assert off0 >= 0 && off1 >= 0
+                    match cm.publish_exec() {
+                        Ok(xmem) => {
+                            let base = xmem.addr()
+                            let fma_sum = unsafe { c_call_ptr(wrapping { base + off0 }, 3, 4, 5) }
+                            let i32_sum = unsafe { c_call_ptr(wrapping { base + off1 }, 19, 23) }
+                            xmem.release()
+                            assert fma_sum == 34 && i32_sum == 42
+                        }
+                        Err(_) => { assert false }
+                    }
+                }
+                Err(_) => { assert false }
+            }
+
+            // 3c. Execute multi-function `CALL_INDIRECT` natively (`dispatch_ind(&triple_plus_seven, 11) == 40`)!
+            match lib.jit_compile_kbc_module(kbc_cind, host_tid, kova_sdk.KovaOptLevel.O2) {
+                Ok(cm) => {
+                    assert len(cm.funcs) == 2
+                    assert cm.funcs[0].name == "dispatch_ind" && cm.funcs[1].name == "triple_plus_seven"
+                    let off0 = cm.func_offset(0) ?? -1
+                    let off1 = cm.func_offset(1) ?? -1
+                    assert off0 >= 0 && off1 >= 0
+                    match cm.publish_exec() {
+                        Ok(xmem) => {
+                            let base = xmem.addr()
+                            let disp_addr = wrapping { base + off0 }
+                            let tgt_addr = wrapping { base + off1 }
+                            let got = unsafe { c_call_ptr(disp_addr, tgt_addr, 11) }
+                            xmem.release()
+                            assert got == 40
+                        }
+                        Err(_) => { assert false }
+                    }
+                }
+                Err(_) => { assert false }
+            }
+
+            // 3d. Compile relocatable (`Abs64` `DataReloc` + `OP_SYM_ADDR` + `extern` + `pinned_regs=2`) module
+            // via lock-free `kova_compile_kbc_mem_reentrant` across ELF64 x86_64, PE-COFF x86_64, and host target!
+            if lib.supports_kbc_mem_reentrant() {
+                match lib.compile_kbc_mem_reentrant(kbc_reloc, "x86_64-linux", kova_sdk.KovaOptLevel.O2) {
+                    Ok(elf_obj) => {
+                        assert len(elf_obj) >= 64
+                        assert elf_obj[0] == 0x7Fu8 && elf_obj[1] == 69u8 && elf_obj[2] == 76u8 && elf_obj[3] == 70u8
+                    }
+                    Err(_) => { assert false }
+                }
+                match lib.compile_kbc_mem_reentrant(kbc_reloc, "x86_64-windows", kova_sdk.KovaOptLevel.O2) {
+                    Ok(coff_obj) => {
+                        assert len(coff_obj) >= 40
+                        assert coff_obj[0] == 0x64u8 && coff_obj[1] == 0x86u8
+                    }
+                    Err(_) => { assert false }
+                }
+                // Fail-closed negative controls: empty input, unknown target, corrupt KBC stream
+                match lib.compile_kbc_mem_reentrant(Bytes.new(0), "x86_64-linux", kova_sdk.KovaOptLevel.O2) {
+                    Ok(_) => { assert false }
+                    Err(e) => { assert e.status == kova_sdk.LibKovaStatus.InvalidInput }
+                }
+                match lib.compile_kbc_mem_reentrant(kbc_reloc, "pdp11-bsd", kova_sdk.KovaOptLevel.O2) {
+                    Ok(_) => { assert false }
+                    Err(e) => { assert e.status == kova_sdk.LibKovaStatus.CompileFailed && e.message.contains("unsupported") }
+                }
+                match lib.compile_kbc_mem_reentrant(
+                    Bytes.from_text("NOT_A_VALID_KBC_STREAM"),
+                    "x86_64-linux",
+                    kova_sdk.KovaOptLevel.O2
+                ) {
+                    Ok(_) => { assert false }
+                    Err(e) => { assert e.status == kova_sdk.LibKovaStatus.CompileFailed && !e.message.is_empty() }
+                }
+            }
+            // Fallback wrapper `compile_kbc_mem` also compiles host target cleanly
+            if lib.supports_kbc_mem() || lib.supports_kbc_mem_reentrant() {
+                match lib.compile_kbc_mem(kbc_reloc, host_tid.triple_name(), kova_sdk.KovaOptLevel.O2) {
+                    Ok(host_obj) => { assert len(host_obj) >= 64 }
+                    Err(_) => { assert false }
+                }
+            }
+            lib.close()
+        }
+        Err(err) => {
+            let require_lib = env.Env.get("TAUT_KIT_REQUIRE_LIBKOVA").unwrap_or("0") == "1"
+            let allow_skip = !require_lib
+                && (err.status == kova_sdk.LibKovaStatus.NotFound || err.status == kova_sdk.LibKovaStatus.Disabled)
+            assert allow_skip
+        }
+    }
+}
+
+@test
+fn test_kova_sdk_kbc_v1_roundtrip_simd_call_ind_reloc_and_reentrant() {
+    verify_kova_sdk_kbc_v1_roundtrip_all()
+}
