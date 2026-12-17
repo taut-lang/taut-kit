@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 64 direct-exported obligations and all 41 metatheory theorems.
+// with exact independent inventories for all 71 direct-exported obligations and all 41 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -46,6 +46,7 @@ pub fn main() Int {
             "taut_obl_edit_applied_len_ensures_1",
             "taut_obl_edit_two_applied_len_ensures_0",
             "taut_obl_edit_two_applied_len_ensures_1",
+            "taut_obl_FixEngine_add_edit_for_file_frame",
         ],
     )
     // `kova_sdk/tiered_jit.taut` transitively exports all 29 pure `kova_kbc` obligations + 5 `kova_sdk` obligations.
@@ -81,6 +82,12 @@ pub fn main() Int {
             "taut_obl_kbc_pack_u16_pair_ensures_1",
             "taut_obl_kbc_pack_u16_pair_ensures_2",
             "taut_obl_kbc_is_terminator_op_ensures_0",
+            "taut_obl_KbcModuleBuilder_add_func_inv",
+            "taut_obl_KbcModuleBuilder_add_func_frame",
+            "taut_obl_KbcModuleBuilder_add_rodata_inv",
+            "taut_obl_KbcModuleBuilder_add_rodata_frame",
+            "taut_obl_KbcModuleBuilder_add_mut_data_inv",
+            "taut_obl_KbcModuleBuilder_add_mut_data_frame",
             "taut_obl_kbc_module_min_bytes_ensures_0",
             "taut_obl_kbc_module_min_bytes_ensures_1",
             "taut_obl_kjit_meta_header_valid_ensures_0",
