@@ -1,42 +1,19 @@
-// kova_sdk/kbc_builder.taut — Canonical Pure-Taut Kova `.kbc` v1 Binary SSA IR Function Builder (ABI >= 710).
+// kova_kbc/kbc_builder.taut — Canonical Pure-Taut Kova `.kbc` v1 Binary SSA IR Function Builder (ABI >= 710).
 //
-// Single shared `.kbc` v1 binary SSA builder for `pivot`, `wasmvm`, and future Kova-hosted JIT/AOT
-// frontends. Uses nominal `type` SSA handles (`KbcVReg`, `KbcBlockId`), package-private internal SSA
-// tables (`D-63`), and Lean 4-verified encoders from `kernels.taut`.
+// Zero-OS, zero-FFI, zero-crypto shared `.kbc` v1 binary SSA builder for `pivot`, `wasmvm`, and
+// future Kova-hosted JIT/AOT frontends. Uses nominal `type` SSA handles (`KbcVReg`, `KbcBlockId`),
+// package-private internal SSA tables (`D-63`) with canonical read-only SSA inspection accessors
+// (single source of truth for downstream IR verifiers), and Lean 4-verified encoders from `kernels.taut`.
 //
 // Full capability parity:
 //   - Scalar integer/float arithmetic, comparisons, conversions, `SELECT`, `SWITCH`, `TAILCALL`
 //   - SSA basic-block parameters & jump/branch block arguments (`add_block_param`, `emit_jmp_args`, `emit_br_args`)
 //   - Wide math & SIMD intrinsics (`SMULH`, `FMA`, `v128` load/store/splat/add/sub/mul/fma/reduce, `pinned_get`/`set`)
 //   - Indirect calls (`CALL_INDIRECT`), symbol-address relocations (`OP_SYM_ADDR`), and extern declarations
+//   - Read-only SSA view (`block_insts`, `block_param_vids`, `block_param_tys`, `branch_descs`,
+//     `switch_descs`, `const_pool`, `vreg_pool`, etc.) with zero mutation leakage
 //   - Fail-closed validation: rejects sealed-block emission, u16/Int32 overflow, invalid/void/self-ref vregs,
 //     and invalid/unreachable block targets.
-
-record KbcInst {
-    vid   Int32
-    op    Int32
-    flags Int32
-    ty    Int32
-    extra Int32
-    a0    Int32
-    a1    Int32
-    mode  Int32
-}
-
-record KbcBr {
-    tbb    Int32
-    tstart Int32
-    tcnt   Int32
-    fbb    Int32
-    fstart Int32
-    fcnt   Int32
-}
-
-record KbcSw {
-    def_bb Int32
-    start  Int32
-    cnt    Int32
-}
 
 /// Encapsulated (`D-63`) single-function `.kbc` v1 binary SSA IR builder.
 pub record KbcBuilder {
@@ -128,13 +105,23 @@ impl KbcBuilder {
         KbcBuilder { ..self, sym_flags }
     }
 
+    // --- Read-Only Function Signature, Builder State & Canonical SSA View ---
     pub pure fn name(self) Text { self.fn_name }
     pub pure fn is_extern_decl(self) Bool { self.is_extern }
+    pub pure fn calling_conv(self) Int { self.cc }
+    pub pure fn symbol_flags(self) Int { self.sym_flags }
+    pub pure fn param_types(self) List[Int] { self.param_tys }
+    pub pure fn ret_types(self) List[Int] { self.ret_tys }
     pub pure fn cur_block(self) KbcBlockId { self.cur_bb }
     pub pure fn block_count(self) Int { len(self.blk_insts) }
     pub pure fn vreg_count(self) Int { self.next_vid.id() }
+    pub pure fn next_vreg(self) KbcVReg { self.next_vid }
     pub pure fn has_errors(self) Bool { len(self.errors) > 0 }
     pub pure fn builder_errors(self) List[Text] { self.errors }
+
+    pub pure fn is_block_sealed(self, bid Int) Bool {
+        if bid >= 0 && bid < len(self.blk_sealed) { self.blk_sealed[bid] } else { false }
+    }
 
     pub pure fn param_vid(self, idx Int) Int {
         if len(self.blk_param_vids) > 0 && idx >= 0 && idx < len(self.blk_param_vids[0]) {
@@ -144,6 +131,10 @@ impl KbcBuilder {
         }
     }
 
+    pub pure fn block_param_count(self, bid Int) Int {
+        if bid >= 0 && bid < len(self.blk_param_vids) { len(self.blk_param_vids[bid]) } else { 0 }
+    }
+
     pub pure fn block_param_vid(self, bid Int, idx Int) Int {
         if bid >= 0 && bid < len(self.blk_param_vids) && idx >= 0 && idx < len(self.blk_param_vids[bid]) {
             self.blk_param_vids[bid][idx]
@@ -151,6 +142,86 @@ impl KbcBuilder {
             -1
         }
     }
+
+    pub pure fn block_param_ty(self, bid Int, idx Int) Int {
+        if bid >= 0 && bid < len(self.blk_param_tys) && idx >= 0 && idx < len(self.blk_param_tys[bid]) {
+            self.blk_param_tys[bid][idx]
+        } else {
+            -1
+        }
+    }
+
+    pub pure fn block_param_vids(self, bid Int) List[Int] {
+        if bid >= 0 && bid < len(self.blk_param_vids) { self.blk_param_vids[bid] } else { [] }
+    }
+
+    pub pure fn block_param_tys(self, bid Int) List[Int] {
+        if bid >= 0 && bid < len(self.blk_param_tys) { self.blk_param_tys[bid] } else { [] }
+    }
+
+    pub pure fn block_inst_count(self, bid Int) Int {
+        if bid >= 0 && bid < len(self.blk_insts) { len(self.blk_insts[bid]) } else { 0 }
+    }
+
+    pub pure fn block_inst(self, bid Int, idx Int) Option[KbcInst] {
+        if bid >= 0 && bid < len(self.blk_insts) && idx >= 0 && idx < len(self.blk_insts[bid]) {
+            Some(self.blk_insts[bid][idx])
+        } else {
+            None
+        }
+    }
+
+    pub pure fn block_insts(self, bid Int) List[KbcInst] {
+        if bid >= 0 && bid < len(self.blk_insts) { self.blk_insts[bid] } else { [] }
+    }
+
+    pub pure fn block_terminator(self, bid Int) Option[KbcInst] {
+        if bid < 0 || bid >= len(self.blk_insts) {
+            return None
+        }
+        let n = len(self.blk_insts[bid])
+        if n <= 0 {
+            return None
+        }
+        let last = self.blk_insts[bid][n - 1]
+        if kbc_is_terminator_op(last.op.as(Int)) { Some(last) } else { None }
+    }
+
+    pub pure fn const_count(self) Int { len(self.consts) }
+
+    pub pure fn const_at(self, idx Int) Option[UInt64] {
+        if idx >= 0 && idx < len(self.consts) { Some(self.consts[idx]) } else { None }
+    }
+
+    pub pure fn const_pool(self) List[UInt64] { self.consts }
+
+    pub pure fn pool_len(self) Int { len(self.pool_vids) }
+
+    pub pure fn pool_vid(self, idx Int) Int {
+        if idx >= 0 && idx < len(self.pool_vids) { self.pool_vids[idx].as(Int) } else { -1 }
+    }
+
+    pub pure fn vreg_pool(self) List[Int32] { self.pool_vids }
+
+    pub pure fn br_count(self) Int { len(self.br_descs) }
+
+    pub pure fn br_desc(self, idx Int) Option[KbcBr] {
+        if idx >= 0 && idx < len(self.br_descs) { Some(self.br_descs[idx]) } else { None }
+    }
+
+    pub pure fn branch_descs(self) List[KbcBr] { self.br_descs }
+
+    pub pure fn switch_count(self) Int { len(self.sw_descs) }
+
+    pub pure fn switch_desc(self, idx Int) Option[KbcSw] {
+        if idx >= 0 && idx < len(self.sw_descs) { Some(self.sw_descs[idx]) } else { None }
+    }
+
+    pub pure fn switch_descs(self) List[KbcSw] { self.sw_descs }
+
+    pub pure fn switch_vals(self) List[Int32] { self.sw_vals }
+
+    pub pure fn switch_bbs(self) List[Int32] { self.sw_bbs }
 
     pub pure fn new_block(inout self) Int {
         let bid = len(self.blk_insts)

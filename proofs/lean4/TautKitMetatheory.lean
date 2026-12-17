@@ -268,10 +268,10 @@ theorem fmt_indent_advance_monotone (cur d1 d2 : Nat) (h : d1 ≤ d2) :
   omega
 
 -- =========================================================================
--- 6. kova_sdk Tiered JIT / OSR State-Machine Safety & 16-Byte KIR Alignment
+-- 6. kova_kbc / kova_sdk Tiered JIT / OSR State-Machine Safety & 16-Byte KIR Alignment
 -- =========================================================================
 
-/-- Pure model of `kova_sdk/kernels.taut::jit_next_tier`:
+/-- Pure model of `kova_kbc/kernels.taut::jit_next_tier` (re-exported via `kova_sdk`):
     `0=Cold, 1=Tier1, 2=Tier2Queued, 3=Tier2Ready, 4=DeoptFallback`. -/
 def jitNextTier (cur calls t1 t2 : Nat) (compileDone deoptHit : Bool)
     (deopts maxDeopts : Nat) : Nat :=

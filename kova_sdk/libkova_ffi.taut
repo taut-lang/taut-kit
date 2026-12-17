@@ -12,6 +12,7 @@
 //   - Bridges `kova_jit_compile_kbc_buf` (single-fn & multi-fn KJIT v1 metadata + relocs) directly
 //     to `std.os.vmem`'s `@linear` W^X `ExecCodeMem` across macOS, Linux, and Windows.
 
+import kova_kbc.{TargetTriple, kova_abi_compatible}
 import std.core.{Default, TryFrom}
 import std.ffi
 import std.os.env

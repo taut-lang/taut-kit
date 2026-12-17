@@ -1,8 +1,10 @@
-// kova_sdk/kbc_defs.taut — Canonical Kova `.kbc` v1 Binary Wire Format Constants, Nominal Handles & Descriptors.
+// kova_kbc/kbc_defs.taut — Canonical Kova `.kbc` v1 Binary Wire Format Constants, Nominal Handles & Descriptors.
 //
-// Single source of truth for KBC v1 opcodes, type tags, flags, intrinsic IDs (scalar, `SMULH`,
-// `FMA`, pinned context registers, and `v128` SIMD), static data relocation kinds (`Abs64`/`Rel32`
-// via additive `KBC_FLAG_DATA_RELOC_EXT`), and data-blob descriptors shared by `pivot`, `wasmvm`, and Kova tools.
+// Zero-OS, zero-FFI, zero-crypto single source of truth for KBC v1 opcodes, type tags, flags,
+// intrinsic IDs (scalar, `SMULH`, `FMA`, pinned context registers, and `v128` SIMD), static data
+// relocation kinds (`Abs64`/`Rel32` via additive `KBC_FLAG_DATA_RELOC_EXT`), read-only SSA
+// inspection descriptors (`KbcInst`, `KbcBr`, `KbcSw`), and data-blob descriptors shared by
+// `pivot`, `wasmvm`, and Kova tools.
 
 import std.ffi
 
@@ -293,6 +295,42 @@ pub const MK_JMP        Int = 5
 pub const MK_BR         Int = 6
 pub const MK_CALL_IND   Int = 7
 pub const MK_SWITCH     Int = 8
+
+/// Read-only SSA instruction descriptor emitted inside a `KbcBuilder` basic block.
+pub record KbcInst {
+    pub vid   Int32
+    pub op    Int32
+    pub flags Int32
+    pub ty    Int32
+    pub extra Int32
+    pub a0    Int32
+    pub a1    Int32
+    pub mode  Int32
+}
+
+impl KbcInst {
+    /// Returns `true` iff this instruction's opcode is a CFG basic-block terminator (`60..=67`).
+    pub pure fn is_terminator(self) Bool {
+        kbc_is_terminator_op(self.op.as(Int))
+    }
+}
+
+/// Read-only conditional branch target & block-argument slice descriptor inside a `KbcBuilder`.
+pub record KbcBr {
+    pub tbb    Int32
+    pub tstart Int32
+    pub tcnt   Int32
+    pub fbb    Int32
+    pub fstart Int32
+    pub fcnt   Int32
+}
+
+/// Read-only switch table descriptor inside a `KbcBuilder`.
+pub record KbcSw {
+    pub def_bb Int32
+    pub start  Int32
+    pub cnt    Int32
+}
 
 /// Validated `.kbc` v1 binary header summary returned by `KbcHeaderInfo.validate`.
 pub record KbcHeaderInfo {

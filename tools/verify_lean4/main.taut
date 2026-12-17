@@ -48,8 +48,9 @@ pub fn main() Int {
             "taut_obl_edit_two_applied_len_ensures_1",
         ],
     )
+    // `kova_sdk/tiered_jit.taut` transitively exports all 29 pure `kova_kbc` obligations + 5 `kova_sdk` obligations.
     cfg.add_prod_target_with_inventory(
-        "kova_sdk/kernels.taut",
+        "kova_sdk/tiered_jit.taut",
         [
             "taut_obl_KbcType_tag_ensures_0",
             "taut_obl_KbcDataKind_tag_ensures_0",

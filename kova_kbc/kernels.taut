@@ -1,4 +1,4 @@
-// kova_sdk/kernels.taut — Direct-Production @verify.checkfree Kernels for Kova KIR Stack Alignment & Tiered JIT/OSR State Machine.
+// kova_kbc/kernels.taut — Direct-Production @verify.checkfree Kernels for Kova KIR Stack Alignment & Tiered JIT/OSR State Machine.
 // Exported directly to Lean 4 (`--export-lean4`) with 0 sorry!
 
 import std.verify
