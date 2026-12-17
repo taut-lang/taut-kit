@@ -36,6 +36,14 @@ inputs:
     description: Lean 4 toolchain spec when install-lean is true
     required: false
     default: 'leanprover/lean4:v4.36.0'
+  install-taut-lean:
+    description: Optionally install and cache the Pure-Taut `taut-lean` verifier/SMT engine (rolling nightly fast-path + source fallback)
+    required: false
+    default: 'false'
+  taut-lean-ref:
+    description: Git ref or 40-char commit SHA of taut-lang/taut-lean to resolve when install-taut-lean is true (default refs/heads/main)
+    required: false
+    default: 'refs/heads/main'
 
 outputs:
   taut_sha:
@@ -74,6 +82,15 @@ outputs:
   libkova_path:
     description: Absolute path to installed libkova shared library (if available)
     value: ${{ steps.export_unix.outputs.libkova_path || steps.export_win.outputs.libkova_path }}
+  taut_lean_sha:
+    description: Full resolved commit SHA of taut-lang/taut-lean (when install-taut-lean is true)
+    value: ${{ steps.taut_lean_meta.outputs.sha }}
+  taut_lean_sha_short:
+    description: Short 12-char commit SHA of taut-lang/taut-lean (when install-taut-lean is true)
+    value: ${{ steps.taut_lean_meta.outputs.sha_short }}
+  taut_lean_bin:
+    description: Absolute path to installed taut-lean binary (when install-taut-lean is true)
+    value: ${{ steps.export_unix.outputs.taut_lean_bin }}
 
 runs:
   using: composite
@@ -713,6 +730,156 @@ runs:
         "$HOME/.elan/bin/lean" --version
 
     # =========================================================================
+    # 4b. Optional Cached Pure-Taut `taut-lean` Engine (Nightly Fast-Path -> Source)
+    # =========================================================================
+    - name: Resolve taut-lang/taut-lean SHA
+      id: taut_lean_meta
+      if: inputs.install-taut-lean == 'true' && runner.os != 'Windows'
+      shell: bash
+      env:
+        INPUT_TAUT_LEAN_REF: ${{ inputs.taut-lean-ref }}
+      run: |
+        set -euo pipefail
+        if [[ "$INPUT_TAUT_LEAN_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          TL_SHA="$INPUT_TAUT_LEAN_REF"
+        else
+          TL_SHA=$(git ls-remote "https://github.com/taut-lang/taut-lean.git" "$INPUT_TAUT_LEAN_REF" | awk '{print $1}' | head -n 1)
+        fi
+        if [ -z "$TL_SHA" ]; then
+          echo "ERROR: failed to resolve taut-lang/taut-lean ref '${INPUT_TAUT_LEAN_REF}'" >&2
+          exit 1
+        fi
+        echo "sha=${TL_SHA}" >> "$GITHUB_OUTPUT"
+        echo "sha_short=${TL_SHA:0:12}" >> "$GITHUB_OUTPUT"
+        echo "Resolved taut-lean=${TL_SHA}"
+
+    - name: Restore cached taut-lean binary
+      id: taut_lean_cache
+      if: inputs.install-taut-lean == 'true' && runner.os != 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/taut-lean-prefix
+        key: taut-lean-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
+
+    - name: Fast-path download rolling nightly taut-lean prebuilt (Unix, SHA-256 verified)
+      id: taut_lean_nightly
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.taut_triple != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        TL_SHA="${{ steps.taut_lean_meta.outputs.sha }}"
+        TRIPLE="${{ steps.meta.outputs.taut_triple }}"
+        BASE_URL="https://github.com/taut-lang/taut-lean/releases/download/nightly"
+        PREFIX="${{ runner.temp }}/taut-lean-prefix"
+        DL_DIR="${{ runner.temp }}/taut-lean-nightly-dl"
+        rm -rf "$DL_DIR"
+        mkdir -p "$DL_DIR"
+
+        if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
+          echo "No taut-lean nightly manifest available; falling back to source build."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if command -v jq >/dev/null 2>&1; then
+          MANIFEST_SHA=$(jq -r '.sha // empty' "${DL_DIR}/manifest.json" 2>/dev/null || true)
+        else
+          MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
+        fi
+        if [ "$MANIFEST_SHA" != "$TL_SHA" ]; then
+          echo "taut-lean nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TL_SHA}); falling back to source build."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        ARCHIVE="taut-lean-nightly-${TRIPLE}.tar.gz"
+        if ! curl -fsSL --connect-timeout 5 --max-time 60 "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt" 2>/dev/null; then
+          echo "taut-lean nightly SHA256SUMS.txt unavailable; falling back to source build."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")
+        if [ -z "$EXPECTED_SHA" ]; then
+          echo "Asset ${ARCHIVE} not found in taut-lean nightly SHA256SUMS.txt; falling back to source build."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if ! curl -fsSL --connect-timeout 5 --max-time 120 "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}" 2>/dev/null; then
+          echo "Failed to download ${ARCHIVE}; falling back to source build."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_SHA=$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
+        else
+          ACTUAL_SHA=$(shasum -a 256 "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
+        fi
+        if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+          echo "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA}); falling back to source build." >&2
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        mkdir -p "${DL_DIR}/unpack"
+        tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${DL_DIR}/unpack"
+        TL_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/taut-lean" | head -n 1 || true)
+        if [ -z "$TL_BIN" ]; then
+          echo "Unexpected archive layout in ${ARCHIVE}; falling back to source build."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        rm -rf "$PREFIX"
+        mkdir -p "$PREFIX/bin"
+        cp "$TL_BIN" "$PREFIX/bin/taut-lean"
+        chmod +x "$PREFIX/bin/taut-lean"
+        rm -rf "$DL_DIR"
+        if ! "$PREFIX/bin/taut-lean" --help >/dev/null 2>&1; then
+          echo "Downloaded taut-lean binary failed smoke check; falling back to source build."
+          rm -rf "$PREFIX"
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "Installed taut-lean@${TL_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
+        echo "hit=true" >> "$GITHUB_OUTPUT"
+
+    - name: Build taut-lean from exact resolved SHA (Unix, fallback)
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && steps.taut_lean_nightly.outputs.hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        TL_SHA="${{ steps.taut_lean_meta.outputs.sha }}"
+        TAUT_PREFIX="${{ runner.temp }}/taut-prefix"
+        KOVA_PREFIX="${{ runner.temp }}/kova-prefix"
+        PREFIX="${{ runner.temp }}/taut-lean-prefix"
+        SRC="${{ runner.temp }}/taut-lean-src"
+        export PATH="${TAUT_PREFIX}/bin:${KOVA_PREFIX}/bin:${PATH}"
+        export TAUT_STD_DIR="${TAUT_PREFIX}/share/taut/std"
+        if [ -d "${TAUT_PREFIX}/share/taut/std_meta" ]; then
+          export TAUT_STD_META_DIR="${TAUT_PREFIX}/share/taut/std_meta"
+        fi
+        export KOVA_BIN="${KOVA_PREFIX}/bin/kova"
+        if [ "${{ runner.os }}" = "macOS" ] && [ -f "${KOVA_PREFIX}/lib/libkova.dylib" ]; then
+          export KOVA_LIBKOVA="${KOVA_PREFIX}/lib/libkova.dylib"
+          export TAUT_LIBKOVA="${KOVA_PREFIX}/lib/libkova.dylib"
+        elif [ -f "${KOVA_PREFIX}/lib/libkova.so" ]; then
+          export KOVA_LIBKOVA="${KOVA_PREFIX}/lib/libkova.so"
+          export TAUT_LIBKOVA="${KOVA_PREFIX}/lib/libkova.so"
+        fi
+        rm -rf "$SRC" "$PREFIX"
+        mkdir -p "$SRC" "$PREFIX/bin"
+        git -C "$SRC" init -q
+        git -C "$SRC" remote add origin https://github.com/taut-lang/taut-lean.git
+        git -C "$SRC" fetch --depth 1 origin "$TL_SHA"
+        git -C "$SRC" checkout -q FETCH_HEAD
+        if [ -n "${TAUT_LIBKOVA:-}" ]; then
+          (cd "$SRC" && taut build --backend kova --opt O3 cli/main.taut -o "$PREFIX/bin/taut-lean")
+        else
+          (cd "$SRC" && taut build --backend llvm --opt O3 cli/main.taut -o "$PREFIX/bin/taut-lean")
+        fi
+        chmod +x "$PREFIX/bin/taut-lean"
+        "$PREFIX/bin/taut-lean" --help >/dev/null
+        rm -rf "$SRC"
+
+    # =========================================================================
     # 5. Export PATH, ENV, and Action Outputs
     # =========================================================================
     - name: Export Taut & Kova PATH/ENV (Unix)
@@ -723,10 +890,22 @@ runs:
         REQUIRE_LIBKOVA: ${{ inputs.require-libkova }}
         EXTRA_LIBKOVA_VARS: ${{ inputs.libkova-env-var }}
         EXTRA_KOVA_BIN_VARS: ${{ inputs.kova-bin-env-var }}
+        INSTALL_TAUT_LEAN: ${{ inputs.install-taut-lean }}
       run: |
         set -euo pipefail
         TAUT_PREFIX="${{ runner.temp }}/taut-prefix"
         KOVA_PREFIX="${{ runner.temp }}/kova-prefix"
+        TAUT_LEAN_PREFIX="${{ runner.temp }}/taut-lean-prefix"
+        TAUT_LEAN_BIN=""
+        if [ "$INSTALL_TAUT_LEAN" = "true" ]; then
+          if [ ! -x "${TAUT_LEAN_PREFIX}/bin/taut-lean" ]; then
+            echo "ERROR: install-taut-lean=true but taut-lean was not found in ${TAUT_LEAN_PREFIX}/bin" >&2
+            exit 1
+          fi
+          TAUT_LEAN_BIN="${TAUT_LEAN_PREFIX}/bin/taut-lean"
+          echo "${TAUT_LEAN_PREFIX}/bin" >> "$GITHUB_PATH"
+          echo "TAUT_LEAN_BIN=${TAUT_LEAN_BIN}" >> "$GITHUB_ENV"
+        fi
         TAUT_BIN="${TAUT_PREFIX}/bin/taut"
         TAUT_STD="${TAUT_PREFIX}/share/taut/std"
         TAUT_STD_META=""
@@ -785,10 +964,15 @@ runs:
           echo "taut_std_meta_dir=${TAUT_STD_META}"
           echo "kova_bin=${KOVA_BIN}"
           echo "libkova_path=${LIBKOVA}"
+          echo "taut_lean_bin=${TAUT_LEAN_BIN}"
         } >> "$GITHUB_OUTPUT"
 
         "$TAUT_BIN" --version
         "$KOVA_BIN" --version
+        if [ -n "$TAUT_LEAN_BIN" ]; then
+          "$TAUT_LEAN_BIN" --help >/dev/null
+          echo "taut-lean ready: ${TAUT_LEAN_BIN}"
+        fi
 
     - name: Export Taut & Kova PATH/ENV (Windows)
       id: export_win

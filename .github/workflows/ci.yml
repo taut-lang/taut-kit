@@ -14,17 +14,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Taut, Kova & taut-lean Toolchain (decoupled cache + nightly fast-path)
+        id: toolchain
+        uses: ./.github/actions/setup-taut-kova
+        with:
+          install-taut-lean: 'true'
+
       - name: Restore Taut incremental verification & build cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
 
-      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
-        uses: ./.github/actions/setup-taut-kova
+      - name: Smoke-Test Prebuilt `taut-lean` Engine (`worker` ping + `verify-file`)
+        run: |
+          set -euo pipefail
+          test -x "$TAUT_LEAN_BIN"
+          OUT=$(printf '%s\n%s\n%s\n' \
+            '{"id": 0, "cmd": "ping"}' \
+            '{"id": 1, "strict": true, "source": "theorem kit_smoke : 2 + 2 = 4 := by rfl"}' \
+            '{"id": 2, "cmd": "shutdown"}' \
+            | "$TAUT_LEAN_BIN" worker)
+          grep -Fq '"pong": true' <<< "$OUT"
+          grep -Fq '"id": 1, "ok": true' <<< "$OUT"
+          grep -Fq '"shutdown": true' <<< "$OUT"
+          echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
 
       - name: Check Taut Formatting
         run: taut fmt --check diag verifykit testkit benchkit coro_kit cli_kit lsp_kit fmt_lint kova_kbc kova_sdk tests tools
@@ -77,17 +94,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Taut, Kova & taut-lean Toolchain (decoupled cache + nightly fast-path)
+        id: toolchain
+        uses: ./.github/actions/setup-taut-kova
+        with:
+          install-taut-lean: 'true'
+
       - name: Restore Taut incremental verification & build cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
 
-      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
-        uses: ./.github/actions/setup-taut-kova
+      - name: Smoke-Test Prebuilt `taut-lean` Engine (`worker` ping + `verify-file`)
+        run: |
+          set -euo pipefail
+          test -x "$TAUT_LEAN_BIN"
+          OUT=$(printf '%s\n%s\n%s\n' \
+            '{"id": 0, "cmd": "ping"}' \
+            '{"id": 1, "strict": true, "source": "theorem kit_smoke : 2 + 2 = 4 := by rfl"}' \
+            '{"id": 2, "cmd": "shutdown"}' \
+            | "$TAUT_LEAN_BIN" worker)
+          grep -Fq '"pong": true' <<< "$OUT"
+          grep -Fq '"id": 1, "ok": true' <<< "$OUT"
+          grep -Fq '"shutdown": true' <<< "$OUT"
+          echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
 
       - name: Restore cached Lean 4 v4.36.0 (`elan`) toolchain
         id: elan_cache
@@ -156,17 +190,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Taut, Kova & taut-lean Toolchain (decoupled cache + nightly fast-path)
+        id: toolchain
+        uses: ./.github/actions/setup-taut-kova
+        with:
+          install-taut-lean: 'true'
+
       - name: Restore Taut incremental verification & build cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
 
-      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
-        uses: ./.github/actions/setup-taut-kova
+      - name: Smoke-Test Prebuilt `taut-lean` Engine (`worker` ping + `verify-file`)
+        run: |
+          set -euo pipefail
+          test -x "$TAUT_LEAN_BIN"
+          OUT=$(printf '%s\n%s\n%s\n' \
+            '{"id": 0, "cmd": "ping"}' \
+            '{"id": 1, "strict": true, "source": "theorem kit_smoke : 2 + 2 = 4 := by rfl"}' \
+            '{"id": 2, "cmd": "shutdown"}' \
+            | "$TAUT_LEAN_BIN" worker)
+          grep -Fq '"pong": true' <<< "$OUT"
+          grep -Fq '"id": 1, "ok": true' <<< "$OUT"
+          grep -Fq '"shutdown": true' <<< "$OUT"
+          echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
 
       - name: Verify, Pins, Unit Tests & DocTests
         run: |
@@ -192,17 +243,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
+        id: toolchain
+        uses: ./.github/actions/setup-taut-kova
+
       - name: Restore Taut incremental verification & build cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
-        uses: ./.github/actions/setup-taut-kova
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
 
       - name: Verify, Pins & Native Windows x86_64 Unit Tests
         shell: pwsh
