@@ -121,6 +121,43 @@ pub pure fn direct_step(h Handle, ev Int) Result[Handle, Text] { discard ev; Ok(
     let body_chain_src = "pub pure fn check_body(a Int) Bool\n    requires a == 1 || a == 2 || a == 4 || a == 8\n{\n    a == 1 || a == 2 || a == 4\n}\n"
     let f_body = linter.lint_file(fid, body_chain_src)
     assert len(f_body) == 1 && f_body[0].rule_id == "S011"
+
+    // (g) Stacked `@verify.lean(...)`, `@verify.model_check(...)`, `@deny(wildcard_match)`, `@ffi.export`,
+    //     and `@allow(procedural_api)` preserve all S020 / OopStyleLinter exemptions in any attribute order!
+    let stacked_exempt_src = """pub record Proto { pub v Int }
+impl Proto { pub pure fn new(v Int) Proto { Proto { v } } }
+@ffi.export("c_proto_read")
+@verify.lean("proofs/lean4/Proto.lean#read_ok")
+@deny(wildcard_match)
+pub fn c_proto_read(p Proto) Int { p.v }
+@allow(procedural_api)
+@verify.lean("proofs/lean4/Proto.lean#helper_ok")
+@deny(wildcard_match)
+pub pure fn allowed_helper(p Proto) Int { p.v }
+@verify.model_check(name = "direct_proto", init = init_p)
+@deny(wildcard_match)
+pub pure fn direct_proto_step(p Proto, ev Int) Result[Proto, Text] { discard ev; Ok(p) }
+pub record HarnessState { pub n Int }
+pub pure fn init_h() HarnessState { HarnessState { n = 0 } }
+pub pure fn harness_helper(s HarnessState) Int { s.n }
+@verify.model_check(name = "stacked_harness", init = init_h)
+@deny(wildcard_match)
+impl StateMachine for HarnessState {
+    pub pure fn step(self, ev Int) Result[HarnessState, Text] { discard ev; Ok(self) }
+}
+"""
+    assert len(linter.lint_file(fid, stacked_exempt_src)) == 0
+    assert len(oop_linter.lint_file(fid, stacked_exempt_src)) == 0
+
+    // Unexempted procedural mirror carrying `@verify.lean` + `@deny(wildcard_match)` MUST still be caught by S020!
+    let unexempt_lean_mirror = """pub record Widget { pub v Int }
+impl Widget { pub pure fn new(v Int) Widget { Widget { v } } }
+@verify.lean("proofs/lean4/Widget.lean#get_ok")
+@deny(wildcard_match)
+pub pure fn widget_get(w Widget) Int { w.v }
+"""
+    let f_wm = linter.lint_file(fid, unexempt_lean_mirror)
+    assert len(f_wm) == 1 && f_wm[0].rule_id == "S020" && f_wm[0].message.contains("widget_get")
 }
 
 @test

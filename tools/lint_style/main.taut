@@ -1,7 +1,7 @@
 // tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S041`).
 //
 // Usage:
-//   lint_style [--fix] [--sarif] [--rules S001,S003,...] [--exclude <substr>] [--list-rules] <dir_or_file>...
+//   lint_style [--fix] [--sarif] [--deny-warnings] [--rules S001,S003,...] [--exclude <substr>] [--list-rules] <dir_or_file>...
 
 import cli_kit
 import diag
@@ -228,6 +228,7 @@ pub fn main() Int {
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S003)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("exclude", "", "SUBSTR", "Exclude paths containing SUBSTR"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("list-rules", "", "List all registered style rules and exit"))
@@ -258,6 +259,7 @@ pub fn main() Int {
 
     let fix_mode = pa.has_flag("fix")
     let sarif_mode = pa.has_flag("sarif")
+    let deny_warnings = pa.has_flag("deny-warnings")
     let excludes = pa.get_values("exclude")
 
     let linter = match pa.get_value("rules") {
@@ -314,7 +316,8 @@ pub fn main() Int {
     var total_files = 0
     var total_fixes = 0
     var fixed_files = 0
-    var total_findings = 0
+    var total_errors = 0
+    var total_warnings = 0
 
     for _, dk in dir_order {
         let grp = dir_files.get(dk) ?? []
@@ -363,7 +366,11 @@ pub fn main() Int {
 
         let findings = linter.lint_package(fids, srcs)
         for _, f in findings {
-            if total_findings < 1000000000 { total_findings += 1 }
+            if f.severity == diag.Severity.Error {
+                if total_errors < 1000000000 { total_errors += 1 }
+            } else {
+                if total_warnings < 1000000000 { total_warnings += 1 }
+            }
             if sarif_mode {
                 sarif_eng.add_finding(f)
             } else {
@@ -372,23 +379,33 @@ pub fn main() Int {
                     Some(sf) => sf.path
                     None => "<unknown>"
                 }
-                io.eprintln(f"{fpath}:{lc.line}: [{f.rule_id}] {f.message}")
+                io.eprintln(f"{fpath}:{lc.line}: {f.severity.label()}[{f.rule_id}] {f.message}")
             }
         }
     }
 
+    let failed = total_errors > 0 || (deny_warnings && total_warnings > 0)
+
     if sarif_mode {
         let sarif = sarif_eng.to_sarif("taut-lint-style", "0.2.0", "https://github.com/taut-lang/taut-kit")
         io.println(sarif.to_json(sm))
-        return if total_findings == 0 { 0 } else { 1 }
+        return if failed { 1 } else { 0 }
     }
 
     if fix_mode && total_fixes > 0 {
         io.println(f"STYLE LINT FIX: applied {total_fixes} fix(es) across {fixed_files} file(s)")
     }
-    if total_findings > 0 {
-        io.eprintln(f"STYLE LINT FAIL: {total_findings} violation(s) across {total_files} file(s)")
+    if failed {
+        io.eprintln(
+            f"STYLE LINT FAIL: {total_errors} error(s), {total_warnings} warning(s) across {total_files} file(s)"
+        )
         return 1
+    }
+    if total_warnings > 0 {
+        io.println(
+            f"STYLE LINT PASS: 0 error(s), {total_warnings} warning(s) across {total_files} file(s)"
+        )
+        return 0
     }
     io.println(f"STYLE LINT PASS: 0 violation(s) across {total_files} file(s)")
     0

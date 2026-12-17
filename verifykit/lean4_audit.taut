@@ -1070,6 +1070,41 @@ pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text] {
     out
 }
 
+/// Verifies fail-closed that a comment-stripped Lean 4 file contains zero forbidden soundness
+/// tokens (`sorry`/`admit`/`axiom`/...) and declares every theorem referenced by `@verify.lean`
+/// or legacy `@verify.pin` annotations (matching either exact or namespace-qualified names).
+pub pure fn verify_pinned_lean_theorems(
+    clean_lean_src Text,
+    required_theorems List[Text],
+    context Text,
+) Result[Bool, Text] {
+    match find_forbidden_lean_token(clean_lean_src) {
+        Some(tok) => {
+            return Err(f"forbidden Lean 4 soundness token `{tok}` found in {context}")
+        }
+        None => {}
+    }
+    let declared = extract_declared_lean_theorems(clean_lean_src)
+    for _, raw_thm in required_theorems {
+        let thm = raw_thm.trim()
+        if thm.is_empty() {
+            return Err(f"empty pinned Lean 4 theorem reference in {context}")
+        }
+        let suffix = f".{thm}"
+        var matched = false
+        for _, decl in declared {
+            if decl == thm || decl.ends_with(suffix) {
+                matched = true
+                break
+            }
+        }
+        if !matched {
+            return Err(f"pinned Lean 4 theorem `{thm}` not declared in {context}")
+        }
+    }
+    Ok(true)
+}
+
 pub pure fn is_allowed_lean_axiom(ax Text) Bool {
     ax.match("propext" | "Classical.choice" | "Quot.sound")
 }

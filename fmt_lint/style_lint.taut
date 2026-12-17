@@ -132,7 +132,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S012" => ["s012", "prefer_try_propagate", "all", "style"]
         "S020" => ["s020", "no_oop_procedural_mirror", "procedural_api", "oop001", "oop002", "all", "style"]
         "S040" => ["s040", "no_redundant_invariant_check", "redundant_check", "w0451", "all", "style"]
-        "S041" => ["s041", "no_legacy_strict_overflow_flag", "syn002", "all", "style"]
+        "S041" => ["s041", "no_legacy_strict_overflow_flag", "syn002", "legacy_verify_pin", "legacy_strict_match", "verify_consolidation", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -292,7 +292,7 @@ impl StyleLinter {
             ).with_enabled(false),
             LintRule.new(
                 "S041",
-                f"no-legacy-strict-overflow-flag: disallow retired `{retired_ovf}` flags, retired `mutate <x> {{ ... }}`, and deprecated `@verify.induct`",
+                f"no-legacy-strict-overflow-flag: disallow retired `{retired_ovf}` flags, `mutate <x> {{ ... }}`, and `@verify.induct` (Error); warn on legacy `@verify.pin` -> `@verify.lean` and `@verify.strict_match` -> `@deny(wildcard_match)`",
                 diag.Severity.Error,
             ),
         ]

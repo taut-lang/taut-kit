@@ -53,25 +53,72 @@ pure fn sl_check_s041(
             }
         }
 
-        // Deprecated `@verify.induct` attribute
-        if tk == "@" && i + 3 < nt
-            && toks[i + 1].text == "verify" && toks[i + 2].text == "." && toks[i + 3].text == "induct" {
-            let st = tok.start
-            let ed = toks[i + 3].end
-            if fid >= 0 && st >= 0 && ed >= st
-                && !sl_is_suppressed("S041", st, tok.line, comment_allows, range_allows) {
-                findings.push(
-                    LintFinding.new(
-                        "S041",
-                        diag.Severity.Warning,
-                        "deprecated `@verify.induct` attribute (structurally well-founded recursion uses automatic induction)",
-                        diag.Span.new(fid, st, ed),
-                        "remove `@verify.induct`",
-                    )
-                )
+        // Retired / transitional `@verify.*` attributes (supports `@verify.<leaf>` and `@<ns>.verify.<leaf>`)
+        if tk == "@" && i + 3 < nt {
+            var leaf_idx = -1
+            if toks[i + 1].text == "verify" && toks[i + 2].text == "." && toks[i + 3].kind == STK_IDENT {
+                leaf_idx = i + 3
+            } else if i + 5 < nt
+                && toks[i + 1].kind == STK_IDENT
+                && toks[i + 2].text == "."
+                && toks[i + 3].text == "verify"
+                && toks[i + 4].text == "."
+                && toks[i + 5].kind == STK_IDENT {
+                leaf_idx = i + 5
             }
-            i += 4
-            continue
+            if leaf_idx > i {
+                let leaf = toks[leaf_idx].text
+                let st = tok.start
+                let ed = toks[leaf_idx].end
+                if leaf == "induct" {
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S041", st, tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S041",
+                                diag.Severity.Error,
+                                "retired `@verify.induct` attribute (structurally well-founded recursion uses automatic induction)",
+                                diag.Span.new(fid, st, ed),
+                                "remove `@verify.induct`",
+                            )
+                        )
+                    }
+                    i = leaf_idx + 1
+                    continue
+                }
+                if leaf == "pin" {
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S041", st, tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S041",
+                                diag.Severity.Warning,
+                                "legacy `@verify.pin(...)` attribute; prefer canonical `@verify.lean(\"path/File.lean#thm\")`",
+                                diag.Span.new(fid, st, ed),
+                                "prefer `@verify.lean(\"path/File.lean#thm\")`",
+                            )
+                        )
+                    }
+                    i = leaf_idx + 1
+                    continue
+                }
+                if leaf == "strict_match" {
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S041", st, tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S041",
+                                diag.Severity.Warning,
+                                "legacy `@verify.strict_match` attribute; prefer canonical `@deny(wildcard_match)`",
+                                diag.Span.new(fid, st, ed),
+                                "prefer `@deny(wildcard_match)`",
+                            )
+                        )
+                    }
+                    i = leaf_idx + 1
+                    continue
+                }
+            }
         }
 
         i += 1

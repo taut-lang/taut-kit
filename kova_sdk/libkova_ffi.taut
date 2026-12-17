@@ -373,27 +373,13 @@ pure fn copy_bytes_prefix(src Bytes, count Int) Bytes {
 pure fn read_u32_le_bytes(buf Bytes, off Int) Int {
     let n = len(buf)
     if off < 0 || off > 1000000000 || off + 4 > n { return 0 }
-    let b0 = buf[off].as(Int)
-    let b1 = buf[off + 1].as(Int)
-    let b2 = buf[off + 2].as(Int)
-    let b3 = buf[off + 3].as(Int)
-    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    buf.read_u32_le(off).as(Int)
 }
 
 pure fn read_i64_le_bytes(buf Bytes, off Int) Int {
     let n = len(buf)
     if off < 0 || off > 1000000000 || off + 8 > n { return 0 }
-    let b0 = buf[off].as(UInt64)
-    let b1 = buf[off + 1].as(UInt64)
-    let b2 = buf[off + 2].as(UInt64)
-    let b3 = buf[off + 3].as(UInt64)
-    let b4 = buf[off + 4].as(UInt64)
-    let b5 = buf[off + 5].as(UInt64)
-    let b6 = buf[off + 6].as(UInt64)
-    let b7 = buf[off + 7].as(UInt64)
-    let lo = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)
-    let hi = b4 | (b5 << 8u64) | (b6 << 16u64) | (b7 << 24u64)
-    (lo | (hi << 32u64)).wrapping_as(Int)
+    buf.read_u64_le(off).wrapping_as(Int)
 }
 
 fn copy_raw_ptr_to_bytes(raw_addr Int, count Int) Bytes {

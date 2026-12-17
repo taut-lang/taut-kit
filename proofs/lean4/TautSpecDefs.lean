@@ -533,7 +533,7 @@ def SuspendEffect_tag (self : SuspendEffect) : Int :=
 
 -- Taut Obligation: SuspendEffect_tag::ensures_0 [ensures] sha256=cf4b39d7d99efab0
 theorem taut_obl_SuspendEffect_tag_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_tag self); ((result ≥ 0) ∧ (result ≤ 2))) := by
-  cases self <;> decide
+  cases self <;> dsimp only [SuspendEffect_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def SuspendEffect_from_tag (v : Int) : (Option SuspendEffect) :=
   (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)
@@ -546,7 +546,7 @@ def CoroModel_tag (self : CoroModel) : Int :=
 
 -- Taut Obligation: CoroModel_tag::ensures_0 [ensures] sha256=5a1167258722ed19
 theorem taut_obl_CoroModel_tag_ensures_0 (self : CoroModel) : (let result := (CoroModel_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
-  cases self <;> decide
+  cases self <;> dsimp only [CoroModel_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def CoroModel_from_tag (v : Int) : (Option CoroModel) :=
   (match v with | 0 => (Option.some CoroModel.PullBased) | 1 => (Option.some CoroModel.MvsPushBased) | _ => Option.none)
@@ -559,7 +559,7 @@ def SuspendEffect_to_int (self : SuspendEffect) : Int :=
 
 -- Taut Obligation: SuspendEffect_to_int::ensures_0 [ensures] sha256=8eb2c1d81eeb0069
 theorem taut_obl_SuspendEffect_to_int_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_to_int self); ((result ≥ 0) ∧ (result ≤ 2))) := by
-  cases self <;> decide
+  cases self <;> dsimp only [SuspendEffect_to_int] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def SuspendEffect_from_int (v : Int) : SuspendEffect :=
   (if (v ≤ 0) then SuspendEffect.Plain else (if (v ≥ 2) then SuspendEffect.MaySuspend else SuspendEffect.StaticParam))
@@ -595,27 +595,24 @@ def coro_align8 (off : Int) : Int :=
 
 -- Taut Obligation: coro_align8::ensures_0 [ensures] sha256=327f5103e14220d1
 theorem taut_obl_coro_align8_ensures_0 (off : Int) (h_req_0 : ((off ≥ 0) ∧ (off ≤ 1000000000))) : (let result := (coro_align8 off); (((result ≥ off) ∧ (result < (off + 8))) ∧ ((result % 8) = 0))) := by
-  dsimp only [coro_align8]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
-  repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
+  dsimp only [coro_align8] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def coro_ptr_prefix_advance (cursor : Int) (slot_size : Int) : Int :=
   (let next := (cursor + slot_size); let r := (next % 8); (if (r = 0) then next else (next + (8 - r))))
 
 -- Taut Obligation: coro_ptr_prefix_advance::ensures_0 [ensures] sha256=ebd8348d72439a04
 theorem taut_obl_coro_ptr_prefix_advance_ensures_0 (cursor : Int) (slot_size : Int) (h_req_0 : ((((cursor ≥ 0) ∧ (cursor ≤ 1000000000)) ∧ (slot_size ≥ 1)) ∧ (slot_size ≤ 1000000))) : (let result := (coro_ptr_prefix_advance cursor slot_size); (((result ≥ (cursor + slot_size)) ∧ (result < ((cursor + slot_size) + 8))) ∧ ((result % 8) = 0))) := by
-  dsimp only [coro_ptr_prefix_advance]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
-  repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
+  dsimp only [coro_ptr_prefix_advance] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def coro_nonptr_offset (ptrdata_bytes : Int) (rel_off : Int) : Int :=
   (ptrdata_bytes + rel_off)
 
 -- Taut Obligation: coro_nonptr_offset::ensures_0 [ensures] sha256=212cebe016923d5a
 theorem taut_obl_coro_nonptr_offset_ensures_0 (ptrdata_bytes : Int) (rel_off : Int) (h_req_0 : ((((ptrdata_bytes ≥ 0) ∧ (ptrdata_bytes ≤ 1000000000)) ∧ (rel_off ≥ 0)) ∧ (rel_off ≤ 1000000000))) : (let result := (coro_nonptr_offset ptrdata_bytes rel_off); ((result ≥ ptrdata_bytes) ∧ (result = (ptrdata_bytes + rel_off)))) := by
-  dsimp only [coro_nonptr_offset]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
-  repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
+  dsimp only [coro_nonptr_offset] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def coro_slots_disjoint (mask_a : Int) (mask_b : Int) : Bool :=
   ((tautBand mask_a mask_b) == 0)
@@ -637,24 +634,21 @@ def coro_suspend_lattice_join (a : Int) (b : Int) : Int :=
 
 -- Taut Obligation: coro_suspend_lattice_join::ensures_0 [ensures] sha256=425c39ce5564ee45
 theorem taut_obl_coro_suspend_lattice_join_ensures_0 (a : Int) (b : Int) (h_req_0 : ((((a ≥ 0) ∧ (a ≤ 2)) ∧ (b ≥ 0)) ∧ (b ≤ 2))) : (let result := (coro_suspend_lattice_join a b); (((result ≥ a) ∧ (result ≥ b)) ∧ (result ≤ 2))) := by
-  dsimp only [coro_suspend_lattice_join]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
-  repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
+  dsimp only [coro_suspend_lattice_join] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def coro_static_param_barrier (callee_eff : Int) (callback_eff : Int) : Int :=
   (if (callee_eff = 1) then callback_eff else (if (callee_eff ≥ callback_eff) then callee_eff else callback_eff))
 
 -- Taut Obligation: coro_static_param_barrier::ensures_0 [ensures] sha256=67997b7ef6fa631d
 theorem taut_obl_coro_static_param_barrier_ensures_0 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((result ≥ 0) ∧ (result ≤ 2))) := by
-  dsimp only [coro_static_param_barrier]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
-  repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
+  dsimp only [coro_static_param_barrier] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 -- Taut Obligation: coro_static_param_barrier::ensures_1 [ensures] sha256=0a6fea1bea4d02cc
 theorem taut_obl_coro_static_param_barrier_ensures_1 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((callee_eff = 1) → (result = callback_eff))) := by
-  dsimp only [coro_static_param_barrier]
-  try simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, and_true, true_and] at *
-  repeat (first | omega | split | decide | (intro _h; exact _h) | trivial)
+  dsimp only [coro_static_param_barrier] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
 def coro_pack_frame_header (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) : Int :=
   (tautBor (tautBor (tautBor (tautBor (tautShl (tautBand ptr_slots 4095) 19) (tautShl (tautBand try_sync 1) 18)) (tautShl (tautBand is_movable 1) 17)) (tautShl (tautBand is_mvs_push 1) 16)) (tautBand state_id 65535))
