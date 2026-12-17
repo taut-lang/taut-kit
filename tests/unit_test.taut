@@ -1765,11 +1765,14 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let s020_neg = "pub record Gizmo { pub x Int }\nimpl Gizmo { pub pure fn new(x Int) Gizmo { Gizmo { x } } }\npub pure fn add(a Int, b Int) Int { a + b }\n"
     assert len(linter.lint_file(fid, s020_neg)) == 0
 
-    // 9. S041 (retired flag / mutate / @verify.induct): positive + negative
+    // 9. S041 (retired flag / mutate / @verify.induct as Error; legacy @verify.pin / @verify.strict_match as Warning)
     let retired_ovf = f"--strict-{"overflow"}"
     let s041_pos = f"let f = \"{retired_ovf}\"\nmutate rec {{ rec.x = 1 }}\n@verify.induct\npub pure fn g(n Int) Int {{ n }}\n"
     let f_s041 = linter.lint_file(fid, s041_pos)
     assert len(f_s041) == 3 && f_s041[0].rule_id == "S041" && f_s041[1].rule_id == "S041" && f_s041[2].rule_id == "S041"
+    assert f_s041[0].severity == diag.Severity.Error
+    assert f_s041[1].severity == diag.Severity.Error
+    assert f_s041[2].severity == diag.Severity.Error
     assert len(linter.lint_file(fid, "let mutate = 1\n")) == 0
 
     // 10. Comment / string / f-string / c-string / b-string / raw-string / suppression safety (ZERO false positives!)
@@ -1818,4 +1821,201 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
         }
         Err(_) => { assert false }
     }
+}
+
+@test
+fn test_verify_lean_step_b_pins_and_style_parity() {
+    // 1. `PinAttrSpec.try_parse`: canonical `@verify.lean`, legacy `@verify.pin`, non-pin ignores & fail-closed errors
+    match verifykit.PinAttrSpec.try_parse("@verify.lean(\"proofs/lean4/Foo.lean#add_ok\")") {
+        Ok(Some(spec)) => {
+            assert spec.proof_ref == "proofs/lean4/Foo.lean#add_ok"
+            assert spec.lean_file == Some("proofs/lean4/Foo.lean")
+            assert spec.lean_theorem == Some("add_ok")
+            assert spec.is_lean_target() && spec.is_canonical_lean() && !spec.is_legacy_pin()
+        }
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@lean(\"proofs/lean4/Foo.lean#add_ok\")") {
+        Ok(Some(spec)) => { assert spec.is_canonical_lean() && spec.lean_theorem == Some("add_ok") }
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@std.verify.lean(\"proofs/lean4/Foo.lean#add_ok\")") {
+        Ok(Some(spec)) => { assert spec.is_canonical_lean() && spec.lean_file == Some("proofs/lean4/Foo.lean") }
+        _ => { assert false }
+    }
+    // Inline tactic & named local-bridge `@verify.lean` MUST NOT be mistaken for source pins (taut#365 parity)!
+    match verifykit.PinAttrSpec.try_parse("@verify.lean(by = \"omega\")") {
+        Ok(None) => {}
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@verify.lean(proof = \"proofs/lean4/Foo.lean\", theorem = \"add_ok\")") {
+        Ok(None) => {}
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@verify.lean(\"proofs/lean4/Foo.lean\")") {
+        Ok(None) => {}
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@deny(wildcard_match)") {
+        Ok(None) => {}
+        _ => { assert false }
+    }
+    // Legacy `@verify.pin` parity (positional, named, custom non-Lean ref, and fail-closed malformed rejection)
+    match verifykit.PinAttrSpec.try_parse("@verify.pin(\"proofs/lean4/Foo.lean#add_ok\")") {
+        Ok(Some(spec)) => {
+            assert spec.proof_ref == "proofs/lean4/Foo.lean#add_ok"
+            assert spec.lean_file == Some("proofs/lean4/Foo.lean")
+            assert spec.lean_theorem == Some("add_ok")
+            assert spec.is_legacy_pin() && !spec.is_canonical_lean()
+        }
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@verify.pin(proof = \"proofs/lean4/Foo.lean\", theorem = \"mul_ok\")") {
+        Ok(Some(spec)) => {
+            assert spec.proof_ref == "proofs/lean4/Foo.lean#mul_ok"
+            assert spec.lean_file == Some("proofs/lean4/Foo.lean")
+            assert spec.lean_theorem == Some("mul_ok")
+        }
+        _ => { assert false }
+    }
+    match verifykit.PinAttrSpec.try_parse("@verify.pin(\"Lean4:CustomRef\")") {
+        Ok(Some(spec)) => {
+            assert spec.proof_ref == "Lean4:CustomRef" && spec.lean_file == None && spec.lean_theorem == None
+        }
+        _ => { assert false }
+    }
+    assert verifykit.PinAttrSpec.try_parse("@verify.pin()").is_err()
+    assert verifykit.PinAttrSpec.try_parse("@verify.pin(\"\")").is_err()
+    assert verifykit.PinAttrSpec.try_parse("@verify.pin(theorem = \"only_thm\")").is_err()
+    assert verifykit.PinAttrSpec.try_parse("@verify.pin(unknown = \"x\")").is_err()
+
+    // 2. Source discovery, canonical token hashing, manifest verification & negative/tamper controls
+    let make_src = |thm1 Text, deny_line Text, body1 Text, body2 Text, body3 Text| {
+        f"// @verify.lean(\"proofs/lean4/Foo.lean#commented_out\")\n@verify.lean(\"proofs/lean4/Foo.lean#{thm1}\")\n{deny_line}pub pure fn core_add(x Int) Int {{\n    {body1}\n}}\n\n@verify.lean(by = \"omega\")\npub pure fn inline_only(x Int) Int {{\n    x + 1\n}}\n\n@verify.pin(proof = \"proofs/lean4/Foo.lean\", theorem = \"mul_ok\")\npub pure fn legacy_mul(x Int) Int {{\n    {body2}\n}}\n\npub record Calc {{\n    pub base Int\n}}\n\nimpl Calc {{\n    @verify.lean(\"proofs/lean4/Foo.lean#calc_step_ok\")\n    pub pure fn step(self, x Int) Int {{\n        {body3}\n    }}\n}}\n"
+    }
+    let src = make_src("add_ok", "@deny(wildcard_match)\n", "x + 1", "x * 2", "self.base + x")
+    let disc = match verifykit.PinManifest.discover_in_source("spec.taut", src) {
+        Ok(xs) => xs
+        Err(_) => {
+            assert false
+            []
+        }
+    }
+    assert len(disc) == 3
+    assert disc[0].fn_name == "core_add" && disc[0].spec.proof_ref == "proofs/lean4/Foo.lean#add_ok"
+    assert disc[0].spec.is_canonical_lean()
+    assert disc[1].fn_name == "legacy_mul" && disc[1].spec.proof_ref == "proofs/lean4/Foo.lean#mul_ok"
+    assert disc[1].spec.is_legacy_pin()
+    assert disc[2].fn_name == "Calc.step" && disc[2].spec.proof_ref == "proofs/lean4/Foo.lean#calc_step_ok"
+    assert disc[2].spec.is_canonical_lean()
+
+    let h_add = verifykit.hash_fn_tokens(src, "core_add").unwrap_or("")
+    let h_mul = verifykit.hash_fn_tokens(src, "legacy_mul").unwrap_or("")
+    let h_step = verifykit.hash_fn_tokens(src, "Calc.step").unwrap_or("")
+    assert h_add.len() == 64 && h_mul.len() == 64 && h_step.len() == 64
+
+    let manifest = f"spec.taut::core_add {h_add} proofs/lean4/Foo.lean#add_ok\nspec.taut::legacy_mul {h_mul} proofs/lean4/Foo.lean#mul_ok\nspec.taut::Calc.step {h_step} proofs/lean4/Foo.lean#calc_step_ok\n"
+    match verifykit.PinManifest.verify_source_pins("spec.taut", src, manifest, "pins.txt") {
+        Ok(rep) => { assert rep.is_ok() && rep.total == 3 && rep.matched == 3 && rep.mismatched == 0 }
+        Err(_) => { assert false }
+    }
+
+    // Reformatting/comment edit MUST preserve exact manifest match
+    let reformatted = make_src("add_ok", "@deny(wildcard_match)\n", "/* ok */ x+1", "x * 2", "self.base + x")
+    match verifykit.PinManifest.verify_source_pins("spec.taut", reformatted, manifest, "pins.txt") {
+        Ok(rep) => { assert rep.is_ok() && rep.matched == 3 }
+        Err(_) => { assert false }
+    }
+
+    // Tamper 1: 1-token body edit on `@verify.lean` fn fails closed
+    let tamper_body = make_src("add_ok", "@deny(wildcard_match)\n", "x + 2", "x * 2", "self.base + x")
+    match verifykit.PinManifest.verify_source_pins("spec.taut", tamper_body, manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+
+    // Tamper 2: removing `@deny(wildcard_match)` from `@verify.lean` fn fails closed
+    let tamper_deny = make_src("add_ok", "", "x + 1", "x * 2", "self.base + x")
+    match verifykit.PinManifest.verify_source_pins("spec.taut", tamper_deny, manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+
+    // Tamper 3: editing theorem target in `@verify.lean(...)` fails closed
+    let tamper_ref = make_src("other_ok", "@deny(wildcard_match)\n", "x + 1", "x * 2", "self.base + x")
+    match verifykit.PinManifest.verify_source_pins("spec.taut", tamper_ref, manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+
+    // Tamper 4: 1-token edit on legacy `@verify.pin` fn fails closed
+    let tamper_legacy = make_src("add_ok", "@deny(wildcard_match)\n", "x + 1", "x * 3", "self.base + x")
+    match verifykit.PinManifest.verify_source_pins("spec.taut", tamper_legacy, manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+
+    // Tamper 5: 1-token edit on `impl` method `Calc.step` fails closed
+    let tamper_method = make_src("add_ok", "@deny(wildcard_match)\n", "x + 1", "x * 2", "self.base - x")
+    match verifykit.PinManifest.verify_source_pins("spec.taut", tamper_method, manifest, "pins.txt") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+
+    // 3. Lean 4 theorem cross-check for discovered `@verify.lean` / `@verify.pin` targets
+    let clean_lean = verifykit.strip_lean_comments(
+        "namespace Foo\ntheorem add_ok : True := trivial\ntheorem mul_ok : True := trivial\ntheorem calc_step_ok : True := trivial\nend Foo\n"
+    )
+    assert verifykit.verify_pinned_lean_theorems(
+        clean_lean,
+        ["add_ok", "Foo.mul_ok", "calc_step_ok"],
+        "Foo.lean"
+    ).is_ok()
+    match verifykit.verify_pinned_lean_theorems(clean_lean, ["missing_thm"], "Foo.lean") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("not declared") }
+    }
+    let sorry_lean = verifykit.strip_lean_comments("theorem add_ok : True := by sorry\n")
+    match verifykit.verify_pinned_lean_theorems(sorry_lean, ["add_ok"], "Foo.lean") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("forbidden") }
+    }
+
+    // 4. `StyleLinter`: canonical `@verify.lean` & `@deny(wildcard_match)` pass cleanly;
+    //    legacy `@verify.pin` & `@verify.strict_match` emit transitional Warnings (NOT Errors!)
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+    let canonical_src = """@verify.lean("proofs/lean4/Foo.lean#add_ok")
+@deny(wildcard_match)
+pub pure fn canon_add(x Int) Int { x + 1 }
+
+@verify.lean(by = "omega")
+@deny(E0302)
+pub pure fn canon_tactic(x Int) Int { x + 1 }
+"""
+    assert len(linter.lint_file(fid, canonical_src)) == 0
+
+    let legacy_src = """@verify.pin("proofs/lean4/Foo.lean#add_ok")
+@verify.strict_match
+pub pure fn old_fn(x Int) Int { x + 1 }
+@std.verify.pin("proofs/lean4/Foo.lean#add_ok")
+pub pure fn old_qfn(x Int) Int { x + 1 }
+"""
+    let f_leg = linter.lint_file(fid, legacy_src)
+    assert len(f_leg) == 3
+    assert f_leg[0].rule_id == "S041" && f_leg[0].severity == diag.Severity.Warning
+    assert f_leg[0].message.contains("@verify.lean")
+    assert f_leg[1].rule_id == "S041" && f_leg[1].severity == diag.Severity.Warning
+    assert f_leg[1].message.contains("@deny(wildcard_match)")
+    assert f_leg[2].rule_id == "S041" && f_leg[2].severity == diag.Severity.Warning
+    assert f_leg[2].message.contains("@verify.lean")
+
+    // Comments/strings mentioning legacy attributes and explicit suppressions produce 0 findings
+    let suppressed_src = """// @verify.pin("x.lean#y") @verify.strict_match
+let doc = "@verify.pin @verify.strict_match"
+@verify.pin("proofs/lean4/Foo.lean#add_ok") // lint:allow(legacy_verify_pin)
+@verify.strict_match // lint:allow(legacy_strict_match)
+pub pure fn sup_fn(x Int) Int { x + 1 }
+"""
+    assert len(linter.lint_file(fid, suppressed_src)) == 0
 }
