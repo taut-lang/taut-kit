@@ -1,0 +1,7 @@
+// kova_sdk/facade.taut — Backwards-Compatible Re-Export Facade of Pure `kova_kbc`.
+//
+// Preserves 100% source compatibility for all downstream `import taut_kit.kova_sdk` consumers while
+// keeping the pure zero-OS/zero-FFI/zero-crypto `.kbc` v1 binary SSA IR & KIR stack isolated in
+// `kova_kbc/` for minimal-closure importers (`import taut_kit.kova_kbc`).
+
+pub import kova_kbc.*

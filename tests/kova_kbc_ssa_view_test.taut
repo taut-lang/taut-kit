@@ -1,0 +1,280 @@
+// tests/kova_kbc_ssa_view_test.taut — Unit Tests for Pure `kova_kbc` Minimal-Closure Package,
+// Single-Source-of-Truth Read-Only SSA View on `KbcBuilder`/`KbcModuleBuilder`, and `kova_sdk` Re-Export Parity.
+
+import kova_kbc
+import kova_sdk
+
+pure fn inspect_as_sdk_builder(fb kova_sdk.KbcBuilder) Int {
+    fb.block_count()
+}
+
+/// Pure CFG & SSA edge arity verifier operating directly on `kova_kbc.KbcBuilder` with ZERO local mirror lists.
+pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[Int, Text] {
+    let nb = fb.block_count()
+    if nb <= 0 {
+        return Err("empty function")
+    }
+    var visited = List.filled(nb, false)
+    var bfs List[Int] = [0]
+    visited[0] = true
+    var qh = 0
+    var inst_total = 0
+    while qh < len(bfs) {
+        let bb = bfs[qh]
+        qh += 1
+        let insts = fb.block_insts(bb)
+        assert len(insts) == fb.block_inst_count(bb)
+        inst_total += len(insts)
+        let term = match fb.block_terminator(bb) {
+            Some(t) => t
+            None => { return Err(f"block bb{bb} missing terminator") }
+        }
+        assert term.is_terminator()
+        let lop = term.op.as(Int)
+        if lop == kova_kbc.K_OP_JMP {
+            let tgt = term.extra.as(Int)
+            let arg_start = term.a0.as(Int)
+            let arg_cnt = term.a1.as(Int)
+            if tgt < 0 || tgt >= nb {
+                return Err(f"jmp target bb{tgt} out of bounds")
+            }
+            if arg_cnt != fb.block_param_count(tgt) {
+                return Err(f"jmp arg count {arg_cnt} != bb{tgt} param count")
+            }
+            var k = 0
+            while k < arg_cnt {
+                let av = fb.pool_vid(arg_start + k)
+                if av < 0 || av >= fb.vreg_count() {
+                    return Err(f"invalid jmp arg vreg {av}")
+                }
+                k += 1
+            }
+            if !visited[tgt] {
+                visited[tgt] = true
+                bfs.push(tgt)
+            }
+        } else if lop == kova_kbc.K_OP_BR {
+            let br = match fb.br_desc(term.a1.as(Int)) {
+                Some(d) => d
+                None => { return Err("missing branch descriptor") }
+            }
+            let tb = br.tbb.as(Int)
+            let fbb = br.fbb.as(Int)
+            if tb < 0 || tb >= nb || fbb < 0 || fbb >= nb {
+                return Err("branch target out of bounds")
+            }
+            if (br.tcnt.as(Int)) != fb.block_param_count(tb) || (br.fcnt.as(Int)) != fb.block_param_count(fbb) {
+                return Err("branch edge arg count mismatch")
+            }
+            if !visited[tb] {
+                visited[tb] = true
+                bfs.push(tb)
+            }
+            if !visited[fbb] {
+                visited[fbb] = true
+                bfs.push(fbb)
+            }
+        } else if lop == kova_kbc.K_OP_SWITCH {
+            let sw = match fb.switch_desc(term.a1.as(Int)) {
+                Some(d) => d
+                None => { return Err("missing switch descriptor") }
+            }
+            let db = sw.def_bb.as(Int)
+            if db < 0 || db >= nb {
+                return Err("switch default out of bounds")
+            }
+            if !visited[db] {
+                visited[db] = true
+                bfs.push(db)
+            }
+            let sbbs = fb.switch_bbs()
+            let st = sw.start.as(Int)
+            let cnt = sw.cnt.as(Int)
+            var ci = 0
+            while ci < cnt {
+                let cbb = sbbs[st + ci].as(Int)
+                if cbb < 0 || cbb >= nb {
+                    return Err("switch case out of bounds")
+                }
+                if !visited[cbb] {
+                    visited[cbb] = true
+                    bfs.push(cbb)
+                }
+                ci += 1
+            }
+        }
+    }
+    Ok(inst_total)
+}
+
+@test
+fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
+    // 1. Build a multi-block SSA function with block params, constants, branch args, select, and switch
+    var fb = kova_kbc.KbcBuilder.new(
+        "ssa_view_demo",
+        [kova_kbc.K_TY_PTR, kova_kbc.K_TY_I64, kova_kbc.K_TY_F64],
+        [kova_kbc.K_TY_I64],
+    )
+    .with_calling_conv(kova_kbc.K_CC_FAST)
+    .with_sym_flags(kova_kbc.K_SYM_NO_INLINE)
+
+    assert fb.name() == "ssa_view_demo"
+    assert !fb.is_extern_decl()
+    assert fb.calling_conv() == kova_kbc.K_CC_FAST
+    assert fb.symbol_flags() == kova_kbc.K_SYM_NO_INLINE
+    assert len(fb.param_types()) == 3 && fb.param_types()[0] == kova_kbc.K_TY_PTR
+        && fb.param_types()[1] == kova_kbc.K_TY_I64 && fb.param_types()[2] == kova_kbc.K_TY_F64
+    assert len(fb.ret_types()) == 1 && fb.ret_types()[0] == kova_kbc.K_TY_I64
+    assert fb.cur_block() == kova_kbc.KbcBlockId.entry()
+    assert fb.block_count() == 1
+    assert fb.vreg_count() == 3 && fb.next_vreg() == kova_kbc.KbcVReg.from(3)
+    assert !fb.is_sealed() && !fb.is_block_sealed(0)
+
+    // Entry block parameters
+    assert fb.block_param_count(0) == 3
+    assert fb.block_param_vid(0, 0) == 0 && fb.block_param_vid(0, 1) == 1 && fb.block_param_vid(0, 2) == 2
+    assert fb.block_param_ty(0, 0) == kova_kbc.K_TY_PTR && fb.block_param_ty(0, 1) == kova_kbc.K_TY_I64
+        && fb.block_param_ty(0, 2) == kova_kbc.K_TY_F64
+    assert len(fb.block_param_vids(0)) == 3 && len(fb.block_param_tys(0)) == 3
+
+    let x_vid = fb.param_vid(1)
+    let c0 = fb.const_i64(0)
+    let c42 = fb.const_i64(42)
+    let cf = fb.const_f64(2.5f64)
+    discard cf
+    assert fb.const_count() == 3
+    assert fb.const_at(0).match(Some(0u64))
+    assert fb.const_at(1).match(Some(42u64))
+    assert fb.const_at(2).match(Some(_))
+    assert len(fb.const_pool()) == 3
+
+    let cond = fb.emit_icmp(kova_kbc.K_ICMP_SGT, x_vid, c0)
+    let sel = fb.emit_select(kova_kbc.K_TY_I64, cond, x_vid, c42)
+    let merge_bb = fb.new_block()
+    let merge_phi = fb.add_block_param(merge_bb, kova_kbc.K_TY_I64)
+    let alt_bb = fb.new_block()
+    let alt_phi = fb.add_block_param(alt_bb, kova_kbc.K_TY_I64)
+
+    assert fb.block_count() == 3
+    assert fb.block_param_count(merge_bb) == 1 && fb.block_param_vid(merge_bb, 0) == merge_phi
+        && fb.block_param_ty(merge_bb, 0) == kova_kbc.K_TY_I64
+    assert fb.block_param_count(alt_bb) == 1 && fb.block_param_vid(alt_bb, 0) == alt_phi
+
+    fb.emit_br_args(cond, kova_kbc.K_FLAG_HOT, merge_bb, [sel], alt_bb, [c42])
+    assert fb.is_sealed() && fb.is_block_sealed(0) && !fb.is_block_sealed(merge_bb)
+    assert fb.br_count() == 1 && len(fb.branch_descs()) == 1
+    match fb.br_desc(0) {
+        Some(br) => {
+            assert (br.tbb.as(Int)) == merge_bb && (br.tcnt.as(Int)) == 1
+            assert (br.fbb.as(Int)) == alt_bb && (br.fcnt.as(Int)) == 1
+            assert fb.pool_vid(br.tstart.as(Int)) == sel
+            assert fb.pool_vid(br.fstart.as(Int)) == c42
+        }
+        None => { assert false }
+    }
+
+    // Complete alt_bb (jmp with block arg to merge_bb) and merge_bb (switch -> case/default -> ret)
+    fb.switch_to(alt_bb)
+    assert alt_bb >= 0 && fb.cur_block() == kova_kbc.KbcBlockId.from(alt_bb)
+    fb.emit_jmp_args(merge_bb, [alt_phi])
+    assert fb.is_block_sealed(alt_bb)
+
+    let case0_bb = fb.new_block()
+    let def_bb = fb.new_block()
+    fb.switch_to(merge_bb)
+    fb.emit_switch(merge_phi, def_bb, [0, 42], [case0_bb, case0_bb])
+    assert fb.switch_count() == 1 && len(fb.switch_descs()) == 1
+    assert len(fb.switch_vals()) == 2 && (fb.switch_vals()[0].as(Int)) == 0 && (fb.switch_vals()[1].as(Int)) == 42
+    assert len(fb.switch_bbs()) == 2 && (fb.switch_bbs()[0].as(Int)) == case0_bb
+    match fb.switch_desc(0) {
+        Some(sw) => {
+            assert (sw.def_bb.as(Int)) == def_bb && (sw.start.as(Int)) == 0 && (sw.cnt.as(Int)) == 2
+        }
+        None => { assert false }
+    }
+
+    fb.switch_to(case0_bb)
+    fb.emit_ret1(merge_phi)
+    fb.switch_to(def_bb)
+    fb.emit_ret1(c0)
+
+    // 2. Verify instruction-level inspection & `block_terminator`
+    assert fb.block_inst_count(0) == 6
+    match fb.block_inst(0, 0) {
+        Some(ins) => {
+            assert (ins.op.as(Int)) == kova_kbc.K_OP_CONST_INT
+            assert (ins.ty.as(Int)) == kova_kbc.K_TY_I64
+            assert (ins.mode.as(Int)) == kova_kbc.MK_RAW
+            assert !ins.is_terminator()
+        }
+        None => { assert false }
+    }
+    match fb.block_terminator(0) {
+        Some(t) => {
+            assert (t.op.as(Int)) == kova_kbc.K_OP_BR && (t.flags.as(Int)) == kova_kbc.K_FLAG_HOT
+            assert (t.mode.as(Int)) == kova_kbc.MK_BR && t.is_terminator()
+        }
+        None => { assert false }
+    }
+    assert fb.pool_len() == len(fb.vreg_pool()) && fb.pool_len() >= 7
+
+    // 3. Run mirror-free CFG verifier directly on `fb`
+    match verify_cfg_edges_via_ssa_view(fb) {
+        Ok(total) => { assert total == 10 }
+        Err(_) => { assert false }
+    }
+
+    // 4. Value-semantics encapsulation: mutating returned lists MUST NOT desync `fb`!
+    var insts_copy = fb.block_insts(0)
+    let first_inst = insts_copy[0]
+    insts_copy.push(first_inst)
+    assert len(insts_copy) == 7 && fb.block_inst_count(0) == 6
+
+    var pool_copy = fb.vreg_pool()
+    let orig_pool_len = fb.pool_len()
+    pool_copy.push(999i32)
+    assert fb.pool_len() == orig_pool_len
+
+    var consts_copy = fb.const_pool()
+    consts_copy.push(12345u64)
+    assert fb.const_count() == 3
+
+    // 5. Fail-closed out-of-bounds read-only controls
+    assert fb.block_param_count(-1) == 0 && fb.block_param_count(99) == 0
+    assert fb.block_param_vid(99, 0) == -1 && fb.block_param_ty(99, 0) == -1
+    assert len(fb.block_param_vids(99)) == 0 && len(fb.block_param_tys(99)) == 0
+    assert fb.block_inst_count(-1) == 0 && fb.block_inst_count(99) == 0
+    assert fb.block_inst(99, 0).match(None) && fb.block_inst(0, -1).match(None) && fb.block_inst(0, 99).match(None)
+    assert fb.block_terminator(-1).match(None) && fb.block_terminator(99).match(None)
+    assert !fb.is_block_sealed(-1) && !fb.is_block_sealed(99)
+    assert fb.const_at(-1).match(None) && fb.const_at(99).match(None)
+    assert fb.pool_vid(-1) == -1 && fb.pool_vid(9999) == -1
+    assert fb.br_desc(-1).match(None) && fb.br_desc(99).match(None)
+    assert fb.switch_desc(-1).match(None) && fb.switch_desc(99).match(None)
+
+    // 6. `KbcModuleBuilder` read-only view + encoding + `kova_sdk` re-export type identity!
+    assert inspect_as_sdk_builder(fb) == 5
+    var modb = kova_kbc.KbcModuleBuilder.new("ssa_view_mod")
+    discard modb.add_func(fb)
+    discard modb.add_rodata("ro_tag", Bytes.from_text("OK"), 1)
+    assert modb.func_count() == 1 && len(modb.functions()) == 1
+    assert modb.data_blob_count() == 1 && len(modb.blobs()) == 1
+    match modb.func_at(0) {
+        Some(f0) => { assert f0.name() == "ssa_view_demo" && f0.block_count() == 5 }
+        None => { assert false }
+    }
+    match modb.data_blob_at(0) {
+        Some(b0) => { assert b0.name == "ro_tag" && len(b0.bytes) == 2 }
+        None => { assert false }
+    }
+    assert modb.func_at(-1).match(None) && modb.func_at(9).match(None)
+    assert modb.data_blob_at(-1).match(None) && modb.data_blob_at(9).match(None)
+
+    match modb.encode() {
+        Ok(kbc) => {
+            assert kova_kbc.KbcHeaderInfo.validate(kbc).is_ok()
+            assert kova_sdk.KbcHeaderInfo.validate(kbc).is_ok()
+        }
+        Err(_) => { assert false }
+    }
+}

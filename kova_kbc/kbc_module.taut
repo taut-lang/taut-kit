@@ -1,4 +1,4 @@
-// kova_sdk/kbc_module.taut — Multi-Function `.kbc` v1 Binary Module Encoder, Data-Blob / Relocation Trailer & Header Validator.
+// kova_kbc/kbc_module.taut — Multi-Function `.kbc` v1 Binary Module Encoder, Data-Blob / Relocation Trailer & Header Validator.
 //
 // Serializes `KbcBuilder` functions (including block-param SSA args, `OP_SWITCH`, `OP_SYM_ADDR`, extern decls),
 // static `.rodata`/`.data`/`.bss`/`.tls` blobs with `KbcDataReloc` entries, and `pinned_reg_count` into exact
@@ -60,7 +60,7 @@ impl KbcBuilder {
 
         let cc_word = (self.cc & 65535) | (if self.is_extern { 65536 } else { 0 })
         if self.is_extern {
-            var ext_bytes = Bytes.with_capacity(64)
+            var ext_bytes = Bytes.new(64)
             kbc_push_text_lp(ext_bytes, self.fn_name)
             ext_bytes.push_u32_le(cc_word)
             ext_bytes.push_u32_le(len(self.param_tys))
@@ -236,7 +236,7 @@ impl KbcBuilder {
 
         var flat_pool List[Int32] = []
         let inst_cap = if flat_total > 0 && flat_total <= 67108864 { flat_total * 16 } else { 16 }
-        var inst_bytes = Bytes.with_capacity(inst_cap)
+        var inst_bytes = Bytes.new(inst_cap)
         for oi, ob in order {
             if ob >= 0 && ob < len(self.blk_param_tys) {
                 let ptys = self.blk_param_tys[ob]
@@ -428,7 +428,7 @@ impl KbcBuilder {
         let p_bytes = if len(flat_pool) <= 67108864 { len(flat_pool) * 4 } else { 0 }
         let b_bytes = if nb >= 0 && nb <= 65535 { nb * 16 } else { 0 }
         let i_bytes = if len(inst_bytes) <= 536870912 { len(inst_bytes) } else { 0 }
-        var fn_bytes = Bytes.with_capacity(128 + c_bytes + p_bytes + b_bytes + i_bytes)
+        var fn_bytes = Bytes.new(128 + c_bytes + p_bytes + b_bytes + i_bytes)
         kbc_push_text_lp(fn_bytes, self.fn_name)
         fn_bytes.push_u32_le(cc_word)
         fn_bytes.push_u32_le(len(self.param_tys))
@@ -509,7 +509,15 @@ impl KbcModuleBuilder {
 
     pub pure fn name(self) Text { self.module_name }
     pub pure fn func_count(self) Int { len(self.funcs) }
+    pub pure fn func_at(self, idx Int) Option[KbcBuilder] {
+        if idx >= 0 && idx < len(self.funcs) { Some(self.funcs[idx]) } else { None }
+    }
+    pub pure fn functions(self) List[KbcBuilder] { self.funcs }
     pub pure fn data_blob_count(self) Int { len(self.data_blobs) }
+    pub pure fn data_blob_at(self, idx Int) Option[KbcDataBlob] {
+        if idx >= 0 && idx < len(self.data_blobs) { Some(self.data_blobs[idx]) } else { None }
+    }
+    pub pure fn blobs(self) List[KbcDataBlob] { self.data_blobs }
     pub pure fn pinned_regs(self) Int { self.pinned_reg_count }
 
     pub pure fn add_func(inout self, fb KbcBuilder) KbcFuncId {
@@ -622,7 +630,7 @@ impl KbcModuleBuilder {
         } else {
             KBC_FLAG_EXT_META
         }
-        var kbc = Bytes.with_capacity(64 + nf * 256 + nd * 64)
+        var kbc = Bytes.new(64 + nf * 256 + nd * 64)
         let magic = b"KBC"
         kbc.push(magic[0])
         kbc.push(magic[1])

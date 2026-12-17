@@ -1,5 +1,5 @@
 // tools/lint_oop/main.taut — Pure-Taut OOP-Style & D-54/D-76 Anti-Backsliding CI Gate.
-// Dogfoods `fmt_lint.OopStyleLinter` + `diag.SourceMap` across all 9 `taut-kit` foundation packages.
+// Dogfoods `fmt_lint.OopStyleLinter` + `diag.SourceMap` across all 10 `taut-kit` foundation packages.
 
 import diag
 import fmt_lint
@@ -69,7 +69,36 @@ pub fn main() Int {
     if !lint_pkg_files(linter, sm, "fmt_lint", ["fmt_lint/doc.taut", "fmt_lint/kernels.taut", "fmt_lint/lint.taut", "fmt_lint/oop_lint.taut", "fmt_lint/style_lint.taut"], total_files, total_findings) {
         all_ok = false
     }
-    if !lint_pkg_files(linter, sm, "kova_sdk", ["kova_sdk/kbc_builder.taut", "kova_sdk/kernels.taut", "kova_sdk/kir.taut", "kova_sdk/libkova_ffi.taut", "kova_sdk/target.taut", "kova_sdk/tiered_jit.taut"], total_files, total_findings) {
+    if !lint_pkg_files(
+        linter,
+        sm,
+        "kova_kbc",
+        [
+            "kova_kbc/kbc_builder.taut",
+            "kova_kbc/kbc_defs.taut",
+            "kova_kbc/kbc_module.taut",
+            "kova_kbc/kernels.taut",
+            "kova_kbc/kir.taut",
+            "kova_kbc/target.taut",
+        ],
+        total_files,
+        total_findings,
+    ) {
+        all_ok = false
+    }
+    if !lint_pkg_files(
+        linter,
+        sm,
+        "kova_sdk",
+        [
+            "kova_sdk/facade.taut",
+            "kova_sdk/kjit_meta.taut",
+            "kova_sdk/libkova_ffi.taut",
+            "kova_sdk/tiered_jit.taut",
+        ],
+        total_files,
+        total_findings,
+    ) {
         all_ok = false
     }
 
@@ -77,6 +106,6 @@ pub fn main() Int {
         io.eprintln(f"OOP/SYNTAX ANTI-BACKSLIDING GATE FAILED: {total_findings} violation(s) across {total_files} file(s)")
         return 1
     }
-    io.println(f"OOP/SYNTAX ANTI-BACKSLIDING GATE PASS: 0 violation(s) across {total_files} file(s) in all 9 packages")
+    io.println(f"OOP/SYNTAX ANTI-BACKSLIDING GATE PASS: 0 violation(s) across {total_files} file(s) in all 10 packages")
     0
 }

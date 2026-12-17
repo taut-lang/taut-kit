@@ -6,6 +6,7 @@
 //   - Deoptimization events NEVER trigger normal hotness promotion or create unqueued `Tier2Queued` states.
 //   - O(1) amortized FIFO background compile queue using a `queue_head` index with periodic compaction.
 
+import kova_kbc.{TargetTriple, jit_next_tier, jit_osr_eligible, jit_twc_cache_eligible}
 import std.collections
 import std.core.{Default, Display, TryFrom}
 import std.crypto
