@@ -14,14 +14,18 @@ pub pure fn coro_is_pow2_align(align Int) Bool {
 
 /// Aligns byte offset `off` upward to `align` (power of two in 1..=64).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_align_up_divisible` (pinned in `verify/pins.txt`).
+/// Note: explicit deterministic equality keeps `@verify.unique_result` in pure congruence closure across all Z3 versions,
+/// alongside the LIA bounds/divisibility postconditions relied on by callers (`@allow(redundant_clause)`).
 @verify.checkfree
 @verify.unique_result
+@allow(redundant_clause)
 pub pure fn coro_align_up(
     off Int where 0 <= self && self <= 1000000000,
     align Int where 1 <= self && self <= 64
 ) Int
     requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 // lint:allow(S011)
     ensures result >= off && result < off + align && (result % align) == 0
+    && result == (if (off % align) == 0 { off } else { off + (align - (off % align)) })
 {
     if align == 1 {
         off

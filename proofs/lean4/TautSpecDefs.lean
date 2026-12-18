@@ -644,8 +644,8 @@ def coro_is_pow2_align (align : Int) : Bool :=
 def coro_align_up (off : Int) (align : Int) : Int :=
   (if (align = 1) then off else (if (align = 2) then (let r := (off % 2); (if (r = 0) then off else (off + (2 - r)))) else (if (align = 4) then (let r := (off % 4); (if (r = 0) then off else (off + (4 - r)))) else (if (align = 8) then (let r := (off % 8); (if (r = 0) then off else (off + (8 - r)))) else (if (align = 16) then (let r := (off % 16); (if (r = 0) then off else (off + (16 - r)))) else (if (align = 32) then (let r := (off % 32); (if (r = 0) then off else (off + (32 - r)))) else (let r := (off % 64); (if (r = 0) then off else (off + (64 - r))))))))))
 
--- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=4c5438018463afab
-theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); (((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0))) := by
+-- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=7ef01370296a60ab
+theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); ((((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0)) ∧ (result = (if ((off % align) = 0) then off else (off + (align - (off % align))))))) := by
   dsimp only [coro_align_up]
   rcases h_req_0 with ((((((_heq | _heq) | _heq) | _heq) | _heq) | _heq) | _heq) <;> subst _heq <;> repeat (first | omega | split | decide)
 

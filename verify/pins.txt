@@ -1,7 +1,7 @@
 # taut-kit Marmot-Style Source Token-Hash Pins
 # Format: <file_path>::<fn_name> <sha256_canonical_tokens> <proof_ref>
 coro_kit/kernels.taut::coro_is_pow2_align bfda8acc8b0d8953a9955c10023d75bcd8767b7aecd0b3bfff39227ea7bf1966 Lean4:DirectExport+Align
-coro_kit/kernels.taut::coro_align_up d28407951ec7f041003e51b78a5817813a1dd8bad7766f6e847684efc95d79ab Lean4:DirectExport+Align
+coro_kit/kernels.taut::coro_align_up db9289862d1f408c7fb3317039715fcbf35bb5320d18df0ccb1cb8fa60998d6c Lean4:DirectExport+Align
 coro_kit/kernels.taut::coro_align8 e6d96b813eb30e1c8f6724415a5272ac438d0003a16105d069847f93bea91cae Lean4:DirectExport+PtrPrefix
 coro_kit/kernels.taut::coro_ptr_prefix_advance e5b957072ebb1b044e53c1a13f0ef38963009b5d9db42e85bbba67d49e1294e0 Lean4:DirectExport+PtrPrefix
 coro_kit/kernels.taut::coro_nonptr_offset 9546b55316635bd36744fce280974a31d73db43c03a8f90e40f1993bebc17fd4 Lean4:DirectExport+PtrPrefix
