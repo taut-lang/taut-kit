@@ -225,14 +225,13 @@ impl CallGraph {
                     }
                 }
                 let cur_c = if cur_caller >= 0 && cur_caller <= 2 { cur_caller } else { 2 }
-                let prop_c = if propagated >= 0 && propagated <= 2 { propagated } else { 2 }
-                let next_eff = coro_suspend_lattice_join(cur_c, prop_c)
+                let next_eff = coro_suspend_lattice_join(cur_c, propagated)
                 if next_eff != cur_caller {
                     effs[e.caller_id] = next_eff
                     changed = true
                 }
             }
-            if iter < 1000000000 { iter += 1 } else { break }
+            iter += 1
         }
 
         EffectAnalysis {

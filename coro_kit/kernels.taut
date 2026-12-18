@@ -14,13 +14,18 @@ pub pure fn coro_is_pow2_align(align Int) Bool {
 
 /// Aligns byte offset `off` upward to `align` (power of two in 1..=64).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_align_up_divisible` (pinned in `verify/pins.txt`).
+/// Note: explicit deterministic equality keeps `@verify.unique_result` in pure congruence closure across all Z3 versions,
+/// alongside the LIA bounds/divisibility postconditions relied on by callers (`@allow(redundant_clause)`).
 @verify.checkfree
+@verify.unique_result
+@allow(redundant_clause)
 pub pure fn coro_align_up(
     off Int where 0 <= self && self <= 1000000000,
     align Int where 1 <= self && self <= 64
 ) Int
     requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 // lint:allow(S011)
     ensures result >= off && result < off + align && (result % align) == 0
+    && result == (if (off % align) == 0 { off } else { off + (align - (off % align)) })
 {
     if align == 1 {
         off
@@ -48,6 +53,7 @@ pub pure fn coro_align_up(
 /// Aligns `off` upward to 8-byte GC `ptrdata` prefix boundary.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_align_up_ge` (pinned in `verify/pins.txt`).
 @verify.checkfree
+@verify.unique_result
 pub pure fn coro_align8(off Int) Int
     requires off >= 0 && off <= 1000000000
     ensures result >= off && result < off + 8 && (result % 8) == 0
@@ -58,6 +64,7 @@ pub pure fn coro_align8(off Int) Int
 
 /// Advances GC `ptrdata` cursor monotonically while preserving 8-byte alignment.
 @verify.checkfree
+@verify.unique_result
 pub pure fn coro_ptr_prefix_advance(cursor Int, slot_size Int) Int
     requires cursor >= 0 && cursor <= 1000000000 && slot_size >= 1 && slot_size <= 1000000
     ensures result >= cursor + slot_size && result < cursor + slot_size + 8 && (result % 8) == 0
@@ -69,6 +76,7 @@ pub pure fn coro_ptr_prefix_advance(cursor Int, slot_size Int) Int
 
 /// Computes non-pointer slot offset strictly after the GC `ptrdata` prefix.
 @verify.checkfree
+@verify.unique_result
 pub pure fn coro_nonptr_offset(ptrdata_bytes Int, rel_off Int) Int
     requires ptrdata_bytes >= 0 && ptrdata_bytes <= 1000000000
     && rel_off >= 0 && rel_off <= 1000000000
@@ -125,9 +133,10 @@ pub pure fn coro_nonptr_slot_after_prefix(off Int, ptrdata_bytes Int) Bool
 /// Monotone join on the 3-point suspension effect lattice: `Plain (0) < StaticParam (1) < MaySuspend (2)`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_join_comm` (pinned in `verify/pins.txt`).
 @verify.checkfree
+@verify.unique_result
 pub pure fn coro_suspend_lattice_join(a Int, b Int) Int
     requires a >= 0 && a <= 2 && b >= 0 && b <= 2
-    ensures result >= a && result >= b && result <= 2
+    ensures result >= a && result >= b && result <= 2 && (result == a || result == b)
 {
     if a >= b { a } else { b }
 }
@@ -136,10 +145,12 @@ pub pure fn coro_suspend_lattice_join(a Int, b Int) Int
 /// blocking async contagion! Calling with a `MaySuspend (2)` callback propagates `MaySuspend (2)`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_static_param_bounded` (pinned in `verify/pins.txt`).
 @verify.checkfree
+@verify.unique_result
 pub pure fn coro_static_param_barrier(callee_eff Int, callback_eff Int) Int
     requires callee_eff >= 0 && callee_eff <= 2 && callback_eff >= 0 && callback_eff <= 2
     ensures result >= 0 && result <= 2
     ensures callee_eff == 1 => result == callback_eff
+    ensures callee_eff != 1 => (result >= callee_eff && result >= callback_eff && (result == callee_eff || result == callback_eff))
 {
     if callee_eff == 1 {
         callback_eff
@@ -202,8 +213,80 @@ pub pure fn coro_frame_savings_pct(naive_bytes Int, packed_bytes Int) Int
 /// MVS push-based coroutine frame movability invariant: trivially movable iff zero self-references & no pinned borrows.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_mvs_movable_iff` (pinned in `verify/pins.txt`).
 @verify.checkfree
+@verify.unique_result
 pub pure fn coro_mvs_trivially_movable(has_self_ref Bool, has_pinned_borrow Bool) Bool
     ensures result == (!has_self_ref && !has_pinned_borrow)
 {
     !has_self_ref && !has_pinned_borrow
+}
+
+/// 2D byte-interval packing safety kernel: two slots never collide at any suspend state iff
+/// their byte ranges are disjoint OR their live suspend-state bitmasks are disjoint.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_2d_pack_no_live_byte_overlap` (pinned in `verify/pins.txt`).
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_2d_pair_safe(
+    off_a Int,
+    size_a Int,
+    mask_a Int,
+    off_b Int,
+    size_b Int,
+    mask_b Int,
+) Bool
+    requires off_a >= 0 && size_a > 0 && mask_a >= 0
+    && off_b >= 0 && size_b > 0 && mask_b >= 0
+    && off_a <= 1000000000 && size_a <= 1000000000
+    && off_b <= 1000000000 && size_b <= 1000000000
+    ensures result == (coro_ranges_disjoint(off_a, size_a, off_b, size_b) || coro_slots_disjoint(mask_a, mask_b))
+{
+    coro_ranges_disjoint(off_a, size_a, off_b, size_b) || coro_slots_disjoint(mask_a, mask_b)
+}
+
+/// Partitioned `ptrdata`-prefix clique lower bound:
+///   `L_part = alignUp(alignUp(alignUp(header_bytes, 8) + ptr_live_bytes, 8) + nonptr_live_bytes, frame_align)`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_partitioned_frame_ge_clique` (pinned in `verify/pins.txt`).
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_partitioned_lower_bound(
+    header_bytes Int where 0 <= self && self <= 1000000,
+    ptr_live_bytes Int where 0 <= self && self <= 400000000,
+    nonptr_live_bytes Int where 0 <= self && self <= 400000000,
+    frame_align Int where 8 <= self && self <= 64,
+) Int
+    requires frame_align == 8 || frame_align == 16 || frame_align == 32 || frame_align == 64 // lint:allow(S011)
+    ensures result == coro_align_up(
+    coro_align8(coro_align8(header_bytes) + ptr_live_bytes) + nonptr_live_bytes,
+    frame_align,
+)
+{
+    coro_align_up(
+        coro_align8(coro_align8(header_bytes) + ptr_live_bytes) + nonptr_live_bytes,
+        frame_align,
+    )
+}
+
+/// Unpartitioned (relaxed) single-state clique lower bound:
+///   `L_rel = alignUp(alignUp(header_bytes, 8) + total_live_bytes, frame_align)`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_frame_ge_max_state_clique` (pinned in `verify/pins.txt`).
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_relaxed_lower_bound(
+    header_bytes Int where 0 <= self && self <= 1000000,
+    total_live_bytes Int where 0 <= self && self <= 800000000,
+    frame_align Int where 8 <= self && self <= 64,
+) Int
+    requires frame_align == 8 || frame_align == 16 || frame_align == 32 || frame_align == 64 // lint:allow(S011)
+    ensures result == coro_align_up(coro_align8(header_bytes) + total_live_bytes, frame_align)
+{
+    coro_align_up(coro_align8(header_bytes) + total_live_bytes, frame_align)
+}
+
+/// Two-Sided Clamping Law predicate: `0 <= lower_bound <= total_bytes <= naive_bytes`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_frame_optimal_when_eq_clique` (pinned in `verify/pins.txt`).
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_clamping_valid(lower_bound Int, total_bytes Int, naive_bytes Int) Bool
+    ensures result == (lower_bound >= 0 && lower_bound <= total_bytes && total_bytes <= naive_bytes)
+{
+    lower_bound >= 0 && lower_bound <= total_bytes && total_bytes <= naive_bytes
 }

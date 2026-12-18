@@ -416,8 +416,12 @@ theorem tautPack_shr_hi_lo (tag payload : Int) (s w : Nat)
 def CORO_MAX_SUSPEND_STATES : Int := 60
 def CORO_MAX_SEGMENTS : Int := 2000000
 def CORO_MAX_SLOT_BYTES : Int := 1000000
+def CORO_FALLBACK_STATE_MASK : Int := (-1)
 def CORO_MAX_HEADER_BYTES : Int := 1000000
 def CORO_MAX_FRAME_BYTES : Int := 1000000000
+def CORO_SEARCH_SPACE_2D : String := "coro_frame:partitioned_ptr_prefix_2d_v1"
+def CORO_COST_MODEL_BYTES : String := "cost-v1:frame_bytes"
+def CORO_FALLBACK_REASON_60 : String := "suspend_state_count_exceeds_60_bitmask_limit"
 def NonNegative := { value : Int // (value ≥ 0) }
 
 inductive SuspendEffect where
@@ -432,6 +436,15 @@ inductive CoroModel where
   | MvsPushBased
   deriving Inhabited, DecidableEq
 open CoroModel
+
+inductive OptimalityState where
+  | OptimalWithin
+  | ProvenImprovement
+  | BoundedGap
+  | LocallyIrreducible
+  | Unknown
+  deriving Inhabited, DecidableEq
+open OptimalityState
 
 structure Handle where
   index : Int
@@ -465,6 +478,7 @@ structure CoroVal where
   has_self_ref : Bool
   def_seg : Int
   use_segs : (List Int)
+  is_entry_param : Bool
   deriving Inhabited
 
 structure CfgSegment where
@@ -479,6 +493,8 @@ structure LivenessResult where
   spilled_val_ids : (List Int)
   stack_only_val_ids : (List Int)
   suspend_state_count : Int
+  fallback_sequential : Bool
+  entry_state_id : Int
   deriving Inhabited
 
 structure CoroMirFn where
@@ -487,6 +503,26 @@ structure CoroMirFn where
   segments : (List CfgSegment)
   is_push_mvs : Bool
   has_pinned_borrow : Bool
+  entry_state_id : Int
+  deriving Inhabited
+
+structure FrameOptimalityCert where
+  state : OptimalityState
+  search_space : String
+  cost_model : String
+  frame_align : Int
+  baseline_bytes : Int
+  candidate_bytes : Int
+  lower_bound_bytes : Int
+  relaxed_lower_bound_bytes : Int
+  epsilon_bytes : Int
+  proven_savings_bytes : Int
+  gap_upper_bound_bytes : Int
+  witness_state_id : Int
+  ptr_witness_state_id : Int
+  nonptr_witness_state_id : Int
+  relaxed_witness_state_id : Int
+  unknown_reason : String
   deriving Inhabited
 
 structure PackedSlot where
@@ -518,14 +554,24 @@ structure CoroFrameLayout where
   state_gc_maps : (List StateGcMap)
   is_trivially_movable : Bool
   try_sync_eligible : Bool
+  frame_align : Int
+  lower_bound_bytes : Int
+  relaxed_lower_bound_bytes : Int
+  witness_state_id : Int
+  is_fallback_sequential : Bool
+  optimality : FrameOptimalityCert
   deriving Inhabited
 
-structure SlotBucket where
+structure PlacedInterval where
   offset : Int
   size_bytes : Int
-  align_bytes : Int
-  union_mask : Int
-  is_gc_ptr : Bool
+  state_mask : Int
+  deriving Inhabited
+
+structure PartitionPackResult where
+  slots : (List PackedSlot)
+  end_off : Int
+  grp_cnt : Int
   deriving Inhabited
 
 def SuspendEffect_tag (self : SuspendEffect) : Int :=
@@ -553,6 +599,19 @@ def CoroModel_from_tag (v : Int) : (Option CoroModel) :=
 
 def CoroModel_name (self : CoroModel) : String :=
   (match self with | CoroModel.PullBased => "PullBased" | CoroModel.MvsPushBased => "MvsPushBased")
+
+def OptimalityState_tag (self : OptimalityState) : Int :=
+  (match self with | OptimalityState.OptimalWithin => 0 | OptimalityState.ProvenImprovement => 1 | OptimalityState.BoundedGap => 2 | OptimalityState.LocallyIrreducible => 3 | OptimalityState.Unknown => 4)
+
+-- Taut Obligation: OptimalityState_tag::ensures_0 [ensures] sha256=e36fae4cb6e0b2e4
+theorem taut_obl_OptimalityState_tag_ensures_0 (self : OptimalityState) : (let result := (OptimalityState_tag self); ((result ≥ 0) ∧ (result ≤ 4))) := by
+  cases self <;> dsimp only [OptimalityState_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+
+def OptimalityState_from_tag (v : Int) : (Option OptimalityState) :=
+  (match v with | 0 => (Option.some OptimalityState.OptimalWithin) | 1 => (Option.some OptimalityState.ProvenImprovement) | 2 => (Option.some OptimalityState.BoundedGap) | 3 => (Option.some OptimalityState.LocallyIrreducible) | 4 => (Option.some OptimalityState.Unknown) | _ => Option.none)
+
+def OptimalityState_name (self : OptimalityState) : String :=
+  (match self with | OptimalityState.OptimalWithin => "OptimalWithin" | OptimalityState.ProvenImprovement => "ProvenImprovement" | OptimalityState.BoundedGap => "BoundedGap" | OptimalityState.LocallyIrreducible => "LocallyIrreducible" | OptimalityState.Unknown => "Unknown")
 
 def SuspendEffect_to_int (self : SuspendEffect) : Int :=
   (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
@@ -585,8 +644,8 @@ def coro_is_pow2_align (align : Int) : Bool :=
 def coro_align_up (off : Int) (align : Int) : Int :=
   (if (align = 1) then off else (if (align = 2) then (let r := (off % 2); (if (r = 0) then off else (off + (2 - r)))) else (if (align = 4) then (let r := (off % 4); (if (r = 0) then off else (off + (4 - r)))) else (if (align = 8) then (let r := (off % 8); (if (r = 0) then off else (off + (8 - r)))) else (if (align = 16) then (let r := (off % 16); (if (r = 0) then off else (off + (16 - r)))) else (if (align = 32) then (let r := (off % 32); (if (r = 0) then off else (off + (32 - r)))) else (let r := (off % 64); (if (r = 0) then off else (off + (64 - r))))))))))
 
--- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=4c5438018463afab
-theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); (((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0))) := by
+-- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=7ef01370296a60ab
+theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); ((((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0)) ∧ (result = (if ((off % align) = 0) then off else (off + (align - (off % align))))))) := by
   dsimp only [coro_align_up]
   rcases h_req_0 with ((((((_heq | _heq) | _heq) | _heq) | _heq) | _heq) | _heq) <;> subst _heq <;> repeat (first | omega | split | decide)
 
@@ -632,8 +691,8 @@ def coro_nonptr_slot_after_prefix (off : Int) (ptrdata_bytes : Int) : Bool :=
 def coro_suspend_lattice_join (a : Int) (b : Int) : Int :=
   (if (a ≥ b) then a else b)
 
--- Taut Obligation: coro_suspend_lattice_join::ensures_0 [ensures] sha256=425c39ce5564ee45
-theorem taut_obl_coro_suspend_lattice_join_ensures_0 (a : Int) (b : Int) (h_req_0 : ((((a ≥ 0) ∧ (a ≤ 2)) ∧ (b ≥ 0)) ∧ (b ≤ 2))) : (let result := (coro_suspend_lattice_join a b); (((result ≥ a) ∧ (result ≥ b)) ∧ (result ≤ 2))) := by
+-- Taut Obligation: coro_suspend_lattice_join::ensures_0 [ensures] sha256=10042abda971787d
+theorem taut_obl_coro_suspend_lattice_join_ensures_0 (a : Int) (b : Int) (h_req_0 : ((((a ≥ 0) ∧ (a ≤ 2)) ∧ (b ≥ 0)) ∧ (b ≤ 2))) : (let result := (coro_suspend_lattice_join a b); ((((result ≥ a) ∧ (result ≥ b)) ∧ (result ≤ 2)) ∧ ((result = a) ∨ (result = b)))) := by
   dsimp only [coro_suspend_lattice_join] at *
   repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
@@ -647,6 +706,11 @@ theorem taut_obl_coro_static_param_barrier_ensures_0 (callee_eff : Int) (callbac
 
 -- Taut Obligation: coro_static_param_barrier::ensures_1 [ensures] sha256=0a6fea1bea4d02cc
 theorem taut_obl_coro_static_param_barrier_ensures_1 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((callee_eff = 1) → (result = callback_eff))) := by
+  dsimp only [coro_static_param_barrier] at *
+  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+
+-- Taut Obligation: coro_static_param_barrier::ensures_2 [ensures] sha256=22ae62e117ac0634
+theorem taut_obl_coro_static_param_barrier_ensures_2 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((callee_eff ≠ 1) → (((result ≥ callee_eff) ∧ (result ≥ callback_eff)) ∧ ((result = callee_eff) ∨ (result = callback_eff))))) := by
   dsimp only [coro_static_param_barrier] at *
   repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
 
@@ -706,11 +770,42 @@ def coro_mvs_trivially_movable (has_self_ref : Bool) (has_pinned_borrow : Bool) 
 theorem taut_obl_coro_mvs_trivially_movable_ensures_0 (has_self_ref : Bool) (has_pinned_borrow : Bool) : (let result := (coro_mvs_trivially_movable has_self_ref has_pinned_borrow); (result = ((!has_self_ref) && (!has_pinned_borrow)))) := by
   first | rfl | (dsimp only [coro_mvs_trivially_movable]; rfl)
 
+def coro_2d_pair_safe (off_a : Int) (size_a : Int) (mask_a : Int) (off_b : Int) (size_b : Int) (mask_b : Int) : Bool :=
+  ((coro_ranges_disjoint off_a size_a off_b size_b) || (coro_slots_disjoint mask_a mask_b))
+
+-- Taut Obligation: coro_2d_pair_safe::ensures_0 [ensures] sha256=cf6683cb294f2e04
+theorem taut_obl_coro_2d_pair_safe_ensures_0 (off_a : Int) (size_a : Int) (mask_a : Int) (off_b : Int) (size_b : Int) (mask_b : Int) (h_req_0 : ((((((((((off_a ≥ 0) ∧ (size_a > 0)) ∧ (mask_a ≥ 0)) ∧ (off_b ≥ 0)) ∧ (size_b > 0)) ∧ (mask_b ≥ 0)) ∧ (off_a ≤ 1000000000)) ∧ (size_a ≤ 1000000000)) ∧ (off_b ≤ 1000000000)) ∧ (size_b ≤ 1000000000))) : (let result := (coro_2d_pair_safe off_a size_a mask_a off_b size_b mask_b); (result = ((coro_ranges_disjoint off_a size_a off_b size_b) || (coro_slots_disjoint mask_a mask_b)))) := by
+  first | rfl | (dsimp only [coro_2d_pair_safe]; rfl)
+
+def coro_partitioned_lower_bound (header_bytes : Int) (ptr_live_bytes : Int) (nonptr_live_bytes : Int) (frame_align : Int) : Int :=
+  (coro_align_up ((coro_align8 ((coro_align8 header_bytes) + ptr_live_bytes)) + nonptr_live_bytes) frame_align)
+
+-- Taut Obligation: coro_partitioned_lower_bound::ensures_0 [ensures] sha256=330017041bd8d176
+theorem taut_obl_coro_partitioned_lower_bound_ensures_0 (header_bytes : Int) (ptr_live_bytes : Int) (nonptr_live_bytes : Int) (frame_align : Int) (h_ref_header_bytes : ((0 ≤ header_bytes) ∧ (header_bytes ≤ 1000000))) (h_ref_ptr_live_bytes : ((0 ≤ ptr_live_bytes) ∧ (ptr_live_bytes ≤ 400000000))) (h_ref_nonptr_live_bytes : ((0 ≤ nonptr_live_bytes) ∧ (nonptr_live_bytes ≤ 400000000))) (h_ref_frame_align : ((8 ≤ frame_align) ∧ (frame_align ≤ 64))) (h_req_0 : ((((frame_align = 8) ∨ (frame_align = 16)) ∨ (frame_align = 32)) ∨ (frame_align = 64))) : (let result := (coro_partitioned_lower_bound header_bytes ptr_live_bytes nonptr_live_bytes frame_align); (result = (coro_align_up ((coro_align8 ((coro_align8 header_bytes) + ptr_live_bytes)) + nonptr_live_bytes) frame_align))) := by
+  first | rfl | (dsimp only [coro_partitioned_lower_bound]; rfl)
+
+def coro_relaxed_lower_bound (header_bytes : Int) (total_live_bytes : Int) (frame_align : Int) : Int :=
+  (coro_align_up ((coro_align8 header_bytes) + total_live_bytes) frame_align)
+
+-- Taut Obligation: coro_relaxed_lower_bound::ensures_0 [ensures] sha256=773230894149c90b
+theorem taut_obl_coro_relaxed_lower_bound_ensures_0 (header_bytes : Int) (total_live_bytes : Int) (frame_align : Int) (h_ref_header_bytes : ((0 ≤ header_bytes) ∧ (header_bytes ≤ 1000000))) (h_ref_total_live_bytes : ((0 ≤ total_live_bytes) ∧ (total_live_bytes ≤ 800000000))) (h_ref_frame_align : ((8 ≤ frame_align) ∧ (frame_align ≤ 64))) (h_req_0 : ((((frame_align = 8) ∨ (frame_align = 16)) ∨ (frame_align = 32)) ∨ (frame_align = 64))) : (let result := (coro_relaxed_lower_bound header_bytes total_live_bytes frame_align); (result = (coro_align_up ((coro_align8 header_bytes) + total_live_bytes) frame_align))) := by
+  first | rfl | (dsimp only [coro_relaxed_lower_bound]; rfl)
+
+def coro_clamping_valid (lower_bound : Int) (total_bytes : Int) (naive_bytes : Int) : Bool :=
+  (((decide (lower_bound ≥ 0)) && (decide (lower_bound ≤ total_bytes))) && (decide (total_bytes ≤ naive_bytes)))
+
+-- Taut Obligation: coro_clamping_valid::ensures_0 [ensures] sha256=8544bc10ac8147d4
+theorem taut_obl_coro_clamping_valid_ensures_0 (lower_bound : Int) (total_bytes : Int) (naive_bytes : Int) : (let result := (coro_clamping_valid lower_bound total_bytes naive_bytes); (result = (((decide (lower_bound ≥ 0)) && (decide (lower_bound ≤ total_bytes))) && (decide (total_bytes ≤ naive_bytes))))) := by
+  first | rfl | (dsimp only [coro_clamping_valid]; rfl)
+
 def CoroVal_new (id : Int) (name : String) (size_bytes : Int) (align_bytes : Int) (is_gc_ptr : Bool) (def_seg : Int) : CoroVal :=
-  ({ id := id, name := name, size_bytes := size_bytes, align_bytes := align_bytes, is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [] } : CoroVal)
+  ({ id := id, name := name, size_bytes := size_bytes, align_bytes := align_bytes, is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [], is_entry_param := false } : CoroVal)
 
 def CoroVal_with_self_ref (self : CoroVal) (has_self_ref : Bool) : CoroVal :=
-  ({ id := self.id, name := self.name, size_bytes := self.size_bytes, align_bytes := self.align_bytes, is_gc_ptr := self.is_gc_ptr, has_self_ref := has_self_ref, def_seg := self.def_seg, use_segs := self.use_segs } : CoroVal)
+  ({ id := self.id, name := self.name, size_bytes := self.size_bytes, align_bytes := self.align_bytes, is_gc_ptr := self.is_gc_ptr, has_self_ref := has_self_ref, def_seg := self.def_seg, use_segs := self.use_segs, is_entry_param := self.is_entry_param } : CoroVal)
+
+def CoroVal_with_entry_param (self : CoroVal) (is_entry_param : Bool) : CoroVal :=
+  ({ id := self.id, name := self.name, size_bytes := self.size_bytes, align_bytes := self.align_bytes, is_gc_ptr := self.is_gc_ptr, has_self_ref := self.has_self_ref, def_seg := self.def_seg, use_segs := self.use_segs, is_entry_param := is_entry_param } : CoroVal)
 
 def CfgSegment_new (id : Int) (ends_with_suspend : Bool) (suspend_state_id : Int) : CfgSegment :=
   ({ id := id, succs := [], ends_with_suspend := ends_with_suspend, suspend_state_id := suspend_state_id } : CfgSegment)
@@ -718,13 +813,43 @@ def CfgSegment_new (id : Int) (ends_with_suspend : Bool) (suspend_state_id : Int
 def LivenessResult_mask_of (self : LivenessResult) (val_idx : Int) : Int :=
   (if ((val_idx ≥ 0) ∧ (val_idx < (Int.ofNat (self.live_state_masks).length))) then (tautIdx self.live_state_masks val_idx) else 0)
 
+def LivenessResult_entry_live_mask (self : LivenessResult) : Int :=
+  (if (((¬ self.fallback_sequential) ∧ (self.entry_state_id ≥ 0)) ∧ (self.entry_state_id < CORO_MAX_SUSPEND_STATES)) then (coro_state_bit self.entry_state_id) else 0)
+
+def LivenessResult_is_entry_live (self : LivenessResult) (val_idx : Int) : Bool :=
+  (if (self.entry_state_id < 0) then false else (let m := (LivenessResult_mask_of self val_idx); (if self.fallback_sequential then (m != 0) else (if (self.entry_state_id < CORO_MAX_SUSPEND_STATES) then ((tautBand m (coro_state_bit self.entry_state_id)) != 0) else false))))
+
 def CoroMirFn_new (name : String) (is_push_mvs : Bool) : CoroMirFn :=
-  ({ name := name, vals := [], segments := [], is_push_mvs := is_push_mvs, has_pinned_borrow := false } : CoroMirFn)
+  ({ name := name, vals := [], segments := [], is_push_mvs := is_push_mvs, has_pinned_borrow := false, entry_state_id := (-1) } : CoroMirFn)
+
+def CoroMirFn_with_entry_state (self : CoroMirFn) (state_id : Int) : CoroMirFn :=
+  ({ name := self.name, vals := self.vals, segments := self.segments, is_push_mvs := self.is_push_mvs, has_pinned_borrow := self.has_pinned_borrow, entry_state_id := state_id } : CoroMirFn)
 
 def CoroModel_label (self : CoroModel) : String :=
   (match self with | CoroModel.PullBased => "pull" | CoroModel.MvsPushBased => "mvs_push")
 
 def CoroModel_display (self : CoroModel) : String :=
   (CoroModel_label self)
+
+def OptimalityState_label (self : OptimalityState) : String :=
+  (match self with | OptimalityState.OptimalWithin => "optimal_within" | OptimalityState.ProvenImprovement => "proven_improvement" | OptimalityState.BoundedGap => "bounded_gap" | OptimalityState.LocallyIrreducible => "locally_irreducible" | OptimalityState.Unknown => "unknown")
+
+def OptimalityState_display (self : OptimalityState) : String :=
+  (OptimalityState_label self)
+
+def FrameOptimalityCert_unknown (reason : String) (frame_align : Int) (baseline_bytes : Int) (candidate_bytes : Int) : FrameOptimalityCert :=
+  (let savings := (if ((baseline_bytes ≥ candidate_bytes) ∧ (candidate_bytes ≥ 0)) then (baseline_bytes - candidate_bytes) else 0); ({ state := OptimalityState.Unknown, search_space := CORO_SEARCH_SPACE_2D, cost_model := CORO_COST_MODEL_BYTES, frame_align := frame_align, baseline_bytes := baseline_bytes, candidate_bytes := candidate_bytes, lower_bound_bytes := (-1), relaxed_lower_bound_bytes := (-1), epsilon_bytes := 0, proven_savings_bytes := savings, gap_upper_bound_bytes := 0, witness_state_id := (-1), ptr_witness_state_id := (-1), nonptr_witness_state_id := (-1), relaxed_witness_state_id := (-1), unknown_reason := reason } : FrameOptimalityCert))
+
+def FrameOptimalityCert_is_exact_optimal (self : FrameOptimalityCert) : Bool :=
+  (((((OptimalityState_tag self.state) == 0) && (self.epsilon_bytes == 0)) && (decide (self.lower_bound_bytes ≥ 0))) && (self.candidate_bytes == self.lower_bound_bytes))
+
+def FrameOptimalityCert_is_optimal_within (self : FrameOptimalityCert) (max_eps : Int) : Bool :=
+  (((((((OptimalityState_tag self.state) == 0) && (decide (self.lower_bound_bytes ≥ 0))) && (decide (self.epsilon_bytes ≥ 0))) && (decide (self.epsilon_bytes ≤ max_eps))) && (decide (self.candidate_bytes ≥ self.lower_bound_bytes))) && (decide ((self.candidate_bytes - self.lower_bound_bytes) ≤ max_eps)))
+
+def coro_is_frame_align (align : Int) : Bool :=
+  (if ((align = 8) ∨ (align = 16) ∨ (align = 32) ∨ (align = 64)) then true else false)
+
+def candidate_before (a_al : Int) (a_sz : Int) (a_vid : Int) (b_al : Int) (b_sz : Int) (b_vid : Int) : Bool :=
+  (if (a_al ≠ b_al) then (decide (a_al > b_al)) else (if (a_sz ≠ b_sz) then (decide (a_sz > b_sz)) else (decide (a_vid < b_vid))))
 
 end kernels

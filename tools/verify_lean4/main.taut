@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 71 direct-exported obligations and all 41 metatheory theorems.
+// with exact independent inventories for all 77 direct-exported obligations and all 47 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -13,6 +13,7 @@ pub fn main() Int {
         [
             "taut_obl_SuspendEffect_tag_ensures_0",
             "taut_obl_CoroModel_tag_ensures_0",
+            "taut_obl_OptimalityState_tag_ensures_0",
             "taut_obl_SuspendEffect_to_int_ensures_0",
             "taut_obl_coro_align_up_ensures_0",
             "taut_obl_coro_align8_ensures_0",
@@ -21,12 +22,17 @@ pub fn main() Int {
             "taut_obl_coro_suspend_lattice_join_ensures_0",
             "taut_obl_coro_static_param_barrier_ensures_0",
             "taut_obl_coro_static_param_barrier_ensures_1",
+            "taut_obl_coro_static_param_barrier_ensures_2",
             "taut_obl_coro_pack_frame_header_ensures_0",
             "taut_obl_coro_pack_frame_header_ensures_1",
             "taut_obl_coro_pack_frame_header_ensures_2",
             "taut_obl_coro_pack_frame_header_ensures_3",
             "taut_obl_coro_pack_frame_header_ensures_4",
             "taut_obl_coro_mvs_trivially_movable_ensures_0",
+            "taut_obl_coro_2d_pair_safe_ensures_0",
+            "taut_obl_coro_partitioned_lower_bound_ensures_0",
+            "taut_obl_coro_relaxed_lower_bound_ensures_0",
+            "taut_obl_coro_clamping_valid_ensures_0",
         ],
     )
     cfg.add_prod_target_with_inventory(
@@ -35,7 +41,7 @@ pub fn main() Int {
             "taut_obl_Severity_tag_ensures_0",
             "taut_obl_DocKind_tag_ensures_0",
             "taut_obl_Severity_lsp_code_ensures_0",
-            "taut_obl___p7__Span_len_ensures_0",
+            "taut_obl___p8__Span_len_ensures_0",
             "taut_obl_utf8_seq_byte_len_ensures_0",
             "taut_obl_utf8_seq_utf16_len_ensures_0",
             "taut_obl_fmt_indent_advance_ensures_0",
@@ -119,6 +125,12 @@ pub fn main() Int {
         "TautKitMetatheory.coro_state_bit_pos",
         "TautKitMetatheory.coro_savings_pct_bounds",
         "TautKitMetatheory.coro_mvs_movable_iff",
+        "TautKitMetatheory.coro_2d_pack_no_live_byte_overlap",
+        "TautKitMetatheory.coro_pairwise_disjoint_sum_le",
+        "TautKitMetatheory.coro_frame_ge_max_state_clique",
+        "TautKitMetatheory.coro_partitioned_frame_ge_clique",
+        "TautKitMetatheory.coro_frame_optimal_when_eq_clique",
+        "TautKitMetatheory.coro_partitioned_frame_optimal_when_eq_clique",
         "TautKitMetatheory.diag_span_merge_covers_left",
         "TautKitMetatheory.diag_span_merge_covers_right",
         "TautKitMetatheory.diag_span_merge_comm",
@@ -143,8 +155,8 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 3
-    cfg.min_exported_obligations = 64
-    cfg.min_metatheory_thms = 41
+    cfg.min_exported_obligations = 77
+    cfg.min_metatheory_thms = 47
     cfg.require_all_declared_theorems = true
 
     match cfg.run() {

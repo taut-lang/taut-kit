@@ -195,6 +195,307 @@ theorem coro_mvs_movable_iff (s p : Bool) :
   cases s <;> cases p <;> simp [mvsMovable]
 
 -- =========================================================================
+-- 3b. Coro-Kit 2D Byte-Interval Packing Safety & Clique Optimality Theorems
+-- =========================================================================
+
+structure PackedSlotModel where
+  off   : Nat
+  sz    : Nat
+  isPtr : Bool
+  mask  : BitVec 64
+
+def byteDisjoint (a b : PackedSlotModel) : Prop :=
+  a.off + a.sz ≤ b.off ∨ b.off + b.sz ≤ a.off
+
+def pairSafe2D (a b : PackedSlotModel) : Prop :=
+  byteDisjoint a b ∨ (a.mask &&& b.mask = 0#64)
+
+def slotLiveAt (sl : PackedSlotModel) (s : Nat) : Bool :=
+  sl.mask.getLsbD s
+
+def liveSlotsAt (slots : List PackedSlotModel) (s : Nat) : List PackedSlotModel :=
+  slots.filter (fun sl => slotLiveAt sl s)
+
+def livePtrSlotsAt (slots : List PackedSlotModel) (s : Nat) : List PackedSlotModel :=
+  slots.filter (fun sl => sl.isPtr && slotLiveAt sl s)
+
+def liveNonPtrSlotsAt (slots : List PackedSlotModel) (s : Nat) : List PackedSlotModel :=
+  slots.filter (fun sl => !sl.isPtr && slotLiveAt sl s)
+
+def sumSizes : List PackedSlotModel → Nat
+  | [] => 0
+  | sl :: rest => sl.sz + sumSizes rest
+
+def liveBytesAt (slots : List PackedSlotModel) (s : Nat) : Nat :=
+  sumSizes (liveSlotsAt slots s)
+
+def livePtrBytesAt (slots : List PackedSlotModel) (s : Nat) : Nat :=
+  sumSizes (livePtrSlotsAt slots s)
+
+def liveNonPtrBytesAt (slots : List PackedSlotModel) (s : Nat) : Nat :=
+  sumSizes (liveNonPtrSlotsAt slots s)
+
+structure ValidFrameLayout (hdr frameAlign : Nat) where
+  slots        : List PackedSlotModel
+  totalBytes   : Nat
+  alignPos     : 0 < frameAlign
+  hdrLeTotal   : hdr ≤ totalBytes
+  totalAligned : totalBytes % frameAlign = 0
+  inBounds     : ∀ sl ∈ slots, hdr ≤ sl.off ∧ sl.off + sl.sz ≤ totalBytes
+  pairSafe     : slots.Pairwise pairSafe2D
+
+structure ValidPartitionedFrameLayout (hdr frameAlign : Nat) where
+  slots        : List PackedSlotModel
+  ptrdataBytes : Nat
+  totalBytes   : Nat
+  alignPos     : 0 < frameAlign
+  hdrAligned8  : hdr % 8 = 0
+  hdrLePtr     : hdr ≤ ptrdataBytes
+  ptrAligned8  : ptrdataBytes % 8 = 0
+  ptrLeTotal   : ptrdataBytes ≤ totalBytes
+  totalAligned : totalBytes % frameAlign = 0
+  inPartition  : ∀ sl ∈ slots,
+    if sl.isPtr then hdr ≤ sl.off ∧ sl.off + sl.sz ≤ ptrdataBytes
+    else ptrdataBytes ≤ sl.off ∧ sl.off + sl.sz ≤ totalBytes
+  pairSafe     : slots.Pairwise pairSafe2D
+
+/-- 2D byte-interval packing safety theorem: if every pair of slots has disjoint byte ranges OR
+    disjoint live-state masks, then at every suspend state `s`, all live slots at `s` have
+    pairwise disjoint byte ranges. -/
+theorem coro_2d_pack_no_live_byte_overlap
+    (slots : List PackedSlotModel)
+    (hpairs : slots.Pairwise pairSafe2D)
+    (s : Nat) :
+    (liveSlotsAt slots s).Pairwise byteDisjoint := by
+  induction hpairs with
+  | nil => simp [liveSlotsAt]
+  | @cons a tl ha _ ih =>
+    unfold liveSlotsAt
+    simp only [List.filter_cons]
+    cases hsa : slotLiveAt a s
+    · simpa [liveSlotsAt] using ih
+    · refine List.Pairwise.cons ?_ (by simpa [liveSlotsAt] using ih)
+      intro b hb
+      have hb_mem : b ∈ tl ∧ slotLiveAt b s = true := by
+        simpa [List.mem_filter] using hb
+      rcases ha b hb_mem.1 with hbyte | hdisj
+      · exact hbyte
+      · exfalso
+        exact coro_no_simultaneous_live_collision a.mask b.mask s hdisj ⟨hsa, hb_mem.2⟩
+
+/-- General 1D disjoint-interval packing bound: any list of pairwise byte-disjoint slots
+    contained inside `[lo, hi]` has total byte sum `≤ hi - lo` (`lo + sumSizes xs ≤ hi`). -/
+theorem coro_pairwise_disjoint_sum_le
+    (xs : List PackedSlotModel) (lo hi : Nat)
+    (hle : lo ≤ hi)
+    (hdisj : xs.Pairwise byteDisjoint)
+    (hbounds : ∀ sl ∈ xs, lo ≤ sl.off ∧ sl.off + sl.sz ≤ hi) :
+    lo + sumSizes xs ≤ hi := by
+  have hfilter_pairwise : ∀ (ys : List PackedSlotModel) (p : PackedSlotModel → Bool),
+      ys.Pairwise byteDisjoint → (ys.filter p).Pairwise byteDisjoint := by
+    intro ys p hp
+    induction hp with
+    | nil => simp
+    | @cons y ytl hhd _ ihp =>
+      simp only [List.filter_cons]
+      cases p y
+      · exact ihp
+      · refine List.Pairwise.cons ?_ ihp
+        intro z hz
+        exact hhd z (List.mem_filter.mp hz).1
+  have hsum_split : ∀ (ys : List PackedSlotModel) (p : PackedSlotModel → Bool),
+      sumSizes ys = sumSizes (ys.filter p) + sumSizes (ys.filter (fun z => !p z)) := by
+    intro ys p
+    induction ys with
+    | nil => simp [sumSizes]
+    | cons y ytl ihy =>
+      simp only [sumSizes, List.filter_cons]
+      cases p y <;> simp [sumSizes] <;> omega
+  match xs with
+  | [] =>
+    simp [sumSizes]
+    exact hle
+  | a :: tl =>
+    cases hdisj with
+    | cons ha htl =>
+      have ha_b : lo ≤ a.off ∧ a.off + a.sz ≤ hi := hbounds a (by simp)
+      let p : PackedSlotModel → Bool := fun b => decide (b.off + b.sz ≤ a.off)
+      let L := tl.filter p
+      let R := tl.filter (fun b => !p b)
+      have hL_len : L.length < (a :: tl).length := by
+        have h1 : L.length ≤ tl.length := List.length_filter_le p tl
+        simp only [List.length_cons]
+        omega
+      have hR_len : R.length < (a :: tl).length := by
+        have h1 : R.length ≤ tl.length := List.length_filter_le (fun b => !p b) tl
+        simp only [List.length_cons]
+        omega
+      have hL_disj : L.Pairwise byteDisjoint := hfilter_pairwise tl p htl
+      have hR_disj : R.Pairwise byteDisjoint := hfilter_pairwise tl (fun b => !p b) htl
+      have hL_bounds : ∀ b ∈ L, lo ≤ b.off ∧ b.off + b.sz ≤ a.off := by
+        intro b hb
+        have hmem : b ∈ tl ∧ p b = true := by simpa [L, List.mem_filter] using hb
+        have hbd := hbounds b (by simp [hmem.1])
+        have hle_a : b.off + b.sz ≤ a.off := of_decide_eq_true hmem.2
+        exact ⟨hbd.1, hle_a⟩
+      have hR_bounds : ∀ b ∈ R, a.off + a.sz ≤ b.off ∧ b.off + b.sz ≤ hi := by
+        intro b hb
+        have hmem : b ∈ tl ∧ (!p b) = true := by simpa [R, List.mem_filter] using hb
+        have hbd := hbounds b (by simp [hmem.1])
+        have hpf : p b = false := by
+          cases hpv : p b
+          · rfl
+          · simp [hpv] at hmem
+        have hnot : ¬ (b.off + b.sz ≤ a.off) := of_decide_eq_false hpf
+        rcases ha b hmem.1 with hright | hleft
+        · exact ⟨hright, hbd.2⟩
+        · exact absurd hleft hnot
+      have ihL : lo + sumSizes L ≤ a.off :=
+        coro_pairwise_disjoint_sum_le L lo a.off ha_b.1 hL_disj hL_bounds
+      have ihR : (a.off + a.sz) + sumSizes R ≤ hi :=
+        coro_pairwise_disjoint_sum_le R (a.off + a.sz) hi ha_b.2 hR_disj hR_bounds
+      have hsplit : sumSizes tl = sumSizes L + sumSizes R := hsum_split tl p
+      simp only [sumSizes]
+      omega
+termination_by xs.length
+
+/-- Unpartitioned clique lower-bound theorem: for ANY valid non-overlapping layout `L` and ANY
+    witness suspend state `sStar`, `totalBytes >= alignUp (hdr + liveBytesAt L.slots sStar) frameAlign`. -/
+theorem coro_frame_ge_max_state_clique
+    (hdr frameAlign : Nat)
+    (L : ValidFrameLayout hdr frameAlign)
+    (sStar : Nat) :
+    alignUp (hdr + liveBytesAt L.slots sStar) frameAlign ≤ L.totalBytes := by
+  have hdisj : (liveSlotsAt L.slots sStar).Pairwise byteDisjoint :=
+    coro_2d_pack_no_live_byte_overlap L.slots L.pairSafe sStar
+  have hbounds : ∀ sl ∈ liveSlotsAt L.slots sStar, hdr ≤ sl.off ∧ sl.off + sl.sz ≤ L.totalBytes := by
+    intro sl hsl
+    exact L.inBounds sl (List.mem_filter.mp hsl).1
+  have hsum : hdr + liveBytesAt L.slots sStar ≤ L.totalBytes :=
+    coro_pairwise_disjoint_sum_le (liveSlotsAt L.slots sStar) hdr L.totalBytes L.hdrLeTotal hdisj hbounds
+  have hmono := coro_align_up_monotone (hdr + liveBytesAt L.slots sStar) L.totalBytes frameAlign L.alignPos hsum
+  have hfix : alignUp L.totalBytes frameAlign = L.totalBytes := by
+    unfold alignUp; dsimp only; simp [L.totalAligned]
+  omega
+
+/-- Partitioned `ptrdata`-prefix clique lower-bound theorem: for ANY valid partitioned layout `L`
+    and ANY pair of witness states `(sPtr, sNonPtr)`,
+    `totalBytes >= alignUp (alignUp (hdr + livePtrBytesAt L.slots sPtr) 8 + liveNonPtrBytesAt L.slots sNonPtr) frameAlign`. -/
+theorem coro_partitioned_frame_ge_clique
+    (hdr frameAlign : Nat)
+    (L : ValidPartitionedFrameLayout hdr frameAlign)
+    (sPtr sNonPtr : Nat) :
+    alignUp (alignUp (hdr + livePtrBytesAt L.slots sPtr) 8 + liveNonPtrBytesAt L.slots sNonPtr) frameAlign
+      ≤ L.totalBytes := by
+  have hfilter_sub : ∀ (ys : List PackedSlotModel) (q : PackedSlotModel → Bool),
+      ys.Pairwise pairSafe2D → (ys.filter q).Pairwise pairSafe2D := by
+    intro ys q hp
+    induction hp with
+    | nil => simp
+    | @cons y ytl hhd _ ihp =>
+      simp only [List.filter_cons]
+      cases q y
+      · exact ihp
+      · refine List.Pairwise.cons ?_ ihp
+        intro z hz
+        exact hhd z (List.mem_filter.mp hz).1
+  have hptr_eq : livePtrSlotsAt L.slots sPtr = liveSlotsAt (L.slots.filter (fun sl => sl.isPtr)) sPtr := by
+    unfold livePtrSlotsAt liveSlotsAt
+    induction L.slots with
+    | nil => rfl
+    | cons hd tl ih =>
+      simp only [List.filter_cons]
+      cases h1 : hd.isPtr <;> cases h2 : slotLiveAt hd sPtr <;>
+        simp only [Bool.true_and, Bool.false_and, Bool.false_eq_true, ite_true, ite_false, List.filter_cons, h2, ih]
+  have hnp_eq : liveNonPtrSlotsAt L.slots sNonPtr = liveSlotsAt (L.slots.filter (fun sl => !sl.isPtr)) sNonPtr := by
+    unfold liveNonPtrSlotsAt liveSlotsAt
+    induction L.slots with
+    | nil => rfl
+    | cons hd tl ih =>
+      simp only [List.filter_cons]
+      cases h1 : hd.isPtr <;> cases h2 : slotLiveAt hd sNonPtr <;>
+        simp only [Bool.not_true, Bool.not_false, Bool.true_and, Bool.false_and, Bool.false_eq_true, ite_true, ite_false, List.filter_cons, h2, ih]
+  have hptr_disj : (livePtrSlotsAt L.slots sPtr).Pairwise byteDisjoint := by
+    rw [hptr_eq]
+    exact coro_2d_pack_no_live_byte_overlap _ (hfilter_sub L.slots (fun sl => sl.isPtr) L.pairSafe) sPtr
+  have hnp_disj : (liveNonPtrSlotsAt L.slots sNonPtr).Pairwise byteDisjoint := by
+    rw [hnp_eq]
+    exact coro_2d_pack_no_live_byte_overlap _ (hfilter_sub L.slots (fun sl => !sl.isPtr) L.pairSafe) sNonPtr
+  have hptr_bounds : ∀ sl ∈ livePtrSlotsAt L.slots sPtr, hdr ≤ sl.off ∧ sl.off + sl.sz ≤ L.ptrdataBytes := by
+    intro sl hsl
+    have hmem : sl ∈ L.slots ∧ (sl.isPtr && slotLiveAt sl sPtr) = true := by
+      simpa [livePtrSlotsAt, List.mem_filter] using hsl
+    have hpart := L.inPartition sl hmem.1
+    cases hpi : sl.isPtr
+    · simp [hpi] at hmem
+    · simpa [hpi] using hpart
+  have hnp_bounds : ∀ sl ∈ liveNonPtrSlotsAt L.slots sNonPtr, L.ptrdataBytes ≤ sl.off ∧ sl.off + sl.sz ≤ L.totalBytes := by
+    intro sl hsl
+    have hmem : sl ∈ L.slots ∧ (!sl.isPtr && slotLiveAt sl sNonPtr) = true := by
+      simpa [liveNonPtrSlotsAt, List.mem_filter] using hsl
+    have hpart := L.inPartition sl hmem.1
+    cases hpi : sl.isPtr
+    · simpa [hpi] using hpart
+    · simp [hpi] at hmem
+  have hptr_sum : hdr + livePtrBytesAt L.slots sPtr ≤ L.ptrdataBytes :=
+    coro_pairwise_disjoint_sum_le (livePtrSlotsAt L.slots sPtr) hdr L.ptrdataBytes L.hdrLePtr hptr_disj hptr_bounds
+  have hptr_aligned : alignUp (hdr + livePtrBytesAt L.slots sPtr) 8 ≤ L.ptrdataBytes := by
+    have hm := coro_align_up_monotone (hdr + livePtrBytesAt L.slots sPtr) L.ptrdataBytes 8 (by omega) hptr_sum
+    have hfix : alignUp L.ptrdataBytes 8 = L.ptrdataBytes := by
+      unfold alignUp; dsimp only; simp [L.ptrAligned8]
+    omega
+  have hnp_sum : L.ptrdataBytes + liveNonPtrBytesAt L.slots sNonPtr ≤ L.totalBytes :=
+    coro_pairwise_disjoint_sum_le (liveNonPtrSlotsAt L.slots sNonPtr) L.ptrdataBytes L.totalBytes L.ptrLeTotal hnp_disj hnp_bounds
+  have hcomb : alignUp (hdr + livePtrBytesAt L.slots sPtr) 8 + liveNonPtrBytesAt L.slots sNonPtr ≤ L.totalBytes := by
+    omega
+  have hmono := coro_align_up_monotone
+    (alignUp (hdr + livePtrBytesAt L.slots sPtr) 8 + liveNonPtrBytesAt L.slots sNonPtr)
+    L.totalBytes frameAlign L.alignPos hcomb
+  have hfix_tot : alignUp L.totalBytes frameAlign = L.totalBytes := by
+    unfold alignUp; dsimp only; simp [L.totalAligned]
+  omega
+
+/-- Two-sided optimality clamping theorem (`OptimalWithin(0)` certificate):
+    if `U = alignUp (hdr + cliqueBytes) frameAlign`, then EVERY valid layout `L'` having at least
+    `cliqueBytes` live bytes at witness state `sStar` satisfies `U ≤ L'.totalBytes`. -/
+theorem coro_frame_optimal_when_eq_clique
+    (hdr frameAlign U sStar cliqueBytes : Nat)
+    (hU : U = alignUp (hdr + cliqueBytes) frameAlign) :
+    ∀ (L' : ValidFrameLayout hdr frameAlign),
+      cliqueBytes ≤ liveBytesAt L'.slots sStar →
+      U ≤ L'.totalBytes := by
+  intro L' hclique
+  rw [hU]
+  have hmono :
+      alignUp (hdr + cliqueBytes) frameAlign ≤
+      alignUp (hdr + liveBytesAt L'.slots sStar) frameAlign :=
+    coro_align_up_monotone (hdr + cliqueBytes) (hdr + liveBytesAt L'.slots sStar)
+      frameAlign L'.alignPos (by omega)
+  have hge := coro_frame_ge_max_state_clique hdr frameAlign L' sStar
+  omega
+
+/-- Partitioned two-sided optimality clamping theorem (`OptimalWithin(0)` inside `StaticPtrPrefix` search space):
+    if `U = alignUp (alignUp (hdr + ptrClique) 8 + nonPtrClique) frameAlign`, then EVERY valid partitioned
+    layout `L'` satisfies `U ≤ L'.totalBytes`. -/
+theorem coro_partitioned_frame_optimal_when_eq_clique
+    (hdr frameAlign U sPtr sNonPtr ptrClique nonPtrClique : Nat)
+    (hU : U = alignUp (alignUp (hdr + ptrClique) 8 + nonPtrClique) frameAlign) :
+    ∀ (L' : ValidPartitionedFrameLayout hdr frameAlign),
+      ptrClique ≤ livePtrBytesAt L'.slots sPtr →
+      nonPtrClique ≤ liveNonPtrBytesAt L'.slots sNonPtr →
+      U ≤ L'.totalBytes := by
+  intro L' hptr hnp
+  rw [hU]
+  have hp : alignUp (hdr + ptrClique) 8 ≤ alignUp (hdr + livePtrBytesAt L'.slots sPtr) 8 :=
+    coro_align_up_monotone (hdr + ptrClique) (hdr + livePtrBytesAt L'.slots sPtr) 8 (by omega) (by omega)
+  have hmono := coro_align_up_monotone
+    (alignUp (hdr + ptrClique) 8 + nonPtrClique)
+    (alignUp (hdr + livePtrBytesAt L'.slots sPtr) 8 + liveNonPtrBytesAt L'.slots sNonPtr)
+    frameAlign L'.alignPos (by omega)
+  have hge := coro_partitioned_frame_ge_clique hdr frameAlign L' sPtr sNonPtr
+  omega
+
+-- =========================================================================
 -- 4. Diag Span Algebra
 -- =========================================================================
 
@@ -375,6 +676,12 @@ theorem kir_frame16_idempotent (n : Nat) :
 #print axioms coro_state_bit_pos
 #print axioms coro_savings_pct_bounds
 #print axioms coro_mvs_movable_iff
+#print axioms coro_2d_pack_no_live_byte_overlap
+#print axioms coro_pairwise_disjoint_sum_le
+#print axioms coro_frame_ge_max_state_clique
+#print axioms coro_partitioned_frame_ge_clique
+#print axioms coro_frame_optimal_when_eq_clique
+#print axioms coro_partitioned_frame_optimal_when_eq_clique
 #print axioms diag_span_merge_covers_left
 #print axioms diag_span_merge_covers_right
 #print axioms diag_span_merge_comm
