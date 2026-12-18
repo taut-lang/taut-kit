@@ -23,6 +23,10 @@ pub fn main() Int {
     manifest.add("coro_kit/kernels.taut", "coro_state_bit", "Lean4:Metatheory+StateBit")
     manifest.add("coro_kit/kernels.taut", "coro_frame_savings_pct", "Lean4:Metatheory+Savings")
     manifest.add("coro_kit/kernels.taut", "coro_mvs_trivially_movable", "Lean4:DirectExport+MVSMovable")
+    manifest.add("coro_kit/kernels.taut", "coro_2d_pair_safe", "Lean4:DirectExport+2DPacking")
+    manifest.add("coro_kit/kernels.taut", "coro_partitioned_lower_bound", "Lean4:DirectExport+LowerBound")
+    manifest.add("coro_kit/kernels.taut", "coro_relaxed_lower_bound", "Lean4:DirectExport+LowerBound")
+    manifest.add("coro_kit/kernels.taut", "coro_clamping_valid", "Lean4:DirectExport+Clamping")
     // Core diag / verifykit / cli_kit / lsp_kit pinned invariants
     manifest.add("diag/source_map.taut", "merge", "Lean4:Metatheory+SpanAlgebra")
     manifest.add("verifykit/pins.taut", "hash_fn_tokens", "SelfTest:TamperControl")

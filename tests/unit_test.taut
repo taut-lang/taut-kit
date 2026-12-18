@@ -325,6 +325,10 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
         }
     }
     assert layout.verify_invariants()
+    assert layout.verify_packed_layout()
+    assert layout.optimality.is_exact_optimal()
+    assert layout.lower_bound_bytes == 88
+    assert layout.relaxed_lower_bound_bytes == 88
     assert layout.model.label() == "mvs_push"
     assert layout.is_trivially_movable
     assert layout.try_sync_eligible
@@ -1140,7 +1144,8 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
 
 @test
 fn test_coro_kit_adversarial_fail_closed_regressions() {
-    // P0-01: Suspend state 59 succeeds; state 60, 61, and -1 fail closed!
+    // P0-01: Suspend state 59 succeeds with exact 60-bit masks; negative state `-1` fails closed;
+    // states `>= 60` (`60`, `61`) cleanly trigger fail-closed sequential fallback (`Unknown`, 0 truncation)!
     var cm59 = coro_kit.CoroMirFn.new("state59", true)
     discard cm59.add_segment(coro_kit.CfgSegment.new(0, true, 59).with_succ(1))
     discard cm59.add_segment(coro_kit.CfgSegment.new(1, false, -1))
@@ -1148,10 +1153,22 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
     match cm59.compile_frame(16) {
         Ok(lay) => {
             assert lay.verify_invariants()
+            assert lay.verify_packed_layout()
+            assert !lay.is_fallback_sequential
+            assert lay.optimality.is_exact_optimal()
             assert len(lay.state_gc_maps) == 60
             assert len(lay.state_gc_maps[59].gc_ptr_offsets) == 1
         }
         Err(_) => { assert false }
+    }
+
+    var cm_neg = coro_kit.CoroMirFn.new("state_neg", true)
+    discard cm_neg.add_segment(coro_kit.CfgSegment.new(0, true, -1).with_succ(1))
+    discard cm_neg.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm_neg.add_val(coro_kit.CoroVal.new(0, "pneg", 8, 8, true, 0).with_use(1))
+    match cm_neg.compute_liveness() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("suspend_state_id") }
     }
 
     var cm60 = coro_kit.CoroMirFn.new("state60", true)
@@ -1159,15 +1176,28 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
     discard cm60.add_segment(coro_kit.CfgSegment.new(1, false, -1))
     discard cm60.add_val(coro_kit.CoroVal.new(0, "p60", 8, 8, true, 0).with_use(1))
     match cm60.compute_liveness() {
-        Ok(_) => { assert false }
-        Err(msg) => { assert msg.contains("suspend_state_id") }
+        Ok(lv60) => {
+            assert lv60.fallback_sequential
+            assert lv60.suspend_state_count == 61
+            assert lv60.mask_of(0) == coro_kit.CORO_FALLBACK_STATE_MASK
+        }
+        Err(_) => { assert false }
+    }
+    match cm60.compile_frame(16) {
+        Ok(lay60) => {
+            assert lay60.is_fallback_sequential
+            assert lay60.optimality.state.label() == "unknown"
+            assert lay60.verify_packed_layout()
+            assert lay60.total_bytes == 24
+        }
+        Err(_) => { assert false }
     }
     var cm61 = coro_kit.CoroMirFn.new("state61", true)
     discard cm61.add_segment(coro_kit.CfgSegment.new(0, true, 61).with_succ(1))
     discard cm61.add_segment(coro_kit.CfgSegment.new(1, false, -1))
     match cm61.compute_liveness() {
-        Ok(_) => { assert false }
-        Err(msg) => { assert msg.contains("suspend_state_id") }
+        Ok(lv61) => { assert lv61.fallback_sequential && lv61.suspend_state_count == 62 }
+        Err(_) => { assert false }
     }
 
     // P0-02: Oversized value (1,048,576 bytes > 1,000,000) MUST be rejected explicitly!
@@ -2018,4 +2048,390 @@ let doc = "@verify.pin @verify.strict_match"
 pub pure fn sup_fn(x Int) Int { x + 1 }
 """
     assert len(linter.lint_file(fid, suppressed_src)) == 0
+}
+
+@test
+fn test_coro_kit_2d_packing_witnesses_entry_state_fallback_and_tamper() {
+    // 1. Witness A (Defect 1A fix: 48B naive -> 40B old 1:1 -> 32B 2D == L_clique -> OptimalWithin(0)!)
+    //    header=16, a:16B@s0, b:8B@s1, c:8B@s1 => a@[16,32), b@[16,24), c@[24,32) => 32B!
+    var cm_a = coro_kit.CoroMirFn.new("witness_a_2d_split", true)
+    discard cm_a.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_a.add_segment(coro_kit.CfgSegment.new(1, true, 1).with_succ(2))
+    discard cm_a.add_segment(coro_kit.CfgSegment.new(2, false, -1))
+    discard cm_a.add_val(coro_kit.CoroVal.new(0, "a", 16, 8, false, 0).with_use(1))
+    discard cm_a.add_val(coro_kit.CoroVal.new(1, "b", 8, 8, false, 1).with_use(2))
+    discard cm_a.add_val(coro_kit.CoroVal.new(2, "c", 8, 8, false, 1).with_use(2))
+
+    let lay_a = match cm_a.compile_frame(16) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_a.verify_packed_layout()
+    assert lay_a.naive_bytes == 48
+    assert lay_a.total_bytes == 32
+    assert lay_a.lower_bound_bytes == 32
+    assert lay_a.relaxed_lower_bound_bytes == 32
+    assert lay_a.optimality.is_exact_optimal()
+    assert lay_a.optimality.state.label() == "optimal_within"
+    assert lay_a.optimality.epsilon_bytes == 0
+    assert lay_a.optimality.proven_savings_bytes == 16
+    assert lay_a.optimality.gap_upper_bound_bytes == 0
+    assert lay_a.witness_state_id == 0 || lay_a.witness_state_id == 1
+    // Verify exact 2D side-by-side placement: a@[16,32), b@[16,24), c@[24,32)
+    var off_a = -1
+    var off_b = -1
+    var off_c = -1
+    for _, sl in lay_a.slots {
+        if sl.val_id == 0 { off_a = sl.offset }
+        if sl.val_id == 1 { off_b = sl.offset }
+        if sl.val_id == 2 { off_c = sl.offset }
+    }
+    assert off_a == 16 && off_b == 16 && off_c == 24
+    assert coro_kit.coro_2d_pair_safe(off_a, 16, 1, off_b, 8, 2)
+    assert coro_kit.coro_2d_pair_safe(off_a, 16, 1, off_c, 8, 2)
+    assert coro_kit.coro_2d_pair_safe(off_b, 8, 2, off_c, 8, 2)
+
+    // 2. Witness B (Defect 1B fix: descending-align ordering 40B -> 32B == L_clique -> OptimalWithin(0)!)
+    //    header=16, f0:1B(a1)@s0, x:8B(a8)@s0, f1:1B(a1)@s0 => x@16, f0@24, f1@25 => 32B!
+    var cm_b = coro_kit.CoroMirFn.new("witness_b_desc_align", true)
+    discard cm_b.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_b.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm_b.add_val(coro_kit.CoroVal.new(0, "f0", 1, 1, false, 0).with_use(1))
+    discard cm_b.add_val(coro_kit.CoroVal.new(1, "x", 8, 8, false, 0).with_use(1))
+    discard cm_b.add_val(coro_kit.CoroVal.new(2, "f1", 1, 1, false, 0).with_use(1))
+
+    let lay_b = match cm_b.compile_frame(16) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_b.verify_packed_layout()
+    assert lay_b.naive_bytes == 40
+    assert lay_b.total_bytes == 32
+    assert lay_b.lower_bound_bytes == 32
+    assert lay_b.relaxed_lower_bound_bytes == 32
+    assert lay_b.optimality.is_exact_optimal()
+    assert lay_b.optimality.proven_savings_bytes == 8
+    assert lay_b.witness_state_id == 0
+    var off_f0 = -1
+    var off_x = -1
+    var off_f1 = -1
+    for _, sl in lay_b.slots {
+        if sl.val_id == 0 { off_f0 = sl.offset }
+        if sl.val_id == 1 { off_x = sl.offset }
+        if sl.val_id == 2 { off_f1 = sl.offset }
+    }
+    assert off_x == 16 && off_f0 == 24 && off_f1 == 25
+
+    // 3. Partitioned `ptr` + `nonptr` calibration witness (`async_dns_lookup`: 48B L_part vs 40B L_relaxed!)
+    var cm_dns = coro_kit.CoroMirFn.new("async_dns_lookup", false)
+    discard cm_dns.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_dns.add_segment(coro_kit.CfgSegment.new(1, true, 1).with_succ(2))
+    discard cm_dns.add_segment(coro_kit.CfgSegment.new(2, false, -1))
+    discard cm_dns.add_val(coro_kit.CoroVal.new(0, "host_ptr", 8, 8, true, 0).with_use(1))
+    discard cm_dns.add_val(coro_kit.CoroVal.new(1, "port_fd", 8, 8, false, 1).with_use(2))
+
+    let lay_dns = match cm_dns.compile_frame(32) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_dns.verify_packed_layout()
+    assert lay_dns.ptrdata_bytes == 40
+    assert lay_dns.total_bytes == 48
+    assert lay_dns.lower_bound_bytes == 48
+    assert lay_dns.relaxed_lower_bound_bytes == 40
+    assert lay_dns.optimality.search_space == coro_kit.CORO_SEARCH_SPACE_2D
+    assert lay_dns.optimality.cost_model == coro_kit.CORO_COST_MODEL_BYTES
+    assert lay_dns.optimality.ptr_witness_state_id == 0
+    assert lay_dns.optimality.nonptr_witness_state_id == 1
+    assert lay_dns.optimality.is_exact_optimal()
+
+    // 4. `ProvenImprovement` and `BoundedGap` classification witnesses (hdr=8, align=16 forces 8B pad)
+    var cm_pi = coro_kit.CoroMirFn.new("proven_improv", true)
+    discard cm_pi.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_pi.add_segment(coro_kit.CfgSegment.new(1, true, 1).with_succ(2))
+    discard cm_pi.add_segment(coro_kit.CfgSegment.new(2, false, -1))
+    discard cm_pi.add_val(coro_kit.CoroVal.new(0, "v0", 16, 16, false, 0).with_use(1))
+    discard cm_pi.add_val(coro_kit.CoroVal.new(1, "v1", 16, 16, false, 1).with_use(2))
+    let lay_pi = match cm_pi.compile_frame(8) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_pi.verify_packed_layout()
+    assert lay_pi.naive_bytes == 48 && lay_pi.total_bytes == 32 && lay_pi.lower_bound_bytes == 24
+    assert lay_pi.optimality.state.label() == "proven_improvement"
+    assert lay_pi.optimality.proven_savings_bytes == 16
+    assert lay_pi.optimality.gap_upper_bound_bytes == 8
+
+    var cm_bg = coro_kit.CoroMirFn.new("bounded_gap", true)
+    discard cm_bg.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_bg.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    discard cm_bg.add_val(coro_kit.CoroVal.new(0, "v0", 16, 16, false, 0).with_use(1))
+    let lay_bg = match cm_bg.compile_frame(8) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_bg.verify_packed_layout()
+    assert lay_bg.naive_bytes == 32 && lay_bg.total_bytes == 32 && lay_bg.lower_bound_bytes == 24
+    assert lay_bg.optimality.state.label() == "bounded_gap"
+    assert lay_bg.optimality.proven_savings_bytes == 0
+    assert lay_bg.optimality.gap_upper_bound_bytes == 8
+
+    // 5. Entry-state parameter liveness (`state 0`): entry param read ONLY on first poll is NEVER `stack_only`!
+    var cm_entry = coro_kit.CoroMirFn.new("entry_param_coro", true)
+    cm_entry.enable_entry_state()
+    discard cm_entry.add_segment(coro_kit.CfgSegment.new(0, true, 1).with_succ(1))
+    discard cm_entry.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    // `p_first_poll`: read ONLY in seg0 (entry block) — MUST be live at entry state 0 (NOT stack_only)!
+    discard cm_entry.add_val(coro_kit.CoroVal.new(0, "p_first_poll", 8, 8, true, 0).with_use(0).with_entry_param(true))
+    // `p_across`: entry param ALSO read after await 1 -> live at both state 0 and state 1 (mask = 3).
+    discard cm_entry.add_entry_param(coro_kit.CoroVal.new(1, "p_across", 8, 8, true, 0).with_use(1))
+    // `local_s1`: created in seg0, live across await 1 only (mask = 2) -> shares slot with `p_first_poll`!
+    discard cm_entry.add_val(coro_kit.CoroVal.new(2, "local_s1", 8, 8, true, 0).with_use(1))
+    // `tmp_intra`: intra-segment local NOT an entry param -> stays `stack_only`!
+    discard cm_entry.add_val(coro_kit.CoroVal.new(3, "tmp_intra", 32, 8, false, 0).with_use(0))
+
+    let live_entry = match cm_entry.compute_liveness() {
+        Ok(lv) => lv
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert live_entry.entry_state_id == 0
+    assert live_entry.entry_live_mask() == 1
+    assert live_entry.suspend_state_count == 2
+    assert live_entry.is_entry_live(0) && live_entry.mask_of(0) == 1
+    assert live_entry.is_entry_live(1) && live_entry.mask_of(1) == 3
+    assert !live_entry.is_entry_live(2) && live_entry.mask_of(2) == 2
+    assert !live_entry.is_entry_live(3) && live_entry.mask_of(3) == 0
+    assert len(live_entry.spilled_val_ids) == 3 && len(live_entry.stack_only_val_ids) == 1
+
+    let lay_entry = match cm_entry.pack_frame(live_entry, 16) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_entry.verify_packed_layout()
+    assert lay_entry.naive_bytes == 40
+    assert lay_entry.ptrdata_bytes == 32
+    assert lay_entry.total_bytes == 32
+    assert lay_entry.lower_bound_bytes == 32
+    assert lay_entry.optimality.is_exact_optimal()
+    assert len(lay_entry.state_gc_maps) == 2
+    assert len(lay_entry.state_gc_maps[0].gc_ptr_offsets) == 2
+    assert len(lay_entry.state_gc_maps[1].gc_ptr_offsets) == 2
+
+    // Entry-state collision negative check: suspend state 0 collides with entry_state_id = 0!
+    var cm_ecollide = coro_kit.CoroMirFn.new("entry_collide", true).with_entry_state(0)
+    discard cm_ecollide.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    discard cm_ecollide.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    match cm_ecollide.validate_cfg() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("entry_state_id") }
+    }
+
+    // 6. >60 suspend states fail-closed fallback (65 states -> Unknown + valid sequential non-overlapping layout!)
+    var cm_many = coro_kit.CoroMirFn.new("many_65_states", true)
+    var si = 0
+    while si < 65 {
+        discard cm_many.add_segment(coro_kit.CfgSegment.new(si, true, si).with_succ(si + 1))
+        si += 1
+    }
+    discard cm_many.add_segment(coro_kit.CfgSegment.new(65, false, -1))
+    discard cm_many.add_val(coro_kit.CoroVal.new(0, "ptr0", 8, 8, true, 0).with_use(1))
+    discard cm_many.add_val(coro_kit.CoroVal.new(1, "ptr1", 8, 8, true, 63).with_use(65))
+    discard cm_many.add_val(coro_kit.CoroVal.new(2, "sc0", 1, 1, false, 0).with_use(2))
+    discard cm_many.add_val(coro_kit.CoroVal.new(3, "sc1", 8, 8, false, 30).with_use(32))
+    discard cm_many.add_val(coro_kit.CoroVal.new(4, "sc2", 16, 8, false, 60).with_use(65))
+    discard cm_many.add_val(coro_kit.CoroVal.new(5, "intra_tmp", 32, 8, false, 10).with_use(10))
+
+    let live_many = match cm_many.compute_liveness() {
+        Ok(lv) => lv
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert live_many.fallback_sequential
+    assert live_many.suspend_state_count == 65
+    assert len(live_many.spilled_val_ids) == 5 && len(live_many.stack_only_val_ids) == 1
+    let lay_many = match cm_many.pack_frame(live_many, 16) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert lay_many.is_fallback_sequential
+    assert lay_many.optimality.state.label() == "unknown"
+    assert lay_many.lower_bound_bytes == -1
+    assert lay_many.ptrdata_bytes == 32
+    assert lay_many.total_bytes == 64
+    assert lay_many.verify_packed_layout()
+    assert lay_many.verify_against_liveness(cm_many, live_many)
+    // Verify EVERY pair of spilled slots in fallback layout is strictly byte-disjoint!
+    var i = 0
+    while i < len(lay_many.slots) {
+        var j = i + 1
+        while j < len(lay_many.slots) {
+            let a = lay_many.slots[i]
+            let b = lay_many.slots[j]
+            assert a.offset >= 0 && a.offset <= 1000000000 && a.size_bytes > 0 && a.size_bytes <= 1000000000
+            assert b.offset >= 0 && b.offset <= 1000000000 && b.size_bytes > 0 && b.size_bytes <= 1000000000
+            assert coro_kit.coro_ranges_disjoint(a.offset, a.size_bytes, b.offset, b.size_bytes)
+            j += 1
+        }
+        i += 1
+    }
+
+    // 7. Negative tamper tests: `verify_packed_layout()` MUST reject EVERY forged/corrupted layout fail-closed!
+    // 7a. Overlapping live bytes at state `s1` (even when `slots` are deliberately unsorted!)
+    let bad_overlap = coro_kit.CoroFrameLayout {
+        fn_name = "tamper_overlap",
+        model = coro_kit.CoroModel.MvsPushBased,
+        header_bytes = 16,
+        ptrdata_bytes = 0,
+        total_bytes = 32,
+        naive_bytes = 48,
+        savings_pct = 33,
+        slots = [
+            coro_kit.PackedSlot { val_id = 2, name = "c", offset = 20, size_bytes = 8, align_bytes = 4, is_gc_ptr = false, state_mask = 2, shared_bucket = 1 },
+            coro_kit.PackedSlot { val_id = 1, name = "b", offset = 16, size_bytes = 8, align_bytes = 8, is_gc_ptr = false, state_mask = 2, shared_bucket = 0 },
+        ],
+        stack_only_count = 0,
+        state_gc_maps = [
+            coro_kit.StateGcMap { state_id = 0, gc_ptr_offsets = [] },
+            coro_kit.StateGcMap { state_id = 1, gc_ptr_offsets = [] },
+        ],
+        is_trivially_movable = true,
+        try_sync_eligible = true,
+        frame_align = 8,
+        lower_bound_bytes = 32,
+        relaxed_lower_bound_bytes = 32,
+        witness_state_id = 1,
+        is_fallback_sequential = false,
+        optimality = lay_a.optimality,
+    }
+    assert !bad_overlap.verify_invariants()
+    assert !bad_overlap.verify_packed_layout()
+
+    // 7b. Tampered `lower_bound_bytes > total_bytes` (`40 > 32`)
+    var bad_cert_lb = lay_a.optimality
+    bad_cert_lb.lower_bound_bytes = 40
+    let bad_lb_gt = coro_kit.CoroFrameLayout {
+        fn_name = lay_a.fn_name,
+        model = lay_a.model,
+        header_bytes = lay_a.header_bytes,
+        ptrdata_bytes = lay_a.ptrdata_bytes,
+        total_bytes = lay_a.total_bytes,
+        naive_bytes = lay_a.naive_bytes,
+        savings_pct = lay_a.savings_pct,
+        slots = lay_a.slots,
+        stack_only_count = lay_a.stack_only_count,
+        state_gc_maps = lay_a.state_gc_maps,
+        is_trivially_movable = lay_a.is_trivially_movable,
+        try_sync_eligible = lay_a.try_sync_eligible,
+        frame_align = lay_a.frame_align,
+        lower_bound_bytes = 40,
+        relaxed_lower_bound_bytes = lay_a.relaxed_lower_bound_bytes,
+        witness_state_id = lay_a.witness_state_id,
+        is_fallback_sequential = false,
+        optimality = bad_cert_lb,
+    }
+    assert !bad_lb_gt.verify_packed_layout()
+
+    // 7c. Forged `OptimalWithin(0)` when `total_bytes (40) > lower_bound_bytes (32)`
+    var bad_cert_opt = lay_a.optimality
+    bad_cert_opt.candidate_bytes = 40
+    bad_cert_opt.proven_savings_bytes = 8
+    bad_cert_opt.gap_upper_bound_bytes = 8
+    let bad_forged_opt = coro_kit.CoroFrameLayout {
+        fn_name = lay_a.fn_name,
+        model = lay_a.model,
+        header_bytes = lay_a.header_bytes,
+        ptrdata_bytes = lay_a.ptrdata_bytes,
+        total_bytes = 40,
+        naive_bytes = 48,
+        savings_pct = 16,
+        slots = lay_a.slots,
+        stack_only_count = lay_a.stack_only_count,
+        state_gc_maps = lay_a.state_gc_maps,
+        is_trivially_movable = lay_a.is_trivially_movable,
+        try_sync_eligible = lay_a.try_sync_eligible,
+        frame_align = lay_a.frame_align,
+        lower_bound_bytes = 32,
+        relaxed_lower_bound_bytes = 32,
+        witness_state_id = lay_a.witness_state_id,
+        is_fallback_sequential = false,
+        optimality = bad_cert_opt,
+    }
+    assert !bad_forged_opt.verify_packed_layout()
+
+    // 7d. Forged fallback layout claiming `OptimalWithin` instead of `Unknown`
+    var bad_fb_cert = lay_many.optimality
+    bad_fb_cert.state = coro_kit.OptimalityState.OptimalWithin
+    let bad_fb_lay = coro_kit.CoroFrameLayout {
+        fn_name = lay_many.fn_name,
+        model = lay_many.model,
+        header_bytes = lay_many.header_bytes,
+        ptrdata_bytes = lay_many.ptrdata_bytes,
+        total_bytes = lay_many.total_bytes,
+        naive_bytes = lay_many.naive_bytes,
+        savings_pct = lay_many.savings_pct,
+        slots = lay_many.slots,
+        stack_only_count = lay_many.stack_only_count,
+        state_gc_maps = lay_many.state_gc_maps,
+        is_trivially_movable = lay_many.is_trivially_movable,
+        try_sync_eligible = lay_many.try_sync_eligible,
+        frame_align = lay_many.frame_align,
+        lower_bound_bytes = lay_many.lower_bound_bytes,
+        relaxed_lower_bound_bytes = lay_many.relaxed_lower_bound_bytes,
+        witness_state_id = lay_many.witness_state_id,
+        is_fallback_sequential = true,
+        optimality = bad_fb_cert,
+    }
+    assert !bad_fb_lay.verify_packed_layout()
+
+    // 7e. Clamping violation `total_bytes (40) > naive_bytes (32)` rejected fail-closed!
+    var bad_clamp_cert = lay_a.optimality
+    bad_clamp_cert.baseline_bytes = 32
+    bad_clamp_cert.candidate_bytes = 40
+    let bad_clamp = coro_kit.CoroFrameLayout {
+        fn_name = lay_a.fn_name,
+        model = lay_a.model,
+        header_bytes = lay_a.header_bytes,
+        ptrdata_bytes = lay_a.ptrdata_bytes,
+        total_bytes = 40,
+        naive_bytes = 32,
+        savings_pct = 0,
+        slots = lay_a.slots,
+        stack_only_count = lay_a.stack_only_count,
+        state_gc_maps = lay_a.state_gc_maps,
+        is_trivially_movable = lay_a.is_trivially_movable,
+        try_sync_eligible = lay_a.try_sync_eligible,
+        frame_align = lay_a.frame_align,
+        lower_bound_bytes = 32,
+        relaxed_lower_bound_bytes = 32,
+        witness_state_id = lay_a.witness_state_id,
+        is_fallback_sequential = false,
+        optimality = bad_clamp_cert,
+    }
+    assert !bad_clamp.verify_packed_layout()
 }
