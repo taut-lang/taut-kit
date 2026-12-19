@@ -1,10 +1,12 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S041`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S048`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
 //   - `style_literals_casts.taut`: `S001`, `S003`, `S004`
 //   - `style_control_flow.taut`: `S010`, `S011`, `S012`
 //   - `style_oop_verify.taut`: `S020` (via `OopStyleLinter`) & `S041`
+//   - `style_ffi_types.taut`: `S042`–`S048` (FFI pointers/sizes, nominal ptr types, pre-OOP records, `@ffi.repr` enums, `D-80` refinements)
+//   - `style_incremental.taut`: unified diff parser & changed-line interval filtering
 //   - `style_autofix.taut`: deterministic ordering, non-overlap & fixed-point `fix_file`
 
 import diag
@@ -56,6 +58,7 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                         }
                     }
                     // Skip item visibility / effect modifiers
+                    var saw_extern = false
                     while scan < nt && scan < 1000000000 {
                         let tk = toks[scan].text
                         if tk == "pub" && scan + 3 < nt && toks[scan + 1].text == "(" && toks[scan + 3].text == ")" {
@@ -63,7 +66,13 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                             continue
                         }
                         if tk == "extern" && scan + 1 < nt && toks[scan + 1].kind == STK_STR {
+                            saw_extern = true
                             scan += 2
+                            continue
+                        }
+                        if tk == "extern" {
+                            saw_extern = true
+                            scan += 1
                             continue
                         }
                         if tk.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline") {
@@ -74,7 +83,31 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                     }
                     if scan < nt {
                         let kw = toks[scan].text
-                        if kw.match("fn" | "impl" | "record" | "enum" | "trait" | "union") {
+                        if saw_extern && kw == "fn" {
+                            var p = scan + 1
+                            var pd = 0
+                            var last_sig_line = toks[scan].line
+                            while p < nt && p < 1000000000 {
+                                let t = toks[p].text
+                                if t == "(" {
+                                    if pd < 1000000 { pd += 1 }
+                                } else if t == ")" {
+                                    if pd > 0 { pd -= 1 }
+                                    if pd == 0 {
+                                        last_sig_line = toks[p].line
+                                        end_off = toks[p].end
+                                        var q = p + 1
+                                        while q < nt && q < 1000000000 && toks[q].line == last_sig_line {
+                                            end_off = toks[q].end
+                                            q += 1
+                                        }
+                                        break
+                                    }
+                                }
+                                end_off = toks[p].end
+                                p += 1
+                            }
+                        } else if kw.match("fn" | "impl" | "record" | "enum" | "trait" | "union") {
                             var p = scan + 1
                             var pd = 0
                             var bd = 0
@@ -133,6 +166,13 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S020" => ["s020", "no_oop_procedural_mirror", "procedural_api", "oop001", "oop002", "all", "style"]
         "S040" => ["s040", "no_redundant_invariant_check", "redundant_check", "w0451", "all", "style"]
         "S041" => ["s041", "no_legacy_strict_overflow_flag", "syn002", "legacy_verify_pin", "legacy_strict_match", "verify_consolidation", "all", "style"]
+        "S042" => ["s042", "no_extern_bare_int_ptr", "all", "style"]
+        "S043" => ["s043", "prefer_cstr_and_cvoid", "all", "style"]
+        "S044" => ["s044", "prefer_usize_ffi_size", "all", "style"]
+        "S045" => ["s045", "no_int_backed_ptr_type", "all", "style"]
+        "S046" => ["s046", "no_pre_oop_procedural_record", "all", "style"]
+        "S047" => ["s047", "prefer_ffi_repr_enum", "all", "style"]
+        "S048" => ["s048", "no_non_generic_nonneg", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -170,7 +210,7 @@ pure fn sl_is_suppressed(
     false
 }
 
-/// Unified Pure-Taut idiomatic style & OOP linter (`S001`–`S041`).
+/// Unified Pure-Taut idiomatic style & OOP linter (`S001`–`S048`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -180,6 +220,14 @@ pub record StyleLinter {
     pub check_s012 Bool
     pub check_s020 Bool
     pub check_s041 Bool
+    pub check_s042 Bool
+    pub check_s043 Bool
+    pub check_s044 Bool
+    pub check_s045 Bool
+    pub check_s046 Bool
+    pub check_s047 Bool
+    pub check_s048 Bool
+    pub strict     Bool
 }
 
 impl StyleLinter {
@@ -193,6 +241,14 @@ impl StyleLinter {
             check_s012 = true,
             check_s020 = true,
             check_s041 = true,
+            check_s042 = true,
+            check_s043 = true,
+            check_s044 = true,
+            check_s045 = true,
+            check_s046 = true,
+            check_s047 = true,
+            check_s048 = true,
+            strict = false,
         }
     }
 
@@ -210,7 +266,67 @@ impl StyleLinter {
             check_s012 = false,
             check_s020 = false,
             check_s041 = false,
+            check_s042 = false,
+            check_s043 = false,
+            check_s044 = false,
+            check_s045 = false,
+            check_s046 = false,
+            check_s047 = false,
+            check_s048 = false,
+            strict = false,
         }
+    }
+
+    /// Enables or disables strict severity promotion (`S043`–`S046` Warning -> Error, `S047` Note -> Warning).
+    pub pure fn with_strict(self, strict Bool) StyleLinter {
+        StyleLinter { ..self, strict }
+    }
+
+    /// Disables the specified rule IDs/slugs (supports `--allow <rule>`, fail-closed on unknown rules).
+    pub pure fn with_allow(self, rule_ids List[Text]) Result[StyleLinter, Text] {
+        var linter = self
+        for _, raw in rule_ids {
+            let norm = sl_normalize_rule_token(raw)
+            if norm.is_empty() {
+                continue
+            }
+            if norm == "s001" || norm == "literal_cast" {
+                linter.check_s001 = false
+            } else if norm == "s003" || norm == "prefer_wrapping_as" {
+                linter.check_s003 = false
+            } else if norm == "s004" || norm == "no_legacy_syntax" {
+                linter.check_s004 = false
+            } else if norm == "s010" || norm == "prefer_coalesce" {
+                linter.check_s010 = false
+            } else if norm == "s011" || norm == "prefer_postfix_match" {
+                linter.check_s011 = false
+            } else if norm == "s012" || norm == "prefer_try_propagate" {
+                linter.check_s012 = false
+            } else if norm.match("s020" | "no_oop_procedural_mirror" | "procedural_api") {
+                linter.check_s020 = false
+            } else if norm == "s040" || norm == "no_redundant_invariant_check" {
+                // Compiler-enforced via `taut check --warn-redundant-checks`; accepted cleanly.
+            } else if norm == "s041" || norm == "no_legacy_strict_overflow_flag" {
+                linter.check_s041 = false
+            } else if norm == "s042" || norm == "no_extern_bare_int_ptr" {
+                linter.check_s042 = false
+            } else if norm == "s043" || norm == "prefer_cstr_and_cvoid" {
+                linter.check_s043 = false
+            } else if norm == "s044" || norm == "prefer_usize_ffi_size" {
+                linter.check_s044 = false
+            } else if norm == "s045" || norm == "no_int_backed_ptr_type" {
+                linter.check_s045 = false
+            } else if norm == "s046" || norm == "no_pre_oop_procedural_record" {
+                linter.check_s046 = false
+            } else if norm == "s047" || norm == "prefer_ffi_repr_enum" {
+                linter.check_s047 = false
+            } else if norm == "s048" || norm == "no_non_generic_nonneg" {
+                linter.check_s048 = false
+            } else {
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048)")
+            }
+        }
+        Ok(linter)
     }
 
     /// Builds a `StyleLinter` enabling only the specified rule IDs/slugs (fail-closed on unknown rules).
@@ -239,8 +355,22 @@ impl StyleLinter {
                 // Compiler-enforced via `taut check --warn-redundant-checks` (`W0451`); accepted cleanly.
             } else if norm == "s041" || norm == "no_legacy_strict_overflow_flag" {
                 linter.check_s041 = true
+            } else if norm == "s042" || norm == "no_extern_bare_int_ptr" {
+                linter.check_s042 = true
+            } else if norm == "s043" || norm == "prefer_cstr_and_cvoid" {
+                linter.check_s043 = true
+            } else if norm == "s044" || norm == "prefer_usize_ffi_size" {
+                linter.check_s044 = true
+            } else if norm == "s045" || norm == "no_int_backed_ptr_type" {
+                linter.check_s045 = true
+            } else if norm == "s046" || norm == "no_pre_oop_procedural_record" {
+                linter.check_s046 = true
+            } else if norm == "s047" || norm == "prefer_ffi_repr_enum" {
+                linter.check_s047 = true
+            } else if norm == "s048" || norm == "no_non_generic_nonneg" {
+                linter.check_s048 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048)")
             }
         }
         Ok(linter)
@@ -295,6 +425,41 @@ impl StyleLinter {
                 f"no-legacy-strict-overflow-flag: disallow retired `{retired_ovf}` flags, `mutate <x> {{ ... }}`, and `@verify.induct` (Error); warn on legacy `@verify.pin` -> `@verify.lean` and `@verify.strict_match` -> `@deny(wildcard_match)`",
                 diag.Severity.Error,
             ),
+            LintRule.new(
+                "S042",
+                "no-extern-bare-int-ptr: disallow bare `Int`/`Int32`/`Int64`/`UInt64` for pointer/handle parameters or returns in `extern \"C\" fn`",
+                diag.Severity.Error,
+            ),
+            LintRule.new(
+                "S043",
+                "prefer-cstr-and-cvoid: prefer `CStr` or `Ptr[CVoid]`/`MutPtr[CVoid]` over `Ptr[UInt8]`/`MutPtr[UInt8]` for C-string and opaque `void*` FFI signatures",
+                diag.Severity.Warning,
+            ),
+            LintRule.new(
+                "S044",
+                "prefer-usize-ffi-size: prefer `USize`/`ISize` over bare `Int` for size/length/count parameters in `extern \"C\" fn`",
+                diag.Severity.Warning,
+            ),
+            LintRule.new(
+                "S045",
+                "no-int-backed-ptr-type: prefer `Ptr[CVoid]`/`MutPtr[CVoid]` or `USize` over signed `Int` for nominal `*Ptr`/`*Handle`/`*Addr` types",
+                diag.Severity.Warning,
+            ),
+            LintRule.new(
+                "S046",
+                "no-pre-oop-procedural-record: disallow records without `impl` paired with >= 2 `<record_snake>_*` module-level functions taking/returning the record",
+                diag.Severity.Warning,
+            ),
+            LintRule.new(
+                "S047",
+                "prefer-ffi-repr-enum: prefer `@ffi.repr(UInt8|Int32)` unit enum over >= 5 consecutive shared-prefix integer tag `const` declarations (`D-60`)",
+                diag.Severity.Note,
+            ),
+            LintRule.new(
+                "S048",
+                "no-non-generic-nonneg: prefer parameterized `NonNegative[T]`/`Positive[T]`/`NonZero[T]` over bare non-generic refinement names (`D-80`)",
+                diag.Severity.Warning,
+            ),
         ]
     }
 
@@ -326,19 +491,45 @@ impl StyleLinter {
         if self.check_s041 {
             sl_check_s041(fid, toks, c_allows, r_allows, findings)
         }
+        if self.check_s042 || self.check_s043 || self.check_s044 {
+            sl_check_s042_s043_s044(
+                fid,
+                toks,
+                self.check_s042,
+                self.check_s043,
+                self.check_s044,
+                self.strict,
+                c_allows,
+                r_allows,
+                findings,
+            )
+        }
+        if self.check_s045 {
+            sl_check_s045(fid, toks, self.strict, c_allows, r_allows, findings)
+        }
+        if self.check_s047 {
+            sl_check_s047(fid, toks, self.strict, c_allows, r_allows, findings)
+        }
+        if self.check_s048 {
+            sl_check_s048(fid, toks, c_allows, r_allows, findings)
+        }
         findings
     }
 
-    /// Lints a single `.taut` source file across all enabled `S001`–`S041` rules (including `S020` via `OopStyleLinter`).
+    /// Lints a single `.taut` source file across all enabled `S001`–`S048` rules (including `S020` via `OopStyleLinter`).
     pub pure fn lint_file(self, file_id diag.FileId, src Text) List[LintFinding] {
         var findings = self.lint_syntax_only(file_id, src)
         if self.check_s020 {
             sl_check_s020_file(file_id, src, findings)
         }
+        if self.check_s046 {
+            sl_check_s046_package([file_id], [src], 1, self.strict, findings)
+        }
         sl_sort_and_disjoint_fixes(findings)
     }
 
-    /// Lints a multi-file package, delegating cross-file `impl Type` collection to `OopStyleLinter.lint_package` for `S020`.
+    /// Lints a multi-file package, delegating cross-file `impl Type` collection to `OopStyleLinter.lint_package` for `S020`
+    /// and package-wide pre-OOP record analysis for `S046`.
     pub pure fn lint_package(self, file_ids List[diag.FileId], sources List[Text]) List[LintFinding] {
         let n = if len(file_ids) < len(sources) { len(file_ids) } else { len(sources) }
         var findings List[LintFinding] = []
@@ -352,6 +543,9 @@ impl StyleLinter {
         }
         if self.check_s020 && n > 0 {
             sl_check_s020_package(file_ids, sources, n, findings)
+        }
+        if self.check_s046 && n > 0 {
+            sl_check_s046_package(file_ids, sources, n, self.strict, findings)
         }
         sl_sort_and_disjoint_fixes(findings)
     }

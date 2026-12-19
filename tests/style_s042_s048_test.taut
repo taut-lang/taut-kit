@@ -1,0 +1,291 @@
+// tests/style_s042_s048_test.taut — Dedicated Unit Tests for Style Rules `S042`–`S048`,
+// `--allow` / `// lint_style:allow(...)` Suppressions, Strict Mode, and Incremental Diff Filtering.
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s042_s043_s044_ffi_rules() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // S042 positive: bare Int/Int64/UInt64 pointer/handle params & returns
+    let s042_pos = """extern "C" fn dlopen(path CStr, mode CInt) Int
+extern "C" fn dlsym(handle Int, sym CStr) Int
+extern "C" fn custom_copy(dst UInt64, src Int64, out_buf Int) CInt
+"""
+    let f42 = linter.lint_file(fid, s042_pos)
+    assert len(f42) == 6
+    for _, f in f42 {
+        assert f.rule_id == "S042" && f.severity == diag.Severity.Error
+    }
+
+    // S042 negative: strong CStr / CVoid / nominal handles, POSIX sysconf(name Int32), and buf_len/dirfd suffixes
+    let s042_neg = """@derive(Eq)
+pub type MyHandle = MutPtr[CVoid]
+extern "C" fn dlopen(path CStr, mode CInt) MyHandle
+extern "C" fn dlsym(handle MyHandle, sym CStr) Ptr[CVoid]
+extern "C" fn sysconf(name Int32) Int64
+extern "C" fn read_chunks(dirfd CInt, buf MutPtr[UInt8], buf_len USize) ISize
+// lint_style:allow(S042)
+extern "C" fn raw_syscall(num Int, ptr Int) Int
+"""
+    assert len(linter.lint_file(fid, s042_neg)) == 0
+
+    // S043 positive: Ptr[UInt8] for C-string params and Ptr[UInt8]/MutPtr[UInt8] for opaque void* fns
+    let s043_pos = """extern "C" fn open(path Ptr[UInt8], flags CInt) CInt
+extern "C" fn malloc(size USize) MutPtr[UInt8]
+extern "C" fn memcpy(dst MutPtr[UInt8], src Ptr[UInt8], n USize) MutPtr[UInt8]
+extern "C" fn pthread_join(tid Ptr[UInt8], retval MutPtr[UInt8]) CInt
+"""
+    let f43 = linter.lint_file(fid, s043_pos)
+    assert len(f43) == 7
+    for _, f in f43 {
+        assert f.rule_id == "S043" && f.severity == diag.Severity.Warning
+    }
+    let f43_strict = strict_linter.lint_file(fid, s043_pos)
+    assert len(f43_strict) == 7 && f43_strict[0].severity == diag.Severity.Error
+
+    // S043 negative: CStr, Ptr[CVoid]/MutPtr[CVoid], and raw byte-buffer read/write
+    let s043_neg = """extern "C" fn open(path CStr, flags CInt) CInt
+extern "C" fn malloc(size USize) MutPtr[CVoid]
+extern "C" fn memcpy(dst MutPtr[CVoid], src Ptr[CVoid], n USize) MutPtr[CVoid]
+extern "C" fn read(fd CInt, buf MutPtr[UInt8], n USize) ISize
+extern "C" fn write(fd CInt, buf Ptr[UInt8], n USize) ISize
+"""
+    assert len(linter.lint_file(fid, s043_neg)) == 0
+
+    // S044 positive: bare Int for size/len/count/nmemb/bufsize in extern "C" fn
+    let s044_pos = """extern "C" fn malloc(size Int) MutPtr[CVoid]
+extern "C" fn read(fd CInt, buf MutPtr[UInt8], count Int) ISize
+extern "C" fn fread(ptr MutPtr[CVoid], size Int, nmemb Int, stream MutPtr[CVoid]) USize
+"""
+    let f44 = linter.lint_file(fid, s044_pos)
+    assert len(f44) == 4
+    for _, f in f44 {
+        assert f.rule_id == "S044" && f.severity == diag.Severity.Warning
+    }
+    let f44_strict = strict_linter.lint_file(fid, s044_pos)
+    assert len(f44_strict) == 4 && f44_strict[0].severity == diag.Severity.Error
+
+    // S044 negative: USize/ISize/CInt
+    let s044_neg = """extern "C" fn malloc(size USize) MutPtr[CVoid]
+extern "C" fn read(fd CInt, buf MutPtr[UInt8], count USize) ISize
+extern "C" fn poll_fds(fds MutPtr[CVoid], count CInt) CInt
+"""
+    assert len(linter.lint_file(fid, s044_neg)) == 0
+}
+
+@test
+fn test_style_s045_s046_s047_s048_and_allow() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // S045 positive & negative
+    let s045_pos = "pub type FooPtr = Int\npub type BarHandle = Int\npub type CodeAddr = Int64\n"
+    let f45 = linter.lint_file(fid, s045_pos)
+    assert len(f45) == 3
+    for _, f in f45 {
+        assert f.rule_id == "S045" && f.severity == diag.Severity.Warning
+    }
+    assert strict_linter.lint_file(fid, s045_pos)[0].severity == diag.Severity.Error
+
+    let s045_neg = """pub type FooPtr = MutPtr[CVoid]
+pub type BarHandle = Ptr[CVoid]
+pub type CodeAddr = USize
+pub type BlockId = Int where self >= 0
+pub alias RawPtr = Int
+// lint_style:allow(S045)
+pub type LegacyHandle = Int
+"""
+    assert len(linter.lint_file(fid, s045_neg)) == 0
+
+    // S046 positive (single-file & cross-file package) + negative (has impl, @ffi.repr(C), < 2 fns)
+    let s046_pos = """pub record Bag {
+    pub count Int
+}
+pub pure fn bag_new() Bag { Bag { count = 0 } }
+pub pure fn bag_len(b Bag) Int { b.count }
+"""
+    let f46 = linter.lint_file(fid, s046_pos)
+    assert len(f46) == 1 && f46[0].rule_id == "S046" && f46[0].message.contains("Bag")
+    assert strict_linter.lint_file(fid, s046_pos)[0].severity == diag.Severity.Error
+
+    // Cross-file S046: record in file 0, procedural helpers in file 1
+    let s046_f0 = "pub record Cache { pub sz Int }\n"
+    let s046_f1 = "pub pure fn cache_new() Cache { Cache { sz = 0 } }\npub pure fn cache_size(c Cache) Int { c.sz }\n"
+    let f46_pkg = linter.lint_package([diag.FileId.from(0), diag.FileId.from(1)], [s046_f0, s046_f1])
+    assert len(f46_pkg) == 1 && f46_pkg[0].rule_id == "S046" && f46_pkg[0].message.contains("Cache")
+
+    // S046 negative: @ffi.repr(C) DTO, single helper, or already has impl (with methods inside impl)
+    let s046_neg = """@ffi.repr(C)
+pub record CHeader {
+    pub magic UInt32
+}
+pub pure fn c_header_new() CHeader { CHeader { magic = 0u32 } }
+pub pure fn c_header_magic(h CHeader) UInt32 { h.magic }
+pub record Pair { pub a Int }
+pub pure fn pair_new() Pair { Pair { a = 0 } }
+// lint_style:allow(S046)
+pub record LegacyRec { pub v Int }
+pub pure fn legacy_rec_new() LegacyRec { LegacyRec { v = 0 } }
+pub pure fn legacy_rec_get(r LegacyRec) Int { r.v }
+"""
+    assert len(linter.lint_file(fid, s046_neg)) == 0
+
+    // S047 positive: >= 5 consecutive shared-prefix integer tag constants
+    let s047_pos = """pub const OP_ADD Int = 0
+pub const OP_SUB Int = 1
+pub const OP_MUL Int = 2
+pub const OP_DIV Int = 3
+pub const OP_MOD Int = 4
+"""
+    let f47 = linter.lint_file(fid, s047_pos)
+    assert len(f47) == 1 && f47[0].rule_id == "S047" && f47[0].severity == diag.Severity.Note
+    assert strict_linter.lint_file(fid, s047_pos)[0].severity == diag.Severity.Warning
+
+    // S047 negative: < 5 consts, power-of-2 bitmasks, FLAG_ prefix, layout *_OFF, suppressed
+    let s047_neg = """pub const SMALL_A Int = 0
+pub const SMALL_B Int = 1
+pub const SMALL_C Int = 2
+pub const SMALL_D Int = 3
+
+pub const BIT_NONE Int = 0
+pub const BIT_A Int = 1
+pub const BIT_B Int = 2
+pub const BIT_C Int = 4
+pub const BIT_D Int = 8
+pub const BIT_E Int = 16
+
+pub const HDR_A_OFF Int = 0
+pub const HDR_B_OFF Int = 4
+pub const HDR_C_OFF Int = 8
+pub const HDR_D_OFF Int = 12
+pub const HDR_E_OFF Int = 16
+
+// lint_style:allow(S047)
+pub const LEGACY_A Int = 0
+pub const LEGACY_B Int = 1
+pub const LEGACY_C Int = 2
+pub const LEGACY_D Int = 3
+pub const LEGACY_E Int = 4
+"""
+    assert len(linter.lint_file(fid, s047_neg)) == 0
+
+    // S048 positive: bare NonNegative / Positive / NonZero in type positions
+    let s048_pos = """pub record Counter {
+    pub value NonNegative
+    pub step Positive
+}
+pub pure fn div_safe(a NonNegative, b NonZero) NonNegative {
+    let items List[NonNegative] = []
+    discard items
+    let k NonNegative = a
+    discard b
+    k
+}
+"""
+    let f48 = linter.lint_file(fid, s048_pos)
+    assert len(f48) == 7
+    for _, f in f48 {
+        assert f.rule_id == "S048" && f.severity == diag.Severity.Warning
+    }
+
+    // S048 negative: generic NonNegative[T], alias definition, enum variants, and match arms
+    let s048_neg = """pub alias NonNegative[T] = T where self >= 0
+pub alias Positive[T] = T where self > 0
+pub alias NonZero[T] = T where self != 0
+@ffi.repr(UInt8)
+pub enum Sign {
+    Positive = 1
+    Negative = 2
+}
+pub pure fn div_clean(a NonNegative[Int], b NonZero[Int]) Positive[Int] {
+    let s = Sign.Positive
+    let x = match s {
+        Positive => 1
+        Negative => 2
+    }
+    discard a
+    discard b
+    x
+}
+"""
+    assert len(linter.lint_file(fid, s048_neg)) == 0
+
+    // `--allow` (`with_allow`) rule disabling + fail-closed unknown rule rejection
+    match linter.with_allow(["S042", "S045", "S047"]) {
+        Ok(relaxed) => {
+            assert len(relaxed.lint_file(fid, s045_pos)) == 0
+            assert len(relaxed.lint_file(fid, s047_pos)) == 0
+            assert len(relaxed.lint_file(fid, s048_pos)) == 7
+        }
+        Err(_) => { assert false }
+    }
+    match linter.with_allow(["S999"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("unknown style lint rule") }
+    }
+}
+
+@test
+fn test_incremental_unified_diff_parser_and_line_filtering() {
+    // Direct hunk header parser tests
+    match fmt_lint.parse_diff_hunk_range("@@ -10,0 +11,3 @@ fn foo()") {
+        Some(r) => { assert r.start == 11 && r.end == 13 && r.contains(11) && r.contains(13) && !r.contains(14) }
+        None => { assert false }
+    }
+    match fmt_lint.parse_diff_hunk_range("@@ -5 +7 @@") {
+        Some(r) => { assert r.start == 7 && r.end == 7 }
+        None => { assert false }
+    }
+    // Pure deletion hunk (`+19,0`) yields None (0 added/modified lines)
+    match fmt_lint.parse_diff_hunk_range("@@ -20,4 +19,0 @@") {
+        Some(_) => { assert false }
+        None => {}
+    }
+
+    // Multi-file unified diff including modified file, deleted file (`/dev/null`), and multiple hunks
+    let diff = """diff --git a/pkg/foo.taut b/pkg/foo.taut
+--- a/pkg/foo.taut
++++ b/pkg/foo.taut
+@@ -4,0 +5,2 @@
++let a = 8.as(UInt64)
++let b = 9.as(UInt64)
+@@ -30,2 +32,0 @@
+-old1
+-old2
+@@ -50 +50 @@
++pub type BadPtr = Int
+diff --git a/pkg/deleted.taut b/pkg/deleted.taut
+--- a/pkg/deleted.taut
++++ /dev/null
+@@ -1,3 +0,0 @@
+-gone
+"""
+    var filt = fmt_lint.IncrementalFilter.parse_unified_diff(diff)
+    filt.add_full_file("./pkg/brand_new.taut")
+
+    assert filt.has_file("pkg/foo.taut")
+    assert filt.has_file("./pkg/foo.taut")
+    assert !filt.has_file("pkg/deleted.taut")
+    assert filt.has_file("pkg/brand_new.taut")
+
+    // Exact line filtering: lines 5, 6, 50 match; pre-existing lines 1, 4, 7, 32, 49, 51 are skipped!
+    assert !filt.matches_line("pkg/foo.taut", 4)
+    assert filt.matches_line("pkg/foo.taut", 5)
+    assert filt.matches_line("pkg/foo.taut", 6)
+    assert !filt.matches_line("pkg/foo.taut", 7)
+    assert !filt.matches_line("pkg/foo.taut", 32)
+    assert filt.matches_line("pkg/foo.taut", 50)
+    assert !filt.matches_line("pkg/foo.taut", 51)
+
+    // Newly added file matches every line!
+    assert filt.matches_line("pkg/brand_new.taut", 1)
+    assert filt.matches_line("pkg/brand_new.taut", 999)
+
+    let changed = filt.changed_taut_files()
+    assert len(changed) == 2 && changed[0] == "pkg/brand_new.taut" && changed[1] == "pkg/foo.taut"
+}

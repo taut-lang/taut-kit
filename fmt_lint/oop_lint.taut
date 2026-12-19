@@ -487,6 +487,30 @@ pure fn oop_extract_impl_target(header List[Text]) Text {
     ""
 }
 
+pure fn oop_is_builtin_primitive_type(name Text) Bool {
+    name.match(
+        "Int"
+        | "Int8"
+        | "Int16"
+        | "Int32"
+        | "Int64"
+        | "UInt8"
+        | "UInt16"
+        | "UInt32"
+        | "UInt64"
+        | "ISize"
+        | "USize"
+        | "Float"
+        | "Float32"
+        | "Float64"
+        | "Bool"
+        | "Char"
+        | "Text"
+        | "Bytes"
+        | "List"
+    )
+}
+
 pure fn oop_collect_impl_types(
     toks List[LintToken],
     inout impl_types collections.Set[Text],
@@ -504,7 +528,7 @@ pure fn oop_collect_impl_types(
             if tk == "{" {
                 if !pending_skip && !oop_is_state_machine_trait_impl(header) {
                     let target = oop_extract_impl_target(header)
-                    if !target.is_empty() {
+                    if !target.is_empty() && !oop_is_builtin_primitive_type(target) {
                         impl_types.insert(target)
                         snake_map.set(oop_to_snake_case(target), target)
                     }

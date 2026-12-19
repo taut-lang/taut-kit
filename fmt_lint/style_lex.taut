@@ -5,6 +5,7 @@
 
 import std.text
 
+// lint_style:allow(S047)
 const STK_IDENT Int = 1
 const STK_DEC_INT Int = 2
 const STK_HEX_INT Int = 3
@@ -111,13 +112,11 @@ pure fn sl_parse_csv_rules(raw Text) List[Text] {
     out
 }
 
-pure fn sl_extract_comment_allows(comment Text) List[Text] {
-    var out List[Text] = []
-    let needle = "lint:allow("
+pure fn sl_extract_comment_allows_for_needle(comment Text, needle Text, inout out List[Text]) {
     let n = comment.len()
     let m = needle.len()
     if n < m {
-        return out
+        return
     }
     var i = 0
     while i < n && i <= n - m && i < 1000000 {
@@ -138,6 +137,12 @@ pure fn sl_extract_comment_allows(comment Text) List[Text] {
         }
         i += 1
     }
+}
+
+pure fn sl_extract_comment_allows(comment Text) List[Text] {
+    var out List[Text] = []
+    sl_extract_comment_allows_for_needle(comment, "lint:allow(", out)
+    sl_extract_comment_allows_for_needle(comment, "lint_style:allow(", out)
     out
 }
 

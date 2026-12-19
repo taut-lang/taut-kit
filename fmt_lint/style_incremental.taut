@@ -1,0 +1,290 @@
+// fmt_lint/style_incremental.taut — Pure-Taut Unified Diff Parser & Incremental PR Line-Interval Filter.
+//
+// Parses `git diff -U0` unified diff hunks (`@@ -a[,b] +start[,count] @@`) into exact 1-based inclusive
+// `[start, end]` changed-line intervals per file so `lint_style --changed-since <ref>` runs full-file /
+// full-package analysis while reporting ONLY violations introduced on newly added or modified lines.
+
+import std.collections
+import std.text
+
+/// 1-based inclusive changed-line interval `[start, end]`.
+pub record LineRange {
+    pub start Int
+    pub end   Int
+} where start >= 1 && end >= start
+
+impl LineRange {
+    pub pure fn new(start Int, end Int) LineRange
+        requires start >= 1 && end >= start
+    {
+        LineRange { start, end }
+    }
+
+    pub pure fn contains(self, line_no Int) Bool {
+        line_no >= self.start && line_no <= self.end
+    }
+}
+
+pure fn inc_normalize_path(raw Text) Text {
+    var s = raw.trim()
+    // Strip trailing `\r` or tab timestamp (e.g. `+++ b/foo.taut\t2026-...`)
+    let n0 = s.len()
+    var cut = n0
+    var i = 0
+    while i < n0 && i < 1000000 {
+        if s.byte_at(i) == 9 || s.byte_at(i) == 13 {
+            cut = i
+            break
+        }
+        i += 1
+    }
+    if cut < n0 {
+        s = s[0..cut].trim()
+    }
+    if s.len() >= 2 && s.starts_with("\"") && s.ends_with("\"") {
+        s = s[1..(s.len() - 1)]
+    }
+    if s.starts_with("b/") && s.len() > 2 {
+        s = s[2..s.len()]
+    }
+    while s.starts_with("./") && s.len() > 2 {
+        s = s[2..s.len()]
+    }
+    s
+}
+
+pure fn inc_parse_nonneg_int(s Text) Option[Int] {
+    let n = s.len()
+    if n == 0 || n > 12 {
+        return None
+    }
+    var acc = 0
+    var i = 0
+    while i < n && i < 12 {
+        let b = s.byte_at(i)
+        if b < 48 || b > 57 {
+            return None
+        }
+        if acc > 100000000 {
+            return None
+        }
+        acc = acc * 10 + (b - 48)
+        i += 1
+    }
+    Some(acc)
+}
+
+/// Parses a unified diff hunk header line (`@@ -old +start[,count] @@...`) into an optional
+/// 1-based inclusive `LineRange` (`None` for pure-deletion hunks with `count == 0`).
+pub pure fn parse_diff_hunk_range(line Text) Option[LineRange] {
+    if !line.starts_with("@@ ") {
+        return None
+    }
+    let n = line.len()
+    // Find ` +` marking the new-file line specification
+    var plus_idx = -1
+    var i = 2
+    while i + 1 < n && i < 1000000 {
+        if line.byte_at(i) == 32 && line.byte_at(i + 1) == 43 {
+            plus_idx = i + 1
+            break
+        }
+        i += 1
+    }
+    if plus_idx < 0 || plus_idx + 1 >= n {
+        return None
+    }
+    let spec_start = plus_idx + 1
+    var spec_end = spec_start
+    while spec_end < n && spec_end < 1000000 && line.byte_at(spec_end) != 32 {
+        spec_end += 1
+    }
+    if spec_end <= spec_start || spec_end > n {
+        return None
+    }
+    let spec = line[spec_start..spec_end]
+    // Split optional `,count`
+    var comma_idx = -1
+    var k = 0
+    let sn = spec.len()
+    while k < sn && k < 1000000 {
+        if spec.byte_at(k) == 44 {
+            comma_idx = k
+            break
+        }
+        k += 1
+    }
+    let start_str = if comma_idx >= 0 { spec[0..comma_idx] } else { spec }
+    let start_val = match inc_parse_nonneg_int(start_str) {
+        Some(v) => v
+        None => { return None }
+    }
+    let count_val = if comma_idx >= 0 && comma_idx + 1 <= sn {
+        match inc_parse_nonneg_int(spec[(comma_idx + 1)..sn]) {
+            Some(v) => v
+            None => { return None }
+        }
+    } else {
+        1
+    }
+    if count_val <= 0 || start_val <= 0 {
+        return None
+    }
+    if start_val > 1000000000 - count_val {
+        return None
+    }
+    let end_val = start_val + count_val - 1
+    if end_val < start_val {
+        return None
+    }
+    Some(LineRange.new(start_val, end_val))
+}
+
+pure fn inc_sort_unique_paths(paths List[Text]) List[Text] {
+    var arr = paths
+    let n = len(arr)
+    var i = 1
+    while i < n && i < 1000000 {
+        let key = arr[i]
+        var j = i
+        while j > 0 {
+            if arr[j - 1] > key {
+                arr[j] = arr[j - 1]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        arr[j] = key
+        i += 1
+    }
+    var uniq List[Text] = []
+    for _, p in arr {
+        if len(uniq) == 0 || uniq[len(uniq) - 1] != p {
+            uniq.push(p)
+        }
+    }
+    uniq
+}
+
+/// Incremental PR change filter mapping modified `.taut` files to their added/modified line intervals
+/// (and full-file membership for newly added/untracked files or `--changed-files` lists).
+pub record IncrementalFilter {
+    file_ranges collections.Map[Text, List[LineRange]]
+    full_files  collections.Set[Text]
+    file_order  List[Text]
+}
+
+impl IncrementalFilter {
+    pub pure fn new() IncrementalFilter {
+        IncrementalFilter {
+            file_ranges = collections.Map[Text, List[LineRange]].new(),
+            full_files = collections.Set[Text].new(),
+            file_order = [],
+        }
+    }
+
+    pub pure fn add_full_file(inout self, raw_path Text) {
+        let norm = inc_normalize_path(raw_path)
+        if norm.is_empty() {
+            return
+        }
+        if !self.full_files.contains(norm) {
+            self.full_files.insert(norm)
+            self.file_order.push(norm)
+        }
+    }
+
+    pub pure fn add_range(inout self, raw_path Text, range LineRange) {
+        let norm = inc_normalize_path(raw_path)
+        if norm.is_empty() {
+            return
+        }
+        match self.file_ranges.get(norm) {
+            Some(existing) => {
+                var next = existing
+                next.push(range)
+                self.file_ranges.set(norm, next)
+            }
+            None => {
+                self.file_order.push(norm)
+                self.file_ranges.set(norm, [range])
+            }
+        }
+    }
+
+    /// Parses full `git diff -U0` output into an `IncrementalFilter`.
+    pub pure fn parse_unified_diff(diff_text Text) IncrementalFilter {
+        var filt = IncrementalFilter.new()
+        var cur_file = ""
+        for _, raw_line in diff_text.split("\n") {
+            let line = if raw_line.ends_with("\r") && raw_line.len() > 0 {
+                raw_line[0..(raw_line.len() - 1)]
+            } else {
+                raw_line
+            }
+            if line.starts_with("+++ ") && line.len() > 4 {
+                let target = line[4..line.len()].trim()
+                if target == "/dev/null" {
+                    cur_file = ""
+                } else {
+                    cur_file = inc_normalize_path(target)
+                }
+            } else if line.starts_with("--- ") {
+                // Header preceding `+++`; wait for `+++`.
+            } else if !cur_file.is_empty() && line.starts_with("@@ ") {
+                match parse_diff_hunk_range(line) {
+                    Some(rng) => {
+                        filt.add_range(cur_file, rng)
+                    }
+                    None => {}
+                }
+            }
+        }
+        filt
+    }
+
+    pub pure fn has_file(self, raw_path Text) Bool {
+        let norm = inc_normalize_path(raw_path)
+        if self.full_files.contains(norm) {
+            return true
+        }
+        match self.file_ranges.get(norm) {
+            Some(_) => true
+            None => false
+        }
+    }
+
+    pub pure fn matches_line(self, raw_path Text, line_no Int) Bool {
+        let norm = inc_normalize_path(raw_path)
+        if self.full_files.contains(norm) {
+            return true
+        }
+        match self.file_ranges.get(norm) {
+            Some(ranges) => {
+                for _, r in ranges {
+                    if r.contains(line_no) {
+                        return true
+                    }
+                }
+                false
+            }
+            None => false
+        }
+    }
+
+    /// Returns sorted unique `.taut` paths tracked by this incremental filter.
+    pub pure fn changed_taut_files(self) List[Text] {
+        var tauts List[Text] = []
+        for _, p in self.file_order {
+            if p.ends_with(".taut") {
+                tauts.push(p)
+            }
+        }
+        inc_sort_unique_paths(tauts)
+    }
+
+    pub pure fn changed_file_count(self) Int {
+        len(self.changed_taut_files())
+    }
+}
