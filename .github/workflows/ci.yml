@@ -62,13 +62,21 @@ jobs:
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP & Idiomatic Style Lint (S001–S041, All Packages & Tools)
+      - name: OOP & Idiomatic Style Lint Gate (`lint_style` S001–S048, All Packages & Tools)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
+          set -euo pipefail
           mkdir -p build
           taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
           ./build/lint_oop
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
-          ./build/lint_style .
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings
+          fi
+          ./build/lint_style --strict --deny-warnings .
 
       - name: Marmot Source Token-Hash Pins (38/38 + --self-test)
         run: |
@@ -154,7 +162,11 @@ jobs:
           taut check tests/kova_kbc_ssa_view_test.taut
 
       - name: Tier-3 Direct-Production Lean 4 Proof Audit (71 Direct + 41 Metatheory = 112 Thms, 0 sorry) & Pins (38/38)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
+          set -euo pipefail
           mkdir -p build
           taut build tools/verify_lean4/main.taut --backend kova --opt O2 -o build/verify_lean4
           ./build/verify_lean4
@@ -163,7 +175,11 @@ jobs:
           taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
           ./build/lint_oop
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
-          ./build/lint_style .
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings
+          fi
+          ./build/lint_style --strict --deny-warnings .
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |
