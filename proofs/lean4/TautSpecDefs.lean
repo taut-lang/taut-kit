@@ -413,6 +413,10 @@ theorem tautPack_shr_hi_lo (tag payload : Int) (s w : Nat)
     rw [hp_msb, ht_msb, Bool.or_false]
     exact (taut_bv_getLsbD_ofInt_zero tag w i (by omega) (by omega) (by omega)).symm
 
+def CORO_LAYOUT_CONTRACT_ABI_V1 : Int := 1
+def CORO_LAYOUT_COST_UNIT_BYTES : String := "frame_bytes"
+def CORO_PROVIDER_PACK_V1_INTERVAL : String := "coro_kit.pack_v1_interval"
+def CORO_PROVIDER_PACK_V2_ALT : String := "coro_kit.pack_v2_alt"
 def CORO_MAX_SUSPEND_STATES : Int := 60
 def CORO_MAX_SEGMENTS : Int := 2000000
 def CORO_MAX_SLOT_BYTES : Int := 1000000
@@ -423,6 +427,15 @@ def CORO_SEARCH_SPACE_2D : String := "coro_frame:partitioned_ptr_prefix_2d_v1"
 def CORO_COST_MODEL_BYTES : String := "cost-v1:frame_bytes"
 def CORO_FALLBACK_REASON_60 : String := "suspend_state_count_exceeds_60_bitmask_limit"
 def NonNegative := { value : Int // (value ≥ 0) }
+
+inductive CoroCostVerdict where
+  | OptimalWithinZero
+  | ProvenImprovement
+  | BoundedGap
+  | Unknown
+  | Contradiction
+  deriving Inhabited, DecidableEq
+open CoroCostVerdict
 
 inductive SuspendEffect where
   | Plain
@@ -446,9 +459,33 @@ inductive OptimalityState where
   deriving Inhabited, DecidableEq
 open OptimalityState
 
+structure TextBuilder where
+  handle : Int
+  deriving Inhabited
+
 structure Handle where
   index : Int
   gen : Int
+  deriving Inhabited
+
+structure CoroLayoutContractSpec where
+  abi_version : Int
+  header_bytes : Int
+  frame_align : Int
+  max_frame_bytes : Int
+  slot_align_bytes : Int
+  target_abi : String
+  cost_unit : String
+  deriving Inhabited
+
+structure CoroProviderWitness where
+  contract_sha256 : String
+  provider_impl_id : String
+  provider_impl_sha256 : String
+  layout_artifact_sha256 : String
+  l_raw_bytes : Int
+  u_actual_bytes : Int
+  optimality_verdict : CoroCostVerdict
   deriving Inhabited
 
 structure CallEdge where
@@ -574,6 +611,19 @@ structure PartitionPackResult where
   grp_cnt : Int
   deriving Inhabited
 
+def CoroCostVerdict_tag (self : CoroCostVerdict) : Int :=
+  (match self with | CoroCostVerdict.OptimalWithinZero => 0 | CoroCostVerdict.ProvenImprovement => 1 | CoroCostVerdict.BoundedGap => 2 | CoroCostVerdict.Unknown => 3 | CoroCostVerdict.Contradiction => 4)
+
+-- Taut Obligation: CoroCostVerdict_tag::ensures_0 [ensures] sha256=ee772f313e09e451
+theorem taut_obl_CoroCostVerdict_tag_ensures_0 (self : CoroCostVerdict) : (let result := (CoroCostVerdict_tag self); ((result ≥ 0) ∧ (result ≤ 4))) := by
+  cases self <;> dsimp only [CoroCostVerdict_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+
+def CoroCostVerdict_from_tag (v : Int) : (Option CoroCostVerdict) :=
+  (match v with | 0 => (Option.some CoroCostVerdict.OptimalWithinZero) | 1 => (Option.some CoroCostVerdict.ProvenImprovement) | 2 => (Option.some CoroCostVerdict.BoundedGap) | 3 => (Option.some CoroCostVerdict.Unknown) | 4 => (Option.some CoroCostVerdict.Contradiction) | _ => Option.none)
+
+def CoroCostVerdict_name (self : CoroCostVerdict) : String :=
+  (match self with | CoroCostVerdict.OptimalWithinZero => "OptimalWithinZero" | CoroCostVerdict.ProvenImprovement => "ProvenImprovement" | CoroCostVerdict.BoundedGap => "BoundedGap" | CoroCostVerdict.Unknown => "Unknown" | CoroCostVerdict.Contradiction => "Contradiction")
+
 def SuspendEffect_tag (self : SuspendEffect) : Int :=
   (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
 
@@ -612,6 +662,24 @@ def OptimalityState_from_tag (v : Int) : (Option OptimalityState) :=
 
 def OptimalityState_name (self : OptimalityState) : String :=
   (match self with | OptimalityState.OptimalWithin => "OptimalWithin" | OptimalityState.ProvenImprovement => "ProvenImprovement" | OptimalityState.BoundedGap => "BoundedGap" | OptimalityState.LocallyIrreducible => "LocallyIrreducible" | OptimalityState.Unknown => "Unknown")
+
+def CoroCostVerdict_label (self : CoroCostVerdict) : String :=
+  (match self with | CoroCostVerdict.OptimalWithinZero => "optimal_within(0)" | CoroCostVerdict.ProvenImprovement => "proven_improvement" | CoroCostVerdict.BoundedGap => "bounded_gap" | CoroCostVerdict.Unknown => "unknown" | CoroCostVerdict.Contradiction => "contradiction")
+
+def CoroCostVerdict_display (self : CoroCostVerdict) : String :=
+  (CoroCostVerdict_label self)
+
+def FrameOptimalityCert_is_exact_optimal (self : FrameOptimalityCert) : Bool :=
+  (((((OptimalityState_tag self.state) == 0) && (self.epsilon_bytes == 0)) && (decide (self.lower_bound_bytes ≥ 0))) && (self.candidate_bytes == self.lower_bound_bytes))
+
+def derive_cost_verdict_unclipped (lay : CoroFrameLayout) : CoroCostVerdict :=
+  (let l_raw := lay.lower_bound_bytes; let u_actual := lay.total_bytes; (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then CoroCostVerdict.Contradiction else (if (lay.is_fallback_sequential ∨ ((OptimalityState_tag lay.optimality.state) = 4)) then CoroCostVerdict.Unknown else (if (l_raw < 0) then CoroCostVerdict.Unknown else (if ((l_raw = u_actual) ∧ (FrameOptimalityCert_is_exact_optimal lay.optimality)) then CoroCostVerdict.OptimalWithinZero else (if (u_actual < lay.naive_bytes) then CoroCostVerdict.ProvenImprovement else CoroCostVerdict.BoundedGap))))))
+
+def CoroLayoutContractSpec_new (abi_version : Int) (header_bytes : Int) (frame_align : Int) (max_frame_bytes : Int) (slot_align_bytes : Int) (target_abi : String) : CoroLayoutContractSpec :=
+  ({ abi_version := abi_version, header_bytes := header_bytes, frame_align := frame_align, max_frame_bytes := max_frame_bytes, slot_align_bytes := slot_align_bytes, target_abi := target_abi, cost_unit := CORO_LAYOUT_COST_UNIT_BYTES } : CoroLayoutContractSpec)
+
+def CoroProviderWitness_is_exact_optimal (self : CoroProviderWitness) : Bool :=
+  ((((CoroCostVerdict_tag self.optimality_verdict) == 0) && (decide (self.l_raw_bytes ≥ 0))) && (self.l_raw_bytes == self.u_actual_bytes))
 
 def SuspendEffect_to_int (self : SuspendEffect) : Int :=
   (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
@@ -840,16 +908,13 @@ def OptimalityState_display (self : OptimalityState) : String :=
 def FrameOptimalityCert_unknown (reason : String) (frame_align : Int) (baseline_bytes : Int) (candidate_bytes : Int) : FrameOptimalityCert :=
   (let savings := (if ((baseline_bytes ≥ candidate_bytes) ∧ (candidate_bytes ≥ 0)) then (baseline_bytes - candidate_bytes) else 0); ({ state := OptimalityState.Unknown, search_space := CORO_SEARCH_SPACE_2D, cost_model := CORO_COST_MODEL_BYTES, frame_align := frame_align, baseline_bytes := baseline_bytes, candidate_bytes := candidate_bytes, lower_bound_bytes := (-1), relaxed_lower_bound_bytes := (-1), epsilon_bytes := 0, proven_savings_bytes := savings, gap_upper_bound_bytes := 0, witness_state_id := (-1), ptr_witness_state_id := (-1), nonptr_witness_state_id := (-1), relaxed_witness_state_id := (-1), unknown_reason := reason } : FrameOptimalityCert))
 
-def FrameOptimalityCert_is_exact_optimal (self : FrameOptimalityCert) : Bool :=
-  (((((OptimalityState_tag self.state) == 0) && (self.epsilon_bytes == 0)) && (decide (self.lower_bound_bytes ≥ 0))) && (self.candidate_bytes == self.lower_bound_bytes))
-
 def FrameOptimalityCert_is_optimal_within (self : FrameOptimalityCert) (max_eps : Int) : Bool :=
   (((((((OptimalityState_tag self.state) == 0) && (decide (self.lower_bound_bytes ≥ 0))) && (decide (self.epsilon_bytes ≥ 0))) && (decide (self.epsilon_bytes ≤ max_eps))) && (decide (self.candidate_bytes ≥ self.lower_bound_bytes))) && (decide ((self.candidate_bytes - self.lower_bound_bytes) ≤ max_eps)))
 
 def coro_is_frame_align (align : Int) : Bool :=
   (if ((align = 8) ∨ (align = 16) ∨ (align = 32) ∨ (align = 64)) then true else false)
 
-def candidate_before (a_al : Int) (a_sz : Int) (a_vid : Int) (b_al : Int) (b_sz : Int) (b_vid : Int) : Bool :=
-  (if (a_al ≠ b_al) then (decide (a_al > b_al)) else (if (a_sz ≠ b_sz) then (decide (a_sz > b_sz)) else (decide (a_vid < b_vid))))
+def candidate_before_ordered (a_al : Int) (a_sz : Int) (a_vid : Int) (b_al : Int) (b_sz : Int) (b_vid : Int) (reverse_tie_break : Bool) : Bool :=
+  (if (a_al ≠ b_al) then (decide (a_al > b_al)) else (if (a_sz ≠ b_sz) then (decide (a_sz > b_sz)) else (if reverse_tie_break then (decide (a_vid > b_vid)) else (decide (a_vid < b_vid)))))
 
 end kernels
