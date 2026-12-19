@@ -1,8 +1,8 @@
 name: Setup Taut & Kova Toolchain
 description: >
   Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
-  (1) decoupled actions/cache keys for taut and kova so Kova commits never rebuild Rust taut,
-  (2) ~5s rolling nightly prebuilt fast-path with strict SHA-256 verification (including optional required libkova),
+  (1) decoupled restore+immediate-save caches for taut and kova so builds persist even if downstream tests fail or time out,
+  (2) ~5s rolling nightly prebuilt fast-path with strict SHA-256 verification and fail-closed docs/CI-only diff reuse (including optional required libkova),
   (3) Cargo-cached zero-libcurl source fallback (--no-default-features --locked),
   (4) optional cached Lean 4 (elan) setup, and
   (5) unified PATH/ENV/output exports (TAUT_STD_DIR, TAUT_CACHE_DIR, KOVA_BIN, KOVA_LIBKOVA, TAUT_LIBKOVA, plus project-specific aliases).
@@ -194,7 +194,7 @@ runs:
     # =========================================================================
     - name: Restore cached Taut toolchain
       id: taut_cache
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
         key: taut-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
@@ -203,6 +203,8 @@ runs:
       id: taut_nightly_unix
       if: steps.taut_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.taut_triple != ''
       shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         TAUT_SHA="${{ steps.meta.outputs.taut_sha }}"
@@ -213,6 +215,56 @@ runs:
         DL_DIR="${{ runner.temp }}/taut-nightly-dl"
         rm -rf "$DL_DIR"
         mkdir -p "$DL_DIR"
+
+        check_docs_ci_only_diff() {
+          local repo="$1" base_sha="$2" head_sha="$3" out_file="$4"
+          if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ ]] || [[ ! "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "invalid SHA format"; return 1
+          fi
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "jq unavailable"; return 1
+          fi
+          local api_url="https://api.github.com/repos/taut-lang/${repo}/compare/${base_sha}...${head_sha}"
+          local curl_args=(-fsSL --connect-timeout 5 --max-time 15 -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: taut-kit-setup-taut-kova")
+          local fetched=0
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            if curl "${curl_args[@]}" -H "Authorization: Bearer ${GITHUB_TOKEN}" "$api_url" -o "$out_file" 2>/dev/null; then
+              fetched=1
+            fi
+          fi
+          if [ "$fetched" -eq 0 ]; then
+            if ! curl "${curl_args[@]}" "$api_url" -o "$out_file" 2>/dev/null; then
+              echo "GitHub Compare API request failed"; return 1
+            fi
+          fi
+          local status files_len
+          status=$(jq -r '.status // empty' "$out_file" 2>/dev/null || true)
+          files_len=$(jq -r 'if (.files | type) == "array" then (.files | length) else -1 end' "$out_file" 2>/dev/null || echo "-1")
+          if [ "$status" != "ahead" ]; then
+            echo "compare status=${status:-unknown} (expected ahead)"; return 1
+          fi
+          if [ "$files_len" -le 0 ] || [ "$files_len" -ge 300 ]; then
+            echo "compare files_len=${files_len} (must be 1..299)"; return 1
+          fi
+          if ! jq -er '.files[] | (.filename // error("missing filename")), (.previous_filename // empty)' "$out_file" > "${out_file}.paths" 2>/dev/null; then
+            echo "failed parsing compare files"; return 1
+          fi
+          if [ ! -s "${out_file}.paths" ]; then
+            echo "empty compare file list"; return 1
+          fi
+          local f
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if [[ "$f" =~ \.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]] || [[ "$f" =~ (^|/)Cargo\.lock$ ]]; then
+              echo "build-affecting file: ${f}"; return 1
+            fi
+            if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
+              echo "non-allowlisted file: ${f}"; return 1
+            fi
+          done < "${out_file}.paths"
+          echo "$files_len"
+          return 0
+        }
 
         if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
           echo "No taut nightly manifest available; falling back to source build."
@@ -225,9 +277,13 @@ runs:
           MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
         fi
         if [ "$MANIFEST_SHA" != "$TAUT_SHA" ]; then
-          echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TAUT_SHA}); falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          if DIFF_COUNT=$(check_docs_ci_only_diff "taut" "$MANIFEST_SHA" "$TAUT_SHA" "${DL_DIR}/compare.json"); then
+            echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${TAUT_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
+          else
+            echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TAUT_SHA}) [${DIFF_COUNT}]; falling back to source build."
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
         fi
 
         ARCHIVE="taut-nightly-${TRIPLE}.${EXT}"
@@ -300,6 +356,8 @@ runs:
       id: taut_nightly_win
       if: steps.taut_cache.outputs.cache-hit != 'true' && runner.os == 'Windows' && steps.meta.outputs.taut_triple != ''
       shell: pwsh
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         $ErrorActionPreference = "Stop"
         $TautSha = "${{ steps.meta.outputs.taut_sha }}"
@@ -310,12 +368,64 @@ runs:
         $DlDir = "${{ runner.temp }}\taut-nightly-dl"
         if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
         New-Item -ItemType Directory -Force -Path $DlDir | Out-Null
+
+        function Test-DocsCiOnlyDiff([string]$Repo, [string]$BaseSha, [string]$HeadSha) {
+          if ($BaseSha -notmatch '^[0-9a-fA-F]{40}$' -or $HeadSha -notmatch '^[0-9a-fA-F]{40}$') {
+            return @{ ok = $false; reason = "invalid SHA format" }
+          }
+          $uri = "https://api.github.com/repos/taut-lang/$Repo/compare/$BaseSha...$HeadSha"
+          $headers = @{
+            "Accept"               = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+            "User-Agent"           = "taut-kit-setup-taut-kova"
+          }
+          $cmp = $null
+          if ($env:GITHUB_TOKEN) {
+            $authHeaders = $headers.Clone()
+            $authHeaders["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
+            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $authHeaders -TimeoutSec 15 } catch { $cmp = $null }
+          }
+          if (-not $cmp) {
+            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 15 } catch {
+              return @{ ok = $false; reason = "GitHub Compare API request failed" }
+            }
+          }
+          if ($cmp.status -ne "ahead") {
+            return @{ ok = $false; reason = "compare status=$($cmp.status) (expected ahead)" }
+          }
+          $files = @($cmp.files)
+          if ($files.Count -le 0 -or $files.Count -ge 300) {
+            return @{ ok = $false; reason = "compare files_len=$($files.Count) (must be 1..299)" }
+          }
+          foreach ($entry in $files) {
+            if (-not $entry.filename) {
+              return @{ ok = $false; reason = "missing filename in compare response" }
+            }
+            $paths = @($entry.filename)
+            if ($entry.previous_filename) { $paths += $entry.previous_filename }
+            foreach ($f in $paths) {
+              if ($f -match '\.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$' -or $f -match '(^|/)Cargo\.lock$') {
+                return @{ ok = $false; reason = "build-affecting file: $f" }
+              }
+              if ($f -notmatch '^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$)' -and $f -notmatch '\.md$') {
+                return @{ ok = $false; reason = "non-allowlisted file: $f" }
+              }
+            }
+          }
+          return @{ ok = $true; count = $files.Count }
+        }
+
         try {
           $manifest = Invoke-RestMethod -Uri "$BaseUrl/nightly-manifest.json" -TimeoutSec 15
           if ($manifest.sha -ne $TautSha) {
-            Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved ($TautSha); falling back to source build."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+            $diffCheck = Test-DocsCiOnlyDiff -Repo "taut" -BaseSha "$($manifest.sha)" -HeadSha $TautSha
+            if ($diffCheck.ok) {
+              Write-Host "All $($diffCheck.count) commit diff file(s) between $($manifest.sha.Substring(0,12))..$($TautSha.Substring(0,12)) are docs/CI-only; reusing SHA-256-verified rolling nightly ($($manifest.sha.Substring(0,12)))!"
+            } else {
+              Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved ($TautSha) [$($diffCheck.reason)]; falling back to source build."
+              "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+              exit 0
+            }
           }
           $Archive = "taut-nightly-$Triple.$Ext"
           Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile "$DlDir\SHA256SUMS.txt" -TimeoutSec 30
@@ -378,8 +488,9 @@ runs:
       uses: dtolnay/rust-toolchain@stable
 
     - name: Restore Cargo dependency cache (on Taut source fallback)
+      id: taut_cargo_cache
       if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: |
           ~/.cargo/registry/cache
@@ -482,12 +593,31 @@ runs:
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TautSrc
         Remove-Item -Force -ErrorAction SilentlyContinue "$env:CARGO_TARGET_DIR\release\taut.exe", "$env:CARGO_TARGET_DIR\release\taut.pdb"
 
+    - name: Save Cargo dependency cache immediately (on Taut source fallback)
+      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_cargo_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ runner.temp }}/taut-cargo-target
+        key: taut-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha_short }}
+
+    - name: Save Taut toolchain cache immediately
+      if: steps.taut_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/taut-prefix
+        key: taut-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+
     # =========================================================================
     # 3. Independent Kova Backend (Decoupled Cache -> Nightly Tarball -> Source)
     # =========================================================================
     - name: Restore cached Kova backend
       id: kova_cache
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/kova-prefix
         key: kova-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}-libkova-${{ inputs.require-libkova }}
@@ -498,6 +628,7 @@ runs:
       shell: bash
       env:
         REQUIRE_LIBKOVA: ${{ inputs.require-libkova }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         KOVA_SHA="${{ steps.meta.outputs.kova_sha }}"
@@ -510,6 +641,56 @@ runs:
         rm -rf "$DL_DIR"
         mkdir -p "$DL_DIR"
 
+        check_docs_ci_only_diff() {
+          local repo="$1" base_sha="$2" head_sha="$3" out_file="$4"
+          if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ ]] || [[ ! "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "invalid SHA format"; return 1
+          fi
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "jq unavailable"; return 1
+          fi
+          local api_url="https://api.github.com/repos/taut-lang/${repo}/compare/${base_sha}...${head_sha}"
+          local curl_args=(-fsSL --connect-timeout 5 --max-time 15 -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: taut-kit-setup-taut-kova")
+          local fetched=0
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            if curl "${curl_args[@]}" -H "Authorization: Bearer ${GITHUB_TOKEN}" "$api_url" -o "$out_file" 2>/dev/null; then
+              fetched=1
+            fi
+          fi
+          if [ "$fetched" -eq 0 ]; then
+            if ! curl "${curl_args[@]}" "$api_url" -o "$out_file" 2>/dev/null; then
+              echo "GitHub Compare API request failed"; return 1
+            fi
+          fi
+          local status files_len
+          status=$(jq -r '.status // empty' "$out_file" 2>/dev/null || true)
+          files_len=$(jq -r 'if (.files | type) == "array" then (.files | length) else -1 end' "$out_file" 2>/dev/null || echo "-1")
+          if [ "$status" != "ahead" ]; then
+            echo "compare status=${status:-unknown} (expected ahead)"; return 1
+          fi
+          if [ "$files_len" -le 0 ] || [ "$files_len" -ge 300 ]; then
+            echo "compare files_len=${files_len} (must be 1..299)"; return 1
+          fi
+          if ! jq -er '.files[] | (.filename // error("missing filename")), (.previous_filename // empty)' "$out_file" > "${out_file}.paths" 2>/dev/null; then
+            echo "failed parsing compare files"; return 1
+          fi
+          if [ ! -s "${out_file}.paths" ]; then
+            echo "empty compare file list"; return 1
+          fi
+          local f
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if [[ "$f" =~ \.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]] || [[ "$f" =~ (^|/)Cargo\.lock$ ]]; then
+              echo "build-affecting file: ${f}"; return 1
+            fi
+            if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
+              echo "non-allowlisted file: ${f}"; return 1
+            fi
+          done < "${out_file}.paths"
+          echo "$files_len"
+          return 0
+        }
+
         if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
           echo "No kova nightly manifest available; falling back to source build."
           echo "hit=false" >> "$GITHUB_OUTPUT"
@@ -521,9 +702,13 @@ runs:
           MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
         fi
         if [ "$MANIFEST_SHA" != "$KOVA_SHA" ]; then
-          echo "Kova nightly SHA (${MANIFEST_SHA:-none}) != resolved (${KOVA_SHA}); falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          if DIFF_COUNT=$(check_docs_ci_only_diff "kova" "$MANIFEST_SHA" "$KOVA_SHA" "${DL_DIR}/compare.json"); then
+            echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${KOVA_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
+          else
+            echo "Kova nightly SHA (${MANIFEST_SHA:-none}) != resolved (${KOVA_SHA}) [${DIFF_COUNT}]; falling back to source build."
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
         fi
 
         if ! curl -fsSL --connect-timeout 5 --max-time 60 "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt" 2>/dev/null; then
@@ -593,6 +778,8 @@ runs:
       id: kova_nightly_win
       if: steps.kova_cache.outputs.cache-hit != 'true' && runner.os == 'Windows' && steps.meta.outputs.kova_triple != ''
       shell: pwsh
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         $ErrorActionPreference = "Stop"
         $KovaSha = "${{ steps.meta.outputs.kova_sha }}"
@@ -603,12 +790,64 @@ runs:
         $DlDir = "${{ runner.temp }}\kova-nightly-dl"
         if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
         New-Item -ItemType Directory -Force -Path $DlDir | Out-Null
+
+        function Test-DocsCiOnlyDiff([string]$Repo, [string]$BaseSha, [string]$HeadSha) {
+          if ($BaseSha -notmatch '^[0-9a-fA-F]{40}$' -or $HeadSha -notmatch '^[0-9a-fA-F]{40}$') {
+            return @{ ok = $false; reason = "invalid SHA format" }
+          }
+          $uri = "https://api.github.com/repos/taut-lang/$Repo/compare/$BaseSha...$HeadSha"
+          $headers = @{
+            "Accept"               = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+            "User-Agent"           = "taut-kit-setup-taut-kova"
+          }
+          $cmp = $null
+          if ($env:GITHUB_TOKEN) {
+            $authHeaders = $headers.Clone()
+            $authHeaders["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
+            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $authHeaders -TimeoutSec 15 } catch { $cmp = $null }
+          }
+          if (-not $cmp) {
+            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 15 } catch {
+              return @{ ok = $false; reason = "GitHub Compare API request failed" }
+            }
+          }
+          if ($cmp.status -ne "ahead") {
+            return @{ ok = $false; reason = "compare status=$($cmp.status) (expected ahead)" }
+          }
+          $files = @($cmp.files)
+          if ($files.Count -le 0 -or $files.Count -ge 300) {
+            return @{ ok = $false; reason = "compare files_len=$($files.Count) (must be 1..299)" }
+          }
+          foreach ($entry in $files) {
+            if (-not $entry.filename) {
+              return @{ ok = $false; reason = "missing filename in compare response" }
+            }
+            $paths = @($entry.filename)
+            if ($entry.previous_filename) { $paths += $entry.previous_filename }
+            foreach ($f in $paths) {
+              if ($f -match '\.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$' -or $f -match '(^|/)Cargo\.lock$') {
+                return @{ ok = $false; reason = "build-affecting file: $f" }
+              }
+              if ($f -notmatch '^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$)' -and $f -notmatch '\.md$') {
+                return @{ ok = $false; reason = "non-allowlisted file: $f" }
+              }
+            }
+          }
+          return @{ ok = $true; count = $files.Count }
+        }
+
         try {
           $manifest = Invoke-RestMethod -Uri "$BaseUrl/nightly-manifest.json" -TimeoutSec 15
           if ($manifest.sha -ne $KovaSha) {
-            Write-Host "Kova nightly SHA ($($manifest.sha)) != resolved ($KovaSha); falling back to source build."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+            $diffCheck = Test-DocsCiOnlyDiff -Repo "kova" -BaseSha "$($manifest.sha)" -HeadSha $KovaSha
+            if ($diffCheck.ok) {
+              Write-Host "All $($diffCheck.count) commit diff file(s) between $($manifest.sha.Substring(0,12))..$($KovaSha.Substring(0,12)) are docs/CI-only; reusing SHA-256-verified rolling nightly ($($manifest.sha.Substring(0,12)))!"
+            } else {
+              Write-Host "Kova nightly SHA ($($manifest.sha)) != resolved ($KovaSha) [$($diffCheck.reason)]; falling back to source build."
+              "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+              exit 0
+            }
           }
           $Archive = "kova-nightly-$Triple.$Ext"
           Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile "$DlDir\SHA256SUMS.txt" -TimeoutSec 30
@@ -702,12 +941,21 @@ runs:
         Pop-Location
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $KovaSrc
 
+    - name: Save Kova backend cache immediately
+      if: steps.kova_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/kova-prefix
+        key: kova-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}-libkova-${{ inputs.require-libkova }}
+
     # =========================================================================
     # 4. Optional Cached Lean 4 (elan) Setup
     # =========================================================================
     - name: Restore cached Lean 4 (elan) toolchain
+      id: elan_cache
       if: inputs.install-lean == 'true' && runner.os != 'Windows'
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: ~/.elan
         key: elan-${{ runner.os }}-${{ runner.arch }}-${{ inputs.lean-version }}
@@ -728,6 +976,14 @@ runs:
         fi
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
         "$HOME/.elan/bin/lean" --version
+
+    - name: Save Lean 4 (elan) cache immediately
+      if: inputs.install-lean == 'true' && runner.os != 'Windows' && steps.elan_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ~/.elan
+        key: elan-${{ runner.os }}-${{ runner.arch }}-${{ inputs.lean-version }}
 
     # =========================================================================
     # 4b. Optional Cached Pure-Taut `taut-lean` Engine (Nightly Fast-Path -> Source)
@@ -756,7 +1012,7 @@ runs:
     - name: Restore cached taut-lean binary
       id: taut_lean_cache
       if: inputs.install-taut-lean == 'true' && runner.os != 'Windows'
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-lean-prefix
         key: taut-lean-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
@@ -765,6 +1021,8 @@ runs:
       id: taut_lean_nightly
       if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.taut_triple != ''
       shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         TL_SHA="${{ steps.taut_lean_meta.outputs.sha }}"
@@ -774,6 +1032,56 @@ runs:
         DL_DIR="${{ runner.temp }}/taut-lean-nightly-dl"
         rm -rf "$DL_DIR"
         mkdir -p "$DL_DIR"
+
+        check_docs_ci_only_diff() {
+          local repo="$1" base_sha="$2" head_sha="$3" out_file="$4"
+          if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ ]] || [[ ! "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "invalid SHA format"; return 1
+          fi
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "jq unavailable"; return 1
+          fi
+          local api_url="https://api.github.com/repos/taut-lang/${repo}/compare/${base_sha}...${head_sha}"
+          local curl_args=(-fsSL --connect-timeout 5 --max-time 15 -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: taut-kit-setup-taut-kova")
+          local fetched=0
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            if curl "${curl_args[@]}" -H "Authorization: Bearer ${GITHUB_TOKEN}" "$api_url" -o "$out_file" 2>/dev/null; then
+              fetched=1
+            fi
+          fi
+          if [ "$fetched" -eq 0 ]; then
+            if ! curl "${curl_args[@]}" "$api_url" -o "$out_file" 2>/dev/null; then
+              echo "GitHub Compare API request failed"; return 1
+            fi
+          fi
+          local status files_len
+          status=$(jq -r '.status // empty' "$out_file" 2>/dev/null || true)
+          files_len=$(jq -r 'if (.files | type) == "array" then (.files | length) else -1 end' "$out_file" 2>/dev/null || echo "-1")
+          if [ "$status" != "ahead" ]; then
+            echo "compare status=${status:-unknown} (expected ahead)"; return 1
+          fi
+          if [ "$files_len" -le 0 ] || [ "$files_len" -ge 300 ]; then
+            echo "compare files_len=${files_len} (must be 1..299)"; return 1
+          fi
+          if ! jq -er '.files[] | (.filename // error("missing filename")), (.previous_filename // empty)' "$out_file" > "${out_file}.paths" 2>/dev/null; then
+            echo "failed parsing compare files"; return 1
+          fi
+          if [ ! -s "${out_file}.paths" ]; then
+            echo "empty compare file list"; return 1
+          fi
+          local f
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if [[ "$f" =~ \.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]] || [[ "$f" =~ (^|/)Cargo\.lock$ ]]; then
+              echo "build-affecting file: ${f}"; return 1
+            fi
+            if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
+              echo "non-allowlisted file: ${f}"; return 1
+            fi
+          done < "${out_file}.paths"
+          echo "$files_len"
+          return 0
+        }
 
         if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
           echo "No taut-lean nightly manifest available; falling back to source build."
@@ -786,9 +1094,13 @@ runs:
           MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
         fi
         if [ "$MANIFEST_SHA" != "$TL_SHA" ]; then
-          echo "taut-lean nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TL_SHA}); falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          if DIFF_COUNT=$(check_docs_ci_only_diff "taut-lean" "$MANIFEST_SHA" "$TL_SHA" "${DL_DIR}/compare.json"); then
+            echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${TL_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
+          else
+            echo "taut-lean nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TL_SHA}) [${DIFF_COUNT}]; falling back to source build."
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
         fi
 
         ARCHIVE="taut-lean-nightly-${TRIPLE}.tar.gz"
@@ -878,6 +1190,14 @@ runs:
         chmod +x "$PREFIX/bin/taut-lean"
         "$PREFIX/bin/taut-lean" --help >/dev/null
         rm -rf "$SRC"
+
+    - name: Save taut-lean binary cache immediately
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/taut-lean-prefix
+        key: taut-lean-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
 
     # =========================================================================
     # 5. Export PATH, ENV, and Action Outputs
