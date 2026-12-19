@@ -208,16 +208,27 @@ pure fn compute_state_domain_mask(state_count Int) Int {
     m
 }
 
-/// Deterministic placement priority: descending alignment, then descending size, then ascending `val_id`.
-pure fn candidate_before(a_al Int, a_sz Int, a_vid Int, b_al Int, b_sz Int, b_vid Int) Bool {
+/// Deterministic placement priority: descending alignment, then descending size,
+/// then ascending `val_id` (`reverse_tie_break = false`, `pack_v1_interval`) or
+/// descending `val_id` (`reverse_tie_break = true`, `pack_v2_alt`).
+pure fn candidate_before_ordered(
+    a_al Int,
+    a_sz Int,
+    a_vid Int,
+    b_al Int,
+    b_sz Int,
+    b_vid Int,
+    reverse_tie_break Bool,
+) Bool {
     if a_al != b_al { return a_al > b_al }
     if a_sz != b_sz { return a_sz > b_sz }
-    a_vid < b_vid
+    if reverse_tie_break { a_vid > b_vid } else { a_vid < b_vid }
 }
 
-pure fn sort_candidates_desc_align_size(
+pure fn sort_candidates_desc_align_size_ordered(
     items List[(Int, CoroVal, Int)],
     min_align Int,
+    reverse_tie_break Bool,
 ) List[(Int, CoroVal, Int)] {
     var out List[(Int, CoroVal, Int)] = []
     for _, item in items {
@@ -229,7 +240,7 @@ pure fn sort_candidates_desc_align_size(
             let prev = out[pos - 1]
             let (p_vid, p_v, _) = prev
             let p_al = if p_v.align_bytes >= min_align { p_v.align_bytes } else { min_align }
-            if candidate_before(al, v.size_bytes, vid, p_al, p_v.size_bytes, p_vid) {
+            if candidate_before_ordered(al, v.size_bytes, vid, p_al, p_v.size_bytes, p_vid, reverse_tie_break) {
                 out[pos] = prev
                 out[pos - 1] = item
                 pos -= 1
@@ -311,6 +322,7 @@ pure fn pack_partition(
     sequential_only Bool,
     preserve_input_order Bool,
     bucket_base Int,
+    reverse_tie_break Bool,
 ) Result[PartitionPackResult, Text] {
     if region_start < 0 || region_start > CORO_MAX_FRAME_BYTES {
         return Err(f"coroutine `{fn_name}` partition start offset {region_start} out of bounds")
@@ -318,7 +330,7 @@ pure fn pack_partition(
     let ordered = if preserve_input_order {
         items
     } else {
-        sort_candidates_desc_align_size(items, min_align)
+        sort_candidates_desc_align_size_ordered(items, min_align, reverse_tie_break)
     }
 
     var placed List[PlacedInterval] = []
@@ -875,11 +887,12 @@ impl CoroMirFn {
     /// verified Stage 3 & Stage 4 `CoroFrameLayout` with lower-bound witness & 5-state optimality
     /// certificate. When `liveness.fallback_sequential == true` (`> 60` suspend states), falls back
     /// cleanly to conservative sequential non-overlapping slots with `OptimalityState.Unknown`.
-    pub pure fn pack_frame_aligned(
+    pure fn pack_frame_aligned_ordered(
         self,
         liveness LivenessResult,
         header_bytes Int,
         frame_align Int,
+        reverse_tie_break Bool,
     ) Result[CoroFrameLayout, Text] {
         let f = self
         discard f.validate_cfg()?
@@ -1025,6 +1038,7 @@ impl CoroMirFn {
             liveness.fallback_sequential,
             false,
             0,
+            reverse_tie_break,
         )?
         let ptrdata_bytes = if len(ptr_vals) == 0 {
             0
@@ -1046,6 +1060,7 @@ impl CoroMirFn {
             liveness.fallback_sequential,
             false,
             ptr_res.grp_cnt,
+            reverse_tie_break,
         )?
         if np_res.end_off < 0 || np_res.end_off > CORO_MAX_FRAME_BYTES - frame_align {
             return Err(f"coroutine `{f.name}` aligned total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
@@ -1063,7 +1078,7 @@ impl CoroMirFn {
         // Enforce Two-Sided Clamping guarantee `U <= C_0`: if any pathological alignment/DSA case
         // exceeds the partitioned sequential baseline, select the strictly smaller baseline layout!
         if final_total > naive_bytes {
-            let base_ptr = pack_partition(f.name, ptr_vals, safe_hdr, 8, true, true, true, 0)?
+            let base_ptr = pack_partition(f.name, ptr_vals, safe_hdr, 8, true, true, true, 0, false)?
             let base_ptrdata = if len(ptr_vals) == 0 {
                 0
             } else {
@@ -1082,6 +1097,7 @@ impl CoroMirFn {
                 true,
                 true,
                 base_ptr.grp_cnt,
+                false,
             )?
             if base_np.end_off < 0 || base_np.end_off > CORO_MAX_FRAME_BYTES - frame_align {
                 return Err(f"coroutine `{f.name}` baseline total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
@@ -1250,6 +1266,30 @@ impl CoroMirFn {
             return Err(f"coroutine `{f.name}` packed frame failed post-pack invariant verification")
         }
         Ok(layout)
+    }
+
+    /// Default 2D byte-interval frame packer (`coro_kit.pack_v1_interval`: descending align,
+    /// descending size, ascending `val_id` tie-break).
+    pub pure fn pack_frame_aligned(
+        self,
+        liveness LivenessResult,
+        header_bytes Int,
+        frame_align Int,
+    ) Result[CoroFrameLayout, Text] {
+        self.pack_frame_aligned_ordered(liveness, header_bytes, frame_align, false)
+    }
+
+    /// Equivalent alternative deterministic 2D byte-interval frame packer (`coro_kit.pack_v2_alt`:
+    /// descending align, descending size, descending `val_id` reverse tie-break).
+    /// Produces a distinct concrete slot layout on equal-alignment/equal-size ties while satisfying
+    /// the exact same `CoroLayoutContractSpec` and ABI/GC invariants.
+    pub pure fn pack_frame_aligned_v2_alt(
+        self,
+        liveness LivenessResult,
+        header_bytes Int,
+        frame_align Int,
+    ) Result[CoroFrameLayout, Text] {
+        self.pack_frame_aligned_ordered(liveness, header_bytes, frame_align, true)
     }
 
     /// Backwards-compatible default 8-byte aligned frame packer.

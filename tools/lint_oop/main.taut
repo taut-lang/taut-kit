@@ -57,7 +57,7 @@ pub fn main() Int {
     if !lint_pkg_files(linter, sm, "benchkit", ["benchkit/report.taut", "benchkit/stats.taut"], total_files, total_findings) {
         all_ok = false
     }
-    if !lint_pkg_files(linter, sm, "coro_kit", ["coro_kit/effects.taut", "coro_kit/kernels.taut", "coro_kit/liveness.taut", "coro_kit/packer.taut"], total_files, total_findings) {
+    if !lint_pkg_files(linter, sm, "coro_kit", ["coro_kit/contract.taut", "coro_kit/effects.taut", "coro_kit/kernels.taut", "coro_kit/liveness.taut", "coro_kit/packer.taut"], total_files, total_findings) {
         all_ok = false
     }
     if !lint_pkg_files(linter, sm, "cli_kit", ["cli_kit/parser.taut", "cli_kit/table.taut"], total_files, total_findings) {

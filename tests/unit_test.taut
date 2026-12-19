@@ -2435,3 +2435,180 @@ fn test_coro_kit_2d_packing_witnesses_entry_state_fallback_and_tamper() {
     }
     assert !bad_clamp.verify_packed_layout()
 }
+
+@test
+fn test_coro_kit_cross_package_contract_and_provider_swap() {
+    // Build a coroutine with equal-alignment/equal-size simultaneous spilled values (`p0`, `p1` GC ptrs
+    // and `s0`, `s1` scalars) so `pack_v1_interval` and `pack_v2_alt` emit distinct valid slot offsets
+    // while both achieving exact optimality (`L_raw == U`, `CoroCostVerdict.OptimalWithinZero`).
+    var cm = coro_kit.CoroMirFn.new("cross_pkg_coro", true)
+    cm.enable_entry_state()
+    discard cm.add_segment(coro_kit.CfgSegment.new(0, true, 1).with_succ(1))
+    discard cm.add_segment(coro_kit.CfgSegment.new(1, true, 2).with_succ(2))
+    discard cm.add_segment(coro_kit.CfgSegment.new(2, false, -1))
+
+    discard cm.add_val(coro_kit.CoroVal.new(0, "p0", 8, 8, true, 0).with_use(1))
+    discard cm.add_val(coro_kit.CoroVal.new(1, "p1", 8, 8, true, 0).with_use(1))
+    discard cm.add_val(coro_kit.CoroVal.new(2, "s0", 8, 8, false, 0).with_use(2))
+    discard cm.add_val(coro_kit.CoroVal.new(3, "s1", 8, 8, false, 0).with_use(2))
+    discard cm.add_val(coro_kit.CoroVal.new(4, "reuse_s", 8, 8, false, 1).with_use(2))
+
+    let live = match cm.compute_liveness() {
+        Ok(lv) => lv
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let spec = coro_kit.CoroLayoutContractSpec.new(
+        coro_kit.CORO_LAYOUT_CONTRACT_ABI_V1,
+        32,
+        16,
+        65536,
+        8,
+        "gantry-coro-v1:hdr32-align16-slot8-ptrprefix",
+    )
+    assert spec.validate().is_ok()
+    assert spec.cost_unit == "frame_bytes"
+    let c_sha = spec.contract_sha256()
+    assert c_sha.len() == 64
+
+    // 1. Equivalent providers under the EXACT same `CoroLayoutContractSpec`:
+    let (lay_v1, wit_v1) = match cm.pack_frame_with_provider(live, spec, coro_kit.CORO_PROVIDER_PACK_V1_INTERVAL) {
+        Ok(p) => p
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let (lay_v2, wit_v2) = match cm.pack_frame_with_provider(live, spec, coro_kit.CORO_PROVIDER_PACK_V2_ALT) {
+        Ok(p) => p
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    assert wit_v1.contract_sha256 == c_sha
+    assert wit_v2.contract_sha256 == c_sha
+    assert wit_v1.provider_impl_id == coro_kit.CORO_PROVIDER_PACK_V1_INTERVAL
+    assert wit_v2.provider_impl_id == coro_kit.CORO_PROVIDER_PACK_V2_ALT
+    assert wit_v1.provider_impl_sha256 != wit_v2.provider_impl_sha256
+    assert wit_v1.layout_artifact_sha256 != wit_v2.layout_artifact_sha256
+    assert wit_v1.u_actual_bytes == lay_v1.total_bytes
+    assert wit_v2.u_actual_bytes == lay_v2.total_bytes
+    assert wit_v1.u_actual_bytes == wit_v2.u_actual_bytes
+    assert wit_v1.is_exact_optimal()
+    assert wit_v2.is_exact_optimal()
+    assert wit_v1.optimality_verdict.label() == "optimal_within(0)"
+    assert wit_v2.optimality_verdict.label() == "optimal_within(0)"
+    assert spec.verify_provider_layout_witness(lay_v1, wit_v1).is_ok()
+    assert spec.verify_provider_layout_witness(lay_v2, wit_v2).is_ok()
+    assert wit_v1.verify(spec, lay_v1).is_ok()
+    assert wit_v2.verify(spec, lay_v2).is_ok()
+
+    // Cross-pairing `lay_v2` with stale `wit_v1` MUST fail closed!
+    match spec.verify_provider_layout_witness(lay_v2, wit_v1) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_ARTIFACT_MISMATCH") }
+    }
+
+    // Unknown provider MUST fail closed!
+    match cm.pack_frame_with_provider(live, spec, "coro_kit.unknown_packer") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_PROVIDER_UNKNOWN") }
+    }
+
+    // 2. Contract / ABI mutation changes `contract_sha256` and rejects stale witness fail-closed!
+    let spec_hdr48 = coro_kit.CoroLayoutContractSpec.new(
+        coro_kit.CORO_LAYOUT_CONTRACT_ABI_V1,
+        48,
+        16,
+        65536,
+        8,
+        "gantry-coro-v1:hdr32-align16-slot8-ptrprefix",
+    )
+    let spec_align32 = coro_kit.CoroLayoutContractSpec.new(
+        coro_kit.CORO_LAYOUT_CONTRACT_ABI_V1,
+        32,
+        32,
+        65536,
+        8,
+        "gantry-coro-v1:hdr32-align16-slot8-ptrprefix",
+    )
+    let spec_abi2 = coro_kit.CoroLayoutContractSpec.new(
+        coro_kit.CORO_LAYOUT_CONTRACT_ABI_V1,
+        32,
+        16,
+        65536,
+        8,
+        "gantry-coro-v2:alt-abi",
+    )
+    assert spec_hdr48.contract_sha256() != c_sha
+    assert spec_align32.contract_sha256() != c_sha
+    assert spec_abi2.contract_sha256() != c_sha
+    match spec_abi2.verify_provider_layout_witness(lay_v1, wit_v1) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_CONTRACT_MISMATCH") }
+    }
+
+    // 3. Buggy provider (slot OOB or misaligned frame) rejected fail-closed even with recomputed artifact SHA!
+    var bad_oob = lay_v1
+    assert len(bad_oob.slots) >= 1
+    var sl0 = bad_oob.slots[0]
+    sl0.offset = bad_oob.total_bytes - 4
+    sl0.size_bytes = 8
+    bad_oob.slots[0] = sl0
+    var forged_oob_wit = wit_v1
+    forged_oob_wit.layout_artifact_sha256 = bad_oob.layout_artifact_sha256()
+    match spec.verify_provider_layout_witness(bad_oob, forged_oob_wit) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_SLOT_BOUNDS") }
+    }
+
+    var bad_al = lay_v1
+    bad_al.total_bytes = lay_v1.total_bytes + 8
+    var forged_al_wit = wit_v1
+    forged_al_wit.u_actual_bytes = bad_al.total_bytes
+    forged_al_wit.layout_artifact_sha256 = bad_al.layout_artifact_sha256()
+    match spec.verify_provider_layout_witness(bad_al, forged_al_wit) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_FRAME_BOUNDS") }
+    }
+
+    // 4. Cost witness contradiction (`L_raw > U`), `Contradiction` verdict, and `u_actual_bytes` tamper rejected!
+    var bad_contra_wit = wit_v1
+    bad_contra_wit.l_raw_bytes = wit_v1.u_actual_bytes + 16
+    match spec.verify_provider_layout_witness(lay_v1, bad_contra_wit) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_COST_CONTRADICTION") }
+    }
+
+    var bad_verdict_wit = wit_v1
+    bad_verdict_wit.optimality_verdict = coro_kit.CoroCostVerdict.Contradiction
+    match spec.verify_provider_layout_witness(lay_v1, bad_verdict_wit) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_COST_CONTRADICTION") }
+    }
+
+    var bad_u_wit = wit_v1
+    bad_u_wit.u_actual_bytes = wit_v1.u_actual_bytes + 16
+    match spec.verify_provider_layout_witness(lay_v1, bad_u_wit) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_COST_U_MISMATCH") }
+    }
+
+    // `CoroProviderWitness.from_layout` MUST refuse to sign a layout with `L_raw > U`!
+    var contra_lay = lay_v1
+    contra_lay.lower_bound_bytes = lay_v1.total_bytes + 16
+    match coro_kit.CoroProviderWitness.from_layout(
+        spec,
+        contra_lay,
+        coro_kit.CORO_PROVIDER_PACK_V1_INTERVAL,
+        wit_v1.provider_impl_sha256,
+    ) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_WITNESS_COST_CONTRADICTION") }
+    }
+}

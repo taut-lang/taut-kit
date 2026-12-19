@@ -1,0 +1,414 @@
+// coro_kit/contract.taut — Cross-Package Layout Contract & Cost Witness Binding (Phase 4.3 P1-1).
+//
+// Truss-inspired single-boundary proof reuse between `taut_kit.coro_kit` (provider) and
+// downstream consumers (e.g. Gantry `mir/coro_lower.taut::verify_coro_frame_layout_abi`):
+//   - `CoroLayoutContractSpec` hashes ONLY the stable ABI/layout contract & target ABI (`contract_sha256`),
+//     never the provider's internal packing algorithm.
+//   - `CoroProviderWitness` binds `(contract_sha256, provider_impl_id, provider_impl_sha256,
+//     layout_artifact_sha256, l_raw_bytes, u_actual_bytes, optimality_verdict)` directly to the
+//     concrete packed `CoroFrameLayout`, never clipping `L_raw` and failing closed on `L_raw > U`.
+//   - Two equivalent deterministic providers (`coro_kit.pack_v1_interval` and `coro_kit.pack_v2_alt`)
+//     satisfy the exact same `CoroLayoutContractSpec` with distinct `provider_impl_sha256` and
+//     distinct concrete slot layouts on equal-size/equal-align ties.
+
+import std.core.{Display}
+import std.crypto
+import std.ffi
+import std.text
+
+pub const CORO_LAYOUT_CONTRACT_ABI_V1   Int = 1
+pub const CORO_LAYOUT_COST_UNIT_BYTES   Text = "frame_bytes"
+pub const CORO_PROVIDER_PACK_V1_INTERVAL Text = "coro_kit.pack_v1_interval"
+pub const CORO_PROVIDER_PACK_V2_ALT     Text = "coro_kit.pack_v2_alt"
+
+pure fn coro_is_sha256_hex(h Text) Bool {
+    if h.len() != 64 {
+        return false
+    }
+    var i = 0
+    while i < 64 {
+        let b = h.byte_at(i)
+        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Returns the canonical SHA-256 identity digest of a built-in `coro_kit` provider strategy.
+pub pure fn coro_provider_impl_sha256(provider_impl_id Text) Result[Text, Text] {
+    if provider_impl_id == CORO_PROVIDER_PACK_V1_INTERVAL {
+        Ok(
+            crypto.crypto_sha256_hex(
+                "coro_kit.provider.v1|id=coro_kit.pack_v1_interval|order=desc_align,desc_size,asc_vid|algo=2d_first_fit",
+            ),
+        )
+    } else if provider_impl_id == CORO_PROVIDER_PACK_V2_ALT {
+        Ok(
+            crypto.crypto_sha256_hex(
+                "coro_kit.provider.v1|id=coro_kit.pack_v2_alt|order=desc_align,desc_size,desc_vid|algo=2d_first_fit_rev_tie",
+            ),
+        )
+    } else {
+        Err(f"E_CORO_PROVIDER_UNKNOWN: unsupported provider_impl_id `{provider_impl_id}`")
+    }
+}
+
+/// Fail-closed cost-witness optimality verdict bound to unclipped `(L_raw, U)` in `frame_bytes`.
+/// `OptimalWithinZero` is signed ONLY when `L_raw == U` under the declared byte-interval model;
+/// `L_raw > U` ALWAYS maps to `Contradiction` and is rejected fail-closed.
+@ffi.repr(UInt8)
+pub enum CoroCostVerdict {
+    OptimalWithinZero = 0
+    ProvenImprovement = 1
+    BoundedGap = 2
+    Unknown = 3
+    Contradiction = 4
+}
+
+impl CoroCostVerdict {
+    pub pure fn label(self) Text {
+        match self {
+            CoroCostVerdict.OptimalWithinZero => "optimal_within(0)"
+            CoroCostVerdict.ProvenImprovement => "proven_improvement"
+            CoroCostVerdict.BoundedGap => "bounded_gap"
+            CoroCostVerdict.Unknown => "unknown"
+            CoroCostVerdict.Contradiction => "contradiction"
+        }
+    }
+
+    pub pure fn display(self) Text {
+        self.label()
+    }
+}
+
+impl Display for CoroCostVerdict {}
+
+/// Stable cross-package coroutine frame layout contract shared between provider and consumer.
+/// Its canonical SHA-256 (`contract_sha256()`) depends ONLY on the contract & target ABI,
+/// never on the provider's internal packing implementation.
+pub record CoroLayoutContractSpec {
+    pub abi_version      Int
+    pub header_bytes     Int
+    pub frame_align      Int
+    pub max_frame_bytes  Int
+    pub slot_align_bytes Int
+    pub target_abi       Text
+    pub cost_unit        Text
+}
+
+/// Concrete provider-side layout & cost witness bound to a specific packed `CoroFrameLayout`.
+pub record CoroProviderWitness {
+    pub contract_sha256        Text
+    pub provider_impl_id       Text
+    pub provider_impl_sha256   Text
+    pub layout_artifact_sha256 Text
+    pub l_raw_bytes            Int
+    pub u_actual_bytes         Int
+    pub optimality_verdict     CoroCostVerdict
+}
+
+pure fn derive_cost_verdict_unclipped(lay CoroFrameLayout) CoroCostVerdict {
+    let l_raw = lay.lower_bound_bytes
+    let u_actual = lay.total_bytes
+    // Never clip `L_raw`: any `L_raw > U` is an immediate fail-closed contradiction.
+    if l_raw >= 0 && l_raw > u_actual {
+        return CoroCostVerdict.Contradiction
+    }
+    if lay.is_fallback_sequential || lay.optimality.state.tag() == 4 {
+        return CoroCostVerdict.Unknown
+    }
+    if l_raw < 0 {
+        return CoroCostVerdict.Unknown
+    }
+    if l_raw == u_actual && lay.optimality.is_exact_optimal() {
+        CoroCostVerdict.OptimalWithinZero
+    } else if u_actual < lay.naive_bytes {
+        CoroCostVerdict.ProvenImprovement
+    } else {
+        CoroCostVerdict.BoundedGap
+    }
+}
+
+impl CoroFrameLayout {
+    /// Computes the deterministic canonical SHA-256 digest of this concrete packed layout artifact
+    /// (frame dimensions, alignment, unclipped bounds, all placed slot offsets/sizes/masks, and GC maps).
+    pub pure fn layout_artifact_sha256(self) Text {
+        let tb = text.TextBuilder.new()
+        tb.push("coro_layout_artifact_v1|")
+        tb.push(f"fn={self.fn_name}|model={self.model.label()}|")
+        tb.push(f"hdr={self.header_bytes}|ptrdata={self.ptrdata_bytes}|total={self.total_bytes}|")
+        tb.push(f"naive={self.naive_bytes}|falign={self.frame_align}|")
+        tb.push(f"l_raw={self.lower_bound_bytes}|l_rel={self.relaxed_lower_bound_bytes}|")
+        let fb_flag = if self.is_fallback_sequential { 1 } else { 0 }
+        tb.push(f"fallback={fb_flag}|slots={len(self.slots)}|")
+        for _, sl in self.slots {
+            let gc_flag = if sl.is_gc_ptr { 1 } else { 0 }
+            tb.push(
+                f"S({sl.val_id},{sl.name},{sl.offset},{sl.size_bytes},{sl.align_bytes},{gc_flag},{sl.state_mask},{sl.shared_bucket});",
+            )
+        }
+        tb.push(f"|gcmaps={len(self.state_gc_maps)}|")
+        for _, gm in self.state_gc_maps {
+            tb.push(f"G({gm.state_id}:")
+            for _, off in gm.gc_ptr_offsets {
+                tb.push(f"{off},")
+            }
+            tb.push(");")
+        }
+        crypto.crypto_sha256_hex(tb.finish())
+    }
+}
+
+impl CoroLayoutContractSpec {
+    pub pure fn new(
+        abi_version Int,
+        header_bytes Int,
+        frame_align Int,
+        max_frame_bytes Int,
+        slot_align_bytes Int,
+        target_abi Text,
+    ) CoroLayoutContractSpec {
+        CoroLayoutContractSpec {
+            abi_version,
+            header_bytes,
+            frame_align,
+            max_frame_bytes,
+            slot_align_bytes,
+            target_abi,
+            cost_unit = CORO_LAYOUT_COST_UNIT_BYTES,
+        }
+    }
+
+    pub pure fn validate(self) Result[Bool, Text] {
+        if self.abi_version < 1 {
+            return Err(f"E_CORO_CONTRACT_ABI: invalid abi_version={self.abi_version} (expected >= 1)")
+        }
+        if self.header_bytes < 0 || self.header_bytes > CORO_MAX_HEADER_BYTES || (self.header_bytes % 8) != 0 {
+            return Err(f"E_CORO_CONTRACT_HDR: invalid header_bytes={self.header_bytes}")
+        }
+        if !coro_is_frame_align(self.frame_align) {
+            return Err(f"E_CORO_CONTRACT_ALIGN: invalid frame_align={self.frame_align} (expected 8|16|32|64)")
+        }
+        if self.max_frame_bytes < self.header_bytes
+            || self.max_frame_bytes > CORO_MAX_FRAME_BYTES
+            || (self.max_frame_bytes % self.frame_align) != 0
+        {
+            return Err(
+                f"E_CORO_CONTRACT_MAX_FRAME: invalid max_frame_bytes={self.max_frame_bytes} for header={self.header_bytes}, align={self.frame_align}",
+            )
+        }
+        if !coro_is_pow2_align(self.slot_align_bytes) {
+            return Err(f"E_CORO_CONTRACT_SLOT_ALIGN: invalid slot_align_bytes={self.slot_align_bytes}")
+        }
+        if self.target_abi.is_empty() {
+            return Err("E_CORO_CONTRACT_TARGET_ABI: target_abi must not be empty")
+        }
+        if self.cost_unit != CORO_LAYOUT_COST_UNIT_BYTES {
+            return Err(
+                f"E_CORO_CONTRACT_COST_UNIT: unsupported cost_unit `{self.cost_unit}` (expected `{CORO_LAYOUT_COST_UNIT_BYTES}`)",
+            )
+        }
+        Ok(true)
+    }
+
+    pub pure fn canonical_payload(self) Text {
+        f"coro_layout_contract_v1|abi={self.abi_version}|hdr={self.header_bytes}|falign={self.frame_align}|max_frame={self.max_frame_bytes}|salign={self.slot_align_bytes}|target_abi={self.target_abi}|cost_unit={self.cost_unit}"
+    }
+
+    /// Canonical SHA-256 over ONLY the stable contract & target ABI (independent of provider impl).
+    pub pure fn contract_sha256(self) Text {
+        crypto.crypto_sha256_hex(self.canonical_payload())
+    }
+
+    /// Fail-closed pure verifier checking:
+    ///   1. Contract spec validity & canonical SHA-256 match (`witness.contract_sha256`)
+    ///   2. Concrete layout artifact SHA-256 match (`witness.layout_artifact_sha256`)
+    ///   3. Unclipped cost witness consistency (`L_raw <= U`, no `Contradiction`, exact `OptimalWithinZero` iff `L_raw == U`)
+    ///   4. Full contract ABI bounds, header/frame/slot alignment, slot bounds, GC prefix, non-overlap & optimality cert!
+    pub pure fn verify_provider_layout_witness(
+        self,
+        lay CoroFrameLayout,
+        witness CoroProviderWitness,
+    ) Result[Bool, Text] {
+        discard self.validate()?
+        if witness.provider_impl_id.is_empty() {
+            return Err("E_CORO_WITNESS_PROVIDER_ID: provider_impl_id must not be empty")
+        }
+        if !coro_is_sha256_hex(witness.contract_sha256)
+            || !coro_is_sha256_hex(witness.provider_impl_sha256)
+            || !coro_is_sha256_hex(witness.layout_artifact_sha256)
+        {
+            return Err("E_CORO_WITNESS_DIGEST_FORMAT: witness SHA-256 fields must be 64 lowercase hex chars")
+        }
+        let expected_contract = self.contract_sha256()
+        if witness.contract_sha256 != expected_contract {
+            return Err(
+                f"E_CORO_WITNESS_CONTRACT_MISMATCH: witness contract_sha256 `{witness.contract_sha256}` != spec `{expected_contract}`",
+            )
+        }
+        let actual_artifact = lay.layout_artifact_sha256()
+        if witness.layout_artifact_sha256 != actual_artifact {
+            return Err(
+                f"E_CORO_WITNESS_ARTIFACT_MISMATCH: witness layout_artifact_sha256 `{witness.layout_artifact_sha256}` != layout `{actual_artifact}`",
+            )
+        }
+
+        // Unclipped cost-witness checks: reject any `Contradiction` or `L_raw > U` fail-closed.
+        if witness.optimality_verdict.tag() == 4 {
+            return Err(
+                f"E_CORO_WITNESS_COST_CONTRADICTION: verdict=contradiction (L_raw={witness.l_raw_bytes}, U={witness.u_actual_bytes})",
+            )
+        }
+        if witness.l_raw_bytes >= 0 && witness.l_raw_bytes > witness.u_actual_bytes {
+            return Err(
+                f"E_CORO_WITNESS_COST_CONTRADICTION: unclipped L_raw={witness.l_raw_bytes} > U={witness.u_actual_bytes}",
+            )
+        }
+        if witness.u_actual_bytes != lay.total_bytes {
+            return Err(
+                f"E_CORO_WITNESS_COST_U_MISMATCH: witness u_actual_bytes={witness.u_actual_bytes} != layout total_bytes={lay.total_bytes}",
+            )
+        }
+        if witness.l_raw_bytes != lay.lower_bound_bytes {
+            return Err(
+                f"E_CORO_WITNESS_COST_L_MISMATCH: witness l_raw_bytes={witness.l_raw_bytes} != layout lower_bound_bytes={lay.lower_bound_bytes}",
+            )
+        }
+
+        // Contract ABI constraints on concrete layout
+        if lay.header_bytes != self.header_bytes {
+            return Err(
+                f"E_CORO_WITNESS_HDR_MISMATCH: layout header_bytes={lay.header_bytes} != contract {self.header_bytes}",
+            )
+        }
+        if lay.frame_align != self.frame_align || self.frame_align <= 0 {
+            return Err(
+                f"E_CORO_WITNESS_ALIGN_MISMATCH: layout frame_align={lay.frame_align} != contract {self.frame_align}",
+            )
+        }
+        if lay.total_bytes < self.header_bytes
+            || lay.total_bytes > self.max_frame_bytes
+            || (lay.total_bytes % self.frame_align) != 0
+        {
+            return Err(
+                f"E_CORO_WITNESS_FRAME_BOUNDS: layout total_bytes={lay.total_bytes} violates [{self.header_bytes}, {self.max_frame_bytes}] % {self.frame_align} == 0",
+            )
+        }
+        if self.slot_align_bytes <= 0 {
+            return Err(f"E_CORO_CONTRACT_SLOT_ALIGN: invalid slot_align_bytes={self.slot_align_bytes}")
+        }
+        for _, sl in lay.slots {
+            if sl.offset < self.header_bytes
+                || sl.size_bytes <= 0
+                || sl.offset > lay.total_bytes
+                || sl.size_bytes > lay.total_bytes - sl.offset
+            {
+                return Err(
+                    f"E_CORO_WITNESS_SLOT_BOUNDS: slot `{sl.name}` (offset={sl.offset}, size={sl.size_bytes}) outside [{self.header_bytes}..{lay.total_bytes})",
+                )
+            }
+            if sl.align_bytes <= 0
+                || sl.align_bytes < self.slot_align_bytes
+                || (sl.offset % self.slot_align_bytes) != 0
+                || (sl.offset % sl.align_bytes) != 0
+            {
+                return Err(
+                    f"E_CORO_WITNESS_SLOT_ALIGN: slot `{sl.name}` offset={sl.offset}, align={sl.align_bytes} violates contract slot_align_bytes={self.slot_align_bytes}",
+                )
+            }
+        }
+
+        // Independent O(N) safety, non-overlap, GC map, and lower-bound certificate verification.
+        if !lay.verify_packed_layout() {
+            return Err(
+                f"E_CORO_WITNESS_LAYOUT_INVARIANT: layout `{lay.fn_name}` failed verify_packed_layout()",
+            )
+        }
+
+        // Strict verdict verification against verified unclipped `(L_raw, U)`
+        let expected_verdict = derive_cost_verdict_unclipped(lay)
+        if expected_verdict.tag() == 4 {
+            return Err(
+                f"E_CORO_WITNESS_COST_CONTRADICTION: layout `{lay.fn_name}` derived cost contradiction",
+            )
+        }
+        if witness.optimality_verdict.tag() != expected_verdict.tag() {
+            return Err(
+                f"E_CORO_WITNESS_VERDICT_MISMATCH: witness verdict `{witness.optimality_verdict.label()}` != expected `{expected_verdict.label()}`",
+            )
+        }
+        if witness.optimality_verdict.tag() == 0 {
+            if witness.l_raw_bytes < 0 || witness.l_raw_bytes != witness.u_actual_bytes {
+                return Err(
+                    f"E_CORO_WITNESS_OPTIMAL_FORGED: OptimalWithinZero requires L_raw == U (got L_raw={witness.l_raw_bytes}, U={witness.u_actual_bytes})",
+                )
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl CoroProviderWitness {
+    /// Constructs and fail-closed self-verifies a `CoroProviderWitness` for concrete layout `lay`.
+    pub pure fn from_layout(
+        spec CoroLayoutContractSpec,
+        lay CoroFrameLayout,
+        provider_impl_id Text,
+        provider_impl_sha256 Text,
+    ) Result[CoroProviderWitness, Text] {
+        discard spec.validate()?
+        let verdict = derive_cost_verdict_unclipped(lay)
+        if verdict.tag() == 4 {
+            return Err(
+                f"E_CORO_WITNESS_COST_CONTRADICTION: refusing to sign witness with L_raw={lay.lower_bound_bytes} > U={lay.total_bytes}",
+            )
+        }
+        let w = CoroProviderWitness {
+            contract_sha256 = spec.contract_sha256(),
+            provider_impl_id,
+            provider_impl_sha256,
+            layout_artifact_sha256 = lay.layout_artifact_sha256(),
+            l_raw_bytes = lay.lower_bound_bytes,
+            u_actual_bytes = lay.total_bytes,
+            optimality_verdict = verdict,
+        }
+        discard spec.verify_provider_layout_witness(lay, w)?
+        Ok(w)
+    }
+
+    pub pure fn verify(self, spec CoroLayoutContractSpec, lay CoroFrameLayout) Result[Bool, Text] {
+        spec.verify_provider_layout_witness(lay, self)
+    }
+
+    pub pure fn is_exact_optimal(self) Bool {
+        self.optimality_verdict.tag() == 0
+            && self.l_raw_bytes >= 0
+            && self.l_raw_bytes == self.u_actual_bytes
+    }
+}
+
+impl CoroMirFn {
+    /// Packs this coroutine under `spec` using the named equivalent provider strategy
+    /// (`coro_kit.pack_v1_interval` or `coro_kit.pack_v2_alt`) and returns the verified
+    /// `(CoroFrameLayout, CoroProviderWitness)` pair.
+    pub pure fn pack_frame_with_provider(
+        self,
+        liveness LivenessResult,
+        spec CoroLayoutContractSpec,
+        provider_impl_id Text,
+    ) Result[(CoroFrameLayout, CoroProviderWitness), Text] {
+        discard spec.validate()?
+        let impl_sha = coro_provider_impl_sha256(provider_impl_id)?
+        let lay = if provider_impl_id == CORO_PROVIDER_PACK_V1_INTERVAL {
+            self.pack_frame_aligned(liveness, spec.header_bytes, spec.frame_align)?
+        } else if provider_impl_id == CORO_PROVIDER_PACK_V2_ALT {
+            self.pack_frame_aligned_v2_alt(liveness, spec.header_bytes, spec.frame_align)?
+        } else {
+            return Err(f"E_CORO_PROVIDER_UNKNOWN: unsupported provider_impl_id `{provider_impl_id}`")
+        }
+        let witness = CoroProviderWitness.from_layout(spec, lay, provider_impl_id, impl_sha)?
+        Ok((lay, witness))
+    }
+}
