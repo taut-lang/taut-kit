@@ -421,6 +421,8 @@ def CORO_MAX_SUSPEND_STATES : Int := 60
 def CORO_MAX_SEGMENTS : Int := 2000000
 def CORO_MAX_SLOT_BYTES : Int := 1000000
 def CORO_FALLBACK_STATE_MASK : Int := (-1)
+def CORO_OBS_COST_UNIT_STATES : String := "persistent_states"
+def CORO_OBS_MAX_STATES : Int := 1024
 def CORO_MAX_HEADER_BYTES : Int := 1000000
 def CORO_MAX_FRAME_BYTES : Int := 1000000000
 def CORO_SEARCH_SPACE_2D : String := "coro_frame:partitioned_ptr_prefix_2d_v1"
@@ -443,6 +445,12 @@ inductive SuspendEffect where
   | MaySuspend
   deriving Inhabited, DecidableEq
 open SuspendEffect
+
+inductive CoroTaskEvent where
+  | Wake
+  | Cancel
+  deriving Inhabited, DecidableEq
+open CoroTaskEvent
 
 inductive CoroModel where
   | PullBased
@@ -543,6 +551,64 @@ structure CoroMirFn where
   entry_state_id : Int
   deriving Inhabited
 
+structure ObsStateRow where
+  source_state_id : Int
+  is_closed : Bool
+  wake_output : Int
+  wake_releases : Int
+  cancel_releases : Int
+  remaining_resources : Int
+  wake_next_state : Int
+  cancel_next_state : Int
+  deriving Inhabited
+
+structure ObsQuotientClass where
+  class_id : Int
+  is_closed : Bool
+  wake_output : Int
+  wake_releases : Int
+  cancel_releases : Int
+  remaining_resources : Int
+  wake_next_class : Int
+  cancel_next_class : Int
+  member_count : Int
+  deriving Inhabited
+
+structure ObsTraceSummary where
+  event_count : Int
+  initial_resources : Int
+  released_count : Int
+  remaining_resources : Int
+  trace_equivalent : Bool
+  resource_conserved : Bool
+  final_source_closed : Bool
+  final_class_closed : Bool
+  observed_wake_values : (List Int)
+  deriving Inhabited
+
+structure ObsStateQuotient where
+  task_name : String
+  rows : (List ObsStateRow)
+  state_to_class : (List Int)
+  classes : (List ObsQuotientClass)
+  naive_live_states : Int
+  naive_total_states : Int
+  min_states : Int
+  closed_class_id : Int
+  all_transitions_conserve_resources : Bool
+  deriving Inhabited
+
+structure CoroObsStateWitness where
+  task_name : String
+  cost_unit : String
+  naive_states : Int
+  min_states_l_raw : Int
+  actual_states_u : Int
+  resource_conserved : Bool
+  verdict : CoroCostVerdict
+  witness_sha256 : String
+  deriving Inhabited
+
 structure FrameOptimalityCert where
   state : OptimalityState
   search_space : String
@@ -636,6 +702,19 @@ def SuspendEffect_from_tag (v : Int) : (Option SuspendEffect) :=
 
 def SuspendEffect_name (self : SuspendEffect) : String :=
   (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
+
+def CoroTaskEvent_tag (self : CoroTaskEvent) : Int :=
+  (match self with | CoroTaskEvent.Wake => 0 | CoroTaskEvent.Cancel => 1)
+
+-- Taut Obligation: CoroTaskEvent_tag::ensures_0 [ensures] sha256=ac7c4669873fc131
+theorem taut_obl_CoroTaskEvent_tag_ensures_0 (self : CoroTaskEvent) : (let result := (CoroTaskEvent_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
+  cases self <;> dsimp only [CoroTaskEvent_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+
+def CoroTaskEvent_from_tag (v : Int) : (Option CoroTaskEvent) :=
+  (match v with | 0 => (Option.some CoroTaskEvent.Wake) | 1 => (Option.some CoroTaskEvent.Cancel) | _ => Option.none)
+
+def CoroTaskEvent_name (self : CoroTaskEvent) : String :=
+  (match self with | CoroTaskEvent.Wake => "Wake" | CoroTaskEvent.Cancel => "Cancel")
 
 def CoroModel_tag (self : CoroModel) : Int :=
   (match self with | CoroModel.PullBased => 0 | CoroModel.MvsPushBased => 1)
@@ -892,6 +971,27 @@ def CoroMirFn_new (name : String) (is_push_mvs : Bool) : CoroMirFn :=
 
 def CoroMirFn_with_entry_state (self : CoroMirFn) (state_id : Int) : CoroMirFn :=
   ({ name := self.name, vals := self.vals, segments := self.segments, is_push_mvs := self.is_push_mvs, has_pinned_borrow := self.has_pinned_borrow, entry_state_id := state_id } : CoroMirFn)
+
+def CoroTaskEvent_label (self : CoroTaskEvent) : String :=
+  (match self with | CoroTaskEvent.Wake => "wake" | CoroTaskEvent.Cancel => "cancel")
+
+def CoroTaskEvent_display (self : CoroTaskEvent) : String :=
+  (CoroTaskEvent_label self)
+
+def coro_resource_release_conservation (initial_resources : Int) (released_count : Int) (remaining_resources : Int) : Bool :=
+  (((((decide (initial_resources ≥ 0)) && (decide (released_count ≥ 0))) && (decide (remaining_resources ≥ 0))) && (decide (released_count ≤ initial_resources))) && ((released_count + remaining_resources) == initial_resources))
+
+def ObsStateRow_pending (source_state_id : Int) (wake_output : Int) (resources : Int) (closed_state_id : Int) : ObsStateRow :=
+  ({ source_state_id := source_state_id, is_closed := false, wake_output := wake_output, wake_releases := resources, cancel_releases := resources, remaining_resources := resources, wake_next_state := closed_state_id, cancel_next_state := closed_state_id } : ObsStateRow)
+
+def ObsStateRow_closed (source_state_id : Int) : ObsStateRow :=
+  ({ source_state_id := source_state_id, is_closed := true, wake_output := (-1), wake_releases := 0, cancel_releases := 0, remaining_resources := 0, wake_next_state := source_state_id, cancel_next_state := source_state_id } : ObsStateRow)
+
+def derive_obs_state_verdict_unclipped (naive_states : Int) (min_states_l_raw : Int) (actual_states_u : Int) : CoroCostVerdict :=
+  (if (min_states_l_raw > actual_states_u) then CoroCostVerdict.Contradiction else (if (((min_states_l_raw < 1) ∨ (actual_states_u < 1)) ∨ (naive_states < 1)) then CoroCostVerdict.Unknown else (if (min_states_l_raw = actual_states_u) then CoroCostVerdict.OptimalWithinZero else (if (actual_states_u < naive_states) then CoroCostVerdict.ProvenImprovement else CoroCostVerdict.BoundedGap))))
+
+def CoroObsStateWitness_is_exact_optimal (self : CoroObsStateWitness) : Bool :=
+  (((((CoroCostVerdict_tag self.verdict) == 0) && self.resource_conserved) && (decide (self.min_states_l_raw ≥ 1))) && (self.min_states_l_raw == self.actual_states_u))
 
 def CoroModel_label (self : CoroModel) : String :=
   (match self with | CoroModel.PullBased => "pull" | CoroModel.MvsPushBased => "mvs_push")

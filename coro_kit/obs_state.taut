@@ -1,0 +1,596 @@
+// coro_kit/obs_state.taut — Observable Minimal Persistent State Quotient &
+// Resource-Cancel Conservation Witness (Phase 4.3 W2-2).
+//
+// Models a finite suspendable task's observable equivalence quotient over
+// `(wake/resume output, wake/cancel resource release, closed/post-close transitions)`:
+//   - Computes exact minimal distinguishable persistent state count `min_states` (`L_states`)
+//     via Moore/Myhill-Nerode partition refinement vs naive cross-suspend live-field states.
+//   - Canonical 2-bool XOR-observe + owned-resource task: 4 naive live states (+1 closed = 5
+//     naive persistent states) compress to exact `L_states = U_states = 3` states
+//     (`closed / pending(false) / pending(true)`).
+//   - Verifies exact resource conservation (`released + remaining == initial`) across both
+//     normal completion (`Wake`) and early cancellation (`Cancel`) + idempotent post-close calls.
+//   - Emits unclipped, fail-closed `CoroObsStateWitness` where `L_raw > U` is ALWAYS rejected
+//     as `Contradiction` and `OptimalWithinZero` is signed ONLY when `L_raw == U`.
+
+import std.collections
+import std.core.{Display}
+import std.crypto
+import std.ffi
+import std.text
+
+pub const CORO_OBS_COST_UNIT_STATES Text = "persistent_states"
+pub const CORO_OBS_MAX_STATES       Int = 1024
+
+/// External driving event applied to a suspendable coroutine task.
+@ffi.repr(UInt8)
+pub enum CoroTaskEvent {
+    Wake = 0
+    Cancel = 1
+}
+
+impl CoroTaskEvent {
+    pub pure fn label(self) Text {
+        match self {
+            CoroTaskEvent.Wake => "wake"
+            CoroTaskEvent.Cancel => "cancel"
+        }
+    }
+
+    pub pure fn display(self) Text {
+        self.label()
+    }
+}
+
+impl Display for CoroTaskEvent {}
+
+/// Pure resource conservation predicate: `released_count + remaining_resources == initial_resources`.
+pub pure fn coro_resource_release_conservation(
+    initial_resources Int,
+    released_count Int,
+    remaining_resources Int,
+) Bool {
+    initial_resources >= 0
+        && released_count >= 0
+        && remaining_resources >= 0
+        && released_count <= initial_resources
+        && released_count + remaining_resources == initial_resources
+}
+
+/// One persistent source state of a finite suspendable task and its observable behavior
+/// under `Wake` (resume/complete) and `Cancel` (early drop/close).
+pub record ObsStateRow {
+    pub source_state_id     Int
+    pub is_closed           Bool
+    pub wake_output         Int
+    pub wake_releases       Int
+    pub cancel_releases     Int
+    pub remaining_resources Int
+    pub wake_next_state     Int
+    pub cancel_next_state   Int
+}
+
+impl ObsStateRow {
+    /// Constructs a pending suspend state holding `resources` owned handles that transitions
+    /// to `closed_state_id` on both `Wake` (emitting `wake_output` and releasing `resources`)
+    /// and `Cancel` (releasing `resources` with no output).
+    pub pure fn pending(
+        source_state_id Int,
+        wake_output Int,
+        resources Int,
+        closed_state_id Int,
+    ) ObsStateRow {
+        ObsStateRow {
+            source_state_id,
+            is_closed = false,
+            wake_output,
+            wake_releases = resources,
+            cancel_releases = resources,
+            remaining_resources = resources,
+            wake_next_state = closed_state_id,
+            cancel_next_state = closed_state_id,
+        }
+    }
+
+    /// Constructs an idempotent absorbing closed state (`0` remaining resources, `0` releases).
+    pub pure fn closed(source_state_id Int) ObsStateRow {
+        ObsStateRow {
+            source_state_id,
+            is_closed = true,
+            wake_output = -1,
+            wake_releases = 0,
+            cancel_releases = 0,
+            remaining_resources = 0,
+            wake_next_state = source_state_id,
+            cancel_next_state = source_state_id,
+        }
+    }
+
+    /// Immediate 1-step observable signature key used to seed Moore partition refinement.
+    pub pure fn immediate_obs_key(self) Text {
+        let cf = if self.is_closed { 1 } else { 0 }
+        f"{cf}|{self.wake_output}|{self.wake_releases}|{self.cancel_releases}|{self.remaining_resources}"
+    }
+}
+
+/// One compressed equivalence-class representative in the minimized observable quotient.
+pub record ObsQuotientClass {
+    pub class_id            Int
+    pub is_closed           Bool
+    pub wake_output         Int
+    pub wake_releases       Int
+    pub cancel_releases     Int
+    pub remaining_resources Int
+    pub wake_next_class     Int
+    pub cancel_next_class   Int
+    pub member_count        Int
+}
+
+/// Result of simulating a finite `List[CoroTaskEvent]` trace on BOTH the naive source machine
+/// and its compressed observable quotient machine.
+pub record ObsTraceSummary {
+    pub event_count          Int
+    pub initial_resources    Int
+    pub released_count       Int
+    pub remaining_resources  Int
+    pub trace_equivalent     Bool
+    pub resource_conserved   Bool
+    pub final_source_closed  Bool
+    pub final_class_closed   Bool
+    pub observed_wake_values List[Int]
+}
+
+/// Exact observable equivalence quotient over a finite suspendable task's persistent states.
+pub record ObsStateQuotient {
+    pub task_name          Text
+    pub rows               List[ObsStateRow]
+    pub state_to_class     List[Int]
+    pub classes            List[ObsQuotientClass]
+    pub naive_live_states  Int
+    pub naive_total_states Int
+    pub min_states         Int
+    pub closed_class_id    Int
+    pub all_transitions_conserve_resources Bool
+}
+
+/// Unclipped, fail-closed observable state-count witness (`L_states <= U_states`).
+/// `OptimalWithinZero` is signed ONLY when `min_states_l_raw == actual_states_u`;
+/// `min_states_l_raw > actual_states_u` ALWAYS produces `Contradiction` and is rejected fail-closed.
+pub record CoroObsStateWitness {
+    pub task_name          Text
+    pub cost_unit          Text
+    pub naive_states       Int
+    pub min_states_l_raw   Int
+    pub actual_states_u    Int
+    pub resource_conserved Bool
+    pub verdict            CoroCostVerdict
+    pub witness_sha256     Text
+}
+
+pure fn derive_obs_state_verdict_unclipped(
+    naive_states Int,
+    min_states_l_raw Int,
+    actual_states_u Int,
+) CoroCostVerdict {
+    if min_states_l_raw > actual_states_u {
+        return CoroCostVerdict.Contradiction
+    }
+    if min_states_l_raw < 1 || actual_states_u < 1 || naive_states < 1 {
+        return CoroCostVerdict.Unknown
+    }
+    if min_states_l_raw == actual_states_u {
+        CoroCostVerdict.OptimalWithinZero
+    } else if actual_states_u < naive_states {
+        CoroCostVerdict.ProvenImprovement
+    } else {
+        CoroCostVerdict.BoundedGap
+    }
+}
+
+pure fn compute_obs_witness_sha256(
+    task_name Text,
+    cost_unit Text,
+    naive_states Int,
+    min_states_l_raw Int,
+    actual_states_u Int,
+    resource_conserved Bool,
+    verdict CoroCostVerdict,
+) Text {
+    let rc = if resource_conserved { 1 } else { 0 }
+    crypto.crypto_sha256_hex(
+        f"coro_obs_state_witness_v1|task={task_name}|unit={cost_unit}|naive={naive_states}|l_raw={min_states_l_raw}|u={actual_states_u}|rc={rc}|verdict={verdict.label()}",
+    )
+}
+
+impl ObsStateQuotient {
+    /// Computes the exact minimal distinguishable persistent state quotient (`L_states = min_states`)
+    /// via Moore / Myhill-Nerode partition refinement over finite suspend-point outputs, cancel
+    /// releases, and successor transitions, validating per-step resource conservation fail-closed.
+    pub pure fn compute_min_observable_states(
+        task_name Text,
+        rows List[ObsStateRow],
+    ) Result[ObsStateQuotient, Text] {
+        if task_name.is_empty() {
+            return Err("E_CORO_OBS_TASK_NAME: task_name must not be empty")
+        }
+        let n = len(rows)
+        if n <= 0 || n > CORO_OBS_MAX_STATES {
+            return Err(f"E_CORO_OBS_ROW_COUNT: invalid state count {n} (expected 1..={CORO_OBS_MAX_STATES})")
+        }
+
+        // Validate contiguous state IDs `0..n`, non-negative resource counts, and valid targets.
+        var naive_live = 0
+        var i = 0
+        while i < n {
+            let r = rows[i]
+            if r.source_state_id != i {
+                return Err(f"E_CORO_OBS_STATE_ID: row {i} has non-canonical source_state_id={r.source_state_id}")
+            }
+            if r.wake_releases < 0 || r.cancel_releases < 0 || r.remaining_resources < 0 {
+                return Err(f"E_CORO_OBS_NEG_RESOURCE: state {i} has negative resource count")
+            }
+            if r.wake_next_state < 0 || r.wake_next_state >= n || r.cancel_next_state < 0 || r.cancel_next_state >= n {
+                return Err(f"E_CORO_OBS_BAD_NEXT: state {i} references out-of-range successor")
+            }
+            if r.is_closed && (r.remaining_resources != 0 || r.wake_releases != 0 || r.cancel_releases != 0) {
+                return Err(f"E_CORO_OBS_CLOSED_NONZERO: closed state {i} must have 0 remaining/released resources")
+            }
+            if !r.is_closed {
+                if naive_live < CORO_OBS_MAX_STATES {
+                    naive_live += 1
+                }
+            }
+            i += 1
+        }
+
+        // Check single-step resource conservation on every transition:
+        // `row.wake_releases + next_wake.remaining_resources == row.remaining_resources`
+        // and `row.cancel_releases + next_cancel.remaining_resources == row.remaining_resources`.
+        var all_conserved = true
+        i = 0
+        while i < n {
+            let r = rows[i]
+            let wn = rows[r.wake_next_state]
+            let cn = rows[r.cancel_next_state]
+            if !coro_resource_release_conservation(r.remaining_resources, r.wake_releases, wn.remaining_resources)
+                || !coro_resource_release_conservation(r.remaining_resources, r.cancel_releases, cn.remaining_resources) {
+                all_conserved = false
+            }
+            i += 1
+        }
+
+        // Step 0: Seed initial partition by immediate observable signature.
+        var cur_class = List.filled(n, 0)
+        var sig_map = collections.Map[Text, Int].new()
+        var num_classes = 0
+        i = 0
+        while i < n {
+            let k = rows[i].immediate_obs_key()
+            let cid = match sig_map.get(k) {
+                Some(existing) => existing
+                None => {
+                    let fresh = num_classes
+                    sig_map.set(k, fresh)
+                    if num_classes < CORO_OBS_MAX_STATES {
+                        num_classes += 1
+                    }
+                    fresh
+                }
+            }
+            cur_class[i] = cid
+            i += 1
+        }
+
+        // Steps 1..n: Moore partition refinement until fixed point.
+        var iter = 0
+        while iter < n {
+            var next_class = List.filled(n, 0)
+            var ref_map = collections.Map[Text, Int].new()
+            var next_num = 0
+            i = 0
+            while i < n {
+                let r = rows[i]
+                let rk = f"{cur_class[i]}|{cur_class[r.wake_next_state]}|{cur_class[r.cancel_next_state]}"
+                let cid = match ref_map.get(rk) {
+                    Some(existing) => existing
+                    None => {
+                        let fresh = next_num
+                        ref_map.set(rk, fresh)
+                        if next_num < CORO_OBS_MAX_STATES {
+                            next_num += 1
+                        }
+                        fresh
+                    }
+                }
+                next_class[i] = cid
+                i += 1
+            }
+            cur_class = next_class
+            if next_num == num_classes {
+                break
+            }
+            num_classes = next_num
+            iter += 1
+        }
+
+        // Materialize deterministic quotient classes in class ID order `0..num_classes`.
+        var classes List[ObsQuotientClass] = []
+        var closed_cid = -1
+        var c = 0
+        while c < num_classes {
+            var rep_idx = -1
+            var cnt = 0
+            i = 0
+            while i < n {
+                if cur_class[i] == c {
+                    if rep_idx < 0 {
+                        rep_idx = i
+                    }
+                    if cnt < CORO_OBS_MAX_STATES {
+                        cnt += 1
+                    }
+                }
+                i += 1
+            }
+            if rep_idx < 0 {
+                return Err(f"E_CORO_OBS_EMPTY_CLASS: quotient class {c} has no representative")
+            }
+            let rep = rows[rep_idx]
+            if rep.is_closed && closed_cid < 0 {
+                closed_cid = c
+            }
+            classes.push(ObsQuotientClass {
+                    class_id = c,
+                    is_closed = rep.is_closed,
+                    wake_output = rep.wake_output,
+                    wake_releases = rep.wake_releases,
+                    cancel_releases = rep.cancel_releases,
+                    remaining_resources = rep.remaining_resources,
+                    wake_next_class = cur_class[rep.wake_next_state],
+                    cancel_next_class = cur_class[rep.cancel_next_state],
+                    member_count = cnt,
+            })
+            c += 1
+        }
+
+        Ok(ObsStateQuotient {
+                task_name,
+                rows,
+                state_to_class = cur_class,
+                classes,
+                naive_live_states = naive_live,
+                naive_total_states = n,
+                min_states = num_classes,
+                closed_class_id = closed_cid,
+                all_transitions_conserve_resources = all_conserved,
+        })
+    }
+
+    /// Canonical 2-bool XOR-observe + owned-resource suspendable task:
+    ///   - State 0: `closed` (0 remaining resources, idempotent absorbing)
+    ///   - State 1: `pending(false, false)` -> wake emits `0`, releases `1`; cancel releases `1`
+    ///   - State 2: `pending(false, true)`  -> wake emits `1`, releases `1`; cancel releases `1`
+    ///   - State 3: `pending(true, false)`  -> wake emits `1`, releases `1`; cancel releases `1`
+    ///   - State 4: `pending(true, true)`   -> wake emits `0`, releases `1`; cancel releases `1`
+    /// Exact quotient collapses 4 naive live states (+1 closed = 5 total) to `min_states = 3`:
+    ///   `class 0 = closed`, `class 1 = pending(xor=false)`, `class 2 = pending(xor=true)`.
+    pub pure fn canonical_two_bool_xor_task(task_name Text) Result[ObsStateQuotient, Text] {
+        let rows = [
+            ObsStateRow.closed(0),
+            ObsStateRow.pending(1, 0, 1, 0),
+            ObsStateRow.pending(2, 1, 1, 0),
+            ObsStateRow.pending(3, 1, 1, 0),
+            ObsStateRow.pending(4, 0, 1, 0),
+        ]
+        ObsStateQuotient.compute_min_observable_states(task_name, rows)
+    }
+
+    /// Simulates an arbitrary finite `events` sequence simultaneously on the naive source
+    /// automaton starting at `start_state_id` and on the compressed quotient automaton starting
+    /// at `state_to_class[start_state_id]`, checking trace equivalence AND exact per-step
+    /// resource conservation (`released + remaining == initial`) including idempotent post-close calls.
+    pub pure fn simulate_trace(
+        self,
+        start_state_id Int,
+        events List[CoroTaskEvent],
+    ) Result[ObsTraceSummary, Text] {
+        let n = len(self.rows)
+        if start_state_id < 0 || start_state_id >= n || start_state_id >= len(self.state_to_class) {
+            return Err(f"E_CORO_OBS_START_STATE: start_state_id={start_state_id} out of range 0..{n}")
+        }
+        var s_cur = start_state_id
+        var q_cur = self.state_to_class[start_state_id]
+        let init_res = self.rows[start_state_id].remaining_resources
+        var s_released = 0
+        var q_released = 0
+        var equiv = true
+        var conserved = coro_resource_release_conservation(init_res, 0, init_res)
+        var wake_vals List[Int] = []
+
+        for _, ev in events {
+            let sr = self.rows[s_cur]
+            let qc = self.classes[q_cur]
+            match ev {
+                CoroTaskEvent.Wake => {
+                    if sr.is_closed != qc.is_closed
+                        || sr.wake_output != qc.wake_output
+                        || sr.wake_releases != qc.wake_releases {
+                        equiv = false
+                    }
+                    if !sr.is_closed {
+                        wake_vals.push(sr.wake_output)
+                    }
+                    if s_released <= 1000000000 - sr.wake_releases {
+                        s_released += sr.wake_releases
+                    }
+                    if q_released <= 1000000000 - qc.wake_releases {
+                        q_released += qc.wake_releases
+                    }
+                    s_cur = sr.wake_next_state
+                    q_cur = qc.wake_next_class
+                }
+                CoroTaskEvent.Cancel => {
+                    if sr.is_closed != qc.is_closed || sr.cancel_releases != qc.cancel_releases {
+                        equiv = false
+                    }
+                    if s_released <= 1000000000 - sr.cancel_releases {
+                        s_released += sr.cancel_releases
+                    }
+                    if q_released <= 1000000000 - qc.cancel_releases {
+                        q_released += qc.cancel_releases
+                    }
+                    s_cur = sr.cancel_next_state
+                    q_cur = qc.cancel_next_class
+                }
+            }
+            let s_rem = self.rows[s_cur].remaining_resources
+            let q_rem = self.classes[q_cur].remaining_resources
+            if s_released != q_released || s_rem != q_rem || self.state_to_class[s_cur] != q_cur {
+                equiv = false
+            }
+            if !coro_resource_release_conservation(init_res, s_released, s_rem)
+                || !coro_resource_release_conservation(init_res, q_released, q_rem) {
+                conserved = false
+            }
+        }
+
+        Ok(ObsTraceSummary {
+                event_count = len(events),
+                initial_resources = init_res,
+                released_count = q_released,
+                remaining_resources = self.classes[q_cur].remaining_resources,
+                trace_equivalent = equiv,
+                resource_conserved = conserved,
+                final_source_closed = self.rows[s_cur].is_closed,
+                final_class_closed = self.classes[q_cur].is_closed,
+                observed_wake_values = wake_vals,
+        })
+    }
+}
+
+impl CoroObsStateWitness {
+    /// Constructs and fail-closed self-verifies an unclipped `CoroObsStateWitness`.
+    /// Rejects `min_states_l_raw > actual_states_u` as `Contradiction` without ever clipping `L_raw`.
+    pub pure fn from_bounds(
+        task_name Text,
+        naive_states Int,
+        min_states_l_raw Int,
+        actual_states_u Int,
+        resource_conserved Bool,
+    ) Result[CoroObsStateWitness, Text] {
+        if task_name.is_empty() {
+            return Err("E_CORO_OBS_TASK_NAME: task_name must not be empty")
+        }
+        if min_states_l_raw < 1 || actual_states_u < 1 || naive_states < 1 {
+            return Err(
+                f"E_CORO_OBS_INVALID_BOUNDS: naive={naive_states}, L_raw={min_states_l_raw}, U={actual_states_u} must all be >= 1",
+            )
+        }
+        if !resource_conserved {
+            return Err(f"E_CORO_OBS_RESOURCE_LEAK: task `{task_name}` failed resource-cancel conservation")
+        }
+        let verdict = derive_obs_state_verdict_unclipped(naive_states, min_states_l_raw, actual_states_u)
+        if verdict.tag() == 4 || min_states_l_raw > actual_states_u {
+            return Err(
+                f"E_CORO_OBS_CONTRADICTION: refusing to sign witness with unclipped L_raw={min_states_l_raw} > U={actual_states_u}",
+            )
+        }
+        let digest = compute_obs_witness_sha256(
+            task_name,
+            CORO_OBS_COST_UNIT_STATES,
+            naive_states,
+            min_states_l_raw,
+            actual_states_u,
+            resource_conserved,
+            verdict,
+        )
+        Ok(CoroObsStateWitness {
+                task_name,
+                cost_unit = CORO_OBS_COST_UNIT_STATES,
+                naive_states,
+                min_states_l_raw,
+                actual_states_u,
+                resource_conserved,
+                verdict,
+                witness_sha256 = digest,
+        })
+    }
+
+    /// Constructs a verified witness directly from a computed `ObsStateQuotient`.
+    pub pure fn from_quotient(
+        quotient ObsStateQuotient,
+        actual_states_u Int,
+    ) Result[CoroObsStateWitness, Text] {
+        CoroObsStateWitness.from_bounds(
+            quotient.task_name,
+            quotient.naive_total_states,
+            quotient.min_states,
+            actual_states_u,
+            quotient.all_transitions_conserve_resources,
+        )
+    }
+
+    /// Returns `true` iff this witness proves exact persistent-state optimality (`L_raw == U`).
+    pub pure fn is_exact_optimal(self) Bool {
+        self.verdict.tag() == 0
+            && self.resource_conserved
+            && self.min_states_l_raw >= 1
+            && self.min_states_l_raw == self.actual_states_u
+    }
+
+    /// Fail-closed independent witness verifier against `quotient`.
+    pub pure fn verify(self, quotient ObsStateQuotient) Result[Bool, Text] {
+        if self.task_name != quotient.task_name {
+            return Err(f"E_CORO_OBS_TASK_MISMATCH: witness `{self.task_name}` != quotient `{quotient.task_name}`")
+        }
+        if self.cost_unit != CORO_OBS_COST_UNIT_STATES {
+            return Err(f"E_CORO_OBS_COST_UNIT: unsupported cost_unit `{self.cost_unit}`")
+        }
+        if !self.resource_conserved || !quotient.all_transitions_conserve_resources {
+            return Err(f"E_CORO_OBS_RESOURCE_LEAK: resource-cancel conservation violated for `{self.task_name}`")
+        }
+        if self.verdict.tag() == 4 || self.min_states_l_raw > self.actual_states_u {
+            return Err(
+                f"E_CORO_OBS_CONTRADICTION: unclipped L_raw={self.min_states_l_raw} > U={self.actual_states_u}",
+            )
+        }
+        if self.min_states_l_raw != quotient.min_states {
+            return Err(
+                f"E_CORO_OBS_L_MISMATCH: witness L_raw={self.min_states_l_raw} != quotient min_states={quotient.min_states}",
+            )
+        }
+        if self.naive_states != quotient.naive_total_states && self.naive_states != quotient.naive_live_states {
+            return Err(
+                f"E_CORO_OBS_NAIVE_MISMATCH: witness naive_states={self.naive_states} matches neither total={quotient.naive_total_states} nor live={quotient.naive_live_states}",
+            )
+        }
+        let expected_v = derive_obs_state_verdict_unclipped(
+            self.naive_states,
+            self.min_states_l_raw,
+            self.actual_states_u,
+        )
+        if self.verdict.tag() != expected_v.tag() {
+            return Err(
+                f"E_CORO_OBS_VERDICT_MISMATCH: witness verdict `{self.verdict.label()}` != expected `{expected_v.label()}`",
+            )
+        }
+        if self.verdict.tag() == 0 && self.min_states_l_raw != self.actual_states_u {
+            return Err(
+                f"E_CORO_OBS_OPTIMAL_FORGED: OptimalWithinZero requires L_raw == U (got L_raw={self.min_states_l_raw}, U={self.actual_states_u})",
+            )
+        }
+        let expected_sha = compute_obs_witness_sha256(
+            self.task_name,
+            self.cost_unit,
+            self.naive_states,
+            self.min_states_l_raw,
+            self.actual_states_u,
+            self.resource_conserved,
+            self.verdict,
+        )
+        if !coro_is_sha256_hex(self.witness_sha256) || self.witness_sha256 != expected_sha {
+            return Err("E_CORO_OBS_DIGEST_MISMATCH: witness_sha256 verification failed")
+        }
+        Ok(true)
+    }
+}

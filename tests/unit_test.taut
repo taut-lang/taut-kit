@@ -2612,3 +2612,170 @@ fn test_coro_kit_cross_package_contract_and_provider_swap() {
         Err(msg) => { assert msg.contains("E_CORO_WITNESS_COST_CONTRADICTION") }
     }
 }
+
+@test
+fn test_coro_kit_obs_state_quotient_resource_conservation_and_witness() {
+    // 1. Canonical 2-bool XOR-observe + owned-resource suspendable task:
+    //    4 naive cross-suspend live states (+1 closed = 5 total) -> 3 minimal distinguishable states!
+    let q = match coro_kit.ObsStateQuotient.canonical_two_bool_xor_task("xor_resource_task") {
+        Ok(v) => v
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert q.naive_live_states == 4
+    assert q.naive_total_states == 5
+    assert q.min_states == 3
+    assert q.closed_class_id >= 0
+    assert q.all_transitions_conserve_resources
+    // `(F,F)` (state 1) and `(T,T)` (state 4) MUST collapse to the exact same quotient class;
+    // `(F,T)` (state 2) and `(T,F)` (state 3) MUST collapse to the exact same quotient class;
+    // and all three classes (`closed`, `xor=0`, `xor=1`) are pairwise distinct!
+    assert q.state_to_class[1] == q.state_to_class[4]
+    assert q.state_to_class[2] == q.state_to_class[3]
+    assert q.state_to_class[0] != q.state_to_class[1]
+    assert q.state_to_class[0] != q.state_to_class[2]
+    assert q.state_to_class[1] != q.state_to_class[2]
+
+    // 2. Simulate normal completion (`Wake`) + idempotent repeated `Wake`/`Cancel` across all 4 live states
+    let wake_then_repeat = [
+        coro_kit.CoroTaskEvent.Wake,
+        coro_kit.CoroTaskEvent.Wake,
+        coro_kit.CoroTaskEvent.Cancel,
+        coro_kit.CoroTaskEvent.Wake,
+    ]
+    let expected_xors = [0, 1, 1, 0]
+    var si = 1
+    while si <= 4 {
+        let tr = match q.simulate_trace(si, wake_then_repeat) {
+            Ok(t) => t
+            Err(_) => {
+                assert false
+                return
+            }
+        }
+        assert tr.trace_equivalent
+        assert tr.resource_conserved
+        assert tr.initial_resources == 1
+        assert tr.released_count == 1
+        assert tr.remaining_resources == 0
+        assert tr.final_source_closed && tr.final_class_closed
+        assert len(tr.observed_wake_values) == 1
+        assert tr.observed_wake_values[0] == expected_xors[si - 1]
+        assert coro_kit.coro_resource_release_conservation(
+            tr.initial_resources,
+            tr.released_count,
+            tr.remaining_resources,
+        )
+        si += 1
+    }
+
+    // 3. Simulate cancellation (`Cancel`) + idempotent repeated `Cancel`/`Wake` across all 4 live states
+    let cancel_then_repeat = [
+        coro_kit.CoroTaskEvent.Cancel,
+        coro_kit.CoroTaskEvent.Cancel,
+        coro_kit.CoroTaskEvent.Wake,
+        coro_kit.CoroTaskEvent.Cancel,
+    ]
+    si = 1
+    while si <= 4 {
+        let tr = match q.simulate_trace(si, cancel_then_repeat) {
+            Ok(t) => t
+            Err(_) => {
+                assert false
+                return
+            }
+        }
+        assert tr.trace_equivalent
+        assert tr.resource_conserved
+        assert tr.initial_resources == 1
+        assert tr.released_count == 1
+        assert tr.remaining_resources == 0
+        assert tr.final_source_closed && tr.final_class_closed
+        assert len(tr.observed_wake_values) == 0
+        si += 1
+    }
+
+    // 4. Witness verdicts: OptimalWithinZero (L=U=3), ProvenImprovement (U=4<5), BoundedGap (U=5)
+    let w_opt = match coro_kit.CoroObsStateWitness.from_quotient(q, 3) {
+        Ok(w) => w
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert w_opt.is_exact_optimal()
+    assert w_opt.verdict.label() == "optimal_within(0)"
+    assert w_opt.min_states_l_raw == 3 && w_opt.actual_states_u == 3 && w_opt.naive_states == 5
+    assert w_opt.verify(q).is_ok()
+
+    let w_imp = match coro_kit.CoroObsStateWitness.from_quotient(q, 4) {
+        Ok(w) => w
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert !w_imp.is_exact_optimal()
+    assert w_imp.verdict.label() == "proven_improvement"
+    assert w_imp.verify(q).is_ok()
+
+    let w_gap = match coro_kit.CoroObsStateWitness.from_quotient(q, 5) {
+        Ok(w) => w
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert !w_gap.is_exact_optimal()
+    assert w_gap.verdict.label() == "bounded_gap"
+    assert w_gap.verify(q).is_ok()
+
+    // 5. Fail-closed negative controls: L > U contradiction (never clipped!), forged OptimalWithinZero, resource leak!
+    match coro_kit.CoroObsStateWitness.from_quotient(q, 2) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_OBS_CONTRADICTION") }
+    }
+    var forged_opt = w_imp
+    forged_opt.verdict = coro_kit.CoroCostVerdict.OptimalWithinZero
+    match forged_opt.verify(q) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_OBS_VERDICT_MISMATCH") }
+    }
+    var forged_contra = w_opt
+    forged_contra.actual_states_u = 2
+    match forged_contra.verify(q) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_OBS_CONTRADICTION") }
+    }
+    // Leaky cancel path (cancel releases 0 instead of 1) MUST set `all_transitions_conserve_resources = false`
+    // and refuse to sign a witness fail-closed!
+    let leaky_rows = [
+        coro_kit.ObsStateRow.closed(0),
+        coro_kit.ObsStateRow {
+            source_state_id = 1,
+            is_closed = false,
+            wake_output = 0,
+            wake_releases = 1,
+            cancel_releases = 0,
+            remaining_resources = 1,
+            wake_next_state = 0,
+            cancel_next_state = 0,
+        },
+    ]
+    let q_leak = match coro_kit.ObsStateQuotient.compute_min_observable_states("leaky_task", leaky_rows) {
+        Ok(v) => v
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert !q_leak.all_transitions_conserve_resources
+    match coro_kit.CoroObsStateWitness.from_quotient(q_leak, 2) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("E_CORO_OBS_RESOURCE_LEAK") }
+    }
+    assert !coro_kit.coro_resource_release_conservation(1, 0, 0)
+    assert !coro_kit.coro_resource_release_conservation(1, 2, 0)
+}

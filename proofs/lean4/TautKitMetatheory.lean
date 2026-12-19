@@ -651,6 +651,157 @@ theorem kir_frame16_idempotent (n : Nat) :
   exact coro_align_up_idempotent n 16 (by omega)
 
 -- =========================================================================
+-- 7. Coro-Kit Observable Minimal Persistent State & Resource-Cancel Conservation
+-- =========================================================================
+
+inductive TaskEvent where
+  | wake
+  | cancel
+  deriving DecidableEq
+
+inductive TaskObs where
+  | value (v : Bool)
+  | release
+  deriving DecidableEq
+
+inductive NaiveTwoBoolState where
+  | pending (a b : Bool)
+  | closed
+  deriving DecidableEq
+
+inductive CompressedObsState where
+  | closed
+  | pendingFalse
+  | pendingTrue
+  deriving DecidableEq
+
+def naiveTaskStep : NaiveTwoBoolState → TaskEvent → List TaskObs × NaiveTwoBoolState
+  | .pending a b, .wake   => ([.value (xor a b), .release], .closed)
+  | .pending _ _, .cancel => ([.release], .closed)
+  | .closed, _            => ([], .closed)
+
+def compressObsState : NaiveTwoBoolState → CompressedObsState
+  | .pending a b => if xor a b then .pendingTrue else .pendingFalse
+  | .closed      => .closed
+
+def compressedTaskStep : CompressedObsState → TaskEvent → List TaskObs × CompressedObsState
+  | .pendingFalse, .wake   => ([.value false, .release], .closed)
+  | .pendingTrue, .wake    => ([.value true, .release], .closed)
+  | .pendingFalse, .cancel => ([.release], .closed)
+  | .pendingTrue, .cancel  => ([.release], .closed)
+  | .closed, _             => ([], .closed)
+
+def runTaskTrace {S : Type} (step : S → TaskEvent → List TaskObs × S) :
+    S → List TaskEvent → List TaskObs × S
+  | s, [] => ([], s)
+  | s, e :: es =>
+    let (now, s') := step s e
+    let (later, final) := runTaskTrace step s' es
+    (now ++ later, final)
+
+def remainingResourcesNaive : NaiveTwoBoolState → Nat
+  | .pending _ _ => 1
+  | .closed      => 0
+
+def remainingResourcesCompressed : CompressedObsState → Nat
+  | .closed       => 0
+  | .pendingFalse => 1
+  | .pendingTrue  => 1
+
+/-- Single-step observational refinement: the 3-state compressed frame emits the exact same
+    event list and transitions to the exact compressed image of the naive 2-bool frame. -/
+theorem coro_obs_step_refines (s : NaiveTwoBoolState) (e : TaskEvent) :
+    compressedTaskStep (compressObsState s) e =
+      ((naiveTaskStep s e).1, compressObsState (naiveTaskStep s e).2) := by
+  cases s with
+  | closed => cases e <;> rfl
+  | pending a b => cases a <;> cases b <;> cases e <;> rfl
+
+/-- Full trace equivalence under arbitrary finite `List TaskEvent` (`wake` / `cancel`) sequences,
+    including repeated post-close calls. -/
+theorem coro_obs_trace_refines (s : NaiveTwoBoolState) (es : List TaskEvent) :
+    runTaskTrace compressedTaskStep (compressObsState s) es =
+      ((runTaskTrace naiveTaskStep s es).1, compressObsState (runTaskTrace naiveTaskStep s es).2) := by
+  induction es generalizing s with
+  | nil => rfl
+  | cons e es ih =>
+    have hstep := coro_obs_step_refines s e
+    simp only [runTaskTrace]
+    rw [hstep]
+    have htail := ih (naiveTaskStep s e).2
+    rw [htail]
+
+/-- Repeated `wake` / `cancel` events after close are strictly idempotent (`[]`, `.closed`). -/
+theorem coro_obs_closed_idempotent (es : List TaskEvent) :
+    runTaskTrace compressedTaskStep .closed es = ([], .closed) := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    cases e <;> simp [runTaskTrace, compressedTaskStep, ih]
+
+/-- Exact resource conservation (`released + remaining == initial`) on every reachable state and
+    arbitrary finite `List TaskEvent` path (both normal `wake` completion and `cancel` paths). -/
+theorem coro_obs_resource_conservation (f : CompressedObsState) (es : List TaskEvent) :
+    (runTaskTrace compressedTaskStep f es).1.count .release +
+      remainingResourcesCompressed (runTaskTrace compressedTaskStep f es).2 =
+      remainingResourcesCompressed f := by
+  induction es generalizing f with
+  | nil => simp [runTaskTrace]
+  | cons e es ih =>
+    have hclosed := ih .closed
+    cases f <;> cases e <;> simp [runTaskTrace, compressedTaskStep, remainingResourcesCompressed] at hclosed ⊢ <;> omega
+
+/-- Exact resource conservation (`released + remaining == 1`) from every pending naive 2-bool state. -/
+theorem coro_obs_resource_conservation_naive (a b : Bool) (es : List TaskEvent) :
+    (runTaskTrace naiveTaskStep (.pending a b) es).1.count .release +
+      remainingResourcesNaive (runTaskTrace naiveTaskStep (.pending a b) es).2 = 1 := by
+  have href := coro_obs_trace_refines (.pending a b) es
+  have hcons := coro_obs_resource_conservation (compressObsState (.pending a b)) es
+  have hobs : (runTaskTrace compressedTaskStep (compressObsState (.pending a b)) es).1 =
+      (runTaskTrace naiveTaskStep (.pending a b) es).1 := by
+    rw [href]
+  have hrem_eq : ∀ s : NaiveTwoBoolState,
+      remainingResourcesCompressed (compressObsState s) = remainingResourcesNaive s := by
+    intro s
+    cases s with
+    | closed => rfl
+    | pending x y => cases x <;> cases y <;> rfl
+  have hfin : remainingResourcesCompressed (runTaskTrace compressedTaskStep (compressObsState (.pending a b)) es).2 =
+      remainingResourcesNaive (runTaskTrace naiveTaskStep (.pending a b) es).2 := by
+    rw [href]
+    exact hrem_eq _
+  rw [hobs, hfin, hrem_eq] at hcons
+  exact hcons
+
+/-- Tight state lower bound (`L_states >= 3`): ANY trace-equivalent deterministic representation
+    must distinguish at least 3 pairwise-distinct persistent states (`closed`, `pending(false)`,
+    `pending(true)`). -/
+theorem coro_obs_min_three_distinguishable_states {S : Type}
+    (encode : NaiveTwoBoolState → S)
+    (observe : S → TaskEvent → List TaskObs)
+    (faithful : ∀ s e, observe (encode s) e = (naiveTaskStep s e).1) :
+    ∃ s0 s1 s2 : S, s0 ≠ s1 ∧ s0 ≠ s2 ∧ s1 ≠ s2 := by
+  refine ⟨encode .closed, encode (.pending false false), encode (.pending false true), ?_, ?_, ?_⟩
+  · intro heq
+    have hc := congrArg (fun x => observe x .cancel) heq
+    simp [faithful, naiveTaskStep] at hc
+  · intro heq
+    have hc := congrArg (fun x => observe x .cancel) heq
+    simp [faithful, naiveTaskStep] at hc
+  · intro heq
+    have hc := congrArg (fun x => observe x .wake) heq
+    simp [faithful, naiveTaskStep] at hc
+
+/-- Exact tightness (`L_states = U_states = 3`): the 3-state compressed representation exhaustively
+    covers all persistent states with a 3-element universe list. -/
+theorem coro_obs_three_states_suffice_and_tight :
+    let allStates : List CompressedObsState := [.closed, .pendingFalse, .pendingTrue]
+    allStates.length = 3 ∧ ∀ f : CompressedObsState, f ∈ allStates := by
+  refine ⟨rfl, ?_⟩
+  intro f
+  cases f <;> simp
+
+-- =========================================================================
 -- Axiom Audits (Verified by `lean` & `verifykit.audit_lean_axioms_output`)
 -- =========================================================================
 
@@ -701,5 +852,12 @@ theorem kir_frame16_idempotent (n : Nat) :
 #print axioms jit_deopt_never_promotes_tier1
 #print axioms kir_frame16_align_divisible
 #print axioms kir_frame16_idempotent
+#print axioms coro_obs_step_refines
+#print axioms coro_obs_trace_refines
+#print axioms coro_obs_closed_idempotent
+#print axioms coro_obs_resource_conservation
+#print axioms coro_obs_resource_conservation_naive
+#print axioms coro_obs_min_three_distinguishable_states
+#print axioms coro_obs_three_states_suffice_and_tight
 
 end TautKitMetatheory

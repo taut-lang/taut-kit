@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 78 direct-exported obligations and all 47 metatheory theorems.
+// with exact independent inventories for all 79 direct-exported obligations and all 54 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -15,6 +15,7 @@ pub fn main() Int {
             "taut_obl_CoroModel_tag_ensures_0",
             "taut_obl_OptimalityState_tag_ensures_0",
             "taut_obl_CoroCostVerdict_tag_ensures_0",
+            "taut_obl_CoroTaskEvent_tag_ensures_0",
             "taut_obl_SuspendEffect_to_int_ensures_0",
             "taut_obl_coro_align_up_ensures_0",
             "taut_obl_coro_align8_ensures_0",
@@ -151,13 +152,20 @@ pub fn main() Int {
         "TautKitMetatheory.jit_deopt_never_promotes_tier1",
         "TautKitMetatheory.kir_frame16_align_divisible",
         "TautKitMetatheory.kir_frame16_idempotent",
+        "TautKitMetatheory.coro_obs_step_refines",
+        "TautKitMetatheory.coro_obs_trace_refines",
+        "TautKitMetatheory.coro_obs_closed_idempotent",
+        "TautKitMetatheory.coro_obs_resource_conservation",
+        "TautKitMetatheory.coro_obs_resource_conservation_naive",
+        "TautKitMetatheory.coro_obs_min_three_distinguishable_states",
+        "TautKitMetatheory.coro_obs_three_states_suffice_and_tight",
     ]
     for _, thm in expected_meta {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 3
-    cfg.min_exported_obligations = 78
-    cfg.min_metatheory_thms = 47
+    cfg.min_exported_obligations = 79
+    cfg.min_metatheory_thms = 54
     cfg.require_all_declared_theorems = true
 
     match cfg.run() {
