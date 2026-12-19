@@ -1739,10 +1739,10 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let linter = fmt_lint.StyleLinter.default()
     let fid = diag.FileId.from(0)
 
-    // 1. Rule catalog (S001..S041) & fail-closed rule filter
+    // 1. Rule catalog (S001..S048) & fail-closed rule filter
     let catalog = fmt_lint.StyleLinter.rules()
-    assert len(catalog) == 9
-    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040"]).is_ok()
+    assert len(catalog) == 16
+    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040", "S042", "S048"]).is_ok()
     match fmt_lint.StyleLinter.from_rule_filter(["S999"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("unknown style lint rule") }
