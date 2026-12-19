@@ -102,6 +102,8 @@ impl KbcRelocKind {
     }
 }
 
+// Frozen public `.kbc` v1 wire-format constants shared across `pivot`/`wasmvm`/`gantry`.
+// lint_style:allow(S047)
 pub const K_TY_VOID Int = 0
 pub const K_TY_I1   Int = 1
 pub const K_TY_I8   Int = 2
@@ -115,6 +117,7 @@ pub const K_TY_F64  Int = 9
 pub const K_TY_PTR  Int = 10
 pub const K_TY_V128 Int = 16
 
+// lint_style:allow(S047)
 pub const K_CC_FAST   Int = 0
 pub const K_CC_C      Int = 1
 pub const K_CC_TAILCC Int = 2
@@ -144,6 +147,7 @@ pub const K_SYM_INIT_CTOR     Int = 8
 pub const K_SYM_ALWAYS_INLINE Int = 16
 pub const K_SYM_NO_INLINE     Int = 32
 
+// lint_style:allow(S047)
 pub const K_OP_PARAM           Int = 1
 pub const K_OP_CONST_INT       Int = 2
 pub const K_OP_CONST_FLT       Int = 3
@@ -206,6 +210,7 @@ pub const K_OP_FPTOUI          Int = 86
 pub const K_OP_BITCAST         Int = 87
 pub const K_OP_INTRIN          Int = 96
 
+// lint_style:allow(S047)
 pub const K_ICMP_EQ  Int = 0
 pub const K_ICMP_NE  Int = 1
 pub const K_ICMP_SLT Int = 2
@@ -217,6 +222,7 @@ pub const K_ICMP_ULE Int = 7
 pub const K_ICMP_UGT Int = 8
 pub const K_ICMP_UGE Int = 9
 
+// lint_style:allow(S047)
 pub const K_FCMP_OEQ Int = 0
 pub const K_FCMP_ONE Int = 1
 pub const K_FCMP_OLT Int = 2
@@ -224,6 +230,7 @@ pub const K_FCMP_OLE Int = 3
 pub const K_FCMP_OGT Int = 4
 pub const K_FCMP_OGE Int = 5
 
+// lint_style:allow(S047)
 pub const K_INTRIN_MEMCPY               Int = 1
 pub const K_INTRIN_MEMMOVE              Int = 2
 pub const K_INTRIN_MEMSET               Int = 3
@@ -287,6 +294,7 @@ pub const K_INTRIN_V128_FMA_F64         Int = 100
 pub const K_INTRIN_FMINIMUM             Int = 101
 pub const K_INTRIN_FMAXIMUM             Int = 102
 
+// lint_style:allow(S047)
 pub const MK_RAW        Int = 0
 pub const MK_A0_VID     Int = 1
 pub const MK_A0_A1_VID  Int = 2

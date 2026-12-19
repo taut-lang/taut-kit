@@ -1,0 +1,1366 @@
+// fmt_lint/style_ffi_types.taut — FFI Pointer/Size Safety, Nominal Pointer Types, Pre-OOP Records,
+// `@ffi.repr` Enum Tables & `D-80` Generic Refinement Rules (`S042`–`S048`).
+
+import diag
+import std.collections
+import std.text
+
+pure fn sl_ascii_lower(s Text) Text {
+    let tb = text.TextBuilder.new()
+    let n = s.len()
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = s.byte_at(i)
+        if b >= 65 && b <= 90 {
+            tb.push_byte(b + 32)
+        } else {
+            tb.push_byte(b)
+        }
+        i += 1
+    }
+    tb.finish()
+}
+
+pure fn sl_compact_type_text(toks List[StyleToken], start Int, end Int) Text {
+    let nt = len(toks)
+    if start < 0 || end <= start || end > nt {
+        return ""
+    }
+    let tb = text.TextBuilder.new()
+    var i = start
+    while i < end && i < 1000000 {
+        tb.push(toks[i].text)
+        i += 1
+    }
+    tb.finish()
+}
+
+record ExternParam {
+    name     Text
+    ty       Text
+    ty_start Int
+    ty_end   Int
+    line     Int
+}
+
+record ExternCFn {
+    name      Text
+    fn_start  Int
+    fn_end    Int
+    fn_line   Int
+    params    List[ExternParam]
+    ret_ty    Text
+    ret_start Int
+    ret_end   Int
+    ret_line  Int
+}
+
+pure fn sl_is_decl_start_kw(tk Text) Bool {
+    tk.match("pub" | "extern" | "fn" | "record" | "enum" | "type" | "alias" | "const" | "impl" | "trait" | "union" |
+        "import" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline")
+}
+
+pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
+    var out List[ExternCFn] = []
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "extern" {
+            var p = i + 1
+            var is_c_abi = true
+            if p < nt && toks[p].kind == STK_STR {
+                is_c_abi = toks[p].text == "\"C\""
+                p += 1
+            }
+            while p < nt && p < 1000000000
+                && toks[p].kind == STK_IDENT
+                && toks[p].text.match("unsafe" | "pure" | "inline") {
+                p += 1
+            }
+            if is_c_abi && p + 2 < nt && toks[p].kind == STK_IDENT && toks[p].text == "fn"
+                && toks[p + 1].kind == STK_IDENT {
+                let fn_tok = toks[p + 1]
+                var lp = p + 2
+                if lp < nt && toks[lp].text == "[" {
+                    let rb = sl_find_matching(toks, lp, "[", "]")
+                    if rb > lp {
+                        lp = rb + 1
+                    }
+                }
+                if lp < nt && toks[lp].text == "(" {
+                    let rp = sl_find_matching(toks, lp, "(", ")")
+                    if rp > lp {
+                        var params List[ExternParam] = []
+                        var cur = lp + 1
+                        while cur < rp && cur < 1000000000 {
+                            // Find comma at top-level of param list
+                            var end_p = cur
+                            var pd = 0
+                            var bd = 0
+                            while end_p < rp && end_p < 1000000000 {
+                                let t = toks[end_p].text
+                                if t == "(" {
+                                    if pd < 1000000 { pd += 1 }
+                                } else if t == ")" {
+                                    if pd > 0 { pd -= 1 }
+                                } else if t == "[" {
+                                    if bd < 1000000 { bd += 1 }
+                                } else if t == "]" {
+                                    if bd > 0 { bd -= 1 }
+                                } else if t == "," && pd == 0 && bd == 0 {
+                                    break
+                                }
+                                end_p += 1
+                            }
+                            if end_p > cur {
+                                var ps = cur
+                                if ps < end_p && toks[ps].kind == STK_IDENT && toks[ps].text == "inout" {
+                                    ps += 1
+                                }
+                                if ps + 1 < end_p && toks[ps].kind == STK_IDENT {
+                                    let pname = toks[ps].text
+                                    var ty_s = ps + 1
+                                    var ty_e = end_p
+                                    // Stop before `where` or `=` default value inside param
+                                    var k = ty_s
+                                    var kbd = 0
+                                    var kpd = 0
+                                    while k < end_p && k < 1000000000 {
+                                        let kt = toks[k].text
+                                        if kt == "[" {
+                                            if kbd < 1000000 { kbd += 1 }
+                                        } else if kt == "]" {
+                                            if kbd > 0 { kbd -= 1 }
+                                        } else if kt == "(" {
+                                            if kpd < 1000000 { kpd += 1 }
+                                        } else if kt == ")" {
+                                            if kpd > 0 { kpd -= 1 }
+                                        } else if kbd == 0 && kpd == 0 && (kt == "where" || kt == "=") {
+                                            ty_e = k
+                                            break
+                                        }
+                                        k += 1
+                                    }
+                                    if ty_e > ty_s {
+                                        let ty_str = sl_compact_type_text(toks, ty_s, ty_e)
+                                        params.push(
+                                            ExternParam {
+                                                name = pname,
+                                                ty = ty_str,
+                                                ty_start = toks[ty_s].start,
+                                                ty_end = toks[ty_e - 1].end,
+                                                line = toks[ps].line,
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            cur = end_p + 1
+                        }
+
+                        // Optional return type on same line as `)`
+                        var ret_ty = ""
+                        var ret_start = fn_tok.start
+                        var ret_end = fn_tok.end
+                        var ret_line = fn_tok.line
+                        let rp_line = toks[rp].line
+                        var rs = rp + 1
+                        if rs < nt && toks[rs].line == rp_line
+                            && toks[rs].text != "{"
+                            && toks[rs].text != ";"
+                            && toks[rs].text != "@"
+                            && !(toks[rs].kind == STK_IDENT && sl_is_decl_start_kw(toks[rs].text)) {
+                            var re = rs
+                            var rbd = 0
+                            var rpd = 0
+                            while re < nt && re < 1000000000 {
+                                let rt = toks[re].text
+                                if rbd == 0 && rpd == 0 {
+                                    if toks[re].line != rp_line
+                                        || rt.match("{" | ";" | "requires" | "ensures" | "where") {
+                                        break
+                                    }
+                                }
+                                if rt == "[" {
+                                    if rbd < 1000000 { rbd += 1 }
+                                } else if rt == "]" {
+                                    if rbd > 0 { rbd -= 1 }
+                                } else if rt == "(" {
+                                    if rpd < 1000000 { rpd += 1 }
+                                } else if rt == ")" {
+                                    if rpd > 0 { rpd -= 1 }
+                                }
+                                re += 1
+                            }
+                            if re > rs {
+                                ret_ty = sl_compact_type_text(toks, rs, re)
+                                ret_start = toks[rs].start
+                                ret_end = toks[re - 1].end
+                                ret_line = toks[rs].line
+                            }
+                        }
+
+                        out.push(
+                            ExternCFn {
+                                name = fn_tok.text,
+                                fn_start = fn_tok.start,
+                                fn_end = fn_tok.end,
+                                fn_line = fn_tok.line,
+                                params,
+                                ret_ty,
+                                ret_start,
+                                ret_end,
+                                ret_line,
+                            }
+                        )
+                        i = rp + 1
+                        continue
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+    out
+}
+
+pure fn sl_is_bare_int_ptr_ty(ty Text) Bool {
+    ty.match("Int" | "Int32" | "Int64" | "UInt64")
+}
+
+pure fn sl_is_non_ptr_suffix(lo Text) Bool {
+    lo.match("buflen" | "bufsize" | "bufsiz" | "dirfd" | "namelen" | "pathlen" | "strlen" | "msglen" | "ptrsize")
+        || lo.ends_with("_len")
+        || lo.ends_with("_size")
+        || lo.ends_with("_cap")
+        || lo.ends_with("_count")
+        || lo.ends_with("_fd")
+        || lo.ends_with("_id")
+        || lo.ends_with("_idx")
+        || lo.ends_with("_off")
+        || lo.ends_with("_offset")
+        || lo.ends_with("_flags")
+        || lo.ends_with("_mode")
+        || lo.ends_with("_port")
+        || lo.ends_with("_kind")
+        || lo.ends_with("_type")
+        || lo.ends_with("_num")
+        || lo.ends_with("_bytes")
+        || lo.ends_with("_words")
+}
+
+pure fn sl_is_ptr_like_param_name(name Text) Bool {
+    let lo = sl_ascii_lower(name)
+    if sl_is_non_ptr_suffix(lo) {
+        return false
+    }
+    lo.match("dst" | "src" | "dir" | "env" | "hmod" | "h_file")
+        || lo.contains("ptr")
+        || lo.contains("buf")
+        || lo.contains("addr")
+        || lo.contains("handle")
+        || lo.contains("ctx")
+        || lo.contains("stream")
+        || lo.contains("path")
+        || lo.contains("name")
+        || lo.contains("str")
+        || lo.contains("msg")
+        || lo.starts_with("out_")
+        || lo.starts_with("dir_")
+        || lo.ends_with("_dir")
+        || lo.starts_with("env_")
+        || lo.ends_with("_env")
+}
+
+pure fn sl_is_known_ptr_ret_fn(fn_name Text) Bool {
+    fn_name.match(
+        "dlopen"
+        | "dlsym"
+        | "LoadLibraryA"
+        | "LoadLibraryW"
+        | "GetProcAddress"
+        | "malloc"
+        | "calloc"
+        | "realloc"
+        | "mmap"
+        | "fopen"
+        | "fdopen"
+        | "opendir"
+        | "readdir"
+        | "getenv"
+        | "memcpy"
+        | "memmove"
+        | "memset"
+        | "pthread_self"
+        | "CreateThread"
+        | "VirtualAlloc"
+        | "FindFirstFileA"
+        | "FindFirstFileW"
+    )
+}
+
+pure fn sl_is_ptr_like_fn_name(fn_name Text) Bool {
+    let lo = sl_ascii_lower(fn_name)
+    lo.ends_with("_alloc")
+        || lo.ends_with("_alloc_raw")
+        || lo.ends_with("_alloc_raw_abi")
+        || lo.ends_with("_get_ptr")
+        || lo.ends_with("_as_ptr")
+        || lo.ends_with("_to_ptr")
+        || lo.ends_with("_get_handle")
+        || lo.ends_with("_open_handle")
+        || lo.ends_with("_get_addr")
+}
+
+pure fn sl_is_known_handle_param_fn(fn_name Text) Bool {
+    fn_name.match(
+        "dlclose"
+        | "dlsym"
+        | "FreeLibrary"
+        | "GetProcAddress"
+        | "free"
+        | "munmap"
+        | "fclose"
+        | "closedir"
+        | "pthread_join"
+        | "pthread_detach"
+        | "CloseHandle"
+        | "WaitForSingleObject"
+        | "FindNextFileA"
+        | "FindClose"
+    )
+}
+
+pure fn sl_is_raw_byte_buf_fn(fn_name Text) Bool {
+    fn_name.match(
+        "read"
+        | "write"
+        | "pread"
+        | "pwrite"
+        | "send"
+        | "recv"
+        | "sendto"
+        | "recvfrom"
+        | "memcpy"
+        | "memmove"
+        | "memcmp"
+        | "memset"
+        | "fread"
+        | "fwrite"
+        | "getcwd"
+        | "readlink"
+        | "readlinkat"
+    )
+}
+
+pure fn sl_is_cstr_param_name(name Text) Bool {
+    let lo = sl_ascii_lower(name)
+    lo.match(
+        "path"
+        | "mode"
+        | "name"
+        | "key"
+        | "val"
+        | "cmd"
+        | "fmt"
+        | "msg"
+        | "sym"
+        | "lib"
+        | "sql"
+        | "filename"
+        | "pathname"
+        | "file"
+        | "host"
+        | "service"
+        | "target"
+        | "oldpath"
+        | "newpath"
+        | "linkpath"
+    )
+        || lo.ends_with("_path")
+        || lo.ends_with("_name")
+        || lo.ends_with("_cmd")
+        || lo.ends_with("_fmt")
+        || lo.ends_with("_sym")
+        || lo.ends_with("_cstr")
+        || lo.ends_with("_key")
+}
+
+pure fn sl_is_opaque_cvoid_fn(fn_name Text) Bool {
+    fn_name.starts_with("pthread_")
+        || fn_name.match(
+        "malloc"
+        | "calloc"
+        | "realloc"
+        | "free"
+        | "memcpy"
+        | "memmove"
+        | "memcmp"
+        | "memset"
+        | "mmap"
+        | "munmap"
+        | "mprotect"
+        | "VirtualAlloc"
+        | "VirtualFree"
+        | "VirtualProtect"
+        | "setsockopt"
+        | "getsockopt"
+        | "getsockname"
+        | "getpeername"
+        | "bind"
+        | "connect"
+        | "accept"
+        | "fopen"
+        | "fdopen"
+        | "fclose"
+        | "fread"
+        | "fwrite"
+        | "fflush"
+        | "fseek"
+        | "ftell"
+        | "opendir"
+        | "readdir"
+        | "closedir"
+        | "poll"
+    )
+}
+
+pure fn sl_is_ffi_size_param_name(name Text) Bool {
+    let lo = sl_ascii_lower(name)
+    lo.match("size" | "len" | "n" | "count" | "cap" | "nmemb" | "buflen" | "bufsize" | "bufsiz")
+        || lo.ends_with("_size")
+        || lo.ends_with("_len")
+        || lo.ends_with("_buflen")
+        || lo.ends_with("_bufsize")
+}
+
+pure fn sl_check_s042_s043_s044(
+    fid Int,
+    toks List[StyleToken],
+    check_s042 Bool,
+    check_s043 Bool,
+    check_s044 Bool,
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let externs = sl_parse_extern_c_fns(toks)
+    let warn_or_err = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    for _, ef in externs {
+        // S042: bare Int / Int32 / Int64 / UInt64 on pointer/handle params & returns
+        if check_s042 {
+            let is_posix_conf_fn = ef.name.match("sysconf" | "pathconf" | "fpathconf" | "confstr")
+            for idx, prm in ef.params {
+                let plo = sl_ascii_lower(prm.name)
+                let skip_int32_name = prm.ty == "Int32" && (is_posix_conf_fn || plo == "name")
+                let ptr_param = !skip_int32_name
+                    && (sl_is_ptr_like_param_name(prm.name)
+                    || (idx == 0 && sl_is_known_handle_param_fn(ef.name) && plo != "fd"))
+                if sl_is_bare_int_ptr_ty(prm.ty) && ptr_param {
+                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
+                        && !sl_is_suppressed("S042", prm.ty_start, prm.line, comment_allows, range_allows)
+                        && !sl_is_suppressed("S042", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S042",
+                                diag.Severity.Error,
+                                f"extern \"C\" fn `{ef.name}` types pointer/handle parameter `{prm.name}` as bare `{prm.ty}`; use `Ptr[T]`/`MutPtr[T]`/`Ptr[CVoid]`/`MutPtr[CVoid]`/`CStr` or a nominal handle `type`",
+                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                "use strong pointer/handle type",
+                            )
+                        )
+                    }
+                }
+            }
+            if !ef.ret_ty.is_empty() && sl_is_bare_int_ptr_ty(ef.ret_ty)
+                && (sl_is_known_ptr_ret_fn(ef.name) || sl_is_ptr_like_fn_name(ef.name)) {
+                if fid >= 0 && ef.ret_start >= 0 && ef.ret_end >= ef.ret_start
+                    && !sl_is_suppressed("S042", ef.ret_start, ef.ret_line, comment_allows, range_allows)
+                    && !sl_is_suppressed("S042", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
+                    findings.push(
+                        LintFinding.new(
+                            "S042",
+                            diag.Severity.Error,
+                            f"extern \"C\" fn `{ef.name}` returns pointer/handle as bare `{ef.ret_ty}`; use `Ptr[CVoid]`/`MutPtr[CVoid]`/`Ptr[T]` or a nominal handle `type`",
+                            diag.Span.new(fid, ef.ret_start, ef.ret_end),
+                            "use strong pointer/handle return type",
+                        )
+                    )
+                }
+            }
+        }
+
+        // S043: Ptr[UInt8]/MutPtr[UInt8] where CStr or Ptr[CVoid]/MutPtr[CVoid] belongs
+        if check_s043 {
+            let is_byte_buf = sl_is_raw_byte_buf_fn(ef.name)
+            let is_cvoid = sl_is_opaque_cvoid_fn(ef.name)
+            for _, prm in ef.params {
+                let flagged_cstr = !is_byte_buf && prm.ty == "Ptr[UInt8]" && sl_is_cstr_param_name(prm.name)
+                if flagged_cstr {
+                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
+                        && !sl_is_suppressed("S043", prm.ty_start, prm.line, comment_allows, range_allows)
+                        && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S043",
+                                warn_or_err,
+                                f"extern \"C\" fn `{ef.name}` uses `Ptr[UInt8]` for C-string parameter `{prm.name}`; prefer `CStr`",
+                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                "prefer `CStr`",
+                            )
+                        )
+                    }
+                } else if is_cvoid && prm.ty.match("Ptr[UInt8]" | "MutPtr[UInt8]") {
+                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
+                        && !sl_is_suppressed("S043", prm.ty_start, prm.line, comment_allows, range_allows)
+                        && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
+                        let repl = if prm.ty == "MutPtr[UInt8]" { "MutPtr[CVoid]" } else { "Ptr[CVoid]" }
+                        findings.push(
+                            LintFinding.new(
+                                "S043",
+                                warn_or_err,
+                                f"extern \"C\" fn `{ef.name}` uses `{prm.ty}` for opaque pointer parameter `{prm.name}`; prefer `{repl}` or a nominal handle `type`",
+                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                f"prefer `{repl}`",
+                            )
+                        )
+                    }
+                }
+            }
+            if is_cvoid && ef.ret_ty.match("Ptr[UInt8]" | "MutPtr[UInt8]") {
+                if fid >= 0 && ef.ret_start >= 0 && ef.ret_end >= ef.ret_start
+                    && !sl_is_suppressed("S043", ef.ret_start, ef.ret_line, comment_allows, range_allows)
+                    && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
+                    let repl = if ef.ret_ty == "MutPtr[UInt8]" { "MutPtr[CVoid]" } else { "Ptr[CVoid]" }
+                    findings.push(
+                        LintFinding.new(
+                            "S043",
+                            warn_or_err,
+                            f"extern \"C\" fn `{ef.name}` returns `{ef.ret_ty}` for opaque C pointer; prefer `{repl}` or a nominal handle `type`",
+                            diag.Span.new(fid, ef.ret_start, ef.ret_end),
+                            f"prefer `{repl}`",
+                        )
+                    )
+                }
+            }
+        }
+
+        // S044: bare `Int` for size_t / length / count parameters in extern "C" fn
+        if check_s044 {
+            for _, prm in ef.params {
+                if prm.ty == "Int" && sl_is_ffi_size_param_name(prm.name) {
+                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
+                        && !sl_is_suppressed("S044", prm.ty_start, prm.line, comment_allows, range_allows)
+                        && !sl_is_suppressed("S044", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S044",
+                                warn_or_err,
+                                f"extern \"C\" fn `{ef.name}` types size/length parameter `{prm.name}` as bare `Int`; prefer `USize` (or `ISize`)",
+                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                "prefer `USize` / `ISize`",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+pure fn sl_check_s045(
+    fid Int,
+    toks List[StyleToken],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let nt = len(toks)
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "type"
+            && (i == 0 || toks[i - 1].text != ".")
+            && i + 3 < nt && toks[i + 1].kind == STK_IDENT {
+            let name_tok = toks[i + 1]
+            let tname = name_tok.text
+            var eq_idx = i + 2
+            if eq_idx < nt && toks[eq_idx].text == "[" {
+                let rb = sl_find_matching(toks, eq_idx, "[", "]")
+                if rb > eq_idx {
+                    eq_idx = rb + 1
+                }
+            }
+            if eq_idx + 1 < nt && toks[eq_idx].text == "=" && toks[eq_idx + 1].kind == STK_IDENT {
+                let base_tok = toks[eq_idx + 1]
+                let base_ty = base_tok.text
+                let is_ptr_nominal = tname.ends_with("Ptr") || tname.ends_with("Handle") || tname.ends_with("Addr")
+                if is_ptr_nominal && base_ty.match("Int" | "Int64" | "Int32") {
+                    if fid >= 0 && base_tok.start >= 0 && base_tok.end >= base_tok.start
+                        && !sl_is_suppressed("S045", name_tok.start, name_tok.line, comment_allows, range_allows)
+                        && !sl_is_suppressed("S045", base_tok.start, base_tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S045",
+                                sev,
+                                f"nominal pointer/handle type `{tname}` is backed by signed `{base_ty}`; prefer `Ptr[CVoid]`/`MutPtr[CVoid]` or `USize`",
+                                diag.Span.new(fid, base_tok.start, base_tok.end),
+                                "use `Ptr[CVoid]`/`MutPtr[CVoid]` or `USize`",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+}
+
+record PreOopRecordDecl {
+    name     Text
+    snake    Text
+    file_idx Int
+    fid      Int
+    start    Int
+    end      Int
+    line     Int
+}
+
+record PreOopFreeFn {
+    name     Text
+    first_ty Text
+    ret_tys  List[Text]
+}
+
+pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
+    // Walk backwards from `record` past visibility modifiers and `@...` attributes.
+    var k = rec_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk.match("pub" | "ghost" | "proof" | "linear") {
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            k -= 4
+            continue
+        }
+        break
+    }
+    while k >= 0 {
+        var lp = -1
+        var rp = -1
+        var name_end = k
+        if toks[k].text == ")" {
+            // Find matching `(` backward
+            var d = 1
+            var q = k - 1
+            while q >= 0 && d > 0 {
+                if toks[q].text == ")" {
+                    if d < 1000000 { d += 1 }
+                } else if toks[q].text == "(" {
+                    d -= 1
+                    if d == 0 {
+                        lp = q
+                        break
+                    }
+                }
+                q -= 1
+            }
+            if lp <= 0 { return false }
+            rp = k
+            name_end = lp - 1
+        }
+        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+            return false
+        }
+        let leaf = toks[name_end].text
+        var cur = name_end - 1
+        var ns = ""
+        if cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            ns = toks[cur - 1].text
+            cur -= 2
+            while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+                cur -= 2
+            }
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            return false
+        }
+        if ns == "ffi" && leaf == "packed" {
+            return true
+        }
+        if ns == "ffi" && leaf == "repr" && lp >= 0 && rp > lp {
+            var m = lp + 1
+            while m < rp && m < 1000000 {
+                if toks[m].text.match("C" | "packed" | "transparent") {
+                    return true
+                }
+                m += 1
+            }
+        }
+        k = cur - 1
+    }
+    false
+}
+
+pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
+    var k = fn_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == "extern" { return true }
+        if k >= 1 && toks[k].kind == STK_STR && toks[k - 1].text == "extern" { return true }
+        if tk.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline") {
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            k -= 4
+            continue
+        }
+        break
+    }
+    while k >= 0 {
+        var name_end = k
+        if toks[k].text == ")" {
+            var d = 1
+            var q = k - 1
+            var lp = -1
+            while q >= 0 && d > 0 {
+                if toks[q].text == ")" {
+                    if d < 1000000 { d += 1 }
+                } else if toks[q].text == "(" {
+                    d -= 1
+                    if d == 0 {
+                        lp = q
+                        break
+                    }
+                }
+                q -= 1
+            }
+            if lp <= 0 { return false }
+            name_end = lp - 1
+        }
+        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+            return false
+        }
+        let leaf = toks[name_end].text
+        var cur = name_end - 1
+        var ns = ""
+        if cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            ns = toks[cur - 1].text
+            cur -= 2
+            while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+                cur -= 2
+            }
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            return false
+        }
+        if leaf == "test" && ns.is_empty() { return true }
+        if ns == "ffi" && leaf == "export" { return true }
+        if leaf == "model_check" && (ns == "verify" || ns.is_empty()) { return true }
+        k = cur - 1
+    }
+    false
+}
+
+pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp Int) Text {
+    let nt = len(toks)
+    var p = lp + 1
+    if p >= nt || toks[p].text == ")" { return "" }
+    if toks[p].text == "inout" { p += 1 }
+    if p >= nt || toks[p].text == "self" || toks[p].kind != STK_IDENT { return "" }
+    p += 1
+    if p >= nt || toks[p].kind != STK_IDENT { return "" }
+    var last = toks[p].text
+    while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT {
+        p += 2
+        last = toks[p].text
+    }
+    last
+}
+
+pure fn sl_extract_ret_type_idents(toks List[StyleToken], rp Int) List[Text] {
+    var out List[Text] = []
+    let nt = len(toks)
+    var p = rp + 1
+    while p < nt && p < 1000000000 {
+        let tk = toks[p].text
+        if tk.match("{" | ";" | "requires" | "ensures" | "where") {
+            break
+        }
+        if toks[p].kind == STK_IDENT {
+            out.push(tk)
+        }
+        p += 1
+    }
+    out
+}
+
+pure fn sl_collect_impl_target_names(toks List[StyleToken], inout impl_types collections.Set[Text]) {
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "impl" {
+            var header List[Text] = []
+            var p = i + 1
+            while p < nt && p < 1000000000 && toks[p].text != "{" {
+                header.push(toks[p].text)
+                p += 1
+            }
+            let target = oop_extract_impl_target(header)
+            if !target.is_empty() {
+                impl_types.insert(target)
+            }
+            if p < nt && toks[p].text == "{" {
+                if depth < 1000000 { depth += 1 }
+                i = p + 1
+                continue
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_check_s046_package(
+    file_ids List[diag.FileId],
+    sources List[Text],
+    n Int,
+    strict Bool,
+    inout findings List[LintFinding],
+) {
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    var impl_types = collections.Set[Text].new()
+    var exempt_fns = collections.Set[Text].new()
+    var records List[PreOopRecordDecl] = []
+    var free_fns List[PreOopFreeFn] = []
+    var all_lex List[LexOutput] = []
+    var all_range_allows List[List[RangeAllow]] = []
+
+    var fi = 0
+    while fi < n && fi < 1000000 {
+        let src = sources[fi]
+        let lexed = sl_lex(src)
+        let toks = lexed.tokens
+        let r_allows = sl_collect_attr_allows(toks, src.len())
+        all_lex.push(lexed)
+        all_range_allows.push(r_allows)
+
+        sl_collect_impl_target_names(toks, impl_types)
+        let oop_toks = oop_tokenize_with_spans(src)
+        oop_collect_model_check_callbacks(oop_toks, exempt_fns)
+
+        let nt = len(toks)
+        var depth = 0
+        var i = 0
+        while i < nt && i < 1000000000 {
+            let tk = toks[i].text
+            if depth == 0 && toks[i].kind == STK_IDENT && tk == "record" && i + 1 < nt
+                && toks[i + 1].kind == STK_IDENT {
+                if !sl_has_ffi_c_or_packed_attr(toks, i) {
+                    let rtok = toks[i + 1]
+                    let rname = rtok.text
+                    records.push(
+                        PreOopRecordDecl {
+                            name = rname,
+                            snake = oop_to_snake_case(rname),
+                            file_idx = fi,
+                            fid = file_ids[fi].raw(),
+                            start = rtok.start,
+                            end = rtok.end,
+                            line = rtok.line,
+                        }
+                    )
+                }
+            }
+            if depth == 0 && toks[i].kind == STK_IDENT && tk == "fn" && i + 2 < nt && toks[i + 1].kind == STK_IDENT {
+                if !sl_fn_has_skip_attr_or_extern(toks, i) {
+                    let fname = toks[i + 1].text
+                    var lp = i + 2
+                    if lp < nt && toks[lp].text == "[" {
+                        let rb = sl_find_matching(toks, lp, "[", "]")
+                        if rb > lp { lp = rb + 1 }
+                    }
+                    if lp < nt && toks[lp].text == "(" {
+                        let rp = sl_find_matching(toks, lp, "(", ")")
+                        if rp > lp {
+                            let fty = sl_extract_first_param_base_type(toks, lp)
+                            let rtys = sl_extract_ret_type_idents(toks, rp)
+                            free_fns.push(PreOopFreeFn { name = fname, first_ty = fty, ret_tys = rtys })
+                        }
+                    }
+                }
+            }
+            if tk == "{" {
+                if depth < 1000000 { depth += 1 }
+            } else if tk == "}" {
+                if depth > 0 { depth -= 1 }
+            }
+            i += 1
+        }
+        fi += 1
+    }
+
+    for _, rec in records {
+        if impl_types.contains(rec.name) || rec.snake.is_empty() {
+            continue
+        }
+        let pfx = f"{rec.snake}_"
+        var matched_names List[Text] = []
+        for _, ff in free_fns {
+            if exempt_fns.contains(ff.name) {
+                continue
+            }
+            if !ff.name.starts_with(pfx) {
+                continue
+            }
+            var uses_rec = ff.first_ty == rec.name
+            if !uses_rec {
+                for _, rt in ff.ret_tys {
+                    if rt == rec.name {
+                        uses_rec = true
+                        break
+                    }
+                }
+            }
+            if uses_rec {
+                matched_names.push(ff.name)
+            }
+        }
+        if len(matched_names) >= 2 && rec.file_idx >= 0 && rec.file_idx < len(all_lex) {
+            let c_allows = all_lex[rec.file_idx].comment_allow
+            let r_allows = all_range_allows[rec.file_idx]
+            if rec.fid >= 0 && rec.start >= 0 && rec.end >= rec.start
+                && !sl_is_suppressed("S046", rec.start, rec.line, c_allows, r_allows) {
+                let sample = f"`{matched_names[0]}`, `{matched_names[1]}`"
+                findings.push(
+                    LintFinding.new(
+                        "S046",
+                        sev,
+                        f"record `{rec.name}` has no `impl {rec.name}` block yet has {len(matched_names)} module-level procedural functions ({sample}, ...); move methods/constructors into `impl {rec.name}`",
+                        diag.Span.new(rec.fid, rec.start, rec.end),
+                        f"add `impl {rec.name}`",
+                    )
+                )
+            }
+        }
+    }
+}
+
+pure fn sl_const_prefix(name Text) Text {
+    let n = name.len()
+    var first_us = -1
+    var i = 0
+    while i < n && i < 256 {
+        if name.byte_at(i) == 95 {
+            first_us = i
+            break
+        }
+        i += 1
+    }
+    if first_us <= 0 {
+        return ""
+    }
+    // For single-letter leading prefix like `K_OP_ADD` / `K_FLAG_WRAP`, include the second segment (`K_OP_`, `K_FLAG_`).
+    if first_us == 1 {
+        var second_us = -1
+        var j = first_us + 1
+        while j < n && j < 256 {
+            if name.byte_at(j) == 95 {
+                second_us = j
+                break
+            }
+            j += 1
+        }
+        if second_us > first_us && second_us + 1 <= n {
+            return name[0..(second_us + 1)]
+        }
+    }
+    if first_us + 1 <= n {
+        name[0..(first_us + 1)]
+    } else {
+        ""
+    }
+}
+
+pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
+    let raw = tok.text
+    let n = raw.len()
+    if n == 0 || n > 24 { return None }
+    if tok.kind == STK_DEC_INT {
+        var acc = 0
+        var i = 0
+        while i < n && i < 24 {
+            let b = raw.byte_at(i)
+            if b == 95 {
+                i += 1
+                continue
+            }
+            if b >= 48 && b <= 57 {
+                if acc > 100000000000000 { return None }
+                acc = acc * 10 + (b - 48)
+            } else {
+                // Reached type suffix like `u8`/`i32`
+                break
+            }
+            i += 1
+        }
+        return Some(if neg { -acc } else { acc })
+    }
+    if tok.kind == STK_HEX_INT && n >= 3 {
+        var acc = 0
+        var i = 2
+        while i < n && i < 24 {
+            let b = raw.byte_at(i)
+            if b == 95 {
+                i += 1
+                continue
+            }
+            var d = -1
+            if b >= 48 && b <= 57 {
+                d = b - 48
+            } else if b >= 65 && b <= 70 {
+                d = b - 55
+            } else if b >= 97 && b <= 102 {
+                d = b - 87
+            } else {
+                break
+            }
+            if acc > 100000000000000 { return None }
+            acc = acc * 16 + d
+            i += 1
+        }
+        return Some(if neg { -acc } else { acc })
+    }
+    None
+}
+
+pure fn sl_is_pow2_pos(v Int) Bool {
+    v > 0 && (v & (v - 1)) == 0
+}
+
+pure fn sl_is_bitmask_prefix(pfx Text) Bool {
+    pfx.contains("FLAG")
+        || pfx.contains("MASK")
+        || pfx.contains("BIT")
+        || pfx.contains("PERM")
+        || pfx.contains("MODE")
+        || pfx == "PROT_"
+        || pfx == "MAP_"
+}
+
+pure fn sl_is_layout_const_name(name Text) Bool {
+    name.ends_with("_OFF")
+        || name.ends_with("_OFFSET")
+        || name.ends_with("_SIZE")
+        || name.ends_with("_LEN")
+        || name.ends_with("_MAX")
+        || name.ends_with("_MIN")
+        || name.ends_with("_CAP")
+        || name.ends_with("_LIMIT")
+        || name.ends_with("_ALIGN")
+        || name.ends_with("_MASK")
+        || name.ends_with("_BITS")
+        || name.ends_with("_SHIFT")
+}
+
+record ConstRunItem {
+    name     Text
+    val      Int
+    start    Int
+    end      Int
+    line     Int
+    is_layout Bool
+}
+
+pure fn sl_flush_const_run(
+    fid Int,
+    pfx Text,
+    run List[ConstRunItem],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let cnt = len(run)
+    if cnt < 5 || pfx.is_empty() || sl_is_bitmask_prefix(pfx) {
+        return
+    }
+    // Skip bitmask runs where all non-zero values are powers of 2 (with >= 4 distinct bit flags)
+    var all_pow2_or_zero = true
+    var distinct_pow2 = collections.Set[Int].new()
+    var layout_cnt = 0
+    for _, item in run {
+        if item.is_layout {
+            if layout_cnt < 1000000 { layout_cnt += 1 }
+        }
+        if item.val != 0 {
+            if sl_is_pow2_pos(item.val) {
+                distinct_pow2.insert(item.val)
+            } else {
+                all_pow2_or_zero = false
+            }
+        }
+    }
+    if all_pow2_or_zero && distinct_pow2.len() >= 4 {
+        return
+    }
+    if layout_cnt * 2 >= cnt {
+        return
+    }
+    let first = run[0]
+    if fid >= 0 && first.start >= 0 && first.end >= first.start
+        && !sl_is_suppressed("S047", first.start, first.line, comment_allows, range_allows) {
+        let sev = if strict { diag.Severity.Warning } else { diag.Severity.Note }
+        findings.push(
+            LintFinding.new(
+                "S047",
+                sev,
+                f"contiguous run of {cnt} integer constants with prefix `{pfx}*`; consider an `@ffi.repr(UInt8|Int32)` unit enum (`D-60`)",
+                diag.Span.new(fid, first.start, first.end),
+                "consider `@ffi.repr(UInt8|Int32)` enum",
+            )
+        )
+    }
+}
+
+pure fn sl_check_s047(
+    fid Int,
+    toks List[StyleToken],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let nt = len(toks)
+    var depth = 0
+    var cur_pfx = ""
+    var cur_run List[ConstRunItem] = []
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "const" && i + 2 < nt && toks[i + 1].kind == STK_IDENT {
+            let name_tok = toks[i + 1]
+            let cname = name_tok.text
+            // Scan to `=` on the same line
+            var eq_idx = i + 2
+            while eq_idx < nt && eq_idx < 1000000000 && toks[eq_idx].line == name_tok.line && toks[eq_idx].text != "=" {
+                eq_idx += 1
+            }
+            var parsed_val Option[Int] = None
+            var next_i = eq_idx + 1
+            if eq_idx < nt && toks[eq_idx].text == "=" && eq_idx + 1 < nt {
+                var val_idx = eq_idx + 1
+                var neg = false
+                if toks[val_idx].text == "-" && val_idx + 1 < nt {
+                    neg = true
+                    val_idx += 1
+                }
+                if val_idx < nt && toks[val_idx].kind.match(STK_DEC_INT | STK_HEX_INT) {
+                    // Ensure RHS is a single integer literal (not an arithmetic/bitwise expression like `1 << 4` or `A | B`)
+                    let ends_here = val_idx + 1 >= nt || toks[val_idx + 1].line != toks[val_idx].line
+                        || toks[val_idx + 1].text == ";"
+                    if ends_here {
+                        parsed_val = sl_parse_simple_int_lit(toks[val_idx], neg)
+                        next_i = val_idx + 1
+                    }
+                }
+            }
+            match parsed_val {
+                Some(v) => {
+                    let pfx = sl_const_prefix(cname)
+                    if !pfx.is_empty() {
+                        if pfx == cur_pfx {
+                            cur_run.push(
+                                ConstRunItem {
+                                    name = cname,
+                                    val = v,
+                                    start = name_tok.start,
+                                    end = name_tok.end,
+                                    line = name_tok.line,
+                                    is_layout = sl_is_layout_const_name(cname),
+                                }
+                            )
+                        } else {
+                            sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
+                            cur_pfx = pfx
+                            cur_run = [
+                                ConstRunItem {
+                                    name = cname,
+                                    val = v,
+                                    start = name_tok.start,
+                                    end = name_tok.end,
+                                    line = name_tok.line,
+                                    is_layout = sl_is_layout_const_name(cname),
+                                }
+                            ]
+                        }
+                    } else {
+                        sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
+                        cur_pfx = ""
+                        cur_run = []
+                    }
+                }
+                None => {
+                    sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
+                    cur_pfx = ""
+                    cur_run = []
+                }
+            }
+            if next_i > i {
+                i = next_i
+                continue
+            }
+        } else if depth == 0 && toks[i].kind == STK_IDENT
+            && tk.match("fn" | "record" | "enum" | "type" | "alias" | "impl" | "trait" | "union") {
+            sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
+            cur_pfx = ""
+            cur_run = []
+        }
+
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+    sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
+}
+
+pure fn sl_is_non_type_pred_kw(tk Text) Bool {
+    tk.match(
+        "alias"
+        | "type"
+        | "record"
+        | "enum"
+        | "trait"
+        | "union"
+        | "fn"
+        | "let"
+        | "var"
+        | "const"
+        | "impl"
+        | "match"
+        | "return"
+        | "if"
+        | "else"
+        | "while"
+        | "for"
+        | "in"
+        | "pub"
+        | "pure"
+        | "async"
+        | "unsafe"
+        | "comptime"
+        | "ghost"
+        | "proof"
+        | "import"
+        | "as"
+        | "case"
+        | "where"
+        | "requires"
+        | "ensures"
+        | "invariant"
+        | "discard"
+    )
+}
+
+pure fn sl_check_s048(
+    fid Int,
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let nt = len(toks)
+    var depth = 0
+    var pending_enum = false
+    var enum_body_depth = -1
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+        let tk = tok.text
+
+        if depth == 0 && tok.kind == STK_IDENT && tk == "enum" {
+            pending_enum = true
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+            if pending_enum {
+                enum_body_depth = depth
+                pending_enum = false
+            }
+            i += 1
+            continue
+        }
+        if tk == "}" {
+            if depth == enum_body_depth {
+                enum_body_depth = -1
+            }
+            if depth > 0 { depth -= 1 }
+            i += 1
+            continue
+        }
+
+        if enum_body_depth < 0 && tok.kind == STK_IDENT && tk.match("NonNegative" | "Positive" | "NonZero") {
+            let next_is_generic = i + 1 < nt && toks[i + 1].text == "["
+            let next_blocks = i + 1 < nt && toks[i + 1].text.match("=>" | "(" | ".")
+            let prev_is_dot = i > 0 && toks[i - 1].text == "."
+            if !next_is_generic && !next_blocks && !prev_is_dot && i > 0 {
+                let prev = toks[i - 1]
+                var is_type_pos = false
+                if prev.text.match(")" | "[" | "," | "->") {
+                    is_type_pos = true
+                } else if prev.text == "=" {
+                    // Only flag `alias Foo = NonNegative` / `type Foo = NonNegative` (not `let x = Positive`)
+                    if i >= 3 && toks[i - 3].kind == STK_IDENT && toks[i - 3].text.match("alias" | "type") {
+                        is_type_pos = true
+                    }
+                } else if prev.kind == STK_IDENT && !sl_is_non_type_pred_kw(prev.text) {
+                    // Parameter (`n NonNegative`), record field (`pub count Positive`), or typed binding (`let n NonNegative = 0`)
+                    if prev.line == tok.line {
+                        is_type_pos = true
+                    }
+                }
+                if is_type_pos && fid >= 0 && tok.start >= 0 && tok.end >= tok.start
+                    && !sl_is_suppressed("S048", tok.start, tok.line, comment_allows, range_allows) {
+                    findings.push(
+                        LintFinding.new(
+                            "S048",
+                            diag.Severity.Warning,
+                            f"non-generic refinement type `{tk}` without type parameter; prefer `{tk}[Int]` (or `{tk}[T]` per `D-80`)",
+                            diag.Span.new(fid, tok.start, tok.end),
+                            f"use `{tk}[Int]`",
+                        )
+                    )
+                }
+            }
+        }
+        i += 1
+    }
+}

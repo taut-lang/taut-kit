@@ -1,7 +1,9 @@
-// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S041`).
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S048`).
 //
 // Usage:
-//   lint_style [--fix] [--sarif] [--deny-warnings] [--rules S001,S003,...] [--exclude <substr>] [--list-rules] <dir_or_file>...
+//   lint_style [--fix] [--sarif] [--deny-warnings] [--strict] [--rules S001,S042,...] [--allow S042,...]
+//              [--changed-since <git-ref>] [--changed-files <file-list>] [--mode full|incremental] [--base <git-ref>]
+//              [--exclude <substr>] [--list-rules] <dir_or_file>...
 
 import cli_kit
 import diag
@@ -10,6 +12,7 @@ import std.collections
 import std.os.fs
 import std.os.io
 import std.os.path
+import std.os.process
 import std.text
 import std.time
 
@@ -220,16 +223,130 @@ fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
     Ok(true)
 }
 
+pure fn normalize_rel_path(raw Text) Text {
+    var s = raw.trim()
+    while s.starts_with("./") && s.len() > 2 {
+        s = s[2..s.len()]
+    }
+    s
+}
+
+pure fn matches_any_target(file_path Text, targets List[Text]) Bool {
+    if len(targets) == 0 {
+        return true
+    }
+    let nf = normalize_rel_path(file_path)
+    for _, raw_t in targets {
+        let nt = normalize_rel_path(raw_t)
+        if nt == "." || nt.is_empty() {
+            return true
+        }
+        let clean_t = if nt.ends_with("/") && nt.len() > 1 { nt[0..(nt.len() - 1)] } else { nt }
+        if nf == clean_t || nf.starts_with(f"{clean_t}/") {
+            return true
+        }
+    }
+    false
+}
+
+fn build_incremental_from_git(base_ref Text) Result[fmt_lint.IncrementalFilter, Text] {
+    let diff_out = process.Process.spawn_capture(
+        "git",
+        ["diff", "--relative", "-U0", "--diff-filter=AMCR", base_ref, "--", "*.taut"],
+    )
+    if !diff_out.is_ok() {
+        let err_msg = diff_out.stderr.trim()
+        return Err(f"git diff failed for ref `{base_ref}`: {err_msg}")
+    }
+    var filt = fmt_lint.IncrementalFilter.parse_unified_diff(diff_out.stdout)
+
+    // Also include newly created untracked `.taut` files in the working tree.
+    let untracked = process.Process.spawn_capture(
+        "git",
+        ["ls-files", "--others", "--exclude-standard", "--", "*.taut"],
+    )
+    if untracked.is_ok() {
+        for _, raw_line in untracked.stdout.split("\n") {
+            let p = normalize_rel_path(raw_line)
+            if !p.is_empty() && p.ends_with(".taut") && !p.starts_with("build/") && !p.starts_with("target/") {
+                filt.add_full_file(p)
+            }
+        }
+    }
+    Ok(filt)
+}
+
+fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFilter) Result[Bool, Text] {
+    for _, raw in raw_vals {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        // Support `@file_list.txt` or a path to a newline-delimited list file (when not ending in `.taut`).
+        let is_at_file = trimmed.starts_with("@") && trimmed.len() > 1
+        let list_path = if is_at_file { trimmed[1..trimmed.len()] } else { trimmed }
+        if is_at_file || (!trimmed.contains(",") && !trimmed.ends_with(".taut") && fs.stat(list_path).is_file) {
+            let content = match fs.read(list_path) {
+                Ok(s) => s
+                Err(e) => {
+                    return Err(f"cannot read `--changed-files` list `{list_path}`: {e.message()}")
+                }
+            }
+            for _, line in content.split("\n") {
+                let p = normalize_rel_path(line)
+                if !p.is_empty() && !p.starts_with("#") && p.ends_with(".taut") {
+                    filt.add_full_file(p)
+                }
+            }
+        } else {
+            for _, part in trimmed.split(",") {
+                let p = normalize_rel_path(part)
+                if !p.is_empty() && p.ends_with(".taut") {
+                    filt.add_full_file(p)
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text] {
+    var out List[Text] = []
+    let meta = fs.stat(dir)
+    if !meta.exists || !meta.is_dir {
+        return out
+    }
+    for _, entry in fs.read_dir(dir) {
+        if is_skipped_dir_name(entry) || !entry.ends_with(".taut") {
+            continue
+        }
+        let child = normalize_rel_path(join_child_path(dir, entry))
+        if is_excluded_path(child, excludes) || is_symlink_path(child) {
+            continue
+        }
+        if fs.stat(child).is_file {
+            out.push(child)
+        }
+    }
+    sort_paths_unique(out)
+}
+
 pub fn main() Int {
     let app = cli_kit.CliApp.new(
         "lint_style",
-        "0.2.0",
-        "Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer (S001-S041)",
+        "0.3.0",
+        "Unified Pure-Taut Idiomatic Style, OOP & FFI Linter (S001-S048)",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S003)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046 warnings to errors and S047 notes to warnings"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S042)"))
+    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
+    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("changed-files", "", "LIST", "Incremental gate: check listed .taut files (CSV or @list_file)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("mode", "", "MODE", "Execution mode: full (default) or incremental (pair with --base)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("base", "", "GIT_REF", "Base git ref for --mode incremental (alias for --changed-since)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("exclude", "", "SUBSTR", "Exclude paths containing SUBSTR"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("list-rules", "", "List all registered style rules and exit"))
 
@@ -260,9 +377,11 @@ pub fn main() Int {
     let fix_mode = pa.has_flag("fix")
     let sarif_mode = pa.has_flag("sarif")
     let deny_warnings = pa.has_flag("deny-warnings")
+    let strict_mode = pa.has_flag("strict")
     let excludes = pa.get_values("exclude")
+    let allow_flags = pa.get_values("allow")
 
-    let linter = match pa.get_value("rules") {
+    var linter = match pa.get_value("rules") {
         Some(csv) => {
             let parts = csv.split(",")
             match fmt_lint.StyleLinter.from_rule_filter(parts) {
@@ -275,21 +394,112 @@ pub fn main() Int {
         }
         None => fmt_lint.StyleLinter.new()
     }
-
-    let targets = if len(pa.positionals) == 0 { ["."] } else { pa.positionals }
-    var raw_files List[Text] = []
-    for _, t in targets {
-        match collect_taut_files(t, excludes, fix_mode, 0, raw_files) {
-            Ok(_) => {}
+    if strict_mode {
+        linter = linter.with_strict(true)
+    }
+    if len(allow_flags) > 0 {
+        var allow_tokens List[Text] = []
+        for _, raw_a in allow_flags {
+            for _, part in raw_a.split(",") {
+                let t = part.trim()
+                if !t.is_empty() {
+                    allow_tokens.push(t)
+                }
+            }
+        }
+        linter = match linter.with_allow(allow_tokens) {
+            Ok(l) => l
             Err(msg) => {
                 io.eprintln(f"error: {msg}")
                 return 1
             }
         }
     }
+
+    // Resolve incremental mode flags (`--changed-since`, `--changed-files`, `--mode incremental --base <ref>`).
+    let mode_val = pa.get_value("mode") ?? "full"
+    if mode_val != "full" && mode_val != "incremental" {
+        io.eprintln(f"error: unknown --mode `{mode_val}` (expected `full` or `incremental`)")
+        return 1
+    }
+    let changed_since_opt = match pa.get_value("changed-since") {
+        Some(r) => Some(r)
+        None => pa.get_value("base")
+    }
+    let changed_files_vals = pa.get_values("changed-files")
+    let has_inc_source = match changed_since_opt { Some(_) => true, None => false }
+        || len(changed_files_vals) > 0
+
+    if mode_val == "incremental" && !has_inc_source {
+        io.eprintln("error: `--mode incremental` requires `--base <git-ref>`, `--changed-since <git-ref>`, or `--changed-files <files>`")
+        return 1
+    }
+    let incremental_mode = mode_val == "incremental" || has_inc_source
+
+    var inc_filter = fmt_lint.IncrementalFilter.new()
+    var raw_files List[Text] = []
+    var changed_file_set = collections.Set[Text].new()
+    var checked_changed_files = 0
+
+    if incremental_mode {
+        match changed_since_opt {
+            Some(ref_name) => {
+                inc_filter = match build_incremental_from_git(ref_name) {
+                    Ok(f) => f
+                    Err(msg) => {
+                        io.eprintln(f"error: {msg}")
+                        return 1
+                    }
+                }
+            }
+            None => {}
+        }
+        if len(changed_files_vals) > 0 {
+            match load_changed_files_arg(changed_files_vals, inc_filter) {
+                Ok(_) => {}
+                Err(msg) => {
+                    io.eprintln(f"error: {msg}")
+                    return 1
+                }
+            }
+        }
+        let target_filters = pa.positionals
+        for _, cf in inc_filter.changed_taut_files() {
+            let nf = normalize_rel_path(cf)
+            if is_excluded_path(nf, excludes) || !matches_any_target(nf, target_filters) {
+                continue
+            }
+            if !fs.stat(nf).is_file {
+                continue
+            }
+            changed_file_set.insert(nf)
+            if checked_changed_files < 1000000000 { checked_changed_files += 1 }
+            // Include sibling `.taut` files in the same package directory so `S020` / `S046` have 100% full-package context!
+            let dk = dir_group_key(nf)
+            let sibs = collect_sibling_package_files(dk, excludes)
+            if len(sibs) > 0 {
+                for _, sf in sibs {
+                    raw_files.push(sf)
+                }
+            } else {
+                raw_files.push(nf)
+            }
+        }
+    } else {
+        let targets = if len(pa.positionals) == 0 { ["."] } else { pa.positionals }
+        for _, t in targets {
+            match collect_taut_files(t, excludes, fix_mode, 0, raw_files) {
+                Ok(_) => {}
+                Err(msg) => {
+                    io.eprintln(f"error: {msg}")
+                    return 1
+                }
+            }
+        }
+    }
     let files = sort_paths_unique(raw_files)
 
-    // Group files by parent package directory so `S020` catches cross-file procedural mirrors.
+    // Group files by parent package directory so `S020` and `S046` catch cross-file mirrors/records.
     var dir_order List[Text] = []
     var dir_files = collections.Map[Text, List[Text]].new()
     for _, fpath in files {
@@ -318,6 +528,8 @@ pub fn main() Int {
     var fixed_files = 0
     var total_errors = 0
     var total_warnings = 0
+    var total_notes = 0
+    var pre_existing_skipped = 0
 
     for _, dk in dir_order {
         let grp = dir_files.get(dk) ?? []
@@ -332,7 +544,9 @@ pub fn main() Int {
                     return 1
                 }
             }
-            if fix_mode {
+            let norm_f = normalize_rel_path(fpath)
+            let can_fix_file = fix_mode && (!incremental_mode || changed_file_set.contains(norm_f))
+            if can_fix_file {
                 let tmp_fid = diag.FileId.from(0)
                 match linter.fix_file(tmp_fid, src) {
                     Ok(fres) => {
@@ -366,19 +580,32 @@ pub fn main() Int {
 
         let findings = linter.lint_package(fids, srcs)
         for _, f in findings {
+            let lc = sm.lookup_span_start(f.span)
+            let fpath = match sm.get_file(f.span.file_id) {
+                Some(sf) => sf.path
+                None => "<unknown>"
+            }
+            if incremental_mode {
+                let norm_fp = normalize_rel_path(fpath)
+                if !changed_file_set.contains(norm_fp) {
+                    continue
+                }
+                if !inc_filter.matches_line(norm_fp, lc.line) {
+                    if pre_existing_skipped < 1000000000 { pre_existing_skipped += 1 }
+                    continue
+                }
+            }
+
             if f.severity == diag.Severity.Error {
                 if total_errors < 1000000000 { total_errors += 1 }
-            } else {
+            } else if f.severity == diag.Severity.Warning {
                 if total_warnings < 1000000000 { total_warnings += 1 }
+            } else {
+                if total_notes < 1000000000 { total_notes += 1 }
             }
             if sarif_mode {
                 sarif_eng.add_finding(f)
             } else {
-                let lc = sm.lookup_span_start(f.span)
-                let fpath = match sm.get_file(f.span.file_id) {
-                    Some(sf) => sf.path
-                    None => "<unknown>"
-                }
                 io.eprintln(f"{fpath}:{lc.line}: {f.severity.label()}[{f.rule_id}] {f.message}")
             }
         }
@@ -387,7 +614,7 @@ pub fn main() Int {
     let failed = total_errors > 0 || (deny_warnings && total_warnings > 0)
 
     if sarif_mode {
-        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.2.0", "https://github.com/taut-lang/taut-kit")
+        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.3.0", "https://github.com/taut-lang/taut-kit")
         io.println(sarif.to_json(sm))
         return if failed { 1 } else { 0 }
     }
@@ -395,15 +622,25 @@ pub fn main() Int {
     if fix_mode && total_fixes > 0 {
         io.println(f"STYLE LINT FIX: applied {total_fixes} fix(es) across {fixed_files} file(s)")
     }
+    if incremental_mode {
+        let new_violations = total_errors + total_warnings + total_notes
+        let inc_summary = f"checked {checked_changed_files} changed file(s), {new_violations} new/modified violation(s), {pre_existing_skipped} pre-existing skipped"
+        if failed {
+            io.eprintln(f"STYLE LINT FAIL: {inc_summary} ({total_errors} error(s), {total_warnings} warning(s))")
+            return 1
+        }
+        io.println(f"STYLE LINT PASS: {inc_summary}")
+        return 0
+    }
     if failed {
         io.eprintln(
             f"STYLE LINT FAIL: {total_errors} error(s), {total_warnings} warning(s) across {total_files} file(s)"
         )
         return 1
     }
-    if total_warnings > 0 {
+    if total_warnings > 0 || total_notes > 0 {
         io.println(
-            f"STYLE LINT PASS: 0 error(s), {total_warnings} warning(s) across {total_files} file(s)"
+            f"STYLE LINT PASS: 0 error(s), {total_warnings} warning(s), {total_notes} note(s) across {total_files} file(s)"
         )
         return 0
     }

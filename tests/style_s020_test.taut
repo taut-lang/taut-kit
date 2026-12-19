@@ -158,6 +158,28 @@ pub pure fn widget_get(w Widget) Int { w.v }
 """
     let f_wm = linter.lint_file(fid, unexempt_lean_mirror)
     assert len(f_wm) == 1 && f_wm[0].rule_id == "S020" && f_wm[0].message.contains("widget_get")
+
+    // (h) Built-in primitive `impl` blocks (`Int`, `Float`, `Text`, `Bytes`, `Bool`, `List`, etc.) MUST NOT
+    //     trigger `S020` / `OOP002` false positives on unrelated free utility functions (e.g. `taut/std/{core,text}`),
+    //     while user records in the exact same file remain 100% checked!
+    let prim_impl_src = """impl Int { pub pure fn abs_val(self) Int { if self < 0 { -self } else { self } } }
+impl Float { pub pure fn is_pos(self) Bool { self > 0.0 } }
+impl Text { pub pure fn is_blank(self) Bool { self.len() == 0 } }
+impl Bytes { pub pure fn is_empty_b(self) Bool { self.len() == 0 } }
+impl Bool { pub pure fn to_bit(self) Int { if self { 1 } else { 0 } } }
+impl List { pub pure fn head_len(self) Int { len(self) } }
+pub pure fn is_space_byte(b Int) Bool { b == 32 }
+pub pure fn utf8_encode_char(cp Int) Text { discard cp; "" }
+pub pure fn trim_ascii(s Text) Text { s }
+pub pure fn hash_bytes(buf Bytes) Int { len(buf) }
+pub pure fn list_iter(xs List[Int]) Int { len(xs) }
+"""
+    assert len(linter.lint_file(fid, prim_impl_src)) == 0
+    assert len(oop_linter.lint_file(fid, prim_impl_src)) == 0
+
+    let prim_plus_real = f"{prim_impl_src}pub record UserBuf {{ pub n Int }}\nimpl UserBuf {{ pub pure fn new(n Int) UserBuf {{ UserBuf {{ n }} }} }}\npub pure fn user_buf_len(u UserBuf) Int {{ u.n }}\n"
+    let f_pr = linter.lint_file(fid, prim_plus_real)
+    assert len(f_pr) == 1 && f_pr[0].rule_id == "S020" && f_pr[0].message.contains("user_buf_len")
 }
 
 @test

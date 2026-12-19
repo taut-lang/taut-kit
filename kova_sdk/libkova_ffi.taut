@@ -28,30 +28,31 @@ pub const MIN_LIBKOVA_KBC_ABI Int = 710
 pub const KJIT_MAGIC_U32 UInt32 = 0x54494A4Bu32
 pub const KJIT_MAGIC_INT Int = 1414089291
 
-/// Nominal dynamic-library handle returned by `dlopen` / `LoadLibraryA` (`0` = null).
-@derive(Eq, Ord, Hash, Display)
-pub type DlHandle = Int
+/// Nominal dynamic-library handle returned by `dlopen` / `LoadLibraryA` (`null` = not loaded).
+@derive(Eq)
+pub type DlHandle = MutPtr[CVoid]
 
-/// Nominal foreign C symbol pointer returned by `dlsym` / `GetProcAddress` (`0` = unresolved).
-@derive(Eq, Ord, Hash, Display)
-pub type NativeFnPtr = Int
+/// Nominal foreign C symbol pointer returned by `dlsym` / `GetProcAddress` (`null` = unresolved).
+@derive(Eq)
+pub type NativeFnPtr = Ptr[CVoid]
 
 /// Nominal `libkova` ABI version returned by `kova_abi_version()`.
 @derive(Eq, Ord, Hash, Display)
 pub type KovaAbiVer = Int
 
-/// Nominal native executable code pointer address (`0` = null).
-@derive(Eq, Ord, Hash, Display)
-pub type NativeCodeAddr = Int
+/// Nominal unsigned native executable code pointer address (`0usize` = null).
+@derive(Eq, Ord)
+pub type NativeCodeAddr = USize
 
 impl DlHandle {
-    pub pure fn null() DlHandle { DlHandle.from(0) }
-    pub pure fn is_null(self) Bool { self.raw() == 0 }
+    pub pure fn null() DlHandle { DlHandle.from(0.as(MutPtr[CVoid])) }
+    pub pure fn is_null(self) Bool { (self.raw().as(USize)) == 0usize }
 }
 
 impl NativeFnPtr {
-    pub pure fn null() NativeFnPtr { NativeFnPtr.from(0) }
-    pub pure fn is_null(self) Bool { self.raw() == 0 }
+    pub pure fn null() NativeFnPtr { NativeFnPtr.from(0.as(Ptr[CVoid])) }
+    pub pure fn is_null(self) Bool { (self.raw().as(USize)) == 0usize }
+    pub pure fn addr(self) Int { self.raw().as(Int) }
 }
 
 impl KovaAbiVer {
@@ -64,8 +65,10 @@ impl KovaAbiVer {
 }
 
 impl NativeCodeAddr {
-    pub pure fn null() NativeCodeAddr { NativeCodeAddr.from(0) }
-    pub pure fn is_null(self) Bool { self.raw() == 0 }
+    pub pure fn null() NativeCodeAddr { NativeCodeAddr.from(0usize) }
+    pub pure fn from_int(addr Int) NativeCodeAddr { NativeCodeAddr.from(addr.wrapping_as(USize)) }
+    pub pure fn is_null(self) Bool { self.raw() == 0usize }
+    pub pure fn as_int(self) Int { self.raw().wrapping_as(Int) }
 }
 
 /// Optimization levels accepted by `libkova` (`kova_compile_*`).
@@ -201,25 +204,25 @@ pub record LibKova {
 // =========================================================================
 
 @target(os = "macos")
-extern "C" fn dlopen(path Ptr[UInt8], mode Int32) Int
+extern "C" fn dlopen(path CStr, mode CInt) DlHandle
 @target(os = "macos")
-extern "C" fn dlsym(handle Int, sym Ptr[UInt8]) Int
+extern "C" fn dlsym(handle DlHandle, sym CStr) NativeFnPtr
 @target(os = "macos")
-extern "C" fn dlclose(handle Int) Int32
+extern "C" fn dlclose(handle DlHandle) CInt
 
 @target(os = "linux")
-extern "C" fn dlopen(path Ptr[UInt8], mode Int32) Int
+extern "C" fn dlopen(path CStr, mode CInt) DlHandle
 @target(os = "linux")
-extern "C" fn dlsym(handle Int, sym Ptr[UInt8]) Int
+extern "C" fn dlsym(handle DlHandle, sym CStr) NativeFnPtr
 @target(os = "linux")
-extern "C" fn dlclose(handle Int) Int32
+extern "C" fn dlclose(handle DlHandle) CInt
 
 @target(os = "windows")
-extern "C" fn LoadLibraryA(name Ptr[UInt8]) Int
+extern "C" fn LoadLibraryA(name CStr) DlHandle
 @target(os = "windows")
-extern "C" fn GetProcAddress(hmod Int, name Ptr[UInt8]) Int
+extern "C" fn GetProcAddress(hmod DlHandle, name CStr) NativeFnPtr
 @target(os = "windows")
-extern "C" fn FreeLibrary(hmod Int) Int32
+extern "C" fn FreeLibrary(hmod DlHandle) CInt
 
 @target(os = "macos")
 fn host_libkova_ext() Text { "dylib" }
@@ -256,47 +259,47 @@ fn host_is_linux_arm64() Bool { false }
 
 @target(os = "macos")
 fn os_dlopen(path Text) DlHandle {
-    DlHandle.from(unsafe { dlopen(path.as_cstr_ptr(), 6i32) })
+    unsafe { dlopen(path.as_cstr_ptr().as(CStr), 6i32) }
 }
 
 @target(os = "linux")
 fn os_dlopen(path Text) DlHandle {
-    DlHandle.from(unsafe { dlopen(path.as_cstr_ptr(), 2i32) })
+    unsafe { dlopen(path.as_cstr_ptr().as(CStr), 2i32) }
 }
 
 @target(os = "windows")
 fn os_dlopen(path Text) DlHandle {
-    DlHandle.from(unsafe { LoadLibraryA(path.as_cstr_ptr()) })
+    unsafe { LoadLibraryA(path.as_cstr_ptr().as(CStr)) }
 }
 
 @target(os = "macos")
-fn os_dlsym(handle DlHandle, sym Ptr[UInt8]) NativeFnPtr {
-    NativeFnPtr.from(unsafe { dlsym(handle.raw(), sym) })
+fn os_dlsym(handle DlHandle, sym CStr) NativeFnPtr {
+    unsafe { dlsym(handle, sym) }
 }
 
 @target(os = "linux")
-fn os_dlsym(handle DlHandle, sym Ptr[UInt8]) NativeFnPtr {
-    NativeFnPtr.from(unsafe { dlsym(handle.raw(), sym) })
+fn os_dlsym(handle DlHandle, sym CStr) NativeFnPtr {
+    unsafe { dlsym(handle, sym) }
 }
 
 @target(os = "windows")
-fn os_dlsym(handle DlHandle, sym Ptr[UInt8]) NativeFnPtr {
-    NativeFnPtr.from(unsafe { GetProcAddress(handle.raw(), sym) })
+fn os_dlsym(handle DlHandle, sym CStr) NativeFnPtr {
+    unsafe { GetProcAddress(handle, sym) }
 }
 
 @target(os = "macos")
 fn os_dlclose(handle DlHandle) {
-    if !handle.is_null() { unsafe { discard dlclose(handle.raw()) } }
+    if !handle.is_null() { unsafe { discard dlclose(handle) } }
 }
 
 @target(os = "linux")
 fn os_dlclose(handle DlHandle) {
-    if !handle.is_null() { unsafe { discard dlclose(handle.raw()) } }
+    if !handle.is_null() { unsafe { discard dlclose(handle) } }
 }
 
 @target(os = "windows")
 fn os_dlclose(handle DlHandle) {
-    if !handle.is_null() { unsafe { discard FreeLibrary(handle.raw()) } }
+    if !handle.is_null() { unsafe { discard FreeLibrary(handle) } }
 }
 
 impl KovaTargetId {
@@ -486,7 +489,7 @@ impl LibKova {
                 last_err = LibKovaError.new(LibKovaStatus.MissingSymbol, f"`{p}` missing `kova_jit_compile_kbc_buf`")
                 continue
             }
-            let abi = KovaAbiVer.from(unsafe { c_call_ptr(f_abi.raw()) })
+            let abi = KovaAbiVer.from(unsafe { c_call_ptr(f_abi.addr()) })
             if !abi.is_compatible(opts.min_abi) {
                 os_dlclose(h)
                 last_err = LibKovaError.new(
@@ -525,13 +528,13 @@ impl LibKova {
     /// Queries `kova_supports_target(target_cstr)` if exported by the loaded `libkova`.
     pub fn supports_target_name(self, triple Text) Bool {
         if self.fn_supports_target.is_null() { return false }
-        let rc = unsafe { c_call_ptr(self.fn_supports_target.raw(), triple.as_cstr_ptr().as(Int)) }
+        let rc = unsafe { c_call_ptr(self.fn_supports_target.addr(), triple.as_cstr_ptr().as(Int)) }
         rc != 0
     }
 
     /// Verifies a KIR text module completely in-process (`Ok(fn_count)` on success).
     pub fn verify_kir(self, kir_text Text) Result[Int, LibKovaError] {
-        let rc = unsafe { c_call_ptr(self.fn_verify_kir.raw(), kir_text.as_cstr_ptr().as(Int)) }
+        let rc = unsafe { c_call_ptr(self.fn_verify_kir.addr(), kir_text.as_cstr_ptr().as(Int)) }
         if rc < 0 {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_verify_kir_cstr failed (rc={rc})"))
         }
@@ -548,7 +551,7 @@ impl LibKova {
     ) Result[Int, LibKovaError] {
         let rc = unsafe {
             c_call_ptr(
-                self.fn_compile_kir_file.raw(),
+                self.fn_compile_kir_file.addr(),
                 kir_text.as_cstr_ptr().as(Int),
                 target.tag().as(Int),
                 opt_level.tag().as(Int),
@@ -577,7 +580,7 @@ impl LibKova {
         if len(kbc) <= 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
-        let fn_ptr = self.fn_compile_kbc_buf.raw()
+        let fn_ptr = self.fn_compile_kbc_buf.addr()
         let tid = target.tag().as(Int)
         let opt = opt_level.tag().as(Int)
         let out_buf = Bytes.zeroed(out_cap)
@@ -612,8 +615,8 @@ impl LibKova {
         if len(kbc) <= 0 || target_triple.is_empty() {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer or target triple"))
         }
-        let fn_ptr = self.fn_compile_kbc_reentrant.raw()
-        let free_ptr = self.fn_free_buf.raw()
+        let fn_ptr = self.fn_compile_kbc_reentrant.addr()
+        let free_ptr = self.fn_free_buf.addr()
         let opt = opt_level.tag().as(Int)
         let slots = Bytes.zeroed(32)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
@@ -690,8 +693,8 @@ impl LibKova {
         if len(kbc) <= 0 || target_triple.is_empty() {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer or target triple"))
         }
-        let fn_ptr = self.fn_compile_kbc_mem.raw()
-        let free_ptr = self.fn_free_buf.raw()
+        let fn_ptr = self.fn_compile_kbc_mem.addr()
+        let free_ptr = self.fn_free_buf.addr()
         let opt = opt_level.tag().as(Int)
         let slots = Bytes.zeroed(16)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
@@ -715,7 +718,7 @@ impl LibKova {
         if rc != 0 {
             if out_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) } }
             let detail = if !self.fn_last_error.is_null() {
-                copy_cstr_ptr_to_text(unsafe { c_call_ptr(self.fn_last_error.raw()) }, 4096)
+                copy_cstr_ptr_to_text(unsafe { c_call_ptr(self.fn_last_error.addr()) }, 4096)
             } else {
                 ""
             }
@@ -749,7 +752,7 @@ impl LibKova {
         if len(kbc) <= 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
-        let fn_ptr = self.fn_jit_compile_kbc.raw()
+        let fn_ptr = self.fn_jit_compile_kbc.addr()
         let tid = target.tag().as(Int)
         let opt = opt_level.tag().as(Int)
         let code_buf = Bytes.zeroed(code_cap)
@@ -791,7 +794,7 @@ impl LibKova {
         if klen <= 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
-        let fn_ptr = self.fn_jit_compile_kbc.raw()
+        let fn_ptr = self.fn_jit_compile_kbc.addr()
         let tid = target.tag().as(Int)
         let opt = opt_level.tag().as(Int)
         var code_cap = if klen <= 16777216 && klen * 4 > 65536 { klen * 4 } else { 65536 }
