@@ -1,18 +1,91 @@
-// kova_kbc/kbc_module.taut — Multi-Function `.kbc` v1 Binary Module Encoder, Data-Blob / Relocation Trailer & Header Validator.
+// kova_sdk/kbc_module.taut — Canonical `.kbc` v1 Stream Buffer, Multi-Function Binary Module Encoder,
+// Data-Blob / Relocation Trailer & Header Validator.
 //
-// Serializes `KbcBuilder` functions (including block-param SSA args, `OP_SWITCH`, `OP_SYM_ADDR`, extern decls),
-// static `.rodata`/`.data`/`.bss`/`.tls` blobs with `KbcDataReloc` entries, and `pinned_reg_count` into exact
-// `kova/ir/binary.taut` v1 binary wire format.
+// Single source of truth for `.kbc` v1 wire serialization across `gantry`, `carve`, `pivot`, `wasmvm`,
+// and `taut-compiler`:
+//   - `KbcStreamBuf`: low-level deterministic `.kbc` v1 little-endian binary stream encoder (header,
+//     length-prefixed text, 16-byte `InstData` words, 16-byte `BlockData` descriptors, u16/u32/u64).
+//   - `KbcModuleBuilder`: high-level multi-function SSA module serializer with pinned context registers,
+//     static `.rodata`/`.data`/`.bss`/`.tls` blobs, and `KbcDataReloc` (`Abs64`/`Rel32`) trailers.
+//   - `KbcHeaderInfo.validate`: fail-closed validator aligned with all Kova v1 header flags (`0..=127`).
 
-pure fn kbc_push_text_lp(inout buf Bytes, s Text) {
-    let raw = s.to_bytes()
-    buf.push_u32_le(len(raw))
-    buf.append(raw)
+/// Low-level deterministic `.kbc` v1 binary wire stream encoder shared by `KbcModuleBuilder` and
+/// direct MIR-to-KBC frontends (`gantry`, `taut-compiler`).
+pub record KbcStreamBuf {
+    buf Bytes
 }
 
-pure fn kbc_push_u64_le(inout buf Bytes, v UInt64) {
-    buf.push_u32_le((v & 0xFFFFFFFFu64).as(Int))
-    buf.push_u32_le(((v >> 32u64) & 0xFFFFFFFFu64).as(Int))
+impl KbcStreamBuf {
+    pub pure fn new(cap Int) KbcStreamBuf
+        requires cap >= 0
+    {
+        KbcStreamBuf { buf = Bytes.new(cap) }
+    }
+
+    pub pure fn len(self) Int {
+        len(self.buf)
+    }
+
+    pub pure fn push_u8(inout self, b UInt8) {
+        self.buf.push(b)
+    }
+
+    pub pure fn push_u16_le(inout self, v Int) {
+        self.buf.push_u16_le(v)
+    }
+
+    pub pure fn push_u32_le(inout self, v Int) {
+        self.buf.push_u32_le(v)
+    }
+
+    pub pure fn push_u64_le(inout self, v UInt64) {
+        self.buf.push_u32_le((v & 0xFFFFFFFFu64).as(Int))
+        self.buf.push_u32_le(((v >> 32u64) & 0xFFFFFFFFu64).as(Int))
+    }
+
+    pub pure fn push_text_lp(inout self, s Text) {
+        let raw = s.to_bytes()
+        self.buf.push_u32_le(len(raw))
+        self.buf.append(raw)
+    }
+
+    pub pure fn append_bytes(inout self, raw Bytes) {
+        self.buf.append(raw)
+    }
+
+    /// Writes the canonical 16-byte `.kbc` v1 file header (`"KBC\0"`, version `1`, `flags`, `fn_count`)
+    /// followed by the length-prefixed `module_name`.
+    pub pure fn push_header(inout self, flags Int, fn_count Int, module_name Text) {
+        let magic = b"KBC"
+        self.buf.push(magic[0])
+        self.buf.push(magic[1])
+        self.buf.push(magic[2])
+        self.buf.push(0u8)
+        self.buf.push_u32_le(KBC_VER_VAL)
+        self.buf.push_u32_le(flags)
+        self.buf.push_u32_le(fn_count)
+        self.push_text_lp(module_name)
+    }
+
+    /// Writes a canonical 16-byte flat-POD `InstData` record `(op_flags, ty_extra, arg0, arg1)`.
+    pub pure fn push_inst_words(inout self, w0 Int, w1 Int, a0 Int, a1 Int) {
+        self.buf.push_u32_le(w0)
+        self.buf.push_u32_le(w1)
+        self.buf.push_u32_le(a0)
+        self.buf.push_u32_le(a1)
+    }
+
+    /// Writes a canonical 16-byte flat-POD `BlockData` header `(inst_start, inst_count, param_count, flags)`.
+    pub pure fn push_block_header(inout self, inst_start Int, inst_count Int, param_count Int, flags Int) {
+        self.buf.push_u32_le(inst_start)
+        self.buf.push_u32_le(inst_count)
+        self.buf.push_u32_le(param_count)
+        self.buf.push_u32_le(flags)
+    }
+
+    pub pure fn finish(self) Bytes {
+        self.buf
+    }
 }
 
 pure fn kbc_pack_pair_checked(lo Int, hi Int, ctx Text) Result[Int, Text] {
@@ -60,18 +133,18 @@ impl KbcBuilder {
 
         let cc_word = (self.cc & 65535) | (if self.is_extern { 65536 } else { 0 })
         if self.is_extern {
-            var ext_bytes = Bytes.new(64)
-            kbc_push_text_lp(ext_bytes, self.fn_name)
-            ext_bytes.push_u32_le(cc_word)
-            ext_bytes.push_u32_le(len(self.param_tys))
-            for _, pt in self.param_tys { ext_bytes.push_u16_le(pt) }
-            ext_bytes.push_u32_le(len(self.ret_tys))
-            for _, rt in self.ret_tys { ext_bytes.push_u16_le(rt) }
-            ext_bytes.push_u32_le(0) // consts
-            ext_bytes.push_u32_le(0) // arg_pool
-            ext_bytes.push_u32_le(0) // blocks
-            ext_bytes.push_u32_le(0) // insts
-            return Ok(ext_bytes)
+            var ext_s = KbcStreamBuf.new(64)
+            ext_s.push_text_lp(self.fn_name)
+            ext_s.push_u32_le(cc_word)
+            ext_s.push_u32_le(len(self.param_tys))
+            for _, pt in self.param_tys { ext_s.push_u16_le(pt) }
+            ext_s.push_u32_le(len(self.ret_tys))
+            for _, rt in self.ret_tys { ext_s.push_u16_le(rt) }
+            ext_s.push_u32_le(0) // consts
+            ext_s.push_u32_le(0) // arg_pool
+            ext_s.push_u32_le(0) // blocks
+            ext_s.push_u32_le(0) // insts
+            return Ok(ext_s.finish())
         }
 
         let nb_orig = len(self.blk_insts)
@@ -236,17 +309,14 @@ impl KbcBuilder {
 
         var flat_pool List[Int32] = []
         let inst_cap = if flat_total > 0 && flat_total <= 67108864 { flat_total * 16 } else { 16 }
-        var inst_bytes = Bytes.new(inst_cap)
+        var inst_s = KbcStreamBuf.new(inst_cap)
         for oi, ob in order {
             if ob >= 0 && ob < len(self.blk_param_tys) {
                 let ptys = self.blk_param_tys[ob]
                 for pi, pty in ptys {
                     let w0 = kbc_pack_pair_checked(K_OP_PARAM, K_FLAG_NONE, f"{self.fn_name}:param")?
                     let w1 = kbc_pack_pair_checked(pty, 0, f"{self.fn_name}:param_ty")?
-                    inst_bytes.push_u32_le(w0)
-                    inst_bytes.push_u32_le(w1)
-                    inst_bytes.push_u32_le(pi)
-                    inst_bytes.push_u32_le(oi)
+                    inst_s.push_inst_words(w0, w1, pi, oi)
                 }
             }
             if ob >= 0 && ob < len(self.blk_insts) {
@@ -416,43 +486,38 @@ impl KbcBuilder {
                     }
                     let w0 = kbc_pack_pair_checked(op, fl, ctx)?
                     let w1 = kbc_pack_pair_checked(ty, ex, ctx)?
-                    inst_bytes.push_u32_le(w0)
-                    inst_bytes.push_u32_le(w1)
-                    inst_bytes.push_u32_le(a0)
-                    inst_bytes.push_u32_le(a1)
+                    inst_s.push_inst_words(w0, w1, a0, a1)
                 }
             }
         }
 
+        let inst_bytes = inst_s.finish()
         let c_bytes = if len(self.consts) <= 67108864 { len(self.consts) * 8 } else { 0 }
         let p_bytes = if len(flat_pool) <= 67108864 { len(flat_pool) * 4 } else { 0 }
         let b_bytes = if nb >= 0 && nb <= 65535 { nb * 16 } else { 0 }
         let i_bytes = if len(inst_bytes) <= 536870912 { len(inst_bytes) } else { 0 }
-        var fn_bytes = Bytes.new(128 + c_bytes + p_bytes + b_bytes + i_bytes)
-        kbc_push_text_lp(fn_bytes, self.fn_name)
-        fn_bytes.push_u32_le(cc_word)
-        fn_bytes.push_u32_le(len(self.param_tys))
-        for _, pt in self.param_tys { fn_bytes.push_u16_le(pt) }
-        fn_bytes.push_u32_le(len(self.ret_tys))
-        for _, rt in self.ret_tys { fn_bytes.push_u16_le(rt) }
-        fn_bytes.push_u32_le(len(self.consts))
-        for _, cv in self.consts { kbc_push_u64_le(fn_bytes, cv) }
-        fn_bytes.push_u32_le(len(flat_pool))
-        for _, pv in flat_pool { fn_bytes.push_u32_le(pv.as(Int)) }
-        fn_bytes.push_u32_le(nb)
+        var fn_s = KbcStreamBuf.new(128 + c_bytes + p_bytes + b_bytes + i_bytes)
+        fn_s.push_text_lp(self.fn_name)
+        fn_s.push_u32_le(cc_word)
+        fn_s.push_u32_le(len(self.param_tys))
+        for _, pt in self.param_tys { fn_s.push_u16_le(pt) }
+        fn_s.push_u32_le(len(self.ret_tys))
+        for _, rt in self.ret_tys { fn_s.push_u16_le(rt) }
+        fn_s.push_u32_le(len(self.consts))
+        for _, cv in self.consts { fn_s.push_u64_le(cv) }
+        fn_s.push_u32_le(len(flat_pool))
+        for _, pv in flat_pool { fn_s.push_u32_le(pv.as(Int)) }
+        fn_s.push_u32_le(nb)
         var i = 0
         while i < nb {
             if i < len(blk_starts) && i < len(blk_counts) && i < len(blk_pcounts) {
-                fn_bytes.push_u32_le(blk_starts[i])
-                fn_bytes.push_u32_le(blk_counts[i])
-                fn_bytes.push_u32_le(blk_pcounts[i])
-                fn_bytes.push_u32_le(0)
+                fn_s.push_block_header(blk_starts[i], blk_counts[i], blk_pcounts[i], 0)
             }
             if i < 1000000 { i += 1 } else { break }
         }
-        fn_bytes.push_u32_le(flat_total)
-        fn_bytes.append(inst_bytes)
-        Ok(fn_bytes)
+        fn_s.push_u32_le(flat_total)
+        fn_s.append_bytes(inst_bytes)
+        Ok(fn_s.finish())
     }
 
     /// Encodes a multi-function `.kbc` v1 binary module with extended metadata (`KBC_FLAG_EXT_META`),
@@ -630,22 +695,14 @@ impl KbcModuleBuilder {
         } else {
             KBC_FLAG_EXT_META
         }
-        var kbc = Bytes.new(64 + nf * 256 + nd * 64)
-        let magic = b"KBC"
-        kbc.push(magic[0])
-        kbc.push(magic[1])
-        kbc.push(magic[2])
-        kbc.push(0u8)
-        kbc.push_u32_le(KBC_VER_VAL)
-        kbc.push_u32_le(hdr_flags)
-        kbc.push_u32_le(nf)
-        kbc_push_text_lp(kbc, self.module_name)
+        var kbc = KbcStreamBuf.new(64 + nf * 256 + nd * 64)
+        kbc.push_header(hdr_flags, nf, self.module_name)
         var fi = 0
         while fi < nf {
             var fb = self.funcs[fi]
             let fbytes = fb.encode_body()?
             self.funcs[fi] = fb
-            kbc.append(fbytes)
+            kbc.append_bytes(fbytes)
             if fi < 1000000 { fi += 1 } else { break }
         }
         // DataBlob section
@@ -653,14 +710,14 @@ impl KbcModuleBuilder {
         var di = 0
         while di < nd {
             let db = self.data_blobs[di]
-            kbc_push_text_lp(kbc, db.name)
+            kbc.push_text_lp(db.name)
             let kind_align = (((db.kind.tag().as(Int)) & 255) << 16) | (db.align & 65535)
             kbc.push_u32_le(kind_align)
             match db.kind {
                 .Bss => { kbc.push_u32_le(db.bss_size) }
                 .Rodata | .Data | .Tls => {
                     kbc.push_u32_le(len(db.bytes))
-                    kbc.append(db.bytes)
+                    kbc.append_bytes(db.bytes)
                 }
             }
             if di < 1000000 { di += 1 } else { break }
@@ -681,8 +738,8 @@ impl KbcModuleBuilder {
             kbc.push_u32_le(len(rels))
             for _, dr in rels {
                 kbc.push_u32_le(dr.offset)
-                kbc_push_text_lp(kbc, dr.target_sym)
-                kbc_push_u64_le(kbc, dr.addend.wrapping_as(UInt64))
+                kbc.push_text_lp(dr.target_sym)
+                kbc.push_u64_le(dr.addend.wrapping_as(UInt64))
             }
             if di < 1000000 { di += 1 } else { break }
         }
@@ -695,13 +752,13 @@ impl KbcModuleBuilder {
             while di < nd {
                 let rels = self.data_blobs[di].relocs
                 for _, dr in rels {
-                    kbc.push(dr.kind.tag())
-                    kbc_push_text_lp(kbc, dr.base_sym)
+                    kbc.push_u8(dr.kind.tag())
+                    kbc.push_text_lp(dr.base_sym)
                 }
                 if di < 1000000 { di += 1 } else { break }
             }
         }
-        Ok(kbc)
+        Ok(kbc.finish())
     }
 }
 
@@ -722,10 +779,12 @@ impl KbcHeaderInfo {
             return Err(f"unsupported .kbc version {ver} (expected {KBC_VER_VAL})")
         }
         let flags = (buf[8].as(Int)) | ((buf[9].as(Int)) << 8) | ((buf[10].as(Int)) << 16) | ((buf[11].as(Int)) << 24)
-        let ext_reloc_flags = KBC_FLAG_EXT_META | KBC_FLAG_DATA_RELOC_EXT
-        if flags != 0 && flags != KBC_FLAG_EXT_META && flags != ext_reloc_flags {
+        if flags < 0 || (flags & (~KBC_FLAG_KNOWN_MASK)) != 0 {
+            return Err(f"unsupported .kbc header flags {flags} (allowed bitmask: 0..={KBC_FLAG_KNOWN_MASK})")
+        }
+        if (flags & KBC_FLAG_DATA_RELOC_EXT) != 0 && (flags & KBC_FLAG_EXT_META) == 0 {
             return Err(
-                f"unsupported .kbc header flags {flags} (allowed: 0, {KBC_FLAG_EXT_META}, or {ext_reloc_flags})"
+                f"unsupported .kbc header flags {flags} (KBC_FLAG_DATA_RELOC_EXT requires KBC_FLAG_EXT_META)"
             )
         }
         let fn_count = (buf[12].as(Int)) | ((buf[13].as(Int)) << 8) | ((buf[14].as(Int)) << 16) | ((buf[15].as(Int)) << 24)

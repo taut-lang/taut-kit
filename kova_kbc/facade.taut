@@ -1,0 +1,8 @@
+// kova_kbc/facade.taut — Thin Zero-Duplication Compatibility Shim Re-Exporting Canonical `kova_sdk`.
+//
+// All `.kbc` v1 binary wire constants, `KbcStreamBuf`, `KbcBuilder`, `KbcModuleBuilder`,
+// KIR builders, `TargetTriple`, and `@verify.checkfree` kernels live exclusively in `kova_sdk/`.
+// This shim preserves 100% drop-in source compatibility for downstream `import taut_kit.kova_kbc`
+// consumers (e.g. `pivot`) with zero duplicated wire-format tables or encoding logic.
+
+pub import kova_sdk.*

@@ -1,4 +1,4 @@
-// kova_kbc/kernels.taut — Direct-Production @verify.checkfree Kernels for Kova KIR Stack Alignment & Tiered JIT/OSR State Machine.
+// kova_sdk/kernels.taut — Direct-Production @verify.checkfree Kernels for Kova KIR Stack Alignment, KBC v1 Wire Invariants & Tiered JIT/OSR State Machine.
 // Exported directly to Lean 4 (`--export-lean4`) with 0 sorry!
 
 import std.verify
@@ -169,12 +169,12 @@ pub pure fn kbc_pack_u16_pair(lo Int, hi Int) Int
     hi * 65536 + lo
 }
 
-/// Checks whether a `.kbc` v1 opcode ID is a CFG basic-block terminator (`60..=67`).
+/// Checks whether a `.kbc` v1 opcode ID is a CFG basic-block terminator (`60..=69` or `102` / `OP_RESUME`).
 @verify.checkfree
 pub pure fn kbc_is_terminator_op(op Int) Bool
-    ensures result == (op >= 60 && op <= 67)
+    ensures result == ((op >= 60 && op <= 69) || op == 102)
 {
-    op >= 60 && op <= 67
+    (op >= 60 && op <= 69) || op == 102
 }
 
 /// Computes the minimum valid byte length of a `.kbc` v1 module with `fn_count` functions

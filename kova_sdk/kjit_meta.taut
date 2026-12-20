@@ -4,7 +4,6 @@
 // metadata tables emitted by `kova_jit_compile_kbc_buf`, and publishes raw native machine code into
 // `std.os.vmem`'s compile-time `@linear` (`E0821`) W^X `ExecCodeMem` across macOS, Linux, and Windows.
 
-import kova_kbc.{kjit_meta_header_valid}
 import std.os.vmem
 
 /// Per-function entry decoded from a KJIT v1 binary metadata table.

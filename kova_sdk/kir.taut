@@ -1,4 +1,4 @@
-// kova_kbc/kir.taut — Strongly-Typed Pure-Taut Kova KIR Builder (`KirModuleBuilder`, `KirFuncBuilder`, SSA & Blocks).
+// kova_sdk/kir.taut — Strongly-Typed Pure-Taut Kova KIR Builder (`KirModuleBuilder`, `KirFuncBuilder`, SSA & Blocks).
 // Fail-closed guarantees:
 //   - Checked stack-slot allocation (`MAX_KIR_STACK_BYTES = 1073741808`, never wraps or duplicates offsets).
 //   - Sealed/terminated basic blocks reject subsequent instruction emissions and record errors for `validate()`/`try_render()`.

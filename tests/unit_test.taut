@@ -1,12 +1,10 @@
-// tests/unit_test.taut — Comprehensive Pure-Taut Unit & Integration Suite for all 9 `taut-kit` Packages.
+// tests/unit_test.taut — Comprehensive Pure-Taut Unit & Integration Suite for all 7 `taut-kit` Foundation Packages (+ `kova_kbc` compat shim).
 
-import benchkit
 import cli_kit
 import coro_kit
 import diag
 import fmt_lint
 import kova_sdk
-import lsp_kit
 import std.os.env
 import std.os.fs
 import std.text
@@ -207,51 +205,6 @@ fn test_testkit_diff_doctest_extractor_and_readme_dogfood() {
 }
 
 @test
-fn test_benchkit_stats_markdown_and_metrics_json() {
-    let cand_samples = [
-        benchkit.BenchSample.new(1000, 4096, "deadbeef"),
-        benchkit.BenchSample.new(1100, 4200, "deadbeef"),
-        benchkit.BenchSample.new(1050, 4150, "deadbeef"),
-        benchkit.BenchSample.new(1200, 4100, "deadbeef"),
-        benchkit.BenchSample.new(1020, 4120, "deadbeef"),
-    ]
-    let base_samples = [
-        benchkit.BenchSample.new(2100, 8192, "deadbeef"),
-        benchkit.BenchSample.new(2100, 8192, "deadbeef"),
-        benchkit.BenchSample.new(2100, 8192, "deadbeef"),
-    ]
-    let cs = benchkit.BenchStats.from_samples(cand_samples)
-    let bs = benchkit.BenchStats.from_samples(base_samples)
-    assert cs.count == 5
-    assert cs.min_us == 1000 && cs.median_us == 1050 && cs.max_us == 1200
-    assert cs.peak_rss_kb == 4200
-    assert cs.verify_checksum("deadbeef")
-    assert cs.speedup_x100(bs) == 200
-    assert benchkit.format_speedup_x100(200) == "2.00x"
-    assert benchkit.format_us_as_ms(1050) == "1.05 ms"
-    // Official IETF FNV-1a 64-bit test vectors (`wrapping { ... }` + `.rodata` `b"..."`)
-    assert benchkit.fnv1a_64_hex("") == "cbf29ce484222325"
-    assert benchkit.fnv1a_64_hex("foobar") == "85944171f73967e8"
-    assert benchkit.format_u64_hex(benchkit.fnv1a_64_bytes(b"foobar")) == "85944171f73967e8"
-
-    var rep = benchkit.MetricsReport.new("taut-kit", "0.1.0", "head", "macos-arm64")
-    .with_receipt(
-        verifykit.VerificationReceipt.new("taut-kit", "0.1.0", "head")
-        .with_layers(100, 13, 0, 13, 26, 18, 0)
-    )
-    rep.add_row(benchkit.BenchRow.new("coro_pack", "taut-kit", "naive", cs, bs))
-    let md = rep.to_markdown()
-    assert md.contains("| `coro_pack` |")
-    assert md.contains("**2.00x**")
-    assert md.contains("MATCH")
-
-    let mj = rep.to_metrics_json()
-    assert mj.contains("\"schema\": \"taut-site-metrics-v1\"")
-    assert mj.contains("\"speedup_x100\": 200")
-    assert mj.contains("\"d53_non_conflating\": true")
-}
-
-@test
 fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     // Stage 1: Call-Graph `MaySuspend` + `StaticParam` barrier (proves zero async contagion!)
     var cg = coro_kit.CallGraph.new()
@@ -445,109 +398,6 @@ fn test_cli_kit_parser_subcommands_table_and_progress() {
     let pb = cli_kit.ProgressBar.new(10, 10)
     assert pb.render(5, "verifying").contains("50% (5/10) verifying")
     assert pb.with_unicode(false).render(10, "").contains("[##########] 100% (10/10)")
-}
-
-@test
-fn test_lsp_kit_jsonrpc_vfs_and_protocol_317() {
-    // 1. JSON-RPC 2.0 Content-Length framing & chunked incremental stream decoding
-    let req = lsp_kit.JsonRpcCodec.build_request(1, "initialize", "{\"processId\":null}")
-    let resp = lsp_kit.JsonRpcCodec.build_response(1, "{\"ok\":true}")
-    let err = lsp_kit.JsonRpcCodec.build_error(2, -32601, "method \"bad\"")
-    assert err.contains("\\\"bad\\\"")
-    let wire = f"{lsp_kit.JsonRpcCodec.frame(req)}{lsp_kit.JsonRpcCodec.frame(resp)}"
-
-    var stream = lsp_kit.JsonRpcStream.new()
-    // Feed in fragmented slices splitting header and body!
-    stream.feed(wire[0..12])
-    match stream.try_pop() {
-        Ok(None) => {}
-        _ => { assert false }
-    }
-    stream.feed(wire[12..wire.len()])
-    match stream.try_pop() {
-        Ok(Some(p1)) => { assert p1 == req }
-        _ => { assert false }
-    }
-    match stream.try_pop() {
-        Ok(Some(p2)) => { assert p2 == resp }
-        _ => { assert false }
-    }
-    assert stream.buffered_len() == 0
-
-    // Fail-closed malformed / missing Content-Length
-    match lsp_kit.JsonRpcCodec.parse_content_length("Content-Type: application/json") {
-        Ok(_) => { assert false }
-        Err(e) => { assert e.contains("missing") }
-    }
-    match lsp_kit.JsonRpcCodec.parse_content_length("Content-Length: -5") {
-        Ok(_) => { assert false }
-        Err(e) => { assert e.contains("malformed") }
-    }
-
-    // 2. DocumentStore VFS incremental range edit + SourceMap bridge
-    var vfs = lsp_kit.DocumentStore.new()
-    vfs.open("file:///main.taut", "taut", 1, "fn f() Int {\n    let x = 1\n    x\n}\n")
-    assert vfs.len() == 1
-    let edit_range = lsp_kit.LspRange.new(lsp_kit.LspPos.new(1, 12), lsp_kit.LspPos.new(1, 13))
-    match vfs.change("file:///main.taut", 2, [lsp_kit.TextChange.incremental(edit_range, "42")]) {
-        Ok(ok) => { assert ok }
-        Err(_) => { assert false }
-    }
-    match vfs.get("file:///main.taut") {
-        Some(doc) => {
-            assert doc.version == 2
-            assert doc.content().contains("let x = 42")
-            let off = doc.offset_of(lsp_kit.LspPos.new(1, 4))
-            let back = doc.pos_of(off)
-            assert back.line == 1 && back.character == 4
-        }
-        None => { assert false }
-    }
-    let (sm, ids) = vfs.to_source_map()
-    let fid = ids.get("file:///main.taut").unwrap_or(0)
-    assert fid >= 0
-
-    // 3. LSP 3.17 builders (Initialize, PublishDiagnostics, Hover, Location, Completion, CodeAction, InlayHint, SemanticTokens, taut/proofGoals)
-    let init_json = lsp_kit.ServerCapabilities.full_default().to_initialize_result_json("taut-lsp", "0.2.0")
-    assert init_json.contains("\"textDocumentSync\":2") && init_json.contains("taut-lsp")
-
-    let d = diag.Diagnostic.error("E0402", "postcondition failed")
-    .with_label(diag.Label.primary(diag.Span.new(fid, 17, 27), "here"))
-    let pub_diag = lsp_kit.JsonRpcCodec.build_publish_diagnostics("file:///main.taut", 2, [d], sm, "taut")
-    assert pub_diag.contains("textDocument/publishDiagnostics") && pub_diag.contains("E0402")
-
-    let hov = lsp_kit.Hover.markdown("`x : Int`").with_range(edit_range).to_json()
-    assert hov.contains("\"kind\":\"markdown\"") && hov.contains("\"range\"")
-    let loc = lsp_kit.Location.new("file:///main.taut", edit_range).to_json()
-    assert loc.contains("file:///main.taut")
-    let comp = lsp_kit.CompletionItem.encode_list([lsp_kit.CompletionItem.new("coro_align_up", 3, "pure fn", "coro_align_up($1)")], false)
-    assert comp.contains("coro_align_up")
-    let ca = lsp_kit.CodeAction.quickfix(
-        "Fix value",
-        "file:///main.taut",
-        [lsp_kit.LspTextEdit.new(edit_range, "99")]
-    ).to_json()
-    assert ca.contains("\"kind\":\"quickfix\"") && ca.contains("Fix value")
-    let ih = lsp_kit.InlayHint.type_hint(lsp_kit.LspPos.new(1, 9), ": Int").to_json()
-    assert ih.contains("\"kind\":1")
-
-    let toks = [
-        lsp_kit.SemanticToken.new(0, 0, 2, 0, 0),
-        lsp_kit.SemanticToken.new(0, 3, 1, 1, 1),
-        lsp_kit.SemanticToken.new(1, 4, 3, 0, 0),
-    ]
-    let delta = lsp_kit.SemanticToken.encode_delta(toks)
-    assert len(delta) == 15
-    assert delta[0] == 0 && delta[1] == 0 && delta[5] == 0 && delta[6] == 3 && delta[10] == 1 && delta[11] == 4
-    assert lsp_kit.SemanticToken.encode_json(toks).contains("\"data\":[0,0,2,0,0,0,3,1,1,1,1,4,3,0,0]")
-
-    let pg = lsp_kit.JsonRpcCodec.build_proof_goals_notification(
-        "file:///main.taut",
-        "f",
-        [lsp_kit.ProofGoal.new("g0", "L0Fast", "proved", 2, "x == 42", "x >= 0")],
-    )
-    assert pg.contains("taut/proofGoals") && pg.contains("L0Fast")
-    assert vfs.close("file:///main.taut") && vfs.len() == 0
 }
 
 @test
@@ -1130,16 +980,6 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
     let md = dirty_rec.to_markdown()
     assert md.contains("cafebabe") && md.contains("UNCLEAN")
     assert md.contains("extern_ffi") && md.contains("unsafe") && md.contains("unverified")
-
-    // MetricsReport rejects mismatched receipt identity fail-closed!
-    let mrep = benchkit.MetricsReport.new("proj", "0.2.0", "commit_a", "macos-arm64")
-    let wrong_rec = verifykit.VerificationReceipt.new("other_proj", "0.2.0", "commit_b")
-    .with_layers(10, 0, 0, 0, 0, 0, 0)
-    match mrep.try_with_receipt(wrong_rec) {
-        Ok(_) => { assert false }
-        Err(msg) => { assert msg.contains("identity mismatch") }
-    }
-    assert !mrep.with_receipt(wrong_rec).has_receipt
 }
 
 @test
@@ -1505,7 +1345,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         Err(msg) => { assert msg.contains("minimum envelope") }
     }
 
-    // Bad header flags (`flags = 2`) & oversized module name length rejected!
+    // Bad header flags (`flags = 128`, unknown reserved bit 7) & oversized module name length rejected!
     var bad_flags = Bytes.with_capacity(48)
     let km = b"KBC"
     bad_flags.push(km[0])
@@ -1513,7 +1353,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     bad_flags.push(km[2])
     bad_flags.push(0u8)
     bad_flags.push_u32_le(1)
-    bad_flags.push_u32_le(2)
+    bad_flags.push_u32_le(128)
     bad_flags.push_u32_le(0)
     bad_flags.push_u32_le(0)
     bad_flags.push_u32_le(0)
@@ -1586,34 +1426,13 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     }
     assert qsc.queue_len() == 0
 
-    // P1-14, P2-06, P2-07 (LSP UTF-16, line-end clamping, duplicate Content-Length):
-    let doc_u16 = lsp_kit.TextDocument.new("file:///u.taut", "taut", 1, "éxy")
-    assert doc_u16.offset_of(lsp_kit.LspPos.new(0, 0)) == 0
-    assert doc_u16.offset_of(lsp_kit.LspPos.new(0, 1)) == 2
-    assert doc_u16.offset_of(lsp_kit.LspPos.new(0, 2)) == 3
-    let back_y = doc_u16.pos_of(3)
-    assert back_y.line == 0 && back_y.character == 2
-    // Supplementary plane emoji (`😀` = 4 UTF-8 bytes = 2 UTF-16 code units!)
-    let doc_emoji = lsp_kit.TextDocument.new("file:///e.taut", "taut", 1, "😀x")
-    assert doc_emoji.offset_of(lsp_kit.LspPos.new(0, 2)) == 4
-    let back_x = doc_emoji.pos_of(4)
-    assert back_x.line == 0 && back_x.character == 2
-    // P2-07: Oversized character clamps BEFORE `\n`, NOT to next line start!
-    let doc_nl = lsp_kit.TextDocument.new("file:///nl.taut", "taut", 1, "a\nb")
-    assert doc_nl.offset_of(lsp_kit.LspPos.new(0, 99)) == 1
-    // Diagnostic LSP JSON also uses UTF-16 character columns on `"éxy"` (`y` is byte 3..4 -> UTF-16 col 2..3)
+    // Diagnostic LSP JSON uses UTF-16 character columns on `"éxy"` (`y` is byte 3..4 -> UTF-16 col 2..3)
     var sm_u16 = diag.SourceMap.new()
     let fid_u16 = sm_u16.add_file("u.taut", "éxy")
     let du = diag.Diagnostic.error("E1", "msg").with_label(diag.Label.primary(diag.Span.new(fid_u16, 3, 4), "y"))
     let lsp_du = du.to_lsp_json(sm_u16, "taut")
     assert lsp_du.contains("\"start\":{\"line\":0,\"character\":2}")
     assert lsp_du.contains("\"end\":{\"line\":0,\"character\":3}")
-    assert lsp_kit.ServerCapabilities.full_default().to_initialize_result_json("s", "1").contains("\"positionEncoding\":\"utf-16\"")
-    // P2-06: Duplicate `Content-Length` rejected fail-closed!
-    match lsp_kit.JsonRpcCodec.parse_content_length("Content-Length: 10\r\nContent-Length: 20") {
-        Ok(_) => { assert false }
-        Err(msg) => { assert msg.contains("duplicate") }
-    }
 
     // P1-15 & P2-08 (fmt_lint): Multi-file FixEngine isolation & hardline after group!
     var mfe = fmt_lint.FixEngine.new()
@@ -1712,15 +1531,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
         None => { assert false }
     }
 
-    // P2-10, P2-11, P2-12 (benchkit large-sample mean > 2^62, cli_kit incomplete ProgressBar < 100%, required command):
-    let big_stats = benchkit.BenchStats.from_samples([benchkit.BenchSample.new(2000000000000, 1024, "ok")])
-    assert big_stats.mean_us == 2000000000000
-    let huge_stats = benchkit.BenchStats.from_samples([
-            benchkit.BenchSample.new(5000000000000000000, 1024, "ok"),
-            benchkit.BenchSample.new(7000000000000000000, 1024, "ok"),
-    ])
-    assert huge_stats.mean_us == 6000000000000000000
-
+    // P2-11, P2-12 (cli_kit incomplete ProgressBar < 100%, required command):
     let big_pb = cli_kit.ProgressBar.new(20000002, 20)
     assert big_pb.render(10000001, "").contains("50% (10000001/20000002)")
     let huge_incomplete_pb = cli_kit.ProgressBar.new(4000000000000002, 10)
