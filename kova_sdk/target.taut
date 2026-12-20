@@ -1,4 +1,4 @@
-// kova_kbc/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm & Keel freestanding × ARM64 / x86_64 / RV64 / Wasm32).
+// kova_sdk/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm & Keel freestanding × ARM64 / x86_64 / RV64 / Wasm32).
 
 import std.core.{Display, TryFrom}
 import std.ffi

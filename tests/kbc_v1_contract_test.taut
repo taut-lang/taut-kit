@@ -1,0 +1,363 @@
+// tests/kbc_v1_contract_test.taut — Golden `.kbc` v1 Wire-Format Contract Self-Test.
+//
+// Locks down the single canonical KBC v1 contract shared across `kova`, `taut-kit`, `gantry`,
+// `carve`, `pivot`, `wasmvm`, and `taut-compiler`:
+//   1. Exact magic, version, header flags (`0..=127`), type tags, calling conventions, instruction
+//      flags (including K5 `K_FLAG_CALL_SWIFTSELF` on `OP_CALL`/`OP_INVOKE`/`OP_CALL_INDIRECT`),
+//      symbol flags, opcodes (including terminators `60..=69` & `102`), memory orderings, and
+//      intrinsics (including K5 `K_INTRIN_V128_USUM_U8_I64 = 103`).
+//   2. Byte-for-byte golden binary output equivalence between `KbcModuleBuilder.encode()` and
+//      direct `KbcStreamBuf` wire emission (plus deterministic SHA-256 verification).
+//   3. K5 `call.swiftself` / `call_indirect.swiftself` / `v128_usum_u8_i64` binary encoding and
+//      fail-closed arity rejection matching `kova/ir/verify.taut`.
+//   4. Drop-in selective-import compatibility and type identity through the thin `kova_kbc` shim.
+
+import kova_kbc.{
+    K_FLAG_CALL_SWIFTSELF, K_FLAG_WRAP, K_INTRIN_V128_USUM_U8_I64, K_OP_ADD, K_OP_CALL, K_TY_I64, KbcBuilder, KbcInst,
+    KbcModuleBuilder, KbcStreamBuf, MK_A0_A1_VID,
+}
+import kova_sdk
+import std.crypto
+
+pure fn bytes_equal(a Bytes, b Bytes) Bool {
+    if len(a) != len(b) { return false }
+    var i = 0
+    while i < len(a) && i < 1000000 {
+        if a[i] != b[i] { return false }
+        i += 1
+    }
+    true
+}
+
+pure fn bytes_contains_u32_le(buf Bytes, word Int) Bool {
+    let n = len(buf)
+    let b0 = (word & 255).as!(UInt8)
+    let b1 = ((word >> 8) & 255).as!(UInt8)
+    let b2 = ((word >> 16) & 255).as!(UInt8)
+    let b3 = ((word >> 24) & 255).as!(UInt8)
+    var i = 0
+    while i + 4 <= n && i < 1000000 {
+        if buf[i] == b0 && buf[i + 1] == b1 && buf[i + 2] == b2 && buf[i + 3] == b3 {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// Builds the exact golden wire bytes of `module "golden_add" { fn add_i64(i64, i64) -> i64 { add.wrap; ret } }`
+/// directly via `KbcStreamBuf` to cross-check `KbcModuleBuilder.encode()` byte-for-byte.
+pure fn build_golden_add_via_stream_buf() Bytes {
+    var s = KbcStreamBuf.new(256)
+    // Module header (16B) + length-prefixed module name `"golden_add"` (14B)
+    s.push_header(kova_sdk.KBC_FLAG_EXT_META, 1, "golden_add")
+
+    // Function 0: `"add_i64"` (4 + 7 = 11B), cc_word = K_CC_C (1), 2 params (i64, i64), 1 ret (i64)
+    s.push_text_lp("add_i64")
+    s.push_u32_le(kova_sdk.K_CC_C)
+    s.push_u32_le(2)
+    s.push_u16_le(K_TY_I64)
+    s.push_u16_le(K_TY_I64)
+    s.push_u32_le(1)
+    s.push_u16_le(K_TY_I64)
+    // consts: 0
+    s.push_u32_le(0)
+    // arg_pool: 1 entry -> `[2]` (flat vreg of `add.wrap`)
+    s.push_u32_le(1)
+    s.push_u32_le(2)
+    // blocks: 1 entry -> `(inst_start=0, inst_count=4, param_count=2, flags=0)`
+    s.push_u32_le(1)
+    s.push_block_header(0, 4, 2, 0)
+    // insts: 4 entries (64B)
+    s.push_u32_le(4)
+    // v0: param 0 (i64, bb0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, kova_sdk.K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0),
+        0,
+        0,
+    )
+    // v1: param 1 (i64, bb0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, kova_sdk.K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0),
+        1,
+        0,
+    )
+    // v2: add.wrap.i64 v0, v1
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(K_OP_ADD, K_FLAG_WRAP),
+        kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0),
+        0,
+        1,
+    )
+    // v3: ret pool[0..+1]
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_RET, kova_sdk.K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_VOID, 0),
+        0,
+        1,
+    )
+
+    // DataBlob section: 0 blobs
+    s.push_u32_le(0)
+    // Extended metadata trailer (`KBC_FLAG_EXT_META`):
+    //   pinned_reg_count = 0
+    //   fn 0: sym_flags = 0, fixed_param_count = -1, param_attrs = 0, ret_attrs = 0
+    //   target_op_names = 0
+    s.push_u32_le(0)
+    s.push_u32_le(kova_sdk.K_SYM_NONE)
+    s.push_u32_le(-1)
+    s.push_u32_le(0)
+    s.push_u32_le(0)
+    s.push_u32_le(0)
+    s.finish()
+}
+
+pure fn accept_sdk_builder_and_inst(fb kova_sdk.KbcBuilder, ins kova_sdk.KbcInst) Bool {
+    fb.block_count() >= 1 && (ins.op.as(Int)) == K_OP_ADD
+}
+
+@test
+fn test_kbc_v1_wire_constants_lockstep_with_kova() {
+    // Magic & Version
+    assert kova_sdk.KBC_MAGIC_VAL == 0x0043424B
+    assert kova_sdk.KBC_VER_VAL == 1
+
+    // Module Header Flags (`kova/ir/binary.taut`)
+    assert kova_sdk.KBC_FLAG_EXT_META == 1
+    assert kova_sdk.KBC_FLAG_DATA_SYM_FLAGS == 2
+    assert kova_sdk.KBC_FLAG_EH_PERSONALITY == 4
+    assert kova_sdk.KBC_FLAG_WAVE7_META == 8
+    assert kova_sdk.KBC_FLAG_EH_CLAUSES == 16
+    assert kova_sdk.KBC_FLAG_DATA_RELOC_EXT == 32
+    assert kova_sdk.KBC_FLAG_CABI == 64
+    assert kova_sdk.KBC_FLAG_KNOWN_MASK == 127
+
+    // Types (`kova/ir/types.taut`)
+    assert kova_sdk.K_TY_VOID == 0 && kova_sdk.K_TY_I1 == 1 && kova_sdk.K_TY_I8 == 2
+    assert kova_sdk.K_TY_I16 == 3 && kova_sdk.K_TY_I32 == 4 && kova_sdk.K_TY_I64 == 5
+    assert kova_sdk.K_TY_F16 == 6 && kova_sdk.K_TY_BF16 == 7 && kova_sdk.K_TY_F32 == 8 && kova_sdk.K_TY_F64 == 9
+    assert kova_sdk.K_TY_PTR == 10 && kova_sdk.K_TY_PTR_AS0 == 10
+    assert kova_sdk.K_TY_PTR_IRAM == 11 && kova_sdk.K_TY_PTR_FLASH == 12 && kova_sdk.K_TY_PTR_MMIO == 13
+    assert kova_sdk.K_TY_PTR_SHARED == 14 && kova_sdk.K_TY_PTR_LOCAL == 15 && kova_sdk.K_TY_V128 == 16
+
+    // Calling Conventions
+    assert kova_sdk.K_CC_FAST == 0 && kova_sdk.K_CC_C == 1 && kova_sdk.K_CC_TAILCC == 2
+    assert kova_sdk.K_CC_INTERRUPT == 3 && kova_sdk.K_CC_STDCALL == 4
+    assert kova_sdk.K_CC_WIN64 == 5 && kova_sdk.K_CC_SYSV == 6
+
+    // Instruction Flags (including K5 `FLAG_CALL_SWIFTSELF` on `OP_CALL`/`OP_INVOKE`/`OP_CALL_INDIRECT`)
+    assert kova_sdk.K_FLAG_NONE == 0 && kova_sdk.K_FLAG_WRAP == 1 && kova_sdk.K_FLAG_NSW == 2
+    assert kova_sdk.K_FLAG_NUW == 4 && kova_sdk.K_FLAG_OVF == 8 && kova_sdk.K_FLAG_HOT == 16
+    assert kova_sdk.K_FLAG_COLD == 32 && kova_sdk.K_FLAG_NOESCAPE == 64 && kova_sdk.K_FLAG_VOLATILE == 128
+    assert kova_sdk.K_FLAG_NOALIAS == 256 && kova_sdk.K_FLAG_READONLY == 512
+    assert kova_sdk.K_FLAG_INVARIANT == 1024 && kova_sdk.K_FLAG_SW_IN_RANGE == 1024
+    assert kova_sdk.K_FLAG_FAST_FP == 2048 && kova_sdk.K_FLAG_CALL_CABI == 2048
+    assert kova_sdk.K_FLAG_CONTRACT == 4096 && kova_sdk.K_FLAG_CALL_SWIFTSELF == 4096
+    assert K_FLAG_CALL_SWIFTSELF == kova_sdk.K_FLAG_CALL_SWIFTSELF
+    assert kova_sdk.K_FLAG_PRECOND == 8192 && kova_sdk.K_FLAG_CALL_SRET == 8192
+    assert kova_sdk.K_FLAG_ASM_CLOBBER_MEM == 16384 && kova_sdk.K_FLAG_ASM_CLOBBER_CC == 32768
+
+    // Symbol Flags
+    assert kova_sdk.K_SYM_NONE == 0 && kova_sdk.K_SYM_LINK_LOCAL == 1 && kova_sdk.K_SYM_LINK_WEAK == 2
+    assert kova_sdk.K_SYM_VIS_HIDDEN == 4 && kova_sdk.K_SYM_INIT_CTOR == 8
+    assert kova_sdk.K_SYM_ALWAYS_INLINE == 16 && kova_sdk.K_SYM_NO_INLINE == 32
+    assert kova_sdk.K_SYM_PRESERVE_MOST == 64 && kova_sdk.K_SYM_PRESERVE_ALL == 128
+    assert kova_sdk.K_SYM_LINK_COMMON == 256 && kova_sdk.K_SYM_RETURNS_TWICE == 512
+    assert kova_sdk.K_SYM_NAKED == 1024 && kova_sdk.K_SYM_USED == 2048
+
+    // Opcodes, Terminators (`60..=69` & `102`), & Memory Orderings
+    assert kova_sdk.K_OP_INVOKE == 67 && kova_sdk.K_OP_TAILCALL_INDIRECT == 68 && kova_sdk.K_OP_INVOKE_INDIRECT == 69
+    assert kova_sdk.K_OP_ATOMIC_LOAD == 90 && kova_sdk.K_OP_ATOMIC_STORE == 91 && kova_sdk.K_OP_ATOMIC_ADD == 92
+    assert kova_sdk.K_OP_ATOMIC_CAS == 93 && kova_sdk.K_OP_ATOMIC_XCHG == 94 && kova_sdk.K_OP_ATOMIC_AND == 95
+    assert kova_sdk.K_OP_INTRIN == 96 && kova_sdk.K_OP_TARGET_OP == 97 && kova_sdk.K_OP_ASSUME == 98
+    assert kova_sdk.K_OP_ASSERT == 99 && kova_sdk.K_OP_ATOMIC_OR == 100
+    assert kova_sdk.K_OP_LANDINGPAD == 101 && kova_sdk.K_OP_RESUME == 102
+    assert !kova_sdk.kbc_is_terminator_op(59)
+    assert kova_sdk.kbc_is_terminator_op(60) && kova_sdk.kbc_is_terminator_op(67)
+    assert kova_sdk.kbc_is_terminator_op(68) && kova_sdk.kbc_is_terminator_op(69)
+    assert !kova_sdk.kbc_is_terminator_op(70) && !kova_sdk.kbc_is_terminator_op(101)
+    assert kova_sdk.kbc_is_terminator_op(102) && !kova_sdk.kbc_is_terminator_op(103)
+    assert kova_sdk.K_ORD_RELAXED == 0 && kova_sdk.K_ORD_ACQUIRE == 1 && kova_sdk.K_ORD_RELEASE == 2
+    assert kova_sdk.K_ORD_ACQ_REL == 3 && kova_sdk.K_ORD_SEQ_CST == 4
+
+    // Intrinsics (including K5 `INTRIN_V128_USUM_U8_I64 = 103`)
+    assert kova_sdk.K_INTRIN_SAT_ADD_S == 24 && kova_sdk.K_INTRIN_SAT_SUB_U == 27
+    assert kova_sdk.K_INTRIN_PINNED_GET == 40 && kova_sdk.K_INTRIN_PINNED_GET_3 == 43
+    assert kova_sdk.K_INTRIN_PINNED_SET == 44 && kova_sdk.K_INTRIN_PINNED_SET_3 == 47
+    assert kova_sdk.K_INTRIN_PAUSE == 48 && kova_sdk.K_INTRIN_CYCLE_COUNTER == 49
+    assert kova_sdk.K_INTRIN_CRC32_U8 == 50 && kova_sdk.K_INTRIN_SHA256_MSG2 == 62
+    assert kova_sdk.K_INTRIN_BF16_TO_F32 == 79 && kova_sdk.K_INTRIN_SUB128_BORROW == 84
+    assert kova_sdk.K_INTRIN_ASM_BARRIER == 94 && kova_sdk.K_INTRIN_ASM_NOP == 95 && kova_sdk.K_INTRIN_ASM_WORD == 96
+    assert kova_sdk.K_INTRIN_FMINIMUM == 101 && kova_sdk.K_INTRIN_FMAXIMUM == 102
+    assert kova_sdk.K_INTRIN_V128_USUM_U8_I64 == 103
+    assert K_INTRIN_V128_USUM_U8_I64 == 103
+}
+
+@test
+fn test_kbc_v1_golden_binary_contract_and_shim_parity() {
+    // 1. Build via `kova_kbc` selective-import compat shim (`pivot` pattern) & verify type identity with `kova_sdk`
+    var fb = KbcBuilder.new("add_i64", [K_TY_I64, K_TY_I64], [K_TY_I64])
+    let sum = fb.emit(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, 0, fb.param_vid(0), fb.param_vid(1), MK_A0_A1_VID)
+    fb.emit_ret1(sum)
+    match fb.block_inst(0, 0) {
+        Some(ins) => {
+            let typed_ins KbcInst = ins
+            assert accept_sdk_builder_and_inst(fb, typed_ins)
+        }
+        None => { assert false }
+    }
+
+    var modb = KbcModuleBuilder.new("golden_add")
+    discard modb.add_func(fb)
+    let encoded = match modb.encode() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    // 2. Compare byte-for-byte against the independent `KbcStreamBuf` golden reference!
+    let expected = build_golden_add_via_stream_buf()
+    assert len(encoded) == 187
+    assert bytes_equal(encoded, expected)
+    // Header bytes: "KBC\0" + version 1 + flags 1 + fn_count 1
+    assert encoded[0] == 75u8 && encoded[1] == 66u8 && encoded[2] == 67u8 && encoded[3] == 0u8
+    assert encoded[4] == 1u8 && encoded[5] == 0u8 && encoded[6] == 0u8 && encoded[7] == 0u8
+    assert encoded[8] == 1u8 && encoded[9] == 0u8 && encoded[10] == 0u8 && encoded[11] == 0u8
+    assert encoded[12] == 1u8 && encoded[13] == 0u8 && encoded[14] == 0u8 && encoded[15] == 0u8
+    assert kova_sdk.KbcHeaderInfo.validate(encoded).is_ok()
+
+    // Determinism: re-encoding the same module via `kova_sdk` produces identical SHA-256!
+    var fb2 = kova_sdk.KbcBuilder.new("add_i64", [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let sum2 = fb2.emit_binop_flags(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_WRAP,
+        kova_sdk.K_TY_I64,
+        fb2.param_vid(0),
+        fb2.param_vid(1)
+    )
+    fb2.emit_ret1(sum2)
+    let encoded2 = match fb2.encode_single_fn("golden_add") {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let h1 = crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(encoded))
+    let h2 = crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(encoded2))
+    let golden_sha256 = "2c69444f06c8f6caf230e6b9505c4ec6517312539f15998f44d8c0bbf97bece8"
+    assert h1 == golden_sha256 && h2 == golden_sha256 && bytes_equal(encoded, encoded2)
+
+    // 3. Header validator accepts canonical Kova v1 combinations (`EXT_META | DATA_SYM_FLAGS | CABI = 67`)
+    //    while failing closed on unknown flag bits (`128`) or `DATA_RELOC_EXT` without `EXT_META` (`32`).
+    var hdr_ok = KbcStreamBuf.new(64)
+    hdr_ok.push_header(
+        kova_sdk.KBC_FLAG_EXT_META | kova_sdk.KBC_FLAG_DATA_SYM_FLAGS | kova_sdk.KBC_FLAG_CABI,
+        0,
+        "cabi_mod",
+    )
+    hdr_ok.push_u32_le(0)
+    hdr_ok.push_u32_le(0)
+    hdr_ok.push_u32_le(0)
+    match kova_sdk.KbcHeaderInfo.validate(hdr_ok.finish()) {
+        Ok(info) => { assert info.version == 1 && info.flags == 67 && info.fn_count == 0 }
+        Err(_) => { assert false }
+    }
+    var hdr_bad = KbcStreamBuf.new(64)
+    hdr_bad.push_header(128, 0, "bad")
+    hdr_bad.push_u32_le(0)
+    hdr_bad.push_u32_le(0)
+    hdr_bad.push_u32_le(0)
+    assert kova_sdk.KbcHeaderInfo.validate(hdr_bad.finish()).is_err()
+}
+
+@test
+fn test_kbc_v1_k5_swiftself_and_v128_usum_u8_i64_contract() {
+    // 1. Build K5 module using `emit_call_swiftself`, `emit_call_ind_swiftself`, and `emit_v128_usum_u8_i64`
+    var modb = kova_sdk.KbcModuleBuilder.new("golden_k5")
+
+    var f_callee = kova_sdk.KbcBuilder.new(
+        "swift_callee",
+        [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    f_callee.emit_ret1(f_callee.param_vid(1))
+    let callee_id = modb.add_func(f_callee)
+
+    var f_caller = kova_sdk.KbcBuilder.new(
+        "k5_caller",
+        [kova_sdk.K_TY_PTR, kova_sdk.K_TY_V128, kova_sdk.K_TY_V128, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let usum_v = f_caller.emit_v128_usum_u8_i64(f_caller.param_vid(1), f_caller.param_vid(2))
+    let red_v = f_caller.emit_intrin(kova_sdk.K_INTRIN_V128_REDUCE_ADD_I64, kova_sdk.K_TY_I64, [usum_v])
+    let direct_r = f_caller.emit_call_swiftself(callee_id.index(), kova_sdk.K_TY_I64, f_caller.param_vid(0), [red_v])
+    let fn_ptr = f_caller.emit_sym_addr_fn(callee_id.index())
+    let ind_r = f_caller.emit_call_ind_swiftself(fn_ptr, kova_sdk.K_TY_I64, f_caller.param_vid(0), [direct_r])
+    f_caller.emit_ret1(ind_r)
+
+    // Verify SSA view exposes exact K5 opcode/flag/intrinsic words
+    match f_caller.block_inst(0, 0) {
+        Some(ins) => {
+            assert (ins.op.as(Int)) == kova_sdk.K_OP_INTRIN
+            assert (ins.ty.as(Int)) == kova_sdk.K_TY_V128
+            assert (ins.extra.as(Int)) == K_INTRIN_V128_USUM_U8_I64
+            assert (ins.a1.as(Int)) == 2
+        }
+        None => { assert false }
+    }
+    match f_caller.block_inst(0, 2) {
+        Some(ins) => {
+            assert (ins.op.as(Int)) == K_OP_CALL
+            assert (ins.flags.as(Int)) == K_FLAG_CALL_SWIFTSELF
+            assert (ins.a1.as(Int)) == 2
+        }
+        None => { assert false }
+    }
+    match f_caller.block_inst(0, 4) {
+        Some(ins) => {
+            assert (ins.op.as(Int)) == kova_sdk.K_OP_CALL_INDIRECT
+            assert (ins.flags.as(Int)) == K_FLAG_CALL_SWIFTSELF
+            assert (ins.extra.as(Int)) == 2
+        }
+        None => { assert false }
+    }
+
+    discard modb.add_func(f_caller)
+    let kbc_k5 = match modb.encode() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert kova_sdk.KbcHeaderInfo.validate(kbc_k5).is_ok()
+    // Verify packed K5 wire words are preserved verbatim inside `.kbc` binary output
+    let w_usum_te = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_V128, K_INTRIN_V128_USUM_U8_I64)
+    let w_call_of = kova_sdk.kbc_pack_u16_pair(K_OP_CALL, K_FLAG_CALL_SWIFTSELF)
+    let w_cind_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL_INDIRECT, K_FLAG_CALL_SWIFTSELF)
+    assert bytes_contains_u32_le(kbc_k5, w_usum_te)
+    assert bytes_contains_u32_le(kbc_k5, w_call_of)
+    assert bytes_contains_u32_le(kbc_k5, w_cind_of)
+
+    // 2. Fail-closed K5 negative controls: 0-arg `call.swiftself` and `call_indirect.swiftself` rejected!
+    var bad_direct = kova_sdk.KbcBuilder.new("bad_direct_swift", [], [kova_sdk.K_TY_I64])
+    assert bad_direct.emit_call_flags(0, K_FLAG_CALL_SWIFTSELF, kova_sdk.K_TY_I64, []) == -1
+    assert bad_direct.has_errors()
+    match bad_direct.encode_single_fn("bad_mod") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("call.swiftself") }
+    }
+
+    var bad_ind = kova_sdk.KbcBuilder.new("bad_ind_swift", [kova_sdk.K_TY_PTR], [kova_sdk.K_TY_I64])
+    assert bad_ind.emit_call_ind_flags(bad_ind.param_vid(0), K_FLAG_CALL_SWIFTSELF, kova_sdk.K_TY_I64, []) == -1
+    assert bad_ind.has_errors()
+    match bad_ind.encode_single_fn("bad_mod") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("call_indirect.swiftself") }
+    }
+}

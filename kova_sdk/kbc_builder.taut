@@ -1,19 +1,19 @@
-// kova_kbc/kbc_builder.taut — Canonical Pure-Taut Kova `.kbc` v1 Binary SSA IR Function Builder (ABI >= 710).
+// kova_sdk/kbc_builder.taut — Canonical Pure-Taut Kova `.kbc` v1 Binary SSA IR Function Builder (ABI >= 710).
 //
-// Zero-OS, zero-FFI, zero-crypto shared `.kbc` v1 binary SSA builder for `pivot`, `wasmvm`, and
-// future Kova-hosted JIT/AOT frontends. Uses nominal `type` SSA handles (`KbcVReg`, `KbcBlockId`),
-// package-private internal SSA tables (`D-63`) with canonical read-only SSA inspection accessors
-// (single source of truth for downstream IR verifiers), and Lean 4-verified encoders from `kernels.taut`.
+// Single canonical `.kbc` v1 binary SSA builder for `gantry`, `carve`, `pivot`, `wasmvm`, and
+// `taut-compiler` (re-exported cleanly via the zero-duplication `kova_kbc` compatibility shim).
+// Uses nominal `type` SSA handles (`KbcVReg`, `KbcBlockId`), package-private internal SSA tables (`D-63`)
+// with canonical read-only SSA inspection accessors, and Lean 4-verified encoders from `kernels.taut`.
 //
 // Full capability parity:
-//   - Scalar integer/float arithmetic, comparisons, conversions, `SELECT`, `SWITCH`, `TAILCALL`
+//   - Scalar integer/float arithmetic, comparisons, conversions, `SELECT`, `SWITCH`, `TAILCALL`, `TAILCALL_INDIRECT`
 //   - SSA basic-block parameters & jump/branch block arguments (`add_block_param`, `emit_jmp_args`, `emit_br_args`)
-//   - Wide math & SIMD intrinsics (`SMULH`, `FMA`, `v128` load/store/splat/add/sub/mul/fma/reduce, `pinned_get`/`set`)
-//   - Indirect calls (`CALL_INDIRECT`), symbol-address relocations (`OP_SYM_ADDR`), and extern declarations
+//   - Wide math & SIMD intrinsics (`SMULH`, `FMA`, `v128` load/store/splat/add/sub/mul/fma/reduce/usum_u8_i64, `pinned_get`/`set`)
+//   - Direct & indirect calls with K5 `K_FLAG_CALL_SWIFTSELF` (`ctx(0)`), symbol-address relocations (`OP_SYM_ADDR`), and extern decls
 //   - Read-only SSA view (`block_insts`, `block_param_vids`, `block_param_tys`, `branch_descs`,
 //     `switch_descs`, `const_pool`, `vreg_pool`, etc.) with zero mutation leakage
 //   - Fail-closed validation: rejects sealed-block emission, u16/Int32 overflow, invalid/void/self-ref vregs,
-//     and invalid/unreachable block targets.
+//     0-arg `swiftself` calls, and invalid/unreachable block targets.
 
 /// Encapsulated (`D-63`) single-function `.kbc` v1 binary SSA IR builder.
 pub record KbcBuilder {
@@ -112,10 +112,16 @@ impl KbcBuilder {
     pub pure fn symbol_flags(self) Int { self.sym_flags }
     pub pure fn param_types(self) List[Int] { self.param_tys }
     pub pure fn ret_types(self) List[Int] { self.ret_tys }
-    pub pure fn cur_block(self) KbcBlockId { self.cur_bb }
+    pub pure fn cur_block(self) KbcBlockId {
+        let idx = self.cur_bb.index()
+        if idx >= 0 { KbcBlockId.from(idx) } else { KbcBlockId.entry() }
+    }
     pub pure fn block_count(self) Int { len(self.blk_insts) }
     pub pure fn vreg_count(self) Int { self.next_vid.id() }
-    pub pure fn next_vreg(self) KbcVReg { self.next_vid }
+    pub pure fn next_vreg(self) KbcVReg {
+        let id = self.next_vid.id()
+        if id >= 0 { KbcVReg.from(id) } else { KbcVReg.zero() }
+    }
     pub pure fn has_errors(self) Bool { len(self.errors) > 0 }
     pub pure fn builder_errors(self) List[Text] { self.errors }
 
@@ -347,6 +353,16 @@ impl KbcBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
+        if op == K_OP_CALL && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && a1 < 1 {
+            let msg = f"KBC emit failed in `{self.fn_name}`: call.swiftself requires at least 1 argument for ctx(0)"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if op == K_OP_CALL_INDIRECT && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && extra < 1 {
+            let msg = f"KBC emit failed in `{self.fn_name}`: call_indirect.swiftself requires at least 1 argument for ctx(0)"
+            self.errors.push(msg)
+            return Err(msg)
+        }
         let vid = self.next_vid.id()
         if vid < 0 || vid >= 1000000000 {
             let msg = f"KBC emit failed in `{self.fn_name}`: vreg id overflow ({vid})"
@@ -559,6 +575,11 @@ impl KbcBuilder {
         self.emit(K_OP_V128_EXTRACT_I32, K_FLAG_NONE, K_TY_I32, lane, vec_vid, 0, MK_A0_VID)
     }
 
+    /// Emits K5 byte-widening SIMD sum `v128_usum_u8_i64(acc: v128[2xi64], bytes: v128[16xu8]) -> v128[2xi64]`.
+    pub pure fn emit_v128_usum_u8_i64(inout self, acc_vid Int, bytes_vid Int) Int {
+        self.emit_intrin(K_INTRIN_V128_USUM_U8_I64, K_TY_V128, [acc_vid, bytes_vid])
+    }
+
     // --- Control Flow, Calls & Bitcasts ---
     pub pure fn emit_jmp(inout self, target_bb Int) {
         discard self.emit(K_OP_JMP, K_FLAG_NONE, K_TY_VOID, target_bb, 0, 0, MK_JMP)
@@ -641,6 +662,11 @@ impl KbcBuilder {
         discard self.emit(K_OP_TAILCALL, K_FLAG_NONE, K_TY_VOID, callee_idx, st, len(args), MK_POOL_A0_A1)
     }
 
+    pub pure fn emit_tailcall_ind(inout self, fn_ptr_vid Int, args List[Int]) {
+        let st = self.push_pool(args)
+        discard self.emit(K_OP_TAILCALL_INDIRECT, K_FLAG_NONE, K_TY_VOID, len(args), fn_ptr_vid, st, MK_CALL_IND)
+    }
+
     pub pure fn emit_ret_vals(inout self, vals List[Int]) {
         let st = self.push_pool(vals)
         discard self.emit(K_OP_RET, K_FLAG_NONE, K_TY_VOID, 0, st, len(vals), MK_POOL_A0_A1)
@@ -664,13 +690,36 @@ impl KbcBuilder {
     }
 
     pub pure fn emit_call(inout self, callee_idx Int, ret_ty Int, args List[Int]) Int {
+        self.emit_call_flags(callee_idx, K_FLAG_NONE, ret_ty, args)
+    }
+
+    pub pure fn emit_call_flags(inout self, callee_idx Int, flags Int, ret_ty Int, args List[Int]) Int {
         let st = self.push_pool(args)
-        self.emit(K_OP_CALL, K_FLAG_NONE, ret_ty, callee_idx, st, len(args), MK_POOL_A0_A1)
+        self.emit(K_OP_CALL, flags, ret_ty, callee_idx, st, len(args), MK_POOL_A0_A1)
+    }
+
+    /// Emits a direct K5 `call.swiftself` passing `self_vid` in pinned context register `ctx(0)`
+    /// (AArch64 `x20`, x86_64 `r13`) followed by `args`.
+    pub pure fn emit_call_swiftself(inout self, callee_idx Int, ret_ty Int, self_vid Int, args List[Int]) Int {
+        var full_args List[Int] = [self_vid]
+        for _, a in args { full_args.push(a) }
+        self.emit_call_flags(callee_idx, K_FLAG_CALL_SWIFTSELF, ret_ty, full_args)
     }
 
     pub pure fn emit_call_ind(inout self, fn_ptr_vid Int, ret_ty Int, args List[Int]) Int {
+        self.emit_call_ind_flags(fn_ptr_vid, K_FLAG_NONE, ret_ty, args)
+    }
+
+    pub pure fn emit_call_ind_flags(inout self, fn_ptr_vid Int, flags Int, ret_ty Int, args List[Int]) Int {
         let st = self.push_pool(args)
-        self.emit(K_OP_CALL_INDIRECT, K_FLAG_NONE, ret_ty, len(args), fn_ptr_vid, st, MK_CALL_IND)
+        self.emit(K_OP_CALL_INDIRECT, flags, ret_ty, len(args), fn_ptr_vid, st, MK_CALL_IND)
+    }
+
+    /// Emits an indirect `call_indirect.swiftself` passing `self_vid` in `ctx(0)` followed by `args`.
+    pub pure fn emit_call_ind_swiftself(inout self, fn_ptr_vid Int, ret_ty Int, self_vid Int, args List[Int]) Int {
+        var full_args List[Int] = [self_vid]
+        for _, a in args { full_args.push(a) }
+        self.emit_call_ind_flags(fn_ptr_vid, K_FLAG_CALL_SWIFTSELF, ret_ty, full_args)
     }
 
     pub pure fn emit_int_to_ptr(inout self, iv Int) Int {

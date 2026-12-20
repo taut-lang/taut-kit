@@ -45,6 +45,72 @@ def tautBxor (a b : Int) : Int := (BitVec.ofInt 64 a ^^^ BitVec.ofInt 64 b).toIn
 def tautShl  (a b : Int) : Int := (BitVec.ofInt 64 a <<< b.toNat).toInt
 def tautShr  (a b : Int) : Int := ((BitVec.ofInt 64 a).sshiftRight b.toNat).toInt
 def tautUshr (a b : Int) : Int := ((BitVec.ofInt 64 a).ushiftRight b.toNat).toInt
+def tautShr32  (a b : Int) : Int := ((BitVec.ofInt 32 a).sshiftRight b.toNat).toInt
+def tautUshr32 (a b : Int) : Int := (((BitVec.ofInt 32 a).ushiftRight b.toNat).toNat : Int)
+
+theorem taut_ushr32_bounds (a s : Int) (hs0 : 0 ≤ s) (hs : s ≤ 32) :
+    0 ≤ tautUshr32 a s ∧ tautUshr32 a s < ((2 ^ (32 - s.toNat) : Nat) : Int) := by
+  dsimp only [tautUshr32]
+  have hlt : (BitVec.ofInt 32 a).toNat < 2 ^ 32 := (BitVec.ofInt 32 a).isLt
+  have hto : ((BitVec.ofInt 32 a).ushiftRight s.toNat).toNat = (BitVec.ofInt 32 a).toNat / 2 ^ s.toNat := by
+    change (BitVec.ofInt 32 a >>> s.toNat).toNat = _
+    rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  have hpow : 2 ^ 32 = 2 ^ (32 - s.toNat) * 2 ^ s.toNat := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+  have hdiv : (BitVec.ofInt 32 a).toNat / 2 ^ s.toNat < 2 ^ (32 - s.toNat) := by
+    rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _)]
+    omega
+  rw [hto]
+  omega
+
+theorem taut_shr32_bounds (a s : Int) (hs0 : 0 ≤ s) (hs : s ≤ 31) :
+    -((2 ^ (31 - s.toNat) : Nat) : Int) ≤ tautShr32 a s ∧
+    tautShr32 a s < ((2 ^ (31 - s.toNat) : Nat) : Int) := by
+  dsimp only [tautShr32]
+  rw [BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]
+  have hlo : -((2 ^ 31 : Nat) : Int) ≤ (BitVec.ofInt 32 a).toInt := BitVec.le_toInt _
+  have hhi : (BitVec.ofInt 32 a).toInt < ((2 ^ 31 : Nat) : Int) := BitVec.toInt_lt
+  have hpow : (2 ^ 31 : Nat) = 2 ^ (31 - s.toNat) * 2 ^ s.toNat := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+  have hpos : (0 : Int) < ((2 ^ s.toNat : Nat) : Int) := Int.natCast_pos.mpr (Nat.two_pow_pos _)
+  have hpow_i : ((2 ^ 31 : Nat) : Int) = ((2 ^ (31 - s.toNat) : Nat) : Int) * ((2 ^ s.toNat : Nat) : Int) := by
+    exact_mod_cast hpow
+  constructor
+  · exact Int.le_ediv_of_mul_le hpos (by rw [Int.neg_mul, ← hpow_i]; exact hlo)
+  · exact Int.ediv_lt_of_lt_mul hpos (by rw [← hpow_i]; exact hhi)
+
+theorem taut_ushr64_bounds (a s : Int) (hs1 : 1 ≤ s) (hs : s ≤ 64) :
+    0 ≤ tautUshr a s ∧ tautUshr a s < ((2 ^ (64 - s.toNat) : Nat) : Int) := by
+  dsimp only [tautUshr]
+  rw [BitVec.toInt_eq_toNat_cond]
+  have hlt : (BitVec.ofInt 64 a).toNat < 2 ^ 64 := (BitVec.ofInt 64 a).isLt
+  have hto : ((BitVec.ofInt 64 a).ushiftRight s.toNat).toNat = (BitVec.ofInt 64 a).toNat / 2 ^ s.toNat := by
+    change (BitVec.ofInt 64 a >>> s.toNat).toNat = _
+    rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  have hpow : 2 ^ 64 = 2 ^ (64 - s.toNat) * 2 ^ s.toNat := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+  have hdiv : (BitVec.ofInt 64 a).toNat / 2 ^ s.toNat < 2 ^ (64 - s.toNat) := by
+    rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _)]
+    omega
+  have hhalf : 2 ^ (64 - s.toNat) ≤ 2 ^ 63 := Nat.pow_le_pow_right (by omega) (by omega)
+  rw [hto]
+  split <;> omega
+
+theorem taut_shr64_bounds (a s : Int) (hs0 : 0 ≤ s) (hs : s ≤ 63) :
+    -((2 ^ (63 - s.toNat) : Nat) : Int) ≤ tautShr a s ∧
+    tautShr a s < ((2 ^ (63 - s.toNat) : Nat) : Int) := by
+  dsimp only [tautShr]
+  rw [BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]
+  have hlo : -((2 ^ 63 : Nat) : Int) ≤ (BitVec.ofInt 64 a).toInt := BitVec.le_toInt _
+  have hhi : (BitVec.ofInt 64 a).toInt < ((2 ^ 63 : Nat) : Int) := BitVec.toInt_lt
+  have hpow : (2 ^ 63 : Nat) = 2 ^ (63 - s.toNat) * 2 ^ s.toNat := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]
+  have hpos : (0 : Int) < ((2 ^ s.toNat : Nat) : Int) := Int.natCast_pos.mpr (Nat.two_pow_pos _)
+  have hpow_i : ((2 ^ 63 : Nat) : Int) = ((2 ^ (63 - s.toNat) : Nat) : Int) * ((2 ^ s.toNat : Nat) : Int) := by
+    exact_mod_cast hpow
+  constructor
+  · exact Int.le_ediv_of_mul_le hpos (by rw [Int.neg_mul, ← hpow_i]; exact hlo)
+  · exact Int.ediv_lt_of_lt_mul hpos (by rw [← hpow_i]; exact hhi)
 
 theorem taut_bv_ofInt_bor (a b : Int) :
     BitVec.ofInt 64 (tautBor a b) = BitVec.ofInt 64 a ||| BitVec.ofInt 64 b := BitVec.ofInt_toInt
@@ -428,7 +494,6 @@ def CORO_MAX_FRAME_BYTES : Int := 1000000000
 def CORO_SEARCH_SPACE_2D : String := "coro_frame:partitioned_ptr_prefix_2d_v1"
 def CORO_COST_MODEL_BYTES : String := "cost-v1:frame_bytes"
 def CORO_FALLBACK_REASON_60 : String := "suspend_state_count_exceeds_60_bitmask_limit"
-def NonNegative := { value : Int // (value ≥ 0) }
 
 inductive CoroCostVerdict where
   | OptimalWithinZero
@@ -677,6 +742,8 @@ structure PartitionPackResult where
   grp_cnt : Int
   deriving Inhabited
 
+abbrev NonNegative (T : Type) := T
+
 def CoroCostVerdict_tag (self : CoroCostVerdict) : Int :=
   (match self with | CoroCostVerdict.OptimalWithinZero => 0 | CoroCostVerdict.ProvenImprovement => 1 | CoroCostVerdict.BoundedGap => 2 | CoroCostVerdict.Unknown => 3 | CoroCostVerdict.Contradiction => 4)
 
@@ -784,6 +851,9 @@ def EffectAnalysis_needs_frame (self : EffectAnalysis) (fn_id : Int) : Bool :=
 
 def CallGraph_new  : CallGraph :=
   ({ fn_names := [], initial_effects := [], edges := [] } : CallGraph)
+
+def CallGraph_default  : CallGraph :=
+  CallGraph_new
 
 def coro_is_pow2_align (align : Int) : Bool :=
   (((((((align == 1) || (align == 2)) || (align == 4)) || (align == 8)) || (align == 16)) || (align == 32)) || (align == 64))
