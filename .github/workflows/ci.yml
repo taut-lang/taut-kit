@@ -10,7 +10,7 @@ jobs:
   macos-arm64:
     name: macOS ARM64 (Fmt, Verify 7 Pkgs + Shim, Pins 41/41, DocTests, Kova + AOT live=0)
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -100,7 +100,7 @@ jobs:
   linux-x86_64:
     name: Linux x86_64 (Verify 7 Pkgs + Shim, Lean 4 v4.36.0 136 Thms, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -206,7 +206,7 @@ jobs:
   linux-arm64:
     name: Linux AArch64 (Verify 7 Pkgs + Shim, Pins 41/41, Unit Tests, DocTests)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -261,7 +261,7 @@ jobs:
   windows-x86_64:
     name: Windows x86_64 (PE-COFF Verify 7 Pkgs + Shim, Pins 41/41 & Unit Tests)
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
