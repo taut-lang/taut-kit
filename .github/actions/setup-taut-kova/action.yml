@@ -3,8 +3,8 @@ description: >
   Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
   (1) decoupled restore+immediate-save caches for taut and kova so builds persist even if downstream tests fail or time out,
   (2) ~5s rolling nightly prebuilt fast-path with strict SHA-256 verification and fail-closed docs/CI-only diff reuse (including optional required libkova),
-  (3) Cargo-cached zero-libcurl source fallback (--no-default-features --locked),
-  (4) optional cached Lean 4 (elan) setup, and
+  (3) SHA-256-pinned frozen Stage-0 seed fallback (`taut-lang/taut-stage0` v0.6.1-stage0-frozen) overlaid with exact target `taut_sha` `std/`, `api/`, `targets/`, `skills/`, and `packages/` (zero Cargo/Rust),
+  (4) optional cached Lean 4 (elan) & `taut-lean` setup, and
   (5) unified PATH/ENV/output exports (TAUT_STD_DIR, TAUT_CACHE_DIR, KOVA_BIN, KOVA_LIBKOVA, TAUT_LIBKOVA, plus project-specific aliases).
 
 inputs:
@@ -190,14 +190,14 @@ runs:
         }
 
     # =========================================================================
-    # 2. Independent Taut Toolchain (Decoupled Cache -> Nightly Tarball -> Source)
+    # 2. Independent Taut Toolchain (Cache -> Nightly -> Frozen Stage-0 + Overlay)
     # =========================================================================
     - name: Restore cached Taut toolchain
       id: taut_cache
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v5-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     - name: Fast-path download rolling nightly Taut prebuilt (Unix, SHA-256 verified)
       id: taut_nightly_unix
@@ -255,8 +255,8 @@ runs:
           local f
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            if [[ "$f" =~ \.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]] || [[ "$f" =~ (^|/)Cargo\.lock$ ]]; then
-              echo "build-affecting file: ${f}"; return 1
+            if [[ "$f" =~ ^(std|api|targets|skills|packages)/ ]] || [[ "$f" =~ \.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]]; then
+              echo "toolchain-affecting file: ${f}"; return 1
             fi
             if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
               echo "non-allowlisted file: ${f}"; return 1
@@ -267,7 +267,7 @@ runs:
         }
 
         if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
-          echo "No taut nightly manifest available; falling back to source build."
+          echo "No taut nightly manifest available; falling back to frozen Stage-0 seed + exact taut_sha overlay."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -280,7 +280,7 @@ runs:
           if DIFF_COUNT=$(check_docs_ci_only_diff "taut" "$MANIFEST_SHA" "$TAUT_SHA" "${DL_DIR}/compare.json"); then
             echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${TAUT_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
           else
-            echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TAUT_SHA}) [${DIFF_COUNT}]; falling back to source build."
+            echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TAUT_SHA}) [${DIFF_COUNT}]; falling back to frozen Stage-0 seed + exact taut_sha overlay."
             echo "hit=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -288,18 +288,18 @@ runs:
 
         ARCHIVE="taut-nightly-${TRIPLE}.${EXT}"
         if ! curl -fsSL --connect-timeout 5 --max-time 60 "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-          echo "Taut nightly SHA256SUMS.txt unavailable; falling back to source build."
+          echo "Taut nightly SHA256SUMS.txt unavailable; falling back to frozen Stage-0 seed + exact taut_sha overlay."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")
         if [ -z "$EXPECTED_SHA" ]; then
-          echo "Asset ${ARCHIVE} not found in taut nightly SHA256SUMS.txt; falling back to source build."
+          echo "Asset ${ARCHIVE} not found in taut nightly SHA256SUMS.txt; falling back to frozen Stage-0 seed + exact taut_sha overlay."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         if ! curl -fsSL --connect-timeout 5 --max-time 120 "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}" 2>/dev/null; then
-          echo "Failed to download ${ARCHIVE}; falling back to source build."
+          echo "Failed to download ${ARCHIVE}; falling back to frozen Stage-0 seed + exact taut_sha overlay."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -309,7 +309,7 @@ runs:
           ACTUAL_SHA=$(shasum -a 256 "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
         fi
         if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-          echo "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA}); falling back to source build." >&2
+          echo "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA}); falling back to frozen Stage-0 seed + exact taut_sha overlay." >&2
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -317,12 +317,13 @@ runs:
         mkdir -p "${DL_DIR}/unpack"
         tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${DL_DIR}/unpack"
         TAUT_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/taut" | head -n 1 || true)
+        TAUTC_PURE_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/tautc-pure" | head -n 1 || true)
         STD_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std" | head -n 1 || true)
         STD_META_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std_meta" | head -n 1 || true)
         API_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/api" | head -n 1 || true)
         PACKAGES_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/packages" | head -n 1 || true)
         if [ -z "$TAUT_BIN" ] || [ -z "$STD_DIR" ]; then
-          echo "Unexpected archive layout in ${ARCHIVE}; falling back to source build."
+          echo "Unexpected archive layout in ${ARCHIVE}; falling back to frozen Stage-0 seed + exact taut_sha overlay."
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -330,6 +331,10 @@ runs:
         mkdir -p "$PREFIX/bin" "$PREFIX/share/taut"
         cp "$TAUT_BIN" "$PREFIX/bin/taut"
         chmod +x "$PREFIX/bin/taut"
+        if [ -n "$TAUTC_PURE_BIN" ]; then
+          cp "$TAUTC_PURE_BIN" "$PREFIX/bin/tautc-pure"
+          chmod +x "$PREFIX/bin/tautc-pure"
+        fi
         cp -R "$STD_DIR" "$PREFIX/share/taut/std"
         if [ -n "$STD_META_DIR" ]; then
           cp -R "$STD_META_DIR" "$PREFIX/share/taut/std_meta"
@@ -344,7 +349,7 @@ runs:
         fi
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/taut" --version >/dev/null 2>&1; then
-          echo "Downloaded taut binary failed smoke check; falling back to source build."
+          echo "Downloaded taut binary failed smoke check; falling back to frozen Stage-0 seed + exact taut_sha overlay."
           rm -rf "$PREFIX"
           echo "hit=false" >> "$GITHUB_OUTPUT"
           exit 0
@@ -404,8 +409,8 @@ runs:
             $paths = @($entry.filename)
             if ($entry.previous_filename) { $paths += $entry.previous_filename }
             foreach ($f in $paths) {
-              if ($f -match '\.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$' -or $f -match '(^|/)Cargo\.lock$') {
-                return @{ ok = $false; reason = "build-affecting file: $f" }
+              if ($f -match '^(std|api|targets|skills|packages)/' -or $f -match '\.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$') {
+                return @{ ok = $false; reason = "toolchain-affecting file: $f" }
               }
               if ($f -notmatch '^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$)' -and $f -notmatch '\.md$') {
                 return @{ ok = $false; reason = "non-allowlisted file: $f" }
@@ -422,7 +427,7 @@ runs:
             if ($diffCheck.ok) {
               Write-Host "All $($diffCheck.count) commit diff file(s) between $($manifest.sha.Substring(0,12))..$($TautSha.Substring(0,12)) are docs/CI-only; reusing SHA-256-verified rolling nightly ($($manifest.sha.Substring(0,12)))!"
             } else {
-              Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved ($TautSha) [$($diffCheck.reason)]; falling back to source build."
+              Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved ($TautSha) [$($diffCheck.reason)]; falling back to frozen Stage-0 seed + exact taut_sha overlay."
               "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
               exit 0
             }
@@ -431,7 +436,7 @@ runs:
           Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile "$DlDir\SHA256SUMS.txt" -TimeoutSec 30
           $expectedLine = Get-Content "$DlDir\SHA256SUMS.txt" | Where-Object { $_ -match "\s\*?$([regex]::Escape($Archive))$" } | Select-Object -First 1
           if (-not $expectedLine) {
-            Write-Host "Asset $Archive not found in taut nightly SHA256SUMS.txt; falling back to source build."
+            Write-Host "Asset $Archive not found in taut nightly SHA256SUMS.txt; falling back to frozen Stage-0 seed + exact taut_sha overlay."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
@@ -439,7 +444,7 @@ runs:
           Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile "$DlDir\$Archive" -TimeoutSec 120
           $actualSha = (Get-FileHash "$DlDir\$Archive" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualSha -ne $expectedSha) {
-            Write-Host "SHA-256 mismatch for $Archive; falling back to source build."
+            Write-Host "SHA-256 mismatch for $Archive; falling back to frozen Stage-0 seed + exact taut_sha overlay."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
@@ -450,7 +455,7 @@ runs:
           $apiDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]api$" } | Select-Object -First 1
           $packagesDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]packages$" } | Select-Object -First 1
           if (-not $tautBin -or -not $stdDir) {
-            Write-Host "Unexpected archive layout in $Archive; falling back to source build."
+            Write-Host "Unexpected archive layout in $Archive; falling back to frozen Stage-0 seed + exact taut_sha overlay."
             "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
@@ -479,130 +484,212 @@ runs:
           Write-Host "Installed taut@$($TautSha.Substring(0,12)) from rolling nightly release (SHA-256 verified)!"
           "hit=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         } catch {
-          Write-Host "Taut nightly fast-path unavailable ($($_.Exception.Message)); falling back to source build."
+          Write-Host "Taut nightly fast-path unavailable ($($_.Exception.Message)); falling back to frozen Stage-0 seed + exact taut_sha overlay."
           "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         }
 
-    - name: Install Rust stable (on Taut source fallback)
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Restore Cargo dependency cache (on Taut source fallback)
-      id: taut_cargo_cache
+    - name: Restore cached frozen Stage-0 archive (on Taut nightly miss)
+      id: taut_stage0_cache
       if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
       uses: actions/cache/restore@v4
       with:
-        path: |
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-          ${{ runner.temp }}/taut-cargo-target
-        key: taut-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha_short }}
-        restore-keys: |
-          taut-cargo-v1-${{ runner.os }}-${{ runner.arch }}-
+        path: ${{ runner.temp }}/taut-stage0-archive-cache
+        key: taut-stage0-v1-v0.6.1-stage0-frozen-${{ steps.meta.outputs.taut_triple }}
 
-    - name: Build Taut from exact resolved SHA (Unix, zero -lcurl fallback)
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && runner.os != 'Windows'
+    - name: Assemble Taut toolchain from frozen Stage-0 seed + exact taut_sha overlay (zero Cargo)
+      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
       shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        TAUT_SHA: ${{ steps.meta.outputs.taut_sha }}
+        TAUT_TRIPLE: ${{ steps.meta.outputs.taut_triple }}
       run: |
         set -euo pipefail
-        TAUT_SHA="${{ steps.meta.outputs.taut_sha }}"
-        PREFIX="${{ runner.temp }}/taut-prefix"
-        TAUT_SRC="${{ runner.temp }}/taut-src"
-        export CARGO_TARGET_DIR="${{ runner.temp }}/taut-cargo-target"
-        rm -rf "$TAUT_SRC" "$PREFIX"
-        mkdir -p "$TAUT_SRC" "$PREFIX/bin" "$PREFIX/share/taut"
-        git -C "$TAUT_SRC" init -q
-        git -C "$TAUT_SRC" remote add origin https://github.com/taut-lang/taut.git
-        git -C "$TAUT_SRC" fetch --depth 1 origin "$TAUT_SHA"
-        git -C "$TAUT_SRC" checkout -q FETCH_HEAD
-        (cd "$TAUT_SRC" && cargo build --release --bin taut --no-default-features --locked)
-        cp "${CARGO_TARGET_DIR}/release/taut" "$PREFIX/bin/taut"
-        chmod +x "$PREFIX/bin/taut"
-        cp -R "$TAUT_SRC/std" "$PREFIX/share/taut/std"
-        if [ -d "$TAUT_SRC/api" ]; then
-          cp -R "$TAUT_SRC/api" "$PREFIX/share/taut/api"
-        fi
-        if [ -d "$TAUT_SRC/packages" ]; then
-          mkdir -p "$PREFIX/share/taut/packages"
-          for pkg in taut-kernel taut-pkg taut-polyglot taut-evolve taut-wasm taut-gpu; do
-            if [ -d "$TAUT_SRC/packages/$pkg" ]; then
-              cp -R "$TAUT_SRC/packages/$pkg" "$PREFIX/share/taut/packages/$pkg"
-            fi
-          done
-          if [ -d "$TAUT_SRC/packages/taut-compiler/syntax" ]; then
-            mkdir -p "$PREFIX/share/taut/packages/taut-compiler"
-            cp -R "$TAUT_SRC/packages/taut-compiler/syntax" "$PREFIX/share/taut/packages/taut-compiler/syntax"
-            if [ -f "$TAUT_SRC/packages/taut-compiler/taut.toml" ]; then
-              cp "$TAUT_SRC/packages/taut-compiler/taut.toml" "$PREFIX/share/taut/packages/taut-compiler/taut.toml"
-            fi
-          fi
-        fi
-        if command -v z3 >/dev/null 2>&1; then
-          TAUT_STD_DIR="$PREFIX/share/taut/std" "$PREFIX/bin/taut" check --prewarm-std-cache "$PREFIX/share/taut/std_meta" || true
-        fi
-        rm -rf "$TAUT_SRC" "${CARGO_TARGET_DIR}/release/taut" "${CARGO_TARGET_DIR}/release/taut.d" "${CARGO_TARGET_DIR}/release/incremental"
+        PY="python3"
+        if ! "$PY" --version >/dev/null 2>&1; then PY="python"; fi
+        "$PY" - <<'PY'
+        import hashlib, os, pathlib, shutil, stat, subprocess, tarfile, tempfile, time, urllib.error, urllib.request, zipfile
 
-    - name: Build Taut from exact resolved SHA (Windows, zero -lcurl fallback)
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = "Stop"
-        $TautSha = "${{ steps.meta.outputs.taut_sha }}"
-        $Prefix = "${{ runner.temp }}\taut-prefix"
-        $TautSrc = "${{ runner.temp }}\taut-src"
-        $env:CARGO_TARGET_DIR = "${{ runner.temp }}\taut-cargo-target"
-        if (Test-Path $TautSrc) { Remove-Item -Recurse -Force $TautSrc }
-        if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
-        New-Item -ItemType Directory -Force -Path $TautSrc, "$Prefix\bin", "$Prefix\share\taut" | Out-Null
-        git -C $TautSrc init -q
-        git -C $TautSrc remote add origin https://github.com/taut-lang/taut.git
-        git -C $TautSrc fetch --depth 1 origin $TautSha
-        git -C $TautSrc checkout -q FETCH_HEAD
-        Push-Location $TautSrc
-        cargo build --release --bin taut --no-default-features --locked
-        if ($LASTEXITCODE -ne 0) { throw "taut.exe cargo build failed" }
-        Pop-Location
-        Copy-Item "$env:CARGO_TARGET_DIR\release\taut.exe" "$Prefix\bin\taut.exe"
-        Copy-Item -Recurse "$TautSrc\std" "$Prefix\share\taut\std"
-        if (Test-Path "$TautSrc\api") {
-          Copy-Item -Recurse "$TautSrc\api" "$Prefix\share\taut\api"
+        STAGE0_REPO = "taut-lang/taut-stage0"
+        STAGE0_TAG = "v0.6.1-stage0-frozen"
+        PINNED_STAGE0 = {
+            "aarch64-apple-darwin": (
+                "taut-stage0-aarch64-apple-darwin.tar.gz",
+                "3ec45c44f2f1ed27833bee3da7443f9aadf19d99e9db1bd7c5ae3cfa61c4920f",
+            ),
+            "x86_64-apple-darwin": (
+                "taut-stage0-x86_64-apple-darwin.tar.gz",
+                "1e0ed5f4d3dddb3ad0222892e8796b18527b7115777d9cbd2075265b58ffd8dd",
+            ),
+            "aarch64-unknown-linux-gnu": (
+                "taut-stage0-aarch64-unknown-linux-gnu.tar.gz",
+                "7705655869d67a82c80f13729dc3d030e28febaa9cc51e6684ae43b5152ef587",
+            ),
+            "x86_64-unknown-linux-gnu": (
+                "taut-stage0-x86_64-unknown-linux-gnu.tar.gz",
+                "a4b6ceb92ed8a9d673b97e5009f37bd03670b7157b957f18bc2aeeb13c1b0695",
+            ),
+            "aarch64-pc-windows-msvc": (
+                "taut-stage0-aarch64-pc-windows-msvc.zip",
+                "41e335aa51e76d3319738f75711193cdefd90cc9ef4e44a232e244ec8719609b",
+            ),
+            "x86_64-pc-windows-msvc": (
+                "taut-stage0-x86_64-pc-windows-msvc.zip",
+                "5b6851aac30779a11ba7dc73a8021d73a887efaac8c4223557c46065ffcf640e",
+            ),
         }
-        if (Test-Path "$TautSrc\packages") {
-          New-Item -ItemType Directory -Force -Path "$Prefix\share\taut\packages" | Out-Null
-          foreach ($pkg in @("taut-kernel", "taut-pkg", "taut-polyglot", "taut-evolve", "taut-wasm", "taut-gpu")) {
-            if (Test-Path "$TautSrc\packages\$pkg") {
-              Copy-Item -Recurse "$TautSrc\packages\$pkg" "$Prefix\share\taut\packages\$pkg"
-            }
-          }
-          if (Test-Path "$TautSrc\packages\taut-compiler\syntax") {
-            New-Item -ItemType Directory -Force -Path "$Prefix\share\taut\packages\taut-compiler" | Out-Null
-            Copy-Item -Recurse "$TautSrc\packages\taut-compiler\syntax" "$Prefix\share\taut\packages\taut-compiler\syntax"
-            if (Test-Path "$TautSrc\packages\taut-compiler\taut.toml") {
-              Copy-Item "$TautSrc\packages\taut-compiler\taut.toml" "$Prefix\share\taut\packages\taut-compiler\taut.toml"
-            }
-          }
-        }
-        if (Get-Command z3.exe -ErrorAction SilentlyContinue) {
-          $env:TAUT_STD_DIR = "$Prefix\share\taut\std"
-          & "$Prefix\bin\taut.exe" check --prewarm-std-cache "$Prefix\share\taut\std_meta"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Note: optional std_meta prewarm exited with $LASTEXITCODE; continuing without bundled std_meta."
-            if (Test-Path "$Prefix\share\taut\std_meta") { Remove-Item -Recurse -Force "$Prefix\share\taut\std_meta" }
-          }
-        }
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TautSrc
-        Remove-Item -Force -ErrorAction SilentlyContinue "$env:CARGO_TARGET_DIR\release\taut.exe", "$env:CARGO_TARGET_DIR\release\taut.pdb"
 
-    - name: Save Cargo dependency cache immediately (on Taut source fallback)
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_cargo_cache.outputs.cache-hit != 'true'
+        triple = os.environ["TAUT_TRIPLE"]
+        taut_sha = os.environ["TAUT_SHA"]
+        if triple not in PINNED_STAGE0:
+            raise RuntimeError(f"FAIL-CLOSED: unsupported Stage-0 target triple `{triple}`")
+        archive_name, expected_sha = PINNED_STAGE0[triple]
+        is_win = "windows" in triple
+        bin_name = "taut.exe" if is_win else "taut"
+
+        runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+        cache_dir = runner_temp / "taut-stage0-archive-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cached_arc = cache_dir / archive_name
+        prefix = runner_temp / "taut-prefix"
+        taut_src = runner_temp / "taut-src"
+
+        def sha256_file(path: pathlib.Path) -> str:
+            h = hashlib.sha256()
+            with path.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+
+        if cached_arc.is_file() and sha256_file(cached_arc) != expected_sha:
+            cached_arc.unlink(missing_ok=True)
+
+        if not cached_arc.is_file():
+            url = f"https://github.com/{STAGE0_REPO}/releases/download/{STAGE0_TAG}/{archive_name}"
+            headers = {"User-Agent": "taut-kit-setup-taut-kova/2.0"}
+            token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            tmp_arc = cached_arc.with_suffix(cached_arc.suffix + f".tmp.{os.getpid()}")
+            last_err = None
+            for attempt in range(1, 5):
+                try:
+                    req = urllib.request.Request(url, headers=headers)
+                    with urllib.request.urlopen(req, timeout=120) as resp, tmp_arc.open("wb") as out:
+                        shutil.copyfileobj(resp, out)
+                    tmp_arc.replace(cached_arc)
+                    last_err = None
+                    break
+                except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                    last_err = exc
+                    tmp_arc.unlink(missing_ok=True)
+                    if attempt < 4:
+                        time.sleep(min(2 ** attempt, 10))
+            if last_err is not None:
+                raise RuntimeError(f"failed to download {url}: {last_err}")
+
+        actual_sha = sha256_file(cached_arc)
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"FAIL-CLOSED SHA-256 mismatch for {archive_name}: expected {expected_sha}, got {actual_sha}"
+            )
+
+        def check_member(name: str, root: pathlib.Path) -> None:
+            norm = name.replace("\\", "/")
+            if norm.startswith("/") or ".." in pathlib.Path(norm).parts:
+                raise RuntimeError(f"FAIL-CLOSED archive path traversal: {name!r}")
+            resolved = (root / norm).resolve()
+            if resolved != root and root not in resolved.parents:
+                raise RuntimeError(f"FAIL-CLOSED archive member escapes root: {name!r}")
+
+        if prefix.exists():
+            shutil.rmtree(prefix)
+        (prefix / "bin").mkdir(parents=True, exist_ok=True)
+        (prefix / "share" / "taut").mkdir(parents=True, exist_ok=True)
+
+        with tempfile.TemporaryDirectory(prefix="taut_stage0_unpack_") as td:
+            unpack = pathlib.Path(td).resolve()
+            if archive_name.endswith(".tar.gz"):
+                with tarfile.open(cached_arc, "r:gz") as tf:
+                    members = tf.getmembers()
+                    for m in members:
+                        if m.issym() or m.islnk():
+                            raise RuntimeError(f"FAIL-CLOSED symlink/hardlink in Stage-0 archive: {m.name!r}")
+                        check_member(m.name, unpack)
+                    tf.extractall(path=unpack, members=members)
+            else:
+                with zipfile.ZipFile(cached_arc, "r") as zf:
+                    for info in zf.infolist():
+                        check_member(info.filename, unpack)
+                    zf.extractall(path=unpack)
+
+            found_bin = next((p for p in unpack.rglob(bin_name) if p.is_file() and p.parent.name == "bin"), None)
+            if found_bin is None:
+                raise RuntimeError(f"Stage-0 archive {archive_name} missing bin/{bin_name}")
+            dst_bin = prefix / "bin" / bin_name
+            shutil.copy2(found_bin, dst_bin)
+            if not is_win:
+                dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+        # Fetch exact target taut_sha std/, api/, targets/, skills/, and packages/ (zero Cargo!)
+        if taut_src.exists():
+            shutil.rmtree(taut_src)
+        taut_src.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(taut_src), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(taut_src), "remote", "add", "origin", "https://github.com/taut-lang/taut.git"], check=True)
+        subprocess.run(["git", "-C", str(taut_src), "fetch", "--depth", "1", "origin", taut_sha], check=True)
+        sparse_ok = subprocess.run(
+            ["git", "-C", str(taut_src), "sparse-checkout", "set", "std", "api", "targets", "skills", "packages"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode == 0
+        if not sparse_ok:
+            subprocess.run(["git", "-C", str(taut_src), "sparse-checkout", "disable"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["git", "-C", str(taut_src), "checkout", "-q", "FETCH_HEAD"], check=True)
+
+        std_src = taut_src / "std"
+        if not std_src.is_dir():
+            raise RuntimeError(f"taut@{taut_sha[:12]} checkout missing required `std/` directory")
+        shutil.copytree(std_src, prefix / "share" / "taut" / "std")
+        for extra in ("api", "targets", "skills"):
+            extra_src = taut_src / extra
+            if extra_src.is_dir():
+                shutil.copytree(extra_src, prefix / "share" / "taut" / extra)
+        pkgs_src = taut_src / "packages"
+        if pkgs_src.is_dir():
+            pkgs_dst = prefix / "share" / "taut" / "packages"
+            pkgs_dst.mkdir(parents=True, exist_ok=True)
+            for pkg in ("taut-kernel", "taut-pkg", "taut-polyglot", "taut-evolve", "taut-wasm", "taut-gpu", "taut-compiler"):
+                p_src = pkgs_src / pkg
+                if p_src.is_dir():
+                    shutil.copytree(p_src, pkgs_dst / pkg)
+
+        shutil.rmtree(taut_src, ignore_errors=True)
+
+        env = os.environ.copy()
+        env["TAUT_STD_DIR"] = str((prefix / "share" / "taut" / "std").resolve())
+        subprocess.run([str(dst_bin), "--version"], check=True, env=env)
+
+        if shutil.which("z3") or shutil.which("z3.exe"):
+            std_meta = prefix / "share" / "taut" / "std_meta"
+            rc = subprocess.run(
+                [str(dst_bin), "check", "--prewarm-std-cache", str(std_meta)],
+                env=env,
+            ).returncode
+            if rc != 0 and std_meta.exists():
+                print(f"Note: optional std_meta prewarm exited with {rc}; continuing without bundled std_meta.")
+                shutil.rmtree(std_meta, ignore_errors=True)
+
+        print(f"Assembled taut@{taut_sha[:12]} from frozen Stage-0 ({STAGE0_TAG}, sha256={expected_sha[:16]}...) + exact overlay (0 Cargo)!")
+        PY
+
+    - name: Save frozen Stage-0 archive cache immediately
+      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_stage0_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
-        path: |
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-          ${{ runner.temp }}/taut-cargo-target
-        key: taut-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha_short }}
+        path: ${{ runner.temp }}/taut-stage0-archive-cache
+        key: taut-stage0-v1-v0.6.1-stage0-frozen-${{ steps.meta.outputs.taut_triple }}
 
     - name: Save Taut toolchain cache immediately
       if: steps.taut_cache.outputs.cache-hit != 'true'
@@ -610,7 +697,7 @@ runs:
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v5-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     # =========================================================================
     # 3. Independent Kova Backend (Decoupled Cache -> Nightly Tarball -> Source)
@@ -680,7 +767,7 @@ runs:
           local f
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            if [[ "$f" =~ \.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]] || [[ "$f" =~ (^|/)Cargo\.lock$ ]]; then
+            if [[ "$f" =~ \.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]]; then
               echo "build-affecting file: ${f}"; return 1
             fi
             if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
@@ -826,7 +913,7 @@ runs:
             $paths = @($entry.filename)
             if ($entry.previous_filename) { $paths += $entry.previous_filename }
             foreach ($f in $paths) {
-              if ($f -match '\.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$' -or $f -match '(^|/)Cargo\.lock$') {
+              if ($f -match '\.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$') {
                 return @{ ok = $false; reason = "build-affecting file: $f" }
               }
               if ($f -notmatch '^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$)' -and $f -notmatch '\.md$') {
@@ -1072,7 +1159,7 @@ runs:
           local f
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            if [[ "$f" =~ \.(taut|rs|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]] || [[ "$f" =~ (^|/)Cargo\.lock$ ]]; then
+            if [[ "$f" =~ \.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]]; then
               echo "build-affecting file: ${f}"; return 1
             fi
             if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
