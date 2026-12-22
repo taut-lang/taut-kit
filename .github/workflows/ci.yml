@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   macos-arm64:
     name: macOS ARM64 (Fmt, Verify 7 Pkgs + Shim, Pins 41/41, DocTests, Kova + AOT live=0)
@@ -24,10 +28,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Smoke-Test Prebuilt `taut-lean` Engine (`worker` ping + `verify-file`)
         run: |
@@ -114,10 +119,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Smoke-Test Prebuilt `taut-lean` Engine (`worker` ping + `verify-file`)
         run: |
@@ -220,10 +226,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Smoke-Test Prebuilt `taut-lean` Engine (`worker` ping + `verify-file`)
         run: |
@@ -273,10 +280,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/taut-cache
-          key: taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
+          key: taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-${{ github.sha }}
           restore-keys: |
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-${{ hashFiles('taut.toml') }}-
-            taut-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_sha_short }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-${{ hashFiles('taut.toml') }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.taut_cache_key }}-
+            taut-cache-v3-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Verify, Pins & Native Windows x86_64 Unit Tests
         shell: pwsh
