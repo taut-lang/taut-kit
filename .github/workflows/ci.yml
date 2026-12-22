@@ -60,6 +60,8 @@ jobs:
           taut check kova_kbc
           taut check tests/unit_test.taut
           taut check tests/style_s020_test.taut
+          taut check tests/style_s042_s048_test.taut
+          taut check tests/style_s049_s052_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -69,7 +71,7 @@ jobs:
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP & Idiomatic Style Lint Gate (`lint_style` S001–S048, All Packages & Tools)
+      - name: OOP & Idiomatic Style Lint Gate (`lint_style` S001–S052, All Packages & Tools)
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -167,6 +169,8 @@ jobs:
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages.
           taut check tests/unit_test.taut
           taut check tests/style_s020_test.taut
+          taut check tests/style_s042_s048_test.taut
+          taut check tests/style_s049_s052_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -255,6 +259,8 @@ jobs:
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages.
           taut check tests/unit_test.taut
           taut check tests/style_s020_test.taut
+          taut check tests/style_s042_s048_test.taut
+          taut check tests/style_s049_s052_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -299,6 +305,8 @@ jobs:
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages.
           taut check tests/unit_test.taut; Check-Exit "check unit_test"
           taut check tests/style_s020_test.taut; Check-Exit "check style_s020_test"
+          taut check tests/style_s042_s048_test.taut; Check-Exit "check style_s042_s048_test"
+          taut check tests/style_s049_s052_test.taut; Check-Exit "check style_s049_s052_test"
           taut check tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
           taut check tests/kova_kbc_ssa_view_test.taut; Check-Exit "check kova_kbc_ssa_view_test"
           taut check tests/kbc_v1_contract_test.taut; Check-Exit "check kbc_v1_contract_test"

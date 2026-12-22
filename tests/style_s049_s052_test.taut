@@ -1,0 +1,423 @@
+// tests/style_s049_s052_test.taut — FTDD Positive & Negative Unit Tests for Cross-Ecosystem
+// Guardrail Rules `S049`–`S052` (`wildcard_match`, `hardcoded_posix_path`, `silent_err_swallow`,
+// `missing_resource_drop`), `// @allow(slug: <reason>)` Suppressions, Strict Mode & Path Scoping.
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s049_closed_enum_exhaustiveness() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: Real `kova/backend/emit/rv/emit_rv.taut` pattern (opcode & fcmp wildcard drop)
+    let emit_rv_bad = """pure fn emit_fp(op Int, a0 Int) {
+    match op {
+        target.M_FADD | target.M_FSUB => {}
+        target.M_FCMP_SET => {
+            match a0 {
+                ir.FCMP_OEQ => {}
+                ir.FCMP_OLT => {}
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+"""
+    let f_rv = linter.lint_file_with_path(fid, "backend/emit/rv/emit_rv.taut", emit_rv_bad)
+    assert len(f_rv) == 2
+    assert f_rv[0].rule_id == "S049" && f_rv[0].severity == diag.Severity.Error
+    assert f_rv[1].rule_id == "S049" && f_rv[1].severity == diag.Severity.Error
+
+    // Positive 2: Local enum, leading-dot shorthand enum, qualified imported enum, and multiline `_ \n =>`
+    let enum_bad = """pub enum TargetOs {
+    MacOs
+    Linux
+    Windows
+    Wasm
+}
+pub pure fn os_suffix(os TargetOs) Text {
+    match os {
+        TargetOs.Windows => ".exe"
+        _ => ""
+    }
+}
+pub pure fn dot_arch(a TargetArch) Option[Int] {
+    match a {
+        .Arm64 => Some(1)
+        .X86_64 => Some(2)
+        _
+        => None
+    }
+}
+pub pure fn abi_regs(arch Arch) Int {
+    match arch {
+        Arch.Amd64 => 6
+        Arch.Arm64 => 8
+        _ => 6
+    }
+}
+"""
+    let f_enum = linter.lint_file_with_path(fid, "core/abi.taut", enum_bad)
+    assert len(f_enum) == 3
+    for _, f in f_enum {
+        assert f.rule_id == "S049" && f.severity == diag.Severity.Warning
+    }
+    let f_enum_strict = strict_linter.lint_file_with_path(fid, "core/abi.taut", enum_bad)
+    assert len(f_enum_strict) == 3 && f_enum_strict[0].severity == diag.Severity.Error
+
+    // Positive 3: Empty/missing reason in `// @allow(wildcard_match)` MUST fail closed!
+    let bad_allow = """pub enum Kind { A, B, C }
+pub pure fn k_code(k Kind) Int {
+    match k {
+        Kind.A => 1
+        // @allow(wildcard_match:)
+        _ => 0
+    }
+}
+pub pure fn k_code2(k Kind) Int {
+    match k {
+        Kind.A => 1
+        // @allow(wildcard_match)
+        _ => 0
+    }
+}
+"""
+    let f_bad_allow = linter.lint_file(fid, bad_allow)
+    assert len(f_bad_allow) == 2 && f_bad_allow[0].rule_id == "S049" && f_bad_allow[1].rule_id == "S049"
+
+    // Negative 1: Int, Text, Bool, Option, Result matches + exhaustive enum + postfix `.match(...)`
+    let s049_neg = """pub enum TargetOs {
+    MacOs
+    Linux
+    Windows
+    Wasm
+}
+pub pure fn open_matches(v Int, s Text, b Bool, o Option[Int], r Result[Int, Text], os TargetOs) Int {
+    let a = match v {
+        0 => 1
+        1 => 2
+        _ => 3
+    }
+    let c = match s {
+        "a" => 1
+        "b" => 2
+        _ => 0
+    }
+    let d = match b {
+        true => 1
+        _ => 0
+    }
+    let e = match o {
+        Some(x) => x + 1
+        _ => 0
+    }
+    let g = match r {
+        Ok(x) => x
+        _ => a
+    }
+    let h = match os {
+        TargetOs.MacOs | TargetOs.Linux => 1
+        TargetOs.Windows => 2
+        TargetOs.Wasm => 3
+    }
+    let m = if os.match(TargetOs.MacOs | TargetOs.Linux) { 1 } else { 0 }
+    a + c + d + e + g + h + m
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "core/abi.taut", s049_neg)) == 0
+
+    // Negative 2: Explicitly annotated `// @allow(wildcard_match: <reason>)` (prev line, same line, or match line)
+    let s049_annotated = """pub enum Color { Red, Green, Blue }
+pub pure fn color_tag(c Color) Int {
+    match c {
+        Color.Red => 1
+        // @allow(wildcard_match: non-red colors map to fallback 0)
+        _ => 0
+    }
+}
+pub pure fn color_tag2(c Color) Int {
+    match c {
+        Color.Red => 1
+        _ => 0 // @allow(wildcard_match: inline justification)
+    }
+}
+pub pure fn color_tag3(c Color) Int {
+    // @allow(S049: match-level fallback justification)
+    match c {
+        Color.Red => 1
+        _ => 0
+    }
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "backend/emit/rv/emit_rv.taut", s049_annotated)) == 0
+
+    // Positive 4: Cross-file package enum (`enum` declared in file 0, unannotated `_ =>` in file 1)
+    let cross_e0 = "pub enum WireKind { IntVal, StrVal, BytesVal }\n"
+    let cross_e1 = "pub pure fn wire_tag(w WireKind) Int {\n    match w {\n        IntVal => 1\n        _ => 0\n    }\n}\n"
+    let f_cross49 = linter.lint_package_with_paths(
+        [diag.FileId.from(0), diag.FileId.from(1)],
+        ["proto/wire.taut", "proto/decode.taut"],
+        [cross_e0, cross_e1],
+    )
+    assert len(f_cross49) == 1 && f_cross49[0].rule_id == "S049"
+
+    // Negative 3: Test files & inline `@test fn` skipped
+    assert len(linter.lint_file_with_path(fid, "tests/emit_rv_test.taut", emit_rv_bad)) == 0
+    let inline_test_src = """pub enum Mode { Fast, Slow, Safe }
+@test
+fn test_mode_wildcard() {
+    let m = Mode.Fast
+    match m {
+        Mode.Fast => {}
+        _ => { assert false }
+    }
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "core/mode.taut", inline_test_src)) == 0
+}
+
+@test
+fn test_style_s050_hardcoded_posix_paths() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive: hardcoded `/tmp/`, `/tmp`, `/bin/sh`, `/usr/include`, `/Library/Developer`
+    let s050_pos = """pub fn bad_paths(h Text) List[Text] {
+    let a = "/tmp/" ++ h
+    let b = f"/tmp/kova_leaf_mc_{h}.smt2"
+    let c = "/bin/sh"
+    let d = "/usr/include/stdio.h"
+    let e = "/Library/Developer/CommandLineTools/SDKs"
+    let g = "/tmp"
+    let k = c"/tmp/sock"
+    discard k
+    [a, b, c, d, e, g]
+}
+"""
+    let f50 = linter.lint_file_with_path(fid, "driver/lean_verify.taut", s050_pos)
+    assert len(f50) == 7
+    for _, f in f50 {
+        assert f.rule_id == "S050" && f.severity == diag.Severity.Warning
+    }
+    let f50_strict = strict_linter.lint_file_with_path(fid, "driver/lean_verify.taut", s050_pos)
+    assert len(f50_strict) == 7 && f50_strict[0].severity == diag.Severity.Error
+
+    // Negative: comments, URLs, mid-sentence docs, `@allow(hardcoded_posix_path: ...)`, `@cfg`/`@target` OS guards, PAL/test files
+    let s050_neg = """// Never hardcode "/tmp/" or "/bin/sh" or "/usr/include" or "/Library/Developer"
+/* Block comment: "/tmp/x" "/bin/sh" */
+pub fn safe_strings() List[Text] {
+    let url = "https://example.com/tmp/file"
+    let msg = "cannot run because `/bin/sh` is unavailable"
+    // @allow(hardcoded_posix_path: explicit documented fallback)
+    let ok1 = "/tmp/documented"
+    let ok2 = "/bin/sh" // @allow(hardcoded_posix_path: inline documented fallback)
+    [url, msg, ok1, ok2]
+}
+@target(os = "macos")
+pub fn macos_sdk_root() Text {
+    "/Library/Developer/CommandLineTools"
+}
+@cfg(os = "linux")
+pub fn linux_inc_root() Text {
+    "/usr/include"
+}
+@test
+fn test_posix_helper() {
+    let p = "/tmp/test_case"
+    discard p
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "driver/lean_verify.taut", s050_neg)) == 0
+    assert len(linter.lint_file_with_path(fid, "platform/pal_posix.taut", s050_pos)) == 0
+    assert len(linter.lint_file_with_path(fid, "tests/posix_test.taut", s050_pos)) == 0
+}
+
+@test
+fn test_style_s051_fail_closed_error_boundaries() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive: silent `Err(_) =>` bare defaults (`0`, `-1`, `""`, `false`, `[]`, `Bytes.new(0)`, bare enum) + `panic(`
+    let s051_pos = """pub fn bad_boundaries(r1 Result[Int, Text], r2 Result[Text, Text], r3 Result[Bool, Text], r4 Result[List[Int], Text], r5 Result[Bytes, Text], r6 Result[ValTy, Text]) {
+    let a = match r1 { Ok(v) => v, Err(_) => 0 }
+    let b = match r1 { Ok(v) => v, Err(_) => -1 }
+    let c = match r2 { Ok(v) => v, Err(_) => "" }
+    let d = match r3 { Ok(v) => v, Err(_) => false }
+    let e = match r4 { Ok(v) => v, Err(_) => [] }
+    let g = match r5 { Ok(v) => v, Err(_) => Bytes.new(0) }
+    let h = match r6 { Ok(v) => v, Err(_) => ValI64 }
+    let k = match r6 { Ok(v) => v, Result.Err(_) => .ValI64 }
+    let m = match r1 { Ok(v) => v, Err(_) => { return } }
+    if a < 0 { panic("unexpected negative") }
+    discard b; discard c; discard d; discard e; discard g; discard h; discard k; discard m
+}
+pub fn bad_braced_ret(r Result[Int, Text]) Int {
+    match r {
+        Ok(v) => v
+        Err(_) => { return 0 }
+    }
+}
+"""
+    let f51 = linter.lint_file_with_path(fid, "jit/kbc_builder.taut", s051_pos)
+    assert len(f51) == 10
+    for _, f in f51 {
+        assert f.rule_id == "S051" && f.severity == diag.Severity.Warning
+    }
+    let f51_strict = strict_linter.lint_file_with_path(fid, "jit/kbc_builder.taut", s051_pos)
+    assert len(f51_strict) == 10 && f51_strict[0].severity == diag.Severity.Error
+
+    // Positive: wrong slug (`@allow(panic: ...)` on `Err(_) => 0`) MUST NOT suppress!
+    let wrong_slug = """pub fn bad_slug(r Result[Int, Text]) Int {
+    match r {
+        Ok(v) => v
+        // @allow(panic: wrong suppression slug)
+        Err(_) => 0
+    }
+}
+"""
+    let f_ws = linter.lint_file_with_path(fid, "jit/kbc_builder.taut", wrong_slug)
+    assert len(f_ws) == 1 && f_ws[0].rule_id == "S051"
+
+    // Negative: `Err(_) => None`, error propagation, real computation, empty `{}` side-effect, annotated, method `.panic()`, tests
+    let s051_neg = """pub fn clean_boundaries(r Result[Int, Text], fallback Int) Option[Int] {
+    let a = match r {
+        Ok(v) => Some(v)
+        Err(_) => None
+    }
+    let b = match r {
+        Ok(v) => v
+        Err(_) => fallback
+    }
+    let c = match r {
+        Ok(v) => v
+        // @allow(silent_err_swallow: error recorded on builder state)
+        Err(_) => -1
+    }
+    if b < 0 {
+        // @allow(panic: unreachable invariant guarded by verifier)
+        panic("impossible")
+    }
+    discard c
+    a
+}
+@test
+fn test_allows_panic_and_err() {
+    let x = match r { Ok(v) => v, Err(_) => 0 }
+    if x < 0 { panic("test") }
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "jit/kbc_builder.taut", s051_neg)) == 0
+    assert len(linter.lint_file_with_path(fid, "tests/kbc_test.taut", s051_pos)) == 0
+}
+
+@test
+fn test_style_s052_raii_resource_drop_and_rule_filters() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: `LibKova`-style record holding `DlHandle` + `.close(...)` without `impl ops.Drop`
+    let libkova_bad = """pub record LibKova {
+    handle DlHandle
+    path   Text
+}
+impl LibKova {
+    pub fn close(self) {
+        discard self.handle
+    }
+}
+"""
+    let f52_a = linter.lint_file_with_path(fid, "kova_sdk/libkova_ffi.taut", libkova_bad)
+    assert len(f52_a) == 1 && f52_a[0].rule_id == "S052" && f52_a[0].severity == diag.Severity.Warning
+    assert f52_a[0].message.contains("LibKova")
+    assert strict_linter.lint_file_with_path(
+        fid,
+        "kova_sdk/libkova_ffi.taut",
+        libkova_bad
+    )[0].severity == diag.Severity.Error
+
+    // Positive 2: `HttpConn` (`fd`) + `LinearMemory` (`shared_handle`) without `impl ops.Drop`
+    let handles_bad = """pub record HttpConn {
+    pub fd Int
+}
+impl HttpConn {
+    pub fn close(self) {}
+}
+pub record LinearMemory {
+    pub shared_handle Int
+}
+impl LinearMemory {
+    pub fn close(inout self) {}
+}
+"""
+    let f52_b = linter.lint_file_with_path(fid, "net/http.taut", handles_bad)
+    assert len(f52_b) == 2 && f52_b[0].rule_id == "S052" && f52_b[1].rule_id == "S052"
+
+    // Positive 3: Cross-file package (`record` in file 0, `impl` with `.close()` in file 1, no `Drop`)
+    let f52_pkg = linter.lint_package_with_paths(
+        [diag.FileId.from(0), diag.FileId.from(1)],
+        ["net/conn.taut", "net/conn_ops.taut"],
+        ["pub record SockConn { pub socket_fd Int }\n", "impl SockConn { pub fn close(self) {} }\n"],
+    )
+    assert len(f52_pkg) == 1 && f52_pkg[0].rule_id == "S052" && f52_pkg[0].message.contains("SockConn")
+
+    // Negative: has `impl ops.Drop`, is `@linear`, lacks `.close()`, lacks handle field, or annotated `// @allow(missing_resource_drop: ...)`
+    let s052_neg = """pub record GoodLib {
+    handle DlHandle
+}
+impl GoodLib {
+    pub fn close(self) {}
+}
+impl ops.Drop for GoodLib {
+    fn drop(inout self) {
+        self.close()
+    }
+}
+
+@linear
+pub record LinearMem {
+    handle DlHandle
+}
+impl LinearMem {
+    pub fn close(self) {}
+}
+
+pub record HandleView {
+    handle DlHandle
+}
+impl HandleView {
+    pub pure fn is_valid(self) Bool { true }
+}
+
+pub record LogicalSession {
+    name Text
+}
+impl LogicalSession {
+    pub fn close(self) {}
+}
+
+// @allow(missing_resource_drop: process-lifetime singleton handle)
+pub record ImmortalLib {
+    dl_handle DlHandle
+}
+impl ImmortalLib {
+    pub fn close(self) {}
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "kova_sdk/libkova_ffi.taut", s052_neg)) == 0
+    assert len(linter.lint_file_with_path(fid, "tests/libkova_test.taut", libkova_bad)) == 0
+
+    // Rule filter & `--allow` integration for S049..S052
+    assert fmt_lint.StyleLinter.from_rule_filter(["S049", "S050", "S051", "S052"]).is_ok()
+    match linter.with_allow(["wildcard_match", "hardcoded_posix_path", "silent_err_swallow", "missing_resource_drop"]) {
+        Ok(relaxed) => {
+            assert len(relaxed.lint_file_with_path(fid, "kova_sdk/libkova_ffi.taut", libkova_bad)) == 0
+        }
+        Err(_) => { assert false }
+    }
+}

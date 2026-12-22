@@ -1,0 +1,887 @@
+// fmt_lint/style_guardrails_match.taut — Cross-Ecosystem Guardrail Helpers & Closed-Enum
+// Exhaustiveness Guard (`S049` / `wildcard_match`).
+//
+// Provides shared path/span helpers (`sl_is_test_file_path`, `sl_collect_test_fn_spans`,
+// `sl_collect_posix_guarded_spans`, `sl_extract_match_arms`) and package-wide `S049` analysis.
+
+import diag
+import std.collections
+import std.text
+
+pure fn sl_norm_path_slashes(raw Text) Text {
+    let tb = text.TextBuilder.new()
+    let n = raw.len()
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = raw.byte_at(i)
+        if b == 92 {
+            tb.push_byte(47)
+        } else {
+            tb.push_byte(b)
+        }
+        i += 1
+    }
+    tb.finish()
+}
+
+pure fn sl_is_test_file_path(file_path Text) Bool {
+    if file_path.is_empty() {
+        return false
+    }
+    let norm = sl_norm_path_slashes(file_path)
+    let parts = norm.split("/")
+    let np = len(parts)
+    if np == 0 {
+        return false
+    }
+    let fname = parts[np - 1]
+    if fname.ends_with("_test.taut") || fname.starts_with("test_") || fname == "tests.taut" {
+        return true
+    }
+    var i = 0
+    while i + 1 < np && i < 1000000 {
+        if parts[i].match(
+            "tests" | "test" | "tck" | "bench" | "benchmarks" | "examples" | "example" | "fixtures"
+        ) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pure fn sl_is_pal_os_file_path(file_path Text) Bool {
+    if file_path.is_empty() {
+        return false
+    }
+    let norm = sl_norm_path_slashes(file_path)
+    if norm.contains("/pal/") || norm.starts_with("pal/") {
+        return true
+    }
+    norm.ends_with("_posix.taut")
+        || norm.ends_with("_unix.taut")
+        || norm.ends_with("_linux.taut")
+        || norm.ends_with("_macos.taut")
+        || norm.ends_with("_darwin.taut")
+        || norm.ends_with("/pal_posix.taut")
+        || norm.ends_with("/pal_unix.taut")
+        || norm == "pal_posix.taut"
+        || norm == "pal_unix.taut"
+}
+
+pure fn sl_is_compiler_domain_path(file_path Text) Bool {
+    if file_path.is_empty() {
+        return false
+    }
+    let norm = sl_norm_path_slashes(file_path)
+    for _, seg in norm.split("/") {
+        if seg.match(
+            "verify"
+            | "mir"
+            | "ir"
+            | "emit"
+            | "codegen"
+            | "sema"
+            | "opt"
+            | "vm"
+            | "engine"
+            | "backend"
+            | "compiler"
+            | "lean_kernel"
+            | "mod_simt"
+            | "arch"
+            | "kova_sdk"
+        ) {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_is_soundness_compiler_path(file_path Text) Bool {
+    if file_path.is_empty() {
+        return false
+    }
+    let norm = sl_norm_path_slashes(file_path)
+    for _, seg in norm.split("/") {
+        if seg.match("verify" | "mir" | "emit" | "codegen" | "lean_kernel" | "mod_simt") {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_is_pascal_ident(s Text) Bool {
+    let n = s.len()
+    if n < 2 || !sl_is_ascii_upper(s.byte_at(0)) {
+        return false
+    }
+    var has_lower = false
+    var i = 1
+    while i < n && i < 256 {
+        let b = s.byte_at(i)
+        if b >= 97 && b <= 122 {
+            has_lower = true
+            break
+        }
+        i += 1
+    }
+    has_lower
+}
+
+pure fn sl_is_all_caps_const(s Text) Bool {
+    let n = s.len()
+    if n < 3 || !sl_is_ascii_upper(s.byte_at(0)) {
+        return false
+    }
+    var has_us = false
+    var i = 0
+    while i < n && i < 256 {
+        let b = s.byte_at(i)
+        if b == 95 {
+            has_us = true
+        } else if !((b >= 65 && b <= 90) || (b >= 48 && b <= 57)) {
+            return false
+        }
+        i += 1
+    }
+    has_us
+}
+
+pure fn sl_is_opcode_tag_const(s Text) Bool {
+    if !sl_is_all_caps_const(s) {
+        return false
+    }
+    s.starts_with("M_")
+        || s.starts_with("OP_")
+        || s.starts_with("K_OP_")
+        || s.starts_with("K_TY_")
+        || s.starts_with("K_ICMP_")
+        || s.starts_with("K_FCMP_")
+        || s.starts_with("K_INTRIN_")
+        || s.starts_with("TY_")
+        || s.starts_with("FCMP_")
+        || s.starts_with("ICMP_")
+        || s.starts_with("MIR_")
+        || s.starts_with("KIR_")
+        || s.starts_with("IR_")
+        || s.starts_with("WASM_")
+        || s.starts_with("SIMD_")
+        || s.starts_with("CC_")
+}
+
+pure fn sl_is_known_compiler_enum(name Text) Bool {
+    name.match(
+        "ExprKind"
+        | "StmtKind"
+        | "TyKind"
+        | "DeclKind"
+        | "MirOpKind"
+        | "MirTermKind"
+        | "MirTypeKind"
+        | "BinOpKind"
+        | "UnOpKind"
+        | "AssignOpKind"
+        | "PatKind"
+        | "TypeKind"
+        | "AliasKind"
+        | "CowMutMode"
+        | "ClauseStatus"
+        | "ClauseKind"
+        | "FnClauseKind"
+        | "PrecondKind"
+        | "DiagCode"
+        | "ProofTier"
+        | "SymKind"
+        | "LinearState"
+        | "GatePolarity"
+        | "L0BvOp"
+        | "Arch"
+        | "KirType"
+        | "KirOp"
+        | "TargetOs"
+        | "TargetArch"
+        | "ObjectFormat"
+        | "JitTier"
+        | "KovaTargetId"
+        | "KovaOptLevel"
+        | "LibKovaStatus"
+        | "KbcType"
+        | "SuspendEffect"
+        | "CoroModel"
+        | "Severity"
+        | "JsonValue"
+    )
+}
+
+pure fn sl_find_item_body_end(toks List[StyleToken], attr_end_idx Int) Int {
+    let nt = len(toks)
+    var scan = attr_end_idx
+    // Skip any subsequent stacked attributes `@...(...)`
+    while scan < nt && scan < 1000000000 && toks[scan].text == "@" {
+        scan += 1
+        while scan < nt && scan < 1000000000
+            && (toks[scan].kind == STK_IDENT || toks[scan].text == ".") {
+            scan += 1
+        }
+        if scan < nt && toks[scan].text == "(" {
+            let rp = sl_find_matching(toks, scan, "(", ")")
+            if rp > scan {
+                scan = rp + 1
+            } else {
+                break
+            }
+        }
+    }
+    var pd = 0
+    var bd = 0
+    while scan < nt && scan < 1000000000 {
+        let t = toks[scan].text
+        if t == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if t == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if t == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if t == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if t == "{" && pd == 0 && bd == 0 {
+            let cb = sl_find_matching(toks, scan, "{", "}")
+            if cb > scan {
+                return toks[cb].end
+            }
+            return toks[scan].end
+        } else if t == ";" && pd == 0 && bd == 0 {
+            return toks[scan].end
+        }
+        scan += 1
+    }
+    if attr_end_idx > 0 && attr_end_idx <= nt {
+        toks[attr_end_idx - 1].end
+    } else {
+        0
+    }
+}
+
+pure fn sl_collect_test_fn_spans(toks List[StyleToken]) List[SpanPair] {
+    var out List[SpanPair] = []
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && tk == "@" && i + 1 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "test" {
+            let end_idx = if i + 2 < nt && toks[i + 2].text == "(" {
+                let rp = sl_find_matching(toks, i + 2, "(", ")")
+                if rp > i + 2 { rp + 1 } else { i + 2 }
+            } else {
+                i + 2
+            }
+            let body_end = sl_find_item_body_end(toks, end_idx)
+            if body_end >= toks[i].start {
+                out.push(SpanPair { start = toks[i].start, end = body_end })
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+    out
+}
+
+pure fn sl_collect_posix_guarded_spans(toks List[StyleToken]) List[SpanPair] {
+    var out List[SpanPair] = []
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && tk == "@" && i + 2 < nt
+            && toks[i + 1].kind == STK_IDENT
+            && toks[i + 1].text.match("cfg" | "target")
+            && toks[i + 2].text == "(" {
+            let rp = sl_find_matching(toks, i + 2, "(", ")")
+            if rp > i + 2 {
+                var is_posix_os = false
+                var k = i + 3
+                while k + 2 < rp && k < 1000000000 {
+                    if toks[k].kind == STK_IDENT && toks[k].text == "os" && toks[k + 1].text == "="
+                        && toks[k + 2].kind == STK_STR {
+                        let os_lit = toks[k + 2].text
+                        if os_lit.match("\"macos\"" | "\"linux\"" | "\"unix\"" | "\"darwin\"" | "\"freebsd\"") {
+                            is_posix_os = true
+                            break
+                        }
+                    }
+                    k += 1
+                }
+                if is_posix_os {
+                    let body_end = sl_find_item_body_end(toks, rp + 1)
+                    if body_end >= toks[i].start {
+                        out.push(SpanPair { start = toks[i].start, end = body_end })
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+    out
+}
+
+record MatchArmInfo {
+    pat_start Int
+    pat_end   Int
+    arrow_idx Int
+}
+
+pure fn sl_collect_pattern_backwards(toks List[StyleToken], seg_start Int, end_excl Int) Int {
+    var idx = end_excl - 1
+    var need_connector = false
+    while idx >= seg_start {
+        let tok = toks[idx]
+        let tk = tok.text
+        if tk.match("," | ";" | "{" | "}" | "=>") {
+            break
+        }
+        if tk.match(")" | "]") {
+            if need_connector {
+                break
+            }
+            let close_ch = tk
+            let open_ch = if close_ch == ")" { "(" } else { "[" }
+            var d = 1
+            idx -= 1
+            while idx >= seg_start && d > 0 {
+                if toks[idx].text == close_ch {
+                    if d < 1000000 { d += 1 }
+                } else if toks[idx].text == open_ch {
+                    d -= 1
+                }
+                idx -= 1
+            }
+            need_connector = false
+            continue
+        }
+        if tk == "|" {
+            need_connector = false
+            idx -= 1
+            continue
+        }
+        if tk == "." {
+            // Keep leading `.Variant` shorthand without eating tokens from a previous comma-less arm body.
+            let prev_is_same_line_ident = idx > seg_start
+                && toks[idx - 1].kind == STK_IDENT
+                && toks[idx - 1].line == tok.line
+            let prev_is_pipe = idx > seg_start && toks[idx - 1].text == "|"
+            idx -= 1
+            need_connector = false
+            if !prev_is_same_line_ident && !prev_is_pipe {
+                break
+            }
+            continue
+        }
+        if tok.kind.match(STK_IDENT | STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_FLOAT | STK_STR |
+            STK_BYTE_LIT) {
+            if need_connector {
+                break
+            }
+            if tok.kind == STK_IDENT && tk.match("if" | "else" | "return" | "let" | "var" | "discard" | "match") {
+                break
+            }
+            need_connector = true
+            idx -= 1
+            continue
+        }
+        if tk == "-" && need_connector {
+            // Optional unary minus on integer pattern literal like `-1 =>`
+            if idx + 1 < end_excl && toks[idx + 1].kind.match(STK_DEC_INT | STK_HEX_INT) {
+                idx -= 1
+                continue
+            }
+        }
+        if tk.match(".." | "..=") {
+            need_connector = false
+            idx -= 1
+            continue
+        }
+        break
+    }
+    idx + 1
+}
+
+pure fn sl_push_arm_info(
+    toks List[StyleToken],
+    seg_start Int,
+    arrow_idx Int,
+    inout arms List[MatchArmInfo],
+) {
+    var pat_end = arrow_idx
+    var pat_start = sl_collect_pattern_backwards(toks, seg_start, pat_end)
+
+    // Handle optional arm `if <guard>` clause immediately before `=>`:
+    // if scanning backwards stopped on `if` or a guard operator, step back to the `if` and re-collect.
+    if pat_start > seg_start && pat_start <= arrow_idx {
+        let stop_tok = toks[pat_start - 1]
+        if stop_tok.kind == STK_IDENT && stop_tok.text == "if" {
+            let preceded_by_else = pat_start - 2 >= seg_start && toks[pat_start - 2].text == "else"
+            if !preceded_by_else {
+                pat_end = pat_start - 1
+                pat_start = sl_collect_pattern_backwards(toks, seg_start, pat_end)
+            }
+        } else if stop_tok.kind == STK_PUNCT
+            && !stop_tok.text.match("," | ";" | "{" | "}" | "=>")
+            && stop_tok.line == toks[arrow_idx].line {
+            var q = pat_start - 1
+            var pd = 0
+            var bd = 0
+            var cd = 0
+            while q >= seg_start {
+                let qt = toks[q].text
+                if qt == ")" {
+                    if pd < 1000000 { pd += 1 }
+                } else if qt == "(" {
+                    if pd > 0 { pd -= 1 } else { break }
+                } else if qt == "]" {
+                    if bd < 1000000 { bd += 1 }
+                } else if qt == "[" {
+                    if bd > 0 { bd -= 1 } else { break }
+                } else if qt == "}" {
+                    if cd < 1000000 { cd += 1 }
+                } else if qt == "{" {
+                    if cd > 0 { cd -= 1 } else { break }
+                } else if pd == 0 && bd == 0 && cd == 0 {
+                    if qt.match("," | ";" | "=>") {
+                        break
+                    }
+                    if toks[q].kind == STK_IDENT && qt == "if" {
+                        let prec_else = q > seg_start && toks[q - 1].text == "else"
+                        if !prec_else {
+                            pat_end = q
+                            pat_start = sl_collect_pattern_backwards(toks, seg_start, pat_end)
+                        }
+                        break
+                    }
+                }
+                q -= 1
+            }
+        }
+    }
+
+    arms.push(MatchArmInfo { pat_start, pat_end, arrow_idx })
+}
+
+pure fn sl_extract_match_arms(toks List[StyleToken], lb Int, rb Int) List[MatchArmInfo] {
+    var arms List[MatchArmInfo] = []
+    var depth = 0
+    var pd = 0
+    var bd = 0
+    var seg_start = lb + 1
+    var pos = lb
+    while pos <= rb && pos < len(toks) && pos < 1000000000 {
+        let tk = toks[pos].text
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            depth -= 1
+            if depth == 0 {
+                break
+            }
+        } else if depth == 1 {
+            if tk == "(" {
+                if pd < 1000000 { pd += 1 }
+            } else if tk == ")" {
+                if pd > 0 { pd -= 1 }
+            } else if tk == "[" {
+                if bd < 1000000 { bd += 1 }
+            } else if tk == "]" {
+                if bd > 0 { bd -= 1 }
+            } else if pd == 0 && bd == 0 && tk == "=>" {
+                sl_push_arm_info(toks, seg_start, pos, arms)
+                seg_start = pos + 1
+            }
+        }
+        pos += 1
+    }
+    arms
+}
+
+pure fn sl_find_match_open_brace(toks List[StyleToken], match_idx Int) Int {
+    let nt = len(toks)
+    // Skip postfix `x.match(Pat)` calls
+    if match_idx + 1 < nt && toks[match_idx + 1].text == "(" {
+        return -1
+    }
+    let is_postfix_block = match_idx > 0 && toks[match_idx - 1].text == "."
+    if is_postfix_block {
+        if match_idx + 1 < nt && toks[match_idx + 1].text == "{" {
+            return match_idx + 1
+        }
+        return -1
+    }
+    var k = match_idx + 1
+    var pd = 0
+    var bd = 0
+    while k < nt && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 } else { return -1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 } else { return -1 }
+        } else if pd == 0 && bd == 0 && tk == "{" {
+            return k
+        } else if pd == 0 && bd == 0 && tk.match(";" | "}") {
+            return -1
+        }
+        k += 1
+    }
+    -1
+}
+
+pure fn sl_collect_package_enums(
+    toks List[StyleToken],
+    inout enum_names collections.Set[Text],
+    inout variant_names collections.Set[Text],
+) {
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "enum" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+            let ename = toks[i + 1].text
+            if !ename.match("Option" | "Result") {
+                enum_names.insert(ename)
+                var p = i + 2
+                while p < nt && p < 1000000000 && toks[p].text != "{" && toks[p].text != ";" {
+                    p += 1
+                }
+                if p < nt && toks[p].text == "{" {
+                    let rb = sl_find_matching(toks, p, "{", "}")
+                    if rb > p {
+                        var k = p + 1
+                        var inner_pd = 0
+                        var inner_bd = 0
+                        var at_variant_pos = true
+                        while k < rb && k < 1000000000 {
+                            let vt = toks[k].text
+                            if inner_pd == 0 && inner_bd == 0 && at_variant_pos
+                                && toks[k].kind == STK_IDENT && sl_is_ascii_upper(vt.byte_at(0))
+                                && !vt.match("Some" | "None" | "Ok" | "Err") {
+                                variant_names.insert(vt)
+                                at_variant_pos = false
+                            } else if vt == "(" {
+                                if inner_pd < 1000000 { inner_pd += 1 }
+                            } else if vt == ")" {
+                                if inner_pd > 0 { inner_pd -= 1 }
+                            } else if vt == "[" {
+                                if inner_bd < 1000000 { inner_bd += 1 }
+                            } else if vt == "]" {
+                                if inner_bd > 0 { inner_bd -= 1 }
+                            } else if inner_pd == 0 && inner_bd == 0 && vt == "," {
+                                at_variant_pos = true
+                            }
+                            if k + 1 < rb && inner_pd == 0 && inner_bd == 0 && toks[k + 1].line > toks[k].line {
+                                at_variant_pos = true
+                            }
+                            k += 1
+                        }
+                        i = rb + 1
+                        continue
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_collect_enum_typed_vars(
+    toks List[StyleToken],
+    enum_names collections.Set[Text],
+    inout vars collections.Set[Text],
+) {
+    let nt = len(toks)
+    var i = 0
+    while i + 1 < nt && i < 1000000000 {
+        if toks[i].kind == STK_IDENT && toks[i].line == toks[i + 1].line {
+            let vname = toks[i].text
+            if !sl_is_non_type_pred_kw(vname) && !sl_is_ascii_upper(vname.byte_at(0)) {
+                var ty_idx = i + 1
+                if ty_idx + 2 < nt && toks[ty_idx].kind == STK_IDENT && toks[ty_idx + 1].text == "."
+                    && toks[ty_idx + 2].kind == STK_IDENT {
+                    ty_idx += 2
+                }
+                if ty_idx < nt && toks[ty_idx].kind == STK_IDENT {
+                    let tname = toks[ty_idx].text
+                    if enum_names.contains(tname) || sl_is_known_compiler_enum(tname) {
+                        vars.insert(vname)
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_arm_top_level_wildcard_tok(toks List[StyleToken], arm MatchArmInfo) Int {
+    var pd = 0
+    var bd = 0
+    var k = arm.pat_start
+    while k < arm.pat_end && k < len(toks) && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if pd == 0 && bd == 0 && toks[k].kind == STK_IDENT && tk == "_" {
+            return k
+        }
+        k += 1
+    }
+    -1
+}
+
+pure fn sl_classify_match_as_closed_enum(
+    toks List[StyleToken],
+    match_idx Int,
+    lb Int,
+    arms List[MatchArmInfo],
+    enum_names collections.Set[Text],
+    variant_names collections.Set[Text],
+    enum_vars collections.Set[Text],
+    is_compiler_path Bool,
+) Bool {
+    var has_closed_enum_arm = false
+    var opcode_const_arms = 0
+    var all_caps_arms = 0
+    var has_non_wildcard_arm = false
+
+    for _, arm in arms {
+        var pd = 0
+        var bd = 0
+        var k = arm.pat_start
+        while k < arm.pat_end && k < len(toks) && k < 1000000000 {
+            let tk = toks[k].text
+            if tk == "(" {
+                if pd < 1000000 { pd += 1 }
+                k += 1
+                continue
+            }
+            if tk == ")" {
+                if pd > 0 { pd -= 1 }
+                k += 1
+                continue
+            }
+            if tk == "[" {
+                if bd < 1000000 { bd += 1 }
+                k += 1
+                continue
+            }
+            if tk == "]" {
+                if bd > 0 { bd -= 1 }
+                k += 1
+                continue
+            }
+            if pd > 0 || bd > 0 {
+                k += 1
+                continue
+            }
+            if tk == "|" || (toks[k].kind == STK_IDENT && tk == "_") {
+                k += 1
+                continue
+            }
+            has_non_wildcard_arm = true
+
+            // Leading-dot shorthand `.Variant` (excluding `.Some`/`.None`/`.Ok`/`.Err`)
+            if tk == "." && k + 1 < arm.pat_end && toks[k + 1].kind == STK_IDENT {
+                let v = toks[k + 1].text
+                if sl_is_ascii_upper(v.byte_at(0)) && !v.match("Some" | "None" | "Ok" | "Err") {
+                    has_closed_enum_arm = true
+                }
+                k += 2
+                continue
+            }
+
+            if toks[k].kind == STK_IDENT {
+                // Qualified `Enum.Variant` or `pkg.Enum.Variant` or `pkg.CONST`
+                if k + 2 < arm.pat_end && toks[k + 1].text == "." && toks[k + 2].kind == STK_IDENT {
+                    let seg1 = tk
+                    let seg2 = toks[k + 2].text
+                    if k + 4 < arm.pat_end && toks[k + 3].text == "." && toks[k + 4].kind == STK_IDENT {
+                        let seg3 = toks[k + 4].text
+                        if !seg2.match("Option" | "Result")
+                            && (enum_names.contains(seg2)
+                            || sl_is_known_compiler_enum(seg2)
+                            || (sl_is_pascal_ident(seg2) && sl_is_pascal_ident(seg3))) {
+                            has_closed_enum_arm = true
+                        }
+                        k += 5
+                        continue
+                    }
+                    if !seg1.match("Option" | "Result")
+                        && (enum_names.contains(seg1)
+                        || sl_is_known_compiler_enum(seg1)
+                        || (sl_is_pascal_ident(seg1) && sl_is_pascal_ident(seg2))) {
+                        has_closed_enum_arm = true
+                    } else if sl_is_opcode_tag_const(seg2) {
+                        if opcode_const_arms < 1000000 { opcode_const_arms += 1 }
+                    } else if sl_is_all_caps_const(seg2) {
+                        if all_caps_arms < 1000000 { all_caps_arms += 1 }
+                    }
+                    k += 3
+                    continue
+                }
+                if !tk.match("Some" | "None" | "Ok" | "Err" | "true" | "false") {
+                    if enum_names.contains(tk) || variant_names.contains(tk) || sl_is_known_compiler_enum(tk) {
+                        has_closed_enum_arm = true
+                    } else if sl_is_opcode_tag_const(tk) {
+                        if opcode_const_arms < 1000000 { opcode_const_arms += 1 }
+                    } else if sl_is_all_caps_const(tk) {
+                        if all_caps_arms < 1000000 { all_caps_arms += 1 }
+                    }
+                }
+            }
+            k += 1
+        }
+    }
+
+    if has_closed_enum_arm || opcode_const_arms >= 2 {
+        return true
+    }
+    if is_compiler_path && all_caps_arms >= 2 {
+        return true
+    }
+    // Wildcard-only match on a locally known enum-typed variable (e.g. `match k { _ => ... }`)
+    if !has_non_wildcard_arm && lb == match_idx + 2 && toks[match_idx + 1].kind == STK_IDENT {
+        if enum_vars.contains(toks[match_idx + 1].text) {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_check_s049_package(
+    file_ids List[diag.FileId],
+    file_paths List[Text],
+    sources List[Text],
+    n Int,
+    strict Bool,
+    inout findings List[LintFinding],
+) {
+    var enum_names = collections.Set[Text].new()
+    var variant_names = collections.Set[Text].new()
+    var all_lex List[LexOutput] = []
+
+    var fi = 0
+    while fi < n && fi < 1000000 {
+        let lexed = sl_lex(sources[fi])
+        sl_collect_package_enums(lexed.tokens, enum_names, variant_names)
+        all_lex.push(lexed)
+        fi += 1
+    }
+
+    var idx = 0
+    while idx < n && idx < 1000000 {
+        let fpath = if idx < len(file_paths) { file_paths[idx] } else { "" }
+        if sl_is_test_file_path(fpath) {
+            idx += 1
+            continue
+        }
+        let fid = file_ids[idx].raw()
+        let src = sources[idx]
+        let lexed = all_lex[idx]
+        let toks = lexed.tokens
+        let c_allows = lexed.comment_allow
+        let r_allows = sl_collect_attr_allows(toks, src.len())
+        let test_spans = sl_collect_test_fn_spans(toks)
+        let is_compiler = sl_is_compiler_domain_path(fpath)
+        let is_soundness = sl_is_soundness_compiler_path(fpath)
+        let sev = if strict || is_soundness { diag.Severity.Error } else { diag.Severity.Warning }
+
+        var enum_vars = collections.Set[Text].new()
+        sl_collect_enum_typed_vars(toks, enum_names, enum_vars)
+
+        let nt = len(toks)
+        var ti = 0
+        while ti < nt && ti < 1000000000 {
+            if toks[ti].kind == STK_IDENT && toks[ti].text == "match" {
+                let lb = sl_find_match_open_brace(toks, ti)
+                if lb > ti {
+                    let rb = sl_find_matching(toks, lb, "{", "}")
+                    if rb > lb {
+                        let arms = sl_extract_match_arms(toks, lb, rb)
+                        if len(arms) > 0
+                            && sl_classify_match_as_closed_enum(
+                            toks,
+                            ti,
+                            lb,
+                            arms,
+                            enum_names,
+                            variant_names,
+                            enum_vars,
+                            is_compiler,
+                        ) {
+                            for _, arm in arms {
+                                let widx = sl_arm_top_level_wildcard_tok(toks, arm)
+                                if widx >= 0 && widx < nt {
+                                    let wtok = toks[widx]
+                                    if !sl_span_in_pairs(wtok.start, wtok.end, test_spans) {
+                                        let sup_arm = sl_is_suppressed(
+                                            "S049",
+                                            wtok.start,
+                                            wtok.line,
+                                            c_allows,
+                                            r_allows
+                                        )
+                                        let sup_match = sl_is_suppressed(
+                                            "S049",
+                                            toks[ti].start,
+                                            toks[ti].line,
+                                            c_allows,
+                                            r_allows,
+                                        )
+                                        if !sup_arm && !sup_match && fid >= 0 && wtok.start >= 0
+                                            && wtok.end >= wtok.start {
+                                            findings.push(
+                                                LintFinding.new(
+                                                    "S049",
+                                                    sev,
+                                                    "unannotated `_ =>` wildcard on closed enum/opcode match; enumerate all variants explicitly or annotate `// @allow(wildcard_match: <reason>)`",
+                                                    diag.Span.new(fid, wtok.start, wtok.end),
+                                                    "enumerate variants or annotate `// @allow(wildcard_match: <reason>)`",
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ti += 1
+        }
+        idx += 1
+    }
+}

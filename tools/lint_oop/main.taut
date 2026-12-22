@@ -72,7 +72,22 @@ pub fn main() Int {
     if !lint_pkg_files(linter, sm, "cli_kit", ["cli_kit/parser.taut", "cli_kit/table.taut"], total_files, total_findings) {
         all_ok = false
     }
-    if !lint_pkg_files(linter, sm, "fmt_lint", ["fmt_lint/doc.taut", "fmt_lint/kernels.taut", "fmt_lint/lint.taut", "fmt_lint/oop_lint.taut", "fmt_lint/style_lint.taut"], total_files, total_findings) {
+    if !lint_pkg_files(
+        linter,
+        sm,
+        "fmt_lint",
+        [
+            "fmt_lint/doc.taut",
+            "fmt_lint/kernels.taut",
+            "fmt_lint/lint.taut",
+            "fmt_lint/oop_lint.taut",
+            "fmt_lint/style_guardrails_match.taut",
+            "fmt_lint/style_guardrails_safety.taut",
+            "fmt_lint/style_lint.taut",
+        ],
+        total_files,
+        total_findings,
+    ) {
         all_ok = false
     }
     if !lint_pkg_files(linter, sm, "kova_kbc", ["kova_kbc/facade.taut"], total_files, total_findings) {

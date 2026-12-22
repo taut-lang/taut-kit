@@ -137,7 +137,7 @@ impl TargetTriple {
     pub pure fn name(self) Text {
         match self.os {
             TargetOs.Wasm => "wasm32"
-            _ => f"{self.arch_name()}-{self.os_name()}"
+            TargetOs.MacOs | TargetOs.Linux | TargetOs.Windows => f"{self.arch_name()}-{self.os_name()}"
         }
     }
 
@@ -148,7 +148,7 @@ impl TargetTriple {
     pub pure fn pointer_bytes(self) Int {
         match self.arch {
             TargetArch.Wasm32 => 4
-            _ => 8
+            TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 => 8
         }
     }
 
@@ -171,14 +171,14 @@ impl TargetTriple {
         match self.os {
             TargetOs.Windows => ".exe"
             TargetOs.Wasm => ".wasm"
-            _ => ""
+            TargetOs.MacOs | TargetOs.Linux => ""
         }
     }
 
     pub pure fn static_lib_suffix(self) Text {
         match self.os {
             TargetOs.Windows => ".lib"
-            _ => ".a"
+            TargetOs.MacOs | TargetOs.Linux | TargetOs.Wasm => ".a"
         }
     }
 

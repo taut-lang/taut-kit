@@ -12,10 +12,12 @@
 //   - Bridges `kova_jit_compile_kbc_buf` (single-fn & multi-fn KJIT v1 metadata + relocs) directly
 //     to `std.os.vmem`'s `@linear` W^X `ExecCodeMem` across macOS, Linux, and Windows.
 
+import std.core as ops
 import std.core.{Default, TryFrom}
 import std.ffi
 import std.os.env
 import std.os.fs
+import std.sync
 
 /// Minimum `libkova` ABI version for KIR verification & file compilation.
 pub const MIN_LIBKOVA_ABI Int = 700
@@ -182,9 +184,11 @@ impl LibKovaLoadOptions {
 
 impl Default for LibKovaLoadOptions {}
 
-/// Opaque, non-forgeable (`D-63`) handle to a loaded `libkova` shared library.
+/// Opaque, non-forgeable (`D-63`) handle to a loaded `libkova` shared library
+/// with idempotent RAII `ops.Drop` cleanup and use-after-close protection.
 pub record LibKova {
     handle                   DlHandle
+    open_state               AtomicInt
     abi                      KovaAbiVer
     path                     Text
     fn_verify_kir            NativeFnPtr
@@ -324,22 +328,22 @@ impl KovaTargetId {
             .MacOs => match t.arch {
                 .Arm64 => Some(.DarwinArm64)
                 .X86_64 => Some(.DarwinAmd64)
-                _ => None
+                .Riscv64 | .Wasm32 => None
             }
             .Linux => match t.arch {
                 .X86_64 => Some(.LinuxAmd64)
                 .Arm64 => Some(.LinuxArm64)
                 .Riscv64 => Some(.LinuxRiscv64)
-                _ => None
+                .Wasm32 => None
             }
             .Windows => match t.arch {
                 .X86_64 => Some(.WindowsAmd64)
                 .Arm64 => Some(.WindowsArm64)
-                _ => None
+                .Riscv64 | .Wasm32 => None
             }
             .Wasm => match t.arch {
                 .Wasm32 => Some(.Wasm32Target)
-                _ => None
+                .Arm64 | .X86_64 | .Riscv64 => None
             }
         }
     }
@@ -499,6 +503,7 @@ impl LibKova {
             }
             return Ok(LibKova {
                     handle = h,
+                    open_state = AtomicInt.new(1),
                     abi,
                     path = p,
                     fn_verify_kir = f_ver,
@@ -515,6 +520,10 @@ impl LibKova {
         Err(last_err)
     }
 
+    pub fn is_open(self) Bool {
+        !self.handle.is_null() && self.open_state.load(sync.ORDER_ACQUIRE) != 0
+    }
+
     pub pure fn abi_ver(self) KovaAbiVer { self.abi }
     pub pure fn lib_path(self) Text { self.path }
     pub pure fn supports_kbc_buf(self) Bool { !self.fn_compile_kbc_buf.is_null() }
@@ -526,13 +535,16 @@ impl LibKova {
 
     /// Queries `kova_supports_target(target_cstr)` if exported by the loaded `libkova`.
     pub fn supports_target_name(self, triple Text) Bool {
-        if self.fn_supports_target.is_null() { return false }
+        if !self.is_open() || self.fn_supports_target.is_null() { return false }
         let rc = unsafe { c_call_ptr(self.fn_supports_target.addr(), triple.as_cstr_ptr().as(Int)) }
         rc != 0
     }
 
     /// Verifies a KIR text module completely in-process (`Ok(fn_count)` on success).
     pub fn verify_kir(self, kir_text Text) Result[Int, LibKovaError] {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         let rc = unsafe { c_call_ptr(self.fn_verify_kir.addr(), kir_text.as_cstr_ptr().as(Int)) }
         if rc < 0 {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_verify_kir_cstr failed (rc={rc})"))
@@ -548,6 +560,9 @@ impl LibKova {
         opt_level KovaOptLevel,
         out_path Text,
     ) Result[Int, LibKovaError] {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         let rc = unsafe {
             c_call_ptr(
                 self.fn_compile_kir_file.addr(),
@@ -573,6 +588,9 @@ impl LibKova {
     ) Result[Bytes, LibKovaError]
         requires out_cap > 0 && out_cap <= 67108864
     {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         if self.fn_compile_kbc_buf.is_null() {
             return Err(LibKovaError.new(LibKovaStatus.MissingSymbol, "kova_compile_kbc_buf not exported"))
         }
@@ -603,6 +621,9 @@ impl LibKova {
         target_triple Text,
         opt_level KovaOptLevel,
     ) Result[Bytes, LibKovaError] {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         if self.fn_compile_kbc_reentrant.is_null() || self.fn_free_buf.is_null() {
             return Err(
                 LibKovaError.new(
@@ -678,6 +699,9 @@ impl LibKova {
         target_triple Text,
         opt_level KovaOptLevel,
     ) Result[Bytes, LibKovaError] {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         if self.supports_kbc_mem_reentrant() {
             return self.compile_kbc_mem_reentrant(kbc, target_triple, opt_level)
         }
@@ -745,6 +769,9 @@ impl LibKova {
         requires code_cap > 0 && code_cap <= 67108864
         requires meta_cap >= 32 && meta_cap <= 16777216
     {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         if self.fn_jit_compile_kbc.is_null() {
             return Err(LibKovaError.new(LibKovaStatus.MissingSymbol, "kova_jit_compile_kbc_buf not exported"))
         }
@@ -786,6 +813,9 @@ impl LibKova {
         target KovaTargetId,
         opt_level KovaOptLevel,
     ) Result[KjitCompiledModule, LibKovaError] {
+        if !self.is_open() {
+            return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
+        }
         if self.fn_jit_compile_kbc.is_null() {
             return Err(LibKovaError.new(LibKovaStatus.MissingSymbol, "kova_jit_compile_kbc_buf not exported"))
         }
@@ -831,9 +861,17 @@ impl LibKova {
         Err(LibKovaError.new(LibKovaStatus.CompileFailed, "kova_jit_compile_kbc_buf buffer sizing retries exhausted"))
     }
 
-    /// Retains a successfully mapped `libkova` handle for process lifetime so registered TLS/runtime
-    /// hooks are never torn down prematurely while live code references exist.
+    /// Idempotently closes the mapped `libkova` dynamic library handle (`dlclose` / `FreeLibrary`).
+    /// Safe to invoke multiple times and safe when followed by automatic `ops.Drop`.
     pub fn close(self) {
-        discard self.handle
+        if !self.handle.is_null() && self.open_state.swap(0, sync.ORDER_ACQ_REL) != 0 {
+            os_dlclose(self.handle)
+        }
+    }
+}
+
+impl ops.Drop for LibKova {
+    fn drop(inout self) {
+        self.close()
     }
 }

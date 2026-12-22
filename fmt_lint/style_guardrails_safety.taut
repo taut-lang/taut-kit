@@ -1,0 +1,693 @@
+// fmt_lint/style_guardrails_safety.taut — Cross-Ecosystem Portability, Fail-Closed Error
+// Boundary & RAII Resource Drop Guardrails (`S050`, `S051`, `S052`).
+//
+// - `S050` (`hardcoded_posix_path`): Hardcoded `/tmp/`, `/bin/sh`, `/usr/include`, `/Library/Developer`.
+// - `S051` (`silent_err_swallow` / `panic`): Silent `Err(_) => <bare default>` and production `panic(...)`.
+// - `S052` (`missing_resource_drop`): Non-`@linear` OS/FFI handle records with `.close(...)` missing `ops.Drop`.
+
+import diag
+import std.collections
+
+pure fn sl_unquote_string_body(raw Text) Text {
+    let n = raw.len()
+    if n < 2 {
+        return ""
+    }
+    var s = 0
+    // Optional prefix `f`, `c`, `b`, or `r#*`
+    let b0 = raw.byte_at(0)
+    if b0.match(102 | 99 | 98) {
+        if n >= 2 && raw.byte_at(1) == 34 {
+            s = 1
+        }
+    } else if b0 == 114 {
+        var p = 1
+        while p < n && p < 64 && raw.byte_at(p) == 35 {
+            p += 1
+        }
+        if p < n && raw.byte_at(p) == 34 {
+            let hashes = p - 1
+            let start_body = p + 1
+            let end_body = n - 1 - hashes
+            if start_body <= end_body && end_body <= n {
+                return raw[start_body..end_body]
+            }
+            return ""
+        }
+    }
+    if s + 6 <= n && raw[s..(s + 3)] == "\"\"\"" && raw[(n - 3)..n] == "\"\"\"" {
+        return raw[(s + 3)..(n - 3)]
+    }
+    if s + 2 <= n && raw.byte_at(s) == 34 && raw.byte_at(n - 1) == 34 {
+        return raw[(s + 1)..(n - 1)]
+    }
+    ""
+}
+
+pure fn sl_match_hardcoded_posix_path(body Text) Text {
+    // @allow(hardcoded_posix_path: S050 detector literal table)
+    if body == "/tmp" || body.starts_with("/tmp/") {
+        // @allow(hardcoded_posix_path: S050 detector label)
+        return "/tmp/"
+    }
+    // @allow(hardcoded_posix_path: S050 detector literal table)
+    if body == "/bin/sh" || body.starts_with("/bin/sh ") {
+        // @allow(hardcoded_posix_path: S050 detector label)
+        return "/bin/sh"
+    }
+    // @allow(hardcoded_posix_path: S050 detector literal table)
+    if body == "/usr/include" || body.starts_with("/usr/include/") {
+        // @allow(hardcoded_posix_path: S050 detector label)
+        return "/usr/include"
+    }
+    // @allow(hardcoded_posix_path: S050 detector literal table)
+    if body == "/Library/Developer" || body.starts_with("/Library/Developer/") {
+        // @allow(hardcoded_posix_path: S050 detector label)
+        return "/Library/Developer"
+    }
+    ""
+}
+
+pure fn sl_check_s050(
+    fid Int,
+    file_path Text,
+    toks List[StyleToken],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if sl_is_test_file_path(file_path) || sl_is_pal_os_file_path(file_path) {
+        return
+    }
+    let test_spans = sl_collect_test_fn_spans(toks)
+    let posix_spans = sl_collect_posix_guarded_spans(toks)
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    let nt = len(toks)
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+        if tok.kind == STK_STR {
+            let body = sl_unquote_string_body(tok.text)
+            let hit = sl_match_hardcoded_posix_path(body)
+            if !hit.is_empty()
+                && !sl_span_in_pairs(tok.start, tok.end, test_spans)
+                && !sl_span_in_pairs(tok.start, tok.end, posix_spans)
+                && !sl_is_suppressed("S050", tok.start, tok.line, comment_allows, range_allows)
+                && fid >= 0 && tok.start >= 0 && tok.end >= tok.start {
+                findings.push(
+                    LintFinding.new(
+                        "S050",
+                        sev,
+                        f"hardcoded POSIX path literal `{hit}` breaks Windows portability; use cross-OS env/PAL APIs or annotate `// @allow(hardcoded_posix_path: <reason>)`",
+                        diag.Span.new(fid, tok.start, tok.end),
+                        "avoid hardcoded POSIX path",
+                    )
+                )
+            }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_pat_is_err_wildcard(toks List[StyleToken], arm MatchArmInfo) Bool {
+    var p = arm.pat_start
+    let e = arm.pat_end
+    if p < 0 || e <= p || e > len(toks) {
+        return false
+    }
+    if toks[p].text == "." {
+        p += 1
+    } else if p + 1 < e && toks[p].kind == STK_IDENT && toks[p].text == "Result" && toks[p + 1].text == "." {
+        p += 2
+    }
+    p + 4 == e
+        && toks[p].kind == STK_IDENT
+        && toks[p].text == "Err"
+        && toks[p + 1].text == "("
+        && toks[p + 2].kind == STK_IDENT
+        && toks[p + 2].text == "_"
+        && toks[p + 3].text == ")"
+}
+
+pure fn sl_tok_is_zero_lit(tok StyleToken) Bool {
+    if !tok.kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_FLOAT) {
+        return false
+    }
+    let s = tok.text
+    s.match("0" | "0i8" | "0i16" | "0i32" | "0i64" | "0isize" | "0u8" | "0u16" | "0u32" | "0u64" | "0usize" | "0.0" |
+        "0.0f32" | "0.0f64" | "0x0" | "0x0u8" | "0x0u32" | "0x0u64")
+}
+
+pure fn sl_tok_is_one_lit(tok StyleToken) Bool {
+    if tok.kind != STK_DEC_INT {
+        return false
+    }
+    tok.text.match("1" | "1i8" | "1i16" | "1i32" | "1i64" | "1isize")
+}
+
+pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int) Bool {
+    let nt = len(toks)
+    if start < 0 || end <= start || end > nt {
+        return false
+    }
+    var s = start
+    var e = end
+    // Trim trailing `;`
+    if e > s && toks[e - 1].text == ";" {
+        e -= 1
+    }
+    // Unwrap single outer `{ ... }`
+    if e - s >= 2 && toks[s].text == "{" && toks[e - 1].text == "}" {
+        s += 1
+        e -= 1
+        if e > s && toks[e - 1].text == ";" {
+            e -= 1
+        }
+    }
+    // Unwrap optional leading `return`
+    if e > s && toks[s].kind == STK_IDENT && toks[s].text == "return" {
+        s += 1
+    }
+    let count = e - s
+    if count <= 0 {
+        return false
+    }
+    // Single-token defaults: `0`, `""`, `false`, or bare PascalCase enum variant (excluding `None`/`Some`/`Ok`/`Err`)
+    if count == 1 {
+        let t0 = toks[s]
+        if sl_tok_is_zero_lit(t0) {
+            return true
+        }
+        if t0.kind == STK_STR && t0.text.match("\"\"" | "f\"\"" | "r\"\"") {
+            return true
+        }
+        if t0.kind == STK_IDENT && t0.text == "false" {
+            return true
+        }
+        if t0.kind == STK_IDENT && sl_is_pascal_ident(t0.text)
+            && !t0.text.match("None" | "Some" | "Ok" | "Err" | "Self") {
+            return true
+        }
+        return false
+    }
+    // 2-token defaults: `-1`, `[]`, `.Variant` (excluding `.None`)
+    if count == 2 {
+        if toks[s].text == "-" && sl_tok_is_one_lit(toks[s + 1]) {
+            return true
+        }
+        if toks[s].text == "[" && toks[s + 1].text == "]" {
+            return true
+        }
+        if toks[s].text == "." && toks[s + 1].kind == STK_IDENT && sl_is_pascal_ident(toks[s + 1].text)
+            && !toks[s + 1].text.match("None" | "Some" | "Ok" | "Err") {
+            return true
+        }
+        return false
+    }
+    // 3-token defaults: `Enum.Variant` (excluding `Option.*` / `Result.*`)
+    if count == 3 {
+        if toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].kind == STK_IDENT
+            && sl_is_pascal_ident(toks[s].text) && sl_is_pascal_ident(toks[s + 2].text)
+            && !toks[s].text.match("Option" | "Result") {
+            return true
+        }
+        return false
+    }
+    // 5-token defaults: `pkg.Enum.Variant` or `Bytes.empty()`
+    if count == 5 {
+        if toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].kind == STK_IDENT
+            && toks[s + 3].text == "." && toks[s + 4].kind == STK_IDENT
+            && sl_is_pascal_ident(toks[s + 2].text) && sl_is_pascal_ident(toks[s + 4].text)
+            && !toks[s + 2].text.match("Option" | "Result") {
+            return true
+        }
+        if toks[s].kind == STK_IDENT && toks[s].text == "Bytes" && toks[s + 1].text == "."
+            && toks[s + 2].kind == STK_IDENT && toks[s + 2].text == "empty"
+            && toks[s + 3].text == "(" && toks[s + 4].text == ")" {
+            return true
+        }
+        return false
+    }
+    // 6-token defaults: `Bytes.new(0)` / `Bytes.zeroed(0)`
+    if count == 6 {
+        if toks[s].kind == STK_IDENT && toks[s].text == "Bytes" && toks[s + 1].text == "."
+            && toks[s + 2].kind == STK_IDENT && toks[s + 2].text.match("new" | "zeroed")
+            && toks[s + 3].text == "(" && sl_tok_is_zero_lit(toks[s + 4]) && toks[s + 5].text == ")" {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_check_s051(
+    fid Int,
+    file_path Text,
+    toks List[StyleToken],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if sl_is_test_file_path(file_path) {
+        return
+    }
+    let test_spans = sl_collect_test_fn_spans(toks)
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    let swallow_aliases = ["s051", "silent_err_swallow", "all", "style"]
+    let panic_aliases = ["s051", "panic", "all", "style"]
+    let nt = len(toks)
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+
+        // Part A: `Err(_) => <bare default>` inside `match` blocks
+        if tok.kind == STK_IDENT && tok.text == "match" {
+            let lb = sl_find_match_open_brace(toks, i)
+            if lb > i {
+                let rb = sl_find_matching(toks, lb, "{", "}")
+                if rb > lb {
+                    let arms = sl_extract_match_arms(toks, lb, rb)
+                    let na = len(arms)
+                    var ai = 0
+                    while ai < na && ai < 1000000 {
+                        let arm = arms[ai]
+                        if sl_pat_is_err_wildcard(toks, arm) {
+                            let body_start = arm.arrow_idx + 1
+                            var body_end = if ai + 1 < na { arms[ai + 1].pat_start } else { rb }
+                            if body_end > body_start && toks[body_end - 1].text == "," {
+                                body_end -= 1
+                            }
+                            if sl_body_is_silent_err_default(toks, body_start, body_end) {
+                                let ptok = toks[arm.pat_start]
+                                let end_tok = if body_end > body_start { toks[body_end - 1] } else { ptok }
+                                if !sl_span_in_pairs(ptok.start, end_tok.end, test_spans)
+                                    && !sl_is_suppressed_aliases(
+                                    swallow_aliases,
+                                    ptok.start,
+                                    ptok.line,
+                                    comment_allows,
+                                    range_allows,
+                                ) && fid >= 0 && ptok.start >= 0 && end_tok.end >= ptok.start {
+                                    findings.push(
+                                        LintFinding.new(
+                                            "S051",
+                                            sev,
+                                            "silent `Err(_) =>` fallback returns a bare default value; propagate error fail-closed or annotate `// @allow(silent_err_swallow: <reason>)`",
+                                            diag.Span.new(fid, ptok.start, end_tok.end),
+                                            "propagate error or annotate `// @allow(silent_err_swallow: <reason>)`",
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        ai += 1
+                    }
+                }
+            }
+        }
+
+        // Part B: `panic(...)` in non-test production code
+        if tok.kind == STK_IDENT && tok.text == "panic" && i + 1 < nt && toks[i + 1].text == "(" {
+            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn")
+            if !prev_blocks && !sl_span_in_pairs(tok.start, tok.end, test_spans)
+                && !sl_is_suppressed_aliases(panic_aliases, tok.start, tok.line, comment_allows, range_allows)
+                && fid >= 0 && tok.start >= 0 && tok.end >= tok.start {
+                findings.push(
+                    LintFinding.new(
+                        "S051",
+                        sev,
+                        "`panic(...)` in non-test production code; return `Result` fail-closed or annotate `// @allow(panic: <reason>)`",
+                        diag.Span.new(fid, tok.start, tok.end),
+                        "return `Result` or annotate `// @allow(panic: <reason>)`",
+                    )
+                )
+            }
+        }
+
+        i += 1
+    }
+}
+
+pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx Int) Bool {
+    var k = rec_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk.match("linear" | "ghost") {
+            return true
+        }
+        if tk.match("pub" | "proof") {
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            k -= 4
+            continue
+        }
+        break
+    }
+    while k >= 0 {
+        var name_end = k
+        if toks[k].text == ")" {
+            var d = 1
+            var q = k - 1
+            var lp = -1
+            while q >= 0 && d > 0 {
+                if toks[q].text == ")" {
+                    if d < 1000000 { d += 1 }
+                } else if toks[q].text == "(" {
+                    d -= 1
+                    if d == 0 {
+                        lp = q
+                        break
+                    }
+                }
+                q -= 1
+            }
+            if lp <= 0 {
+                return false
+            }
+            name_end = lp - 1
+        }
+        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+            return false
+        }
+        let leaf = toks[name_end].text
+        var cur = name_end - 1
+        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            cur -= 2
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            return false
+        }
+        if leaf == "linear" || leaf == "ghost" {
+            return true
+        }
+        k = cur - 1
+    }
+    false
+}
+
+pure fn sl_is_os_handle_field_name(name Text) Bool {
+    let lo = sl_ascii_lower(name)
+    lo.match(
+        "fd"
+        | "handle"
+        | "dl_handle"
+        | "shared_handle"
+        | "raw_fd"
+        | "socket_fd"
+        | "dir_fd"
+        | "file_fd"
+        | "conn_fd"
+        | "sock_fd"
+        | "lib_handle"
+        | "os_handle"
+        | "stream_handle"
+        | "ctx_handle"
+    ) || lo.ends_with("_fd") || lo.ends_with("_handle")
+}
+
+pure fn sl_is_os_handle_field_type(ty_text Text) Bool {
+    ty_text.contains("DlHandle")
+        || ty_text.contains("RawFd")
+        || ty_text.contains("SocketFd")
+        || ty_text.contains("FileFd")
+        || ty_text.contains("OsHandle")
+        || ty_text.contains("MutexHandle")
+        || ty_text.contains("ThreadHandle")
+        || ty_text.contains("ChanHandle")
+        || ty_text.contains("CondvarHandle")
+        || ty_text.contains("SharedMemHandle")
+        || ty_text == "MutPtr[CVoid]"
+        || ty_text == "Ptr[CVoid]"
+}
+
+pure fn sl_find_handle_field_in_record(toks List[StyleToken], lb Int, rb Int) Text {
+    var k = lb + 1
+    while k < rb && k < len(toks) && k < 1000000000 {
+        let line_no = toks[k].line
+        var line_end = k
+        while line_end < rb && line_end < 1000000000 && toks[line_end].line == line_no {
+            line_end += 1
+        }
+        var p = k
+        if p < line_end && toks[p].kind == STK_IDENT && toks[p].text == "pub" {
+            p += 1
+            if p + 2 < line_end && toks[p].text == "(" && toks[p + 2].text == ")" {
+                p += 3
+            }
+        }
+        if p + 1 < line_end && toks[p].kind == STK_IDENT && toks[p + 1].kind == STK_IDENT {
+            let fname = toks[p].text
+            var ty_e = p + 1
+            var bd = 0
+            while ty_e < line_end && ty_e < 1000000000 {
+                let tt = toks[ty_e].text
+                if tt == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if tt == "]" {
+                    if bd > 0 { bd -= 1 }
+                } else if bd == 0 && tt.match("," | "=" | "where") {
+                    break
+                }
+                ty_e += 1
+            }
+            let ty_str = sl_compact_type_text(toks, p + 1, ty_e)
+            if sl_is_os_handle_field_name(fname) || sl_is_os_handle_field_type(ty_str) {
+                return fname
+            }
+        }
+        k = line_end
+    }
+    ""
+}
+
+record ResourceRecordDecl {
+    name         Text
+    handle_field Text
+    file_idx     Int
+    fid          Int
+    start        Int
+    end          Int
+    line         Int
+    decl_line    Int
+}
+
+pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
+    var first_line = toks[rec_idx].line
+    var k = rec_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk.match("pub" | "proof") {
+            first_line = toks[k].line
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            first_line = toks[k - 3].line
+            k -= 4
+            continue
+        }
+        break
+    }
+    while k >= 0 {
+        var name_end = k
+        if toks[k].text == ")" {
+            var d = 1
+            var q = k - 1
+            var lp = -1
+            while q >= 0 && d > 0 {
+                if toks[q].text == ")" {
+                    if d < 1000000 { d += 1 }
+                } else if toks[q].text == "(" {
+                    d -= 1
+                    if d == 0 {
+                        lp = q
+                        break
+                    }
+                }
+                q -= 1
+            }
+            if lp <= 0 {
+                break
+            }
+            name_end = lp - 1
+        }
+        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+            break
+        }
+        var cur = name_end - 1
+        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            cur -= 2
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            break
+        }
+        first_line = toks[cur].line
+        k = cur - 1
+    }
+    first_line
+}
+
+pure fn sl_impl_has_close_method(toks List[StyleToken], lb Int, rb Int) Bool {
+    var depth = 0
+    var k = lb
+    while k <= rb && k < len(toks) && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            depth -= 1
+            if depth == 0 {
+                break
+            }
+        } else if depth == 1 && toks[k].kind == STK_IDENT && tk == "fn" && k + 2 < rb
+            && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == "close" && toks[k + 2].text == "(" {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_check_s052_package(
+    file_ids List[diag.FileId],
+    file_paths List[Text],
+    sources List[Text],
+    n Int,
+    strict Bool,
+    inout findings List[LintFinding],
+) {
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    var records List[ResourceRecordDecl] = []
+    var close_types = collections.Set[Text].new()
+    var drop_types_by_file List[collections.Set[Text]] = []
+    var all_lex List[LexOutput] = []
+    var all_range_allows List[List[RangeAllow]] = []
+
+    var fi = 0
+    while fi < n && fi < 1000000 {
+        let fpath = if fi < len(file_paths) { file_paths[fi] } else { "" }
+        let src = sources[fi]
+        let lexed = sl_lex(src)
+        let toks = lexed.tokens
+        let r_allows = sl_collect_attr_allows(toks, src.len())
+        all_lex.push(lexed)
+        all_range_allows.push(r_allows)
+        var file_drops = collections.Set[Text].new()
+
+        if !sl_is_test_file_path(fpath) {
+            let nt = len(toks)
+            let test_spans = sl_collect_test_fn_spans(toks)
+            var depth = 0
+            var i = 0
+            while i < nt && i < 1000000000 {
+                let tk = toks[i].text
+                if depth == 0 && toks[i].kind == STK_IDENT && tk == "record" && i + 1 < nt
+                    && toks[i + 1].kind == STK_IDENT {
+                    if !sl_record_has_linear_or_ghost_attr(toks, i)
+                        && !sl_span_in_pairs(toks[i].start, toks[i + 1].end, test_spans) {
+                        let rtok = toks[i + 1]
+                        var lb = i + 2
+                        while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" {
+                            lb += 1
+                        }
+                        if lb < nt && toks[lb].text == "{" {
+                            let rb = sl_find_matching(toks, lb, "{", "}")
+                            if rb > lb {
+                                let hfield = sl_find_handle_field_in_record(toks, lb, rb)
+                                if !hfield.is_empty() {
+                                    records.push(
+                                        ResourceRecordDecl {
+                                            name = rtok.text,
+                                            handle_field = hfield,
+                                            file_idx = fi,
+                                            fid = file_ids[fi].raw(),
+                                            start = rtok.start,
+                                            end = rtok.end,
+                                            line = rtok.line,
+                                            decl_line = sl_record_decl_start_line(toks, i),
+                                        }
+                                    )
+                                }
+                                i = rb + 1
+                                continue
+                            }
+                        }
+                    }
+                }
+
+                if depth == 0 && toks[i].kind == STK_IDENT && tk == "impl" {
+                    var header List[Text] = []
+                    var p = i + 1
+                    while p < nt && p < 1000000000 && toks[p].text != "{" && toks[p].text != ";" {
+                        header.push(toks[p].text)
+                        p += 1
+                    }
+                    if p < nt && toks[p].text == "{" {
+                        let rb = sl_find_matching(toks, p, "{", "}")
+                        if rb > p {
+                            let target = oop_extract_impl_target(header)
+                            var has_for = false
+                            var is_drop_trait = false
+                            for hi, ht in header {
+                                if ht == "for" {
+                                    has_for = true
+                                    if hi > 0 && header[hi - 1] == "Drop" {
+                                        is_drop_trait = true
+                                    }
+                                    break
+                                }
+                            }
+                            if !target.is_empty() {
+                                if is_drop_trait {
+                                    file_drops.insert(target)
+                                } else if !has_for && sl_impl_has_close_method(toks, p, rb) {
+                                    close_types.insert(target)
+                                }
+                            }
+                            i = rb + 1
+                            continue
+                        }
+                    }
+                }
+
+                if tk == "{" {
+                    if depth < 1000000 { depth += 1 }
+                } else if tk == "}" {
+                    if depth > 0 { depth -= 1 }
+                }
+                i += 1
+            }
+        }
+        drop_types_by_file.push(file_drops)
+        fi += 1
+    }
+
+    for _, rec in records {
+        if !close_types.contains(rec.name) {
+            continue
+        }
+        if rec.file_idx >= 0 && rec.file_idx < len(drop_types_by_file) {
+            if drop_types_by_file[rec.file_idx].contains(rec.name) {
+                continue
+            }
+            let c_allows = all_lex[rec.file_idx].comment_allow
+            let r_allows = all_range_allows[rec.file_idx]
+            let sup_rec = sl_is_suppressed("S052", rec.start, rec.line, c_allows, r_allows)
+                || sl_is_suppressed("S052", rec.start, rec.decl_line, c_allows, r_allows)
+            if !sup_rec && rec.fid >= 0 && rec.start >= 0 && rec.end >= rec.start {
+                findings.push(
+                    LintFinding.new(
+                        "S052",
+                        sev,
+                        f"resource record `{rec.name}` holds handle field `{rec.handle_field}` and defines `.close(...)` without `impl ops.Drop for {rec.name}` (add idempotent `ops.Drop`, mark `@linear`, or annotate `// @allow(missing_resource_drop: <reason>)`)",
+                        diag.Span.new(rec.fid, rec.start, rec.end),
+                        f"implement `impl ops.Drop for {rec.name}`",
+                    )
+                )
+            }
+        }
+    }
+}

@@ -682,6 +682,7 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
     let jit_opts = kova_sdk.LibKovaLoadOptions.default().with_require_kbc_jit(true)
     match kova_sdk.LibKova.try_load_with(jit_opts) {
         Ok(lib) => {
+            assert lib.is_open()
             assert lib.abi_ver().is_compatible(kova_sdk.MIN_LIBKOVA_KBC_ABI)
             assert lib.supports_kbc_jit()
             assert !lib.lib_path().is_empty()
@@ -701,7 +702,22 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
                 }
                 Err(_) => { assert false }
             }
+            // Verify idempotent `.close()` + double-close + post-close fail-closed + close-then-Drop!
             lib.close()
+            assert !lib.is_open()
+            lib.close()
+            assert !lib.is_open()
+            match lib.verify_kir("module \"empty\"") {
+                Ok(_) => { assert false }
+                Err(err) => { assert err.status == kova_sdk.LibKovaStatus.Disabled }
+            }
+            // Verify automatic RAII `ops.Drop` on scope exit without calling `.close()` (`live=0`)!
+            match kova_sdk.LibKova.try_load_with(jit_opts) {
+                Ok(scoped_lib) => {
+                    assert scoped_lib.is_open()
+                }
+                Err(_) => { assert false }
+            }
         }
         Err(err) => {
             // P2-14: Only skip when libkova is genuinely absent/disabled; fail loudly on ABI or symbol regressions!
@@ -813,7 +829,8 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
         Err(_) => { assert false }
     }
 
-    // P1-05b: Relative `root_dir` normalized once to absolute path (no `repo/repo/...` double-prefixing!) & subprocess CWD honored!
+    // P1-05b / P1-7: Relative `root_dir` normalized once to absolute path (no `repo/repo/...` double-prefixing!)
+    // & portable cross-OS `spawn_capture_in_dir` (zero `/bin/sh`, restores CWD, fails closed on missing dir)!
     let abs_rel = verifykit.normalize_root_dir("/work/ws", "repo")
     assert abs_rel == "/work/ws/repo"
     assert verifykit.resolve_under_root(abs_rel, "src/a.taut") == "/work/ws/repo/src/a.taut"
@@ -821,11 +838,27 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
     assert verifykit.resolve_tool_bin_under_root("/work/repo", "./bin/taut") == "/work/repo/./bin/taut"
     assert verifykit.resolve_tool_bin_under_root("/work/repo", "taut") == "taut"
     assert verifykit.resolve_tool_bin_under_root("/work/repo", "/usr/bin/taut") == "/usr/bin/taut"
-    if fs.is_file("/bin/pwd") && fs.is_file("/bin/sh") {
+    let orig_cwd = env.Env.cwd()
+    let sub_cwd_dir = f"{orig_cwd}/build/unit_spawn_cwd_tmp"
+    assert fs.mkdir_all(sub_cwd_dir)
+    let taut_bin_cwd = env.Env.get("TAUT_BIN").unwrap_or("taut")
+    match verifykit.spawn_capture_in_dir(sub_cwd_dir, taut_bin_cwd, ["--version"]) {
+        Ok(ver_out) => { assert ver_out.exit_code == 0 && ver_out.stdout.contains("taut") }
+        Err(_) => { assert false }
+    }
+    assert env.Env.cwd() == orig_cwd
+    match verifykit.spawn_capture_in_dir(f"{sub_cwd_dir}/does_not_exist", taut_bin_cwd, ["--version"]) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("does not exist") }
+    }
+    assert env.Env.cwd() == orig_cwd
+    discard fs.remove_dir_all(sub_cwd_dir)
+    if fs.is_file("/bin/pwd") {
         match verifykit.spawn_capture_in_dir("/tmp", "/bin/pwd", []) {
             Ok(cwd_out) => { assert cwd_out.exit_code == 0 && cwd_out.stdout.trim().ends_with("/tmp") }
             Err(_) => { assert false }
         }
+        assert env.Env.cwd() == orig_cwd
     }
 
     // P1-04: Qualified Lean identifiers `Lean.trustCompiler` and `Lean.ofReduceBool` MUST be rejected!
@@ -1550,10 +1583,10 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let linter = fmt_lint.StyleLinter.default()
     let fid = diag.FileId.from(0)
 
-    // 1. Rule catalog (S001..S048) & fail-closed rule filter
+    // 1. Rule catalog (S001..S052) & fail-closed rule filter
     let catalog = fmt_lint.StyleLinter.rules()
-    assert len(catalog) == 16
-    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040", "S042", "S048"]).is_ok()
+    assert len(catalog) == 20
+    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040", "S042", "S048", "S049", "S052"]).is_ok()
     match fmt_lint.StyleLinter.from_rule_filter(["S999"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("unknown style lint rule") }

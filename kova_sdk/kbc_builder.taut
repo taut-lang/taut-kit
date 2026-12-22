@@ -401,6 +401,7 @@ impl KbcBuilder {
     pub pure fn emit(inout self, op Int, flags Int, ty Int, extra Int, a0 Int, a1 Int, mk Int) Int {
         match self.try_emit(op, flags, ty, extra, a0, a1, mk) {
             Ok(vid) => vid
+            // @allow(silent_err_swallow: try_emit already records error on self.errors for fail-closed encode)
             Err(_) => -1
         }
     }
