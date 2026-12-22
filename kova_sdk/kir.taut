@@ -326,7 +326,7 @@ impl KirFuncBuilder {
                 self.emit_raw(f"  call.void @{callee}({arg_str})")
                 None
             }
-            _ => {
+            KirType.I8 | KirType.I16 | KirType.I32 | KirType.I64 | KirType.F32 | KirType.F64 | KirType.Ptr => {
                 let v = self.fresh_val(ret_ty)
                 self.emit_raw(f"  {v.reg()} = call.{ret_ty.label()} @{callee}({arg_str})")
                 Some(v)

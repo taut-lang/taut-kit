@@ -136,12 +136,39 @@ pub pure fn normalize_root_dir(cwd Text, root_dir Text) Text {
     while raw.len() > 1 && raw.ends_with("/") {
         raw = raw[0..(raw.len() - 1)]
     }
+    while raw.len() > 3 && raw.ends_with("\\") {
+        raw = raw[0..(raw.len() - 1)]
+    }
     raw
 }
 
-/// Spawns `prog` with `args` using `work_dir` as the child working directory (shell-injection-free
-/// POSIX `argv` forwarding via `/bin/sh -c 'cd "$1" && shift && exec "$@"' _ <abs_dir> <prog> ...`).
-/// Fails closed if `work_dir` differs from the caller's CWD and `/bin/sh` is unavailable.
+@target(os = "macos")
+extern "C" fn chdir(path CStr) CInt
+
+@target(os = "linux")
+extern "C" fn chdir(path CStr) CInt
+
+@target(os = "windows")
+extern "C" fn SetCurrentDirectoryA(path CStr) CInt
+
+@target(os = "macos")
+fn os_chdir(dir Text) Bool {
+    unsafe { chdir(dir.as_cstr_ptr().as(CStr)) == 0i32 }
+}
+
+@target(os = "linux")
+fn os_chdir(dir Text) Bool {
+    unsafe { chdir(dir.as_cstr_ptr().as(CStr)) == 0i32 }
+}
+
+@target(os = "windows")
+fn os_chdir(dir Text) Bool {
+    unsafe { SetCurrentDirectoryA(dir.as_cstr_ptr().as(CStr)) != 0i32 }
+}
+
+/// Spawns `prog` with `args` using `work_dir` as the child working directory across macOS, Linux,
+/// and Windows without invoking `/bin/sh` (shell-injection-free direct `argv` execution with
+/// scoped OS `chdir`/`SetCurrentDirectoryA` and fail-closed CWD restoration).
 pub fn spawn_capture_in_dir(
     work_dir Text,
     prog Text,
@@ -151,19 +178,22 @@ pub fn spawn_capture_in_dir(
     let abs_dir = normalize_root_dir(caller_cwd, work_dir)
     let resolved_prog = resolve_tool_bin_under_root(abs_dir, prog)
     let needs_chdir = !work_dir.is_empty() && work_dir != "." && abs_dir != caller_cwd
-    if fs.is_file("/bin/sh") && !abs_dir.is_empty() {
-        var sh_args List[Text] = ["-c", "cd \"$1\" && shift && exec \"$@\"", "_", abs_dir, resolved_prog]
-        for _, a in args {
-            sh_args.push(a)
-        }
-        return Ok(process.Process.spawn_capture("/bin/sh", sh_args))
+    if !needs_chdir {
+        return Ok(process.Process.spawn_capture(resolved_prog, args))
     }
-    if needs_chdir {
+    if abs_dir.is_empty() || !fs.is_dir(abs_dir) {
         return Err(
-            f"FAIL: cannot change subprocess working directory to `{abs_dir}` (`/bin/sh` unavailable)"
+            f"FAIL: subprocess working directory `{abs_dir}` does not exist or is not a directory"
         )
     }
-    Ok(process.Process.spawn_capture(resolved_prog, args))
+    if !os_chdir(abs_dir) {
+        return Err(f"FAIL: cannot change subprocess working directory to `{abs_dir}`")
+    }
+    let out = process.Process.spawn_capture(resolved_prog, args)
+    if !caller_cwd.is_empty() && !os_chdir(caller_cwd) {
+        return Err(f"FAIL: cannot restore caller working directory `{caller_cwd}`")
+    }
+    Ok(out)
 }
 
 pure fn is_hex_lower_or_digit(b Int) Bool {
@@ -580,6 +610,7 @@ impl VerifyProofsCertReport {
                     return Err(f"FAIL: verify-proofs report `{label}` has {len(fs)} failed certificate(s)")
                 }
             }
+            // @allow(wildcard_match: fail-closed rejection of all non-array JsonValue variants)
             _ => {
                 return Err(f"FAIL: verify-proofs report `{label}` `failed` is not an array")
             }
@@ -644,6 +675,7 @@ pub pure fn parse_exported_manifest_json(raw Text, label Text) Result[List[Text]
     }
     let items = match obs_val {
         json.JsonValue.JArr(xs) => xs
+        // @allow(wildcard_match: fail-closed rejection of all non-array JsonValue variants)
         _ => {
             return Err(f"FAIL: `obligations` in `{label}` is not a JSON array")
         }

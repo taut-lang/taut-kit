@@ -1,4 +1,4 @@
-// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S048`).
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S052`).
 //
 // Usage:
 //   lint_style [--fix] [--sarif] [--deny-warnings] [--strict] [--rules S001,S042,...] [--allow S042,...]
@@ -47,6 +47,7 @@ pure fn dir_group_key(file_path Text) Text {
 fn is_symlink_path(p Text) Bool {
     match fs.lstat(p) {
         Ok(st) => st.is_symlink
+        // @allow(silent_err_swallow: lstat error means path does not exist or is not a symlink)
         Err(_) => false
     }
 }
@@ -334,13 +335,13 @@ fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text] {
 pub fn main() Int {
     let app = cli_kit.CliApp.new(
         "lint_style",
-        "0.3.0",
-        "Unified Pure-Taut Idiomatic Style, OOP & FFI Linter (S001-S048)",
+        "0.4.0",
+        "Unified Pure-Taut Idiomatic Style, OOP, FFI & Guardrails Linter (S001-S052)",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
-    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046 warnings to errors and S047 notes to warnings"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046 and S049-S052 warnings to errors and S047 notes to warnings"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S042)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
@@ -534,6 +535,7 @@ pub fn main() Int {
     for _, dk in dir_order {
         let grp = dir_files.get(dk) ?? []
         var fids List[diag.FileId] = []
+        var fpaths List[Text] = []
         var srcs List[Text] = []
 
         for _, fpath in grp {
@@ -574,11 +576,12 @@ pub fn main() Int {
 
             let raw_fid = sm.add_file(fpath, src)
             fids.push(diag.FileId.from(raw_fid))
+            fpaths.push(norm_f)
             srcs.push(src)
             if total_files < 1000000000 { total_files += 1 }
         }
 
-        let findings = linter.lint_package(fids, srcs)
+        let findings = linter.lint_package_with_paths(fids, fpaths, srcs)
         for _, f in findings {
             let lc = sm.lookup_span_start(f.span)
             let fpath = match sm.get_file(f.span.file_id) {
@@ -614,7 +617,7 @@ pub fn main() Int {
     let failed = total_errors > 0 || (deny_warnings && total_warnings > 0)
 
     if sarif_mode {
-        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.3.0", "https://github.com/taut-lang/taut-kit")
+        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.4.0", "https://github.com/taut-lang/taut-kit")
         io.println(sarif.to_json(sm))
         return if failed { 1 } else { 0 }
     }

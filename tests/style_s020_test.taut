@@ -112,6 +112,7 @@ pub pure fn direct_step(h Handle, ev Int) Result[Handle, Text] { discard ev; Ok(
 {
     let q = b'"'
     discard q
+    // @allow(panic: intentional diverging arm testing S010 guard)
     let v = match opt { Some(s) => s, None => panic("missing") }
     discard v
     a
