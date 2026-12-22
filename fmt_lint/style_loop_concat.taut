@@ -1,0 +1,486 @@
+// fmt_lint/style_loop_concat.taut — O(N^2) Runtime `Text` `++` Loop Detector (`S053` / `loop_text_concat`).
+//
+// Ports `taut`'s `H3`/`H4` quadratic string-concatenation guard into the shared ecosystem linter:
+// detects `x = x ++ ...`, `x = ... ++ x`, and `self.x = self.x ++ ...` inside `while`/`for` loops
+// in non-test production `.taut` files, while cleanly skipping:
+//   - `@comptime` `quote` builders (`++ quote ...`, `quote ... ++`, or `var x = quote ...` / `Quote*` vars)
+//   - comments, string literals, test files, and inline `@test fn` blocks
+//   - `impl Trait for Type { ... }` headers (not `for ... in ...` loops)
+//   - record literal field initializers (`Foo { x = x ++ "!" }`) and named call arguments (`f(x = x ++ "!")`)
+//   - explicit `// @allow(loop_text_concat: <reason>)` / `// @allow(S053: <reason>)` suppressions
+
+import diag
+import std.collections
+
+record LoopRange {
+    kw_idx  Int
+    lb      Int
+    rb      Int
+    kw_line Int
+}
+
+pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
+    var out List[LoopRange] = []
+    let nt = len(toks)
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+        if tok.kind == STK_IDENT && (tok.text == "while" || tok.text == "for") {
+            let prev_blocks = i > 0
+                && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const" | "pub" | "record" | "enum" | "trait")
+            if !prev_blocks {
+                let is_for = tok.text == "for"
+                var k = i + 1
+                var pd = 0
+                var bd = 0
+                var saw_in = false
+                while k < nt && k < 1000000000 {
+                    let tk = toks[k].text
+                    if tk == "(" {
+                        if pd < 1000000 { pd += 1 }
+                    } else if tk == ")" {
+                        if pd > 0 { pd -= 1 } else { break }
+                    } else if tk == "[" {
+                        if bd < 1000000 { bd += 1 }
+                    } else if tk == "]" {
+                        if bd > 0 { bd -= 1 } else { break }
+                    } else if pd == 0 && bd == 0 {
+                        if is_for && toks[k].kind == STK_IDENT && tk == "in" {
+                            saw_in = true
+                        } else if tk == "{" {
+                            if !is_for || saw_in {
+                                let rb = sl_find_matching(toks, k, "{", "}")
+                                if rb > k {
+                                    out.push(LoopRange { kw_idx = i, lb = k, rb, kw_line = tok.line })
+                                }
+                            }
+                            break
+                        } else if tk.match(";" | "}") {
+                            break
+                        }
+                    }
+                    k += 1
+                }
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
+    if brace_idx <= 0 || brace_idx >= len(toks) {
+        return false
+    }
+    var p = brace_idx - 1
+    // Skip optional generic arguments `[T, U]`
+    if toks[p].text == "]" {
+        var bd = 1
+        p -= 1
+        while p >= 0 && bd > 0 {
+            if toks[p].text == "]" {
+                if bd < 1000000 { bd += 1 }
+            } else if toks[p].text == "[" {
+                bd -= 1
+                if bd == 0 {
+                    break
+                }
+            }
+            p -= 1
+        }
+        if p <= 0 {
+            return false
+        }
+        p -= 1
+    }
+    if p < 0 || toks[p].kind != STK_IDENT || !sl_is_pascal_ident(toks[p].text) {
+        return false
+    }
+    // Walk past optional `pkg.Type` prefix
+    var head = p
+    while head >= 2 && toks[head - 1].text == "." && toks[head - 2].kind == STK_IDENT {
+        head -= 2
+    }
+    if head > 0 && toks[head - 1].kind == STK_IDENT
+        && toks[head - 1].text.match("record" | "enum" | "trait" | "impl" | "union" | "for" | "match" | "while" | "if") {
+        return false
+    }
+    true
+}
+
+// Walks backward from `idx` to find the innermost enclosing `{` at balanced `()`/`[]` depth.
+// Returns `-1` if `idx` is inside `(...)` or `[...]` (e.g. function call arguments or list literal).
+pure fn sl_find_enclosing_open_brace(toks List[StyleToken], idx Int) Int {
+    var cd = 0
+    var pd = 0
+    var bd = 0
+    var k = idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == ")" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == "(" {
+            if pd > 0 { pd -= 1 } else { return -1 }
+        } else if tk == "]" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "[" {
+            if bd > 0 { bd -= 1 } else { return -1 }
+        } else if tk == "}" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "{" {
+            if cd > 0 {
+                cd -= 1
+            } else if pd == 0 && bd == 0 {
+                return k
+            } else {
+                return -1
+            }
+        }
+        k -= 1
+    }
+    -1
+}
+
+pure fn sl_is_quote_type_name(name Text) Bool {
+    name.match("QuoteItems" | "QuoteMatchArms" | "QuoteStmts" | "QuoteExpr" | "QuoteType" | "QuotePat" | "QuoteTokens")
+}
+
+// Checks whether `var_name` is initialized from `quote ...` or typed as `Quote*` in the enclosing function body.
+pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx Int, var_name Text) Bool {
+    let nt = len(toks)
+    if eq_idx < 0 || eq_idx >= nt {
+        return false
+    }
+    // Locate enclosing top-level/impl `fn ... { ... }` containing `eq_idx`.
+    var fn_lb = 0
+    var fn_rb = nt - 1
+    var i = 0
+    while i < nt && i < 1000000000 {
+        if toks[i].kind == STK_IDENT && toks[i].text == "fn" {
+            var p = i + 1
+            var pd = 0
+            var bd = 0
+            while p < nt && p < 1000000000 {
+                let tk = toks[p].text
+                if tk == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if tk == ")" {
+                    if pd > 0 { pd -= 1 }
+                } else if tk == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if tk == "]" {
+                    if bd > 0 { bd -= 1 }
+                } else if pd == 0 && bd == 0 && tk == "{" {
+                    let rb = sl_find_matching(toks, p, "{", "}")
+                    if rb > p && p < eq_idx && eq_idx < rb {
+                        fn_lb = i
+                        fn_rb = rb
+                    }
+                    break
+                } else if pd == 0 && bd == 0 && tk == ";" {
+                    break
+                }
+                p += 1
+            }
+        }
+        i += 1
+    }
+
+    var k = fn_lb
+    while k < fn_rb && k < nt && k < 1000000000 {
+        if toks[k].kind == STK_IDENT && toks[k].text == var_name {
+            // `var x = quote ...`
+            if k > fn_lb && toks[k - 1].kind == STK_IDENT && toks[k - 1].text.match("var" | "let")
+                && k + 2 < fn_rb && toks[k + 1].text == "="
+                && toks[k + 2].kind == STK_IDENT && toks[k + 2].text == "quote" {
+                return true
+            }
+            // `var x QuoteItems = ...` or param `x QuoteItems`
+            if k + 1 < fn_rb && toks[k + 1].kind == STK_IDENT && sl_is_quote_type_name(toks[k + 1].text) {
+                return true
+            }
+            // `var x = pkg.quote ...` / `x = quote ...`
+            if k + 2 < fn_rb && toks[k + 1].text == "="
+                && toks[k + 2].kind == STK_IDENT && toks[k + 2].text == "quote" {
+                return true
+            }
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_tok_is_rhs_cont_prev(tk Text) Bool {
+    tk.match("++" | "+" | "-" | "*" | "/" | "%" | "." | "?" | "??" | "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" |
+        ">=" | "|")
+}
+
+pure fn sl_find_assign_rhs_end(toks List[StyleToken], rhs_start Int, limit_rb Int) Int {
+    let nt = len(toks)
+    let lim = if limit_rb < nt { limit_rb } else { nt }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var r = rhs_start
+    while r < lim && r < 1000000000 {
+        let tok = toks[r]
+        let tk = tok.text
+        if pd == 0 && bd == 0 && cd == 0 && r > rhs_start {
+            if tk.match(";" | "," | "}" | ")" | "]") {
+                return r
+            }
+            let prev = toks[r - 1]
+            if tok.line > prev.line {
+                let cont = sl_tok_is_rhs_cont_prev(prev.text)
+                    || tk.match("++" | "." | "else" | "??")
+                if !cont {
+                    return r
+                }
+            }
+        }
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 } else { return r }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 } else { return r }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 } else { return r }
+        }
+        r += 1
+    }
+    r
+}
+
+pure fn sl_operand_matches_target(
+    toks List[StyleToken],
+    start Int,
+    end Int,
+    lhs_recv Text,
+    lhs_name Text,
+) Bool {
+    var s = start
+    var e = end
+    // Unwrap balanced outer `(...)`
+    var guard = 0
+    while e - s >= 2 && toks[s].text == "(" && toks[e - 1].text == ")" && guard < 16 {
+        let mp = sl_find_matching(toks, s, "(", ")")
+        if mp == e - 1 {
+            s += 1
+            e -= 1
+            guard += 1
+        } else {
+            break
+        }
+    }
+    if lhs_recv.is_empty() {
+        return e - s == 1 && toks[s].kind == STK_IDENT && toks[s].text == lhs_name
+    }
+    e - s == 3
+        && toks[s].kind == STK_IDENT && toks[s].text == lhs_recv
+        && toks[s + 1].text == "."
+        && toks[s + 2].kind == STK_IDENT && toks[s + 2].text == lhs_name
+}
+
+// Returns:
+//   -1 if the RHS is a `@comptime` `quote` concatenation (`++ quote ...` or `quote ... ++`)
+//    1 if the RHS has a top-level `++` with `lhs` as a direct operand
+//    0 otherwise
+pure fn sl_rhs_self_concat_kind(
+    toks List[StyleToken],
+    rhs_start Int,
+    rhs_end Int,
+    lhs_recv Text,
+    lhs_name Text,
+) Int {
+    if rhs_start < 0 || rhs_end <= rhs_start || rhs_end > len(toks) {
+        return 0
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var concat_ops = 0
+    var seg_start = rhs_start
+    var matched_lhs = false
+    var has_quote_op = false
+
+    var k = rhs_start
+    while k <= rhs_end && k < 1000000000 {
+        let at_end = k == rhs_end
+        let is_split = if at_end {
+            true
+        } else {
+            pd == 0 && bd == 0 && cd == 0 && toks[k].text == "++"
+        }
+        if is_split {
+            if !at_end && concat_ops < 1000000 {
+                concat_ops += 1
+            }
+            if seg_start < k {
+                if toks[seg_start].kind == STK_IDENT && toks[seg_start].text == "quote" {
+                    has_quote_op = true
+                }
+                if sl_operand_matches_target(toks, seg_start, k, lhs_recv, lhs_name) {
+                    matched_lhs = true
+                }
+            }
+            seg_start = k + 1
+            k += 1
+            continue
+        }
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 }
+        }
+        k += 1
+    }
+
+    if concat_ops == 0 {
+        return 0
+    }
+    if has_quote_op {
+        return -1
+    }
+    if matched_lhs { 1 } else { 0 }
+}
+
+pure fn sl_check_s053(
+    fid Int,
+    file_path Text,
+    toks List[StyleToken],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if sl_is_test_file_path(file_path) {
+        return
+    }
+    let loops = sl_collect_loop_ranges(toks)
+    if len(loops) == 0 {
+        return
+    }
+    let test_spans = sl_collect_test_fn_spans(toks)
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    let nt = len(toks)
+
+    var i = 1
+    while i + 1 < nt && i < 1000000000 {
+        if toks[i].kind != STK_PUNCT || toks[i].text != "=" {
+            i += 1
+            continue
+        }
+
+        // Check if `=` lies strictly inside at least one `while`/`for` loop body.
+        var inner_rb = -1
+        var any_loop_suppressed = false
+        for _, lp in loops {
+            if lp.lb < i && i < lp.rb {
+                if inner_rb < 0 || lp.rb < inner_rb {
+                    inner_rb = lp.rb
+                }
+                if sl_is_suppressed("S053", toks[lp.kw_idx].start, lp.kw_line, comment_allows, range_allows) {
+                    any_loop_suppressed = true
+                }
+            }
+        }
+        if inner_rb < 0 {
+            i += 1
+            continue
+        }
+
+        // Parse LHS: either bare `x = ...` or `recv.field = ...`
+        if toks[i - 1].kind != STK_IDENT {
+            i += 1
+            continue
+        }
+        var lhs_start_idx = i - 1
+        var lhs_recv = ""
+        let lhs_name = toks[i - 1].text
+        if i >= 3 && toks[i - 2].text == "." && toks[i - 3].kind == STK_IDENT {
+            lhs_recv = toks[i - 3].text
+            lhs_start_idx = i - 3
+        } else if i >= 2 && toks[i - 2].text == "." {
+            i += 1
+            continue
+        }
+
+        // Reject variable declarations (`let x =`, `var x =`, `const x =`, `pub const ...`).
+        if lhs_start_idx > 0 {
+            let ptok = toks[lhs_start_idx - 1]
+            if ptok.kind == STK_IDENT && ptok.text.match("let" | "var" | "const" | "pub" | "inout" | "mut") {
+                i += 1
+                continue
+            }
+            // Must start a statement (new line or immediately after `{`, `;`, `=>`, `}`).
+            if ptok.line == toks[lhs_start_idx].line && !ptok.text.match("{" | ";" | "=>" | "}") {
+                i += 1
+                continue
+            }
+        }
+
+        // Reject named call args (`f(x = ...)`) and record literal field initializers (`Foo { x = ... }`).
+        let enc_brace = sl_find_enclosing_open_brace(toks, lhs_start_idx)
+        if enc_brace < 0 || sl_is_record_literal_open(toks, enc_brace) {
+            i += 1
+            continue
+        }
+
+        let rhs_start = i + 1
+        let rhs_end = sl_find_assign_rhs_end(toks, rhs_start, inner_rb)
+        if rhs_end <= rhs_start {
+            i += 1
+            continue
+        }
+        // Trailing comma immediately after RHS indicates a record/named-arg initializer.
+        if rhs_end < nt && toks[rhs_end].text == "," {
+            i += 1
+            continue
+        }
+
+        let kind = sl_rhs_self_concat_kind(toks, rhs_start, rhs_end, lhs_recv, lhs_name)
+        if kind != 1 {
+            i += 1
+            continue
+        }
+
+        // Skip indirect `quote` builder variables (`var out = quote items {}`) in the enclosing function.
+        if lhs_recv.is_empty() && sl_var_is_quote_builder_in_fn(toks, i, lhs_name) {
+            i += 1
+            continue
+        }
+
+        let start_tok = toks[lhs_start_idx]
+        let end_tok = toks[rhs_end - 1]
+        if !any_loop_suppressed
+            && !sl_span_in_pairs(start_tok.start, end_tok.end, test_spans)
+            && !sl_is_suppressed("S053", start_tok.start, start_tok.line, comment_allows, range_allows)
+            && fid >= 0 && start_tok.start >= 0 && end_tok.end >= start_tok.start {
+            let lhs_disp = if lhs_recv.is_empty() { lhs_name } else { f"{lhs_recv}.{lhs_name}" }
+            findings.push(
+                LintFinding.new(
+                    "S053",
+                    sev,
+                    f"O(N^2) runtime `Text` concatenation `{lhs_disp} = ... ++ ...` inside loop; accumulate with `text.TextBuilder.new()` (or `Bytes`) or annotate `// @allow(loop_text_concat: <reason>)`",
+                    diag.Span.new(fid, start_tok.start, end_tok.end),
+                    "use `TextBuilder` instead of `++` in loop",
+                )
+            )
+        }
+        i = rhs_end
+    }
+}

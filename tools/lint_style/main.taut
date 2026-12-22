@@ -1,8 +1,9 @@
-// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter & Auto-Fixer CLI (`S001`–`S052`).
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Modular LOC & Arch DAG Gate CLI (`S001`–`S053`).
 //
 // Usage:
 //   lint_style [--fix] [--sarif] [--deny-warnings] [--strict] [--rules S001,S042,...] [--allow S042,...]
 //              [--changed-since <git-ref>] [--changed-files <file-list>] [--mode full|incremental] [--base <git-ref>]
+//              [--max-file-loc <N>] [--dag-config <path>]
 //              [--exclude <substr>] [--list-rules] <dir_or_file>...
 
 import cli_kit
@@ -226,10 +227,85 @@ fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
 
 pure fn normalize_rel_path(raw Text) Text {
     var s = raw.trim()
+    let tb = text.TextBuilder.new()
+    let n = s.len()
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = s.byte_at(i)
+        if b == 92 {
+            tb.push_byte(47)
+        } else {
+            tb.push_byte(b)
+        }
+        i += 1
+    }
+    s = tb.finish()
     while s.starts_with("./") && s.len() > 2 {
         s = s[2..s.len()]
     }
     s
+}
+
+pure fn strip_trailing_slash(raw Text) Text {
+    var s = raw
+    while s.len() > 1 && s.ends_with("/") {
+        s = s[0..(s.len() - 1)]
+    }
+    s
+}
+
+pure fn parse_positive_int(raw Text) Option[Int] {
+    let s = raw.trim()
+    let n = s.len()
+    if n == 0 || n > 9 {
+        return None
+    }
+    var acc = 0
+    var i = 0
+    while i < n && i < 9 {
+        let b = s.byte_at(i)
+        if b < 48 || b > 57 {
+            return None
+        }
+        acc = acc * 10 + (b - 48)
+        i += 1
+    }
+    if acc > 0 { Some(acc) } else { None }
+}
+
+pure fn is_abs_path(p Text) Bool {
+    if p.starts_with("/") {
+        return true
+    }
+    p.len() >= 2 && p.byte_at(1) == 58
+}
+
+fn resolve_dag_root(cfg_path Text, positionals List[Text]) Text {
+    let cfg_dir = strip_trailing_slash(normalize_rel_path(dir_group_key(cfg_path)))
+    if len(positionals) == 1 {
+        let t0 = positionals[0]
+        if fs.stat(t0).is_dir {
+            let norm_t = strip_trailing_slash(normalize_rel_path(t0))
+            if norm_t == "." || norm_t == cfg_dir || is_abs_path(norm_t)
+                || fs.exists(join_child_path(norm_t, "taut.toml")) {
+                return norm_t
+            }
+        }
+    }
+    cfg_dir
+}
+
+pure fn strip_dag_root_prefix(file_path Text, dag_root Text) Text {
+    let nf = normalize_rel_path(file_path)
+    let nr = strip_trailing_slash(normalize_rel_path(dag_root))
+    if nr == "." || nr.is_empty() {
+        return nf
+    }
+    let pref = f"{nr}/"
+    if nf.starts_with(pref) && nf.len() > pref.len() {
+        return nf[pref.len()..nf.len()]
+    }
+    nf
 }
 
 pure fn matches_any_target(file_path Text, targets List[Text]) Bool {
@@ -335,19 +411,21 @@ fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text] {
 pub fn main() Int {
     let app = cli_kit.CliApp.new(
         "lint_style",
-        "0.4.0",
-        "Unified Pure-Taut Idiomatic Style, OOP, FFI & Guardrails Linter (S001-S052)",
+        "0.5.0",
+        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Guardrails (S001-S053), Modular LOC & Arch DAG Linter",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
-    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046 and S049-S052 warnings to errors and S047 notes to warnings"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S042)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046 and S049-S053 warnings to errors and S047 notes to warnings"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S042,S053)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("changed-files", "", "LIST", "Incremental gate: check listed .taut files (CSV or @list_file)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("mode", "", "MODE", "Execution mode: full (default) or incremental (pair with --base)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("base", "", "GIT_REF", "Base git ref for --mode incremental (alias for --changed-since)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("max-file-loc", "", "N", "Modular file-size ratchet: fail if any non-test production .taut file exceeds N lines"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("dag-config", "", "PATH", "1-way module layering DAG policy file (forbid <from> -> <to>, forbid_cycles)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("exclude", "", "SUBSTR", "Exclude paths containing SUBSTR"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("list-rules", "", "List all registered style rules and exit"))
 
@@ -381,6 +459,41 @@ pub fn main() Int {
     let strict_mode = pa.has_flag("strict")
     let excludes = pa.get_values("exclude")
     let allow_flags = pa.get_values("allow")
+
+    let max_file_loc = match pa.get_value("max-file-loc") {
+        Some(raw_n) => match parse_positive_int(raw_n) {
+            Some(v) => v
+            None => {
+                io.eprintln(f"error: invalid `--max-file-loc` value `{raw_n}` (expected positive integer >= 1)")
+                return 1
+            }
+        }
+        None => 0
+    }
+
+    let dag_cfg_path_opt = pa.get_value("dag-config")
+    var dag_cfg = fmt_lint.ArchDagConfig.new()
+    var has_dag_cfg = false
+    match dag_cfg_path_opt {
+        Some(cfg_p) => {
+            let cfg_src = match fs.read(cfg_p) {
+                Ok(s) => s
+                Err(e) => {
+                    io.eprintln(f"error: cannot read `--dag-config` file `{cfg_p}`: {e.message()}")
+                    return 1
+                }
+            }
+            dag_cfg = match fmt_lint.ArchDagConfig.parse(cfg_src) {
+                Ok(parsed_cfg) => parsed_cfg
+                Err(msg) => {
+                    io.eprintln(f"error: invalid `--dag-config` `{cfg_p}`: {msg}")
+                    return 1
+                }
+            }
+            has_dag_cfg = true
+        }
+        None => {}
+    }
 
     var linter = match pa.get_value("rules") {
         Some(csv) => {
@@ -523,7 +636,23 @@ pub fn main() Int {
     for _, r in fmt_lint.StyleLinter.rules() {
         sarif_eng.register_rule(r)
     }
+    sarif_eng.register_rule(
+        fmt_lint.LintRule.new(
+            "ARCH_LOC",
+            "max-file-loc: modular file-size ratchet capping non-test production `.taut` files",
+            diag.Severity.Error,
+        )
+    )
+    sarif_eng.register_rule(
+        fmt_lint.LintRule.new(
+            "ARCH_DAG",
+            "arch-dag: 1-way module layering DAG boundary and import-cycle guard",
+            diag.Severity.Error,
+        )
+    )
 
+    var loaded_sources = collections.Map[Text, Text].new()
+    var loaded_fids = collections.Map[Text, Int].new()
     var total_files = 0
     var total_fixes = 0
     var fixed_files = 0
@@ -575,10 +704,28 @@ pub fn main() Int {
             }
 
             let raw_fid = sm.add_file(fpath, src)
-            fids.push(diag.FileId.from(raw_fid))
+            let fid = diag.FileId.from(raw_fid)
+            fids.push(fid)
             fpaths.push(norm_f)
             srcs.push(src)
+            loaded_sources.set(norm_f, src)
+            loaded_fids.set(norm_f, raw_fid)
             if total_files < 1000000000 { total_files += 1 }
+
+            // Whole-file modular LOC ratchet (honors `--changed-since`: skips untouched legacy files).
+            if max_file_loc > 0 && (!incremental_mode || changed_file_set.contains(norm_f)) {
+                match fmt_lint.check_max_file_loc(fid, norm_f, src, max_file_loc) {
+                    Some(loc_f) => {
+                        if total_errors < 1000000000 { total_errors += 1 }
+                        if sarif_mode {
+                            sarif_eng.add_finding(loc_f)
+                        } else {
+                            io.eprintln(f"{fpath}:1: {loc_f.severity.label()}[{loc_f.rule_id}] {loc_f.message}")
+                        }
+                    }
+                    None => {}
+                }
+            }
         }
 
         let findings = linter.lint_package_with_paths(fids, fpaths, srcs)
@@ -614,16 +761,97 @@ pub fn main() Int {
         }
     }
 
+    var dag_pkgs_checked = 0
+    var dag_files_checked = 0
+    var dag_violations_count = 0
+    if has_dag_cfg {
+        let cfg_p = dag_cfg_path_opt ?? ""
+        let dag_root = resolve_dag_root(cfg_p, pa.positionals)
+        var raw_dag_files List[Text] = []
+        match collect_taut_files(dag_root, excludes, false, 0, raw_dag_files) {
+            Ok(_) => {}
+            Err(msg) => {
+                io.eprintln(f"error: DAG scan failed on `{dag_root}`: {msg}")
+                return 1
+            }
+        }
+        let dag_files = sort_paths_unique(raw_dag_files)
+        var dag_rel_paths List[Text] = []
+        var dag_sources List[Text] = []
+        var dag_rel_to_full = collections.Map[Text, Text].new()
+        for _, df in dag_files {
+            let norm_df = normalize_rel_path(df)
+            let src = match loaded_sources.get(norm_df) {
+                Some(cached) => cached
+                None => match fs.read(df) {
+                    Ok(s) => s
+                    Err(e) => {
+                        io.eprintln(f"error: cannot read `{df}` during DAG scan: {e.message()}")
+                        return 1
+                    }
+                }
+            }
+            let rel_p = strip_dag_root_prefix(norm_df, dag_root)
+            dag_rel_paths.push(rel_p)
+            dag_sources.push(src)
+            dag_rel_to_full.set(rel_p, norm_df)
+            loaded_sources.set(norm_df, src)
+        }
+        let dag_rep = dag_cfg.check(dag_rel_paths, dag_sources)
+        dag_pkgs_checked = dag_rep.packages_checked
+        dag_files_checked = dag_rep.files_checked
+        dag_violations_count = len(dag_rep.violations)
+        for _, v in dag_rep.violations {
+            if total_errors < 1000000000 { total_errors += 1 }
+            let disp_path = dag_rel_to_full.get(v.file_path) ?? v.file_path
+            if sarif_mode {
+                let v_fid = match loaded_fids.get(disp_path) {
+                    Some(existing_fid) => existing_fid
+                    None => {
+                        let v_src = loaded_sources.get(disp_path) ?? ""
+                        let new_fid = sm.add_file(disp_path, v_src)
+                        loaded_fids.set(disp_path, new_fid)
+                        new_fid
+                    }
+                }
+                if v_fid >= 0 && v.start >= 0 && v.end >= v.start {
+                    sarif_eng.add_finding(
+                        fmt_lint.LintFinding.new(
+                            "ARCH_DAG",
+                            diag.Severity.Error,
+                            v.message,
+                            diag.Span.new(v_fid, v.start, v.end),
+                            "architecture DAG violation",
+                        )
+                    )
+                }
+            } else {
+                io.eprintln(f"{disp_path}:{v.line}: error[ARCH_DAG] {v.message}")
+            }
+        }
+    }
+
     let failed = total_errors > 0 || (deny_warnings && total_warnings > 0)
 
     if sarif_mode {
-        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.4.0", "https://github.com/taut-lang/taut-kit")
+        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.5.0", "https://github.com/taut-lang/taut-kit")
         io.println(sarif.to_json(sm))
         return if failed { 1 } else { 0 }
     }
 
     if fix_mode && total_fixes > 0 {
         io.println(f"STYLE LINT FIX: applied {total_fixes} fix(es) across {fixed_files} file(s)")
+    }
+    if has_dag_cfg {
+        if dag_violations_count > 0 {
+            io.eprintln(
+                f"ARCH DAG FAIL: {dag_violations_count} violation(s) across {dag_pkgs_checked} package(s) ({dag_files_checked} file(s))"
+            )
+        } else {
+            io.println(
+                f"ARCH DAG PASS: 0 violation(s) across {dag_pkgs_checked} package(s) ({dag_files_checked} file(s))"
+            )
+        }
     }
     if incremental_mode {
         let new_violations = total_errors + total_warnings + total_notes

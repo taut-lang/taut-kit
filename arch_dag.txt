@@ -1,0 +1,23 @@
+# taut-kit 1-Way Module Layering Architecture DAG (`lint_style --dag-config arch_dag.txt`)
+#
+# Layer 0 (Leaf Foundation Packages): diag, cli_kit, coro_kit, verifykit, kova_sdk
+# Layer 1 (Composed Foundation Packages): fmt_lint (-> diag), testkit (-> verifykit), kova_kbc (-> kova_sdk)
+# Layer 2 (CLI Tools): tools.* (-> Layer 0/1)
+
+# Foundation packages must never depend on CLI tools
+forbid diag -> tools # leaf foundation package must not depend on CLI tools
+forbid cli_kit -> tools # leaf foundation package must not depend on CLI tools
+forbid coro_kit -> tools # leaf foundation package must not depend on CLI tools
+forbid fmt_lint -> tools # foundation linter library must not depend on CLI tools
+forbid kova_sdk -> tools # foundation KBC/KIR SDK must not depend on CLI tools
+forbid kova_kbc -> tools # compatibility shim must not depend on CLI tools
+forbid verifykit -> tools # verification library must not depend on CLI tools
+forbid testkit -> tools # test harness library must not depend on CLI tools
+
+# Leaf foundation packages remain strictly isolated from higher-layer packages
+forbid diag -> fmt_lint # diag is Layer 0 and must not depend on fmt_lint
+forbid kova_sdk -> kova_kbc # kova_sdk is canonical and must not depend on compatibility shim kova_kbc
+forbid verifykit -> testkit # verifykit is Layer 0 and must not depend on testkit
+
+# Forbid all package import cycles
+forbid_cycles
