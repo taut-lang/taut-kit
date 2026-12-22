@@ -1,21 +1,29 @@
 name: Setup Taut & Kova Toolchain
 description: >
   Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
-  (1) decoupled restore+immediate-save caches for taut and kova so builds persist even if downstream tests fail or time out,
-  (2) ~5s rolling nightly prebuilt fast-path with strict SHA-256 verification and fail-closed docs/CI-only diff reuse (including optional required libkova),
+  (1) decoupled, content-addressed restore+immediate-save caches for taut, kova, taut-lean, and version-pinned Windows Z3 so builds persist even if downstream tests fail or time out,
+  (2) ~3s rolling nightly prebuilt fast-paths with dual manifest + SHA256SUMS.txt verification (defaulting to latest verified rolling nightly for kova & taut-lean on main so upstream commits never trigger 25m source rebuilds, plus fail-closed non-toolchain diff reuse for taut),
   (3) SHA-256-pinned frozen Stage-0 seed fallback (`taut-lang/taut-stage0` v0.6.1-stage0-frozen) overlaid with exact target `taut_sha` `std/`, `api/`, `targets/`, `skills/`, and `packages/` (zero Cargo/Rust),
-  (4) optional cached Lean 4 (elan) & `taut-lean` setup, and
-  (5) unified PATH/ENV/output exports (TAUT_STD_DIR, TAUT_CACHE_DIR, KOVA_BIN, KOVA_LIBKOVA, TAUT_LIBKOVA, plus project-specific aliases).
+  (4) optional cached Lean 4 (elan) & `taut-lean` setup (including `.tolean` prelude cache generation on source fallback), and
+  (5) unified PATH/ENV/output exports including stable content-addressed `taut_cache_key` alongside all legacy SHA/path outputs.
 
 inputs:
   taut-ref:
     description: Git ref or 40-char commit SHA of taut-lang/taut to resolve (default refs/heads/main)
     required: false
     default: 'refs/heads/main'
+  taut-prefer-nightly:
+    description: When taut-ref is refs/heads/main, directly reuse latest SHA-256-verified rolling nightly even if std/targets changed (default false; uses exact match or fail-closed non-toolchain diff reuse)
+    required: false
+    default: 'false'
   kova-ref:
     description: Git ref or 40-char commit SHA of taut-lang/kova to resolve (default refs/heads/main)
     required: false
     default: 'refs/heads/main'
+  kova-prefer-nightly:
+    description: When kova-ref is refs/heads/main, directly reuse latest SHA-256-verified rolling nightly instead of rebuilding kova+libkova from source when kova/main is ahead (default true)
+    required: false
+    default: 'true'
   require-libkova:
     description: Require lib/libkova.{dylib,so} to be present on Unix nightly fast-path (else fall back to source build)
     required: false
@@ -44,6 +52,10 @@ inputs:
     description: Git ref or 40-char commit SHA of taut-lang/taut-lean to resolve when install-taut-lean is true (default refs/heads/main)
     required: false
     default: 'refs/heads/main'
+  taut-lean-prefer-nightly:
+    description: When install-taut-lean is true and taut-lean-ref is refs/heads/main, directly reuse latest SHA-256-verified rolling nightly instead of rebuilding from source when taut-lean/main is ahead (default true)
+    required: false
+    default: 'true'
 
 outputs:
   taut_sha:
@@ -52,6 +64,9 @@ outputs:
   taut_sha_short:
     description: Short 12-char commit SHA of taut-lang/taut
     value: ${{ steps.meta.outputs.taut_sha_short }}
+  taut_cache_key:
+    description: Deterministic 16-hex SHA-256 of installed bin/taut[.exe] + sorted share/taut/std/**/*.taut + share/taut/targets/**/*
+    value: ${{ steps.export_unix.outputs.taut_cache_key || steps.export_win.outputs.taut_cache_key }}
   kova_sha:
     description: Full resolved commit SHA of taut-lang/kova
     value: ${{ steps.meta.outputs.kova_sha }}
@@ -107,9 +122,9 @@ runs:
           local repo="$1"
           local ref="$2"
           if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "$ref"
+            echo "$ref" | tr '[:upper:]' '[:lower:]'
           else
-            git ls-remote "https://github.com/${repo}.git" "$ref" | awk '{print $1}' | head -n 1
+            git ls-remote "https://github.com/${repo}.git" "$ref" | awk '{print $1}' | head -n 1 | tr '[:upper:]' '[:lower:]'
           fi
         }
         TAUT_SHA=$(resolve_sha "taut-lang/taut" "$INPUT_TAUT_REF")
@@ -164,15 +179,32 @@ runs:
           brew install z3 || true
         fi
 
-    - name: Export Windows LLVM & Z3
+    - name: Restore cached Windows Z3 binary (Chocolatey z3 5.5.0)
+      id: win_z3_cache
+      if: runner.os == 'Windows'
+      uses: actions/cache/restore@v4
+      with:
+        path: C:\taut-ci-z3
+        key: windows-z3-bin-v2-${{ runner.arch }}-5.5.0
+
+    - name: Export Windows LLVM & version-pinned Z3
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
         $ErrorActionPreference = "Stop"
-        $llvmCandidates = @(
+        $llvmCandidates = @()
+        if ("${{ runner.arch }}" -eq "ARM64") {
+          $llvmCandidates += @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\ARM64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\ARM64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\ARM64\bin"
+          )
+        }
+        $llvmCandidates += @(
           "C:\Program Files\LLVM\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\x64\bin",
-          "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin"
+          "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin",
+          "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin"
         )
         foreach ($dir in $llvmCandidates) {
           if (Test-Path (Join-Path $dir "clang.exe")) {
@@ -181,127 +213,267 @@ runs:
             break
           }
         }
-        if (-not (Get-Command z3.exe -ErrorAction SilentlyContinue)) {
-          choco install -y z3 --no-progress
-          $realZ3 = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\z3" -Filter "z3.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($realZ3) {
-            $realZ3.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        $ExpectedZ3 = "5.5.0"
+        function Test-Z3Version([string]$exe) {
+          if (-not $exe -or -not (Test-Path $exe)) { return $false }
+          $out = (& $exe --version 2>&1 | Out-String)
+          return ($LASTEXITCODE -eq 0) -and ($out -match "Z3 version $([regex]::Escape($ExpectedZ3))\b")
+        }
+        if (-not (Test-Z3Version "C:\taut-ci-z3\z3.exe")) {
+          if (Test-Path "C:\taut-ci-z3") { Remove-Item -Recurse -Force "C:\taut-ci-z3" }
+          $pathZ3 = Get-Command z3.exe -ErrorAction SilentlyContinue
+          if ($pathZ3 -and (Test-Z3Version $pathZ3.Source)) {
+            $z3Dir = Split-Path -Parent $pathZ3.Source
+          } else {
+            choco install -y z3 --version=$ExpectedZ3 --force --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install z3 $ExpectedZ3 failed (exit $LASTEXITCODE)" }
+            $realZ3 = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\z3" -Filter "z3.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            $z3Dir = if ($realZ3) { $realZ3.DirectoryName } else { Split-Path -Parent (Get-Command z3.exe -ErrorAction Stop).Source }
+          }
+          New-Item -ItemType Directory -Force -Path "C:\taut-ci-z3" | Out-Null
+          Copy-Item -Path "$z3Dir\*" -Destination "C:\taut-ci-z3" -Recurse -Force
+          if (-not (Test-Z3Version "C:\taut-ci-z3\z3.exe")) {
+            $badOut = (& "C:\taut-ci-z3\z3.exe" --version 2>&1 | Out-String)
+            Remove-Item -Recurse -Force "C:\taut-ci-z3"
+            throw "Expected Z3 version $ExpectedZ3 in C:\taut-ci-z3\z3.exe, got: $badOut"
           }
         }
+        "C:\taut-ci-z3" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        $env:PATH = "C:\taut-ci-z3;$env:PATH"
 
-    # =========================================================================
-    # 2. Independent Taut Toolchain (Cache -> Nightly -> Frozen Stage-0 + Overlay)
-    # =========================================================================
-    - name: Restore cached Taut toolchain
-      id: taut_cache
-      uses: actions/cache/restore@v4
+    - name: Save Windows Z3 binary cache immediately
+      if: runner.os == 'Windows' && steps.win_z3_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
       with:
-        path: ${{ runner.temp }}/taut-prefix
-        key: taut-v5-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        path: C:\taut-ci-z3
+        key: windows-z3-bin-v2-${{ runner.arch }}-5.5.0
 
-    - name: Fast-path download rolling nightly Taut prebuilt (Unix, SHA-256 verified)
-      id: taut_nightly_unix
-      if: steps.taut_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.taut_triple != ''
+    # =========================================================================
+    # 2. Independent Taut Toolchain (Meta -> Nightly Cache/DL -> Stage-0 Overlay)
+    # =========================================================================
+    - name: Resolve Taut rolling nightly compatibility & pinned digest
+      id: taut_meta
       shell: bash
       env:
+        TAUT_SHA: ${{ steps.meta.outputs.taut_sha }}
+        INPUT_TAUT_REF: ${{ inputs.taut-ref }}
+        TAUT_PREFER_NIGHTLY: ${{ inputs.taut-prefer-nightly }}
+        TAUT_TRIPLE: ${{ steps.meta.outputs.taut_triple }}
+        EXT: ${{ steps.meta.outputs.ext }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        TAUT_SHA="${{ steps.meta.outputs.taut_sha }}"
-        TRIPLE="${{ steps.meta.outputs.taut_triple }}"
-        EXT="${{ steps.meta.outputs.ext }}"
+        PY=""
+        for cand in python3 python; do
+          if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+            PY="$cand"
+            break
+          fi
+        done
+        if [ -z "$PY" ] || [ -z "$TAUT_TRIPLE" ]; then
+          {
+            echo "use_nightly=false"
+            echo "nightly_sha="
+            echo "nightly_sha_short="
+            echo "nightly_archive="
+            echo "nightly_archive_sha256="
+            echo "nightly_archive_sha256_short="
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        "$PY" - <<'PY'
+        import json, os, re, time, urllib.error, urllib.request
+
+        taut_sha = os.environ["TAUT_SHA"].strip().lower()
+        taut_ref = os.environ["INPUT_TAUT_REF"].strip()
+        prefer_nightly = os.environ.get("TAUT_PREFER_NIGHTLY", "false").strip().lower() == "true"
+        triple = os.environ["TAUT_TRIPLE"].strip()
+        ext = os.environ["EXT"].strip()
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        gh_out = os.environ["GITHUB_OUTPUT"]
+        base_url = "https://github.com/taut-lang/taut/releases/download/nightly"
+
+        def write_out(use_nightly=False, sha="", archive="", archive_sha=""):
+            with open(gh_out, "a", encoding="utf-8") as f:
+                f.write(f"use_nightly={'true' if use_nightly else 'false'}\n")
+                f.write(f"nightly_sha={sha}\n")
+                f.write(f"nightly_sha_short={sha[:12]}\n")
+                f.write(f"nightly_archive={archive}\n")
+                f.write(f"nightly_archive_sha256={archive_sha}\n")
+                f.write(f"nightly_archive_sha256_short={archive_sha[:16]}\n")
+
+        def fetch_text(url, use_auth=False, timeout=15):
+            base_headers = {"User-Agent": "taut-kit-setup-taut-kova/3.0"}
+            if use_auth:
+                base_headers["Accept"] = "application/vnd.github+json"
+                base_headers["X-GitHub-Api-Version"] = "2022-11-28"
+            attempts = []
+            if use_auth and token:
+                h_auth = dict(base_headers)
+                h_auth["Authorization"] = f"Bearer {token}"
+                attempts.append(h_auth)
+            attempts.append(base_headers)
+            for headers in attempts:
+                for retry in range(2):
+                    try:
+                        req = urllib.request.Request(url, headers=headers)
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            return resp.read().decode("utf-8", errors="replace")
+                    except urllib.error.HTTPError as exc:
+                        if exc.code in (401, 403) and "Authorization" in headers:
+                            break
+                        if exc.code >= 500 and retry == 0:
+                            time.sleep(1)
+                            continue
+                        break
+                    except (urllib.error.URLError, TimeoutError, OSError):
+                        if retry == 0:
+                            time.sleep(1)
+                            continue
+                        break
+            return None
+
+        def parse_sums(text):
+            out = {}
+            for line in text.splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2 and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+                    out[parts[1].lstrip("*")] = parts[0].lower()
+            return out
+
+        def check_safe_taut_diff(base_sha, head_sha, is_main_ref):
+            if not (re.fullmatch(r"[0-9a-f]{40}", base_sha) and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
+                return False, "invalid SHA format"
+            raw = fetch_text(
+                f"https://api.github.com/repos/taut-lang/taut/compare/{base_sha}...{head_sha}",
+                use_auth=True,
+                timeout=15,
+            )
+            if not raw:
+                return False, "GitHub Compare API request failed"
+            try:
+                data = json.loads(raw)
+            except Exception:
+                return False, "invalid compare JSON"
+            if data.get("status") != "ahead":
+                return False, f"compare status={data.get('status') or 'unknown'} (expected ahead)"
+            files = data.get("files")
+            if not isinstance(files, list) or len(files) <= 0 or len(files) >= 300:
+                return False, f"compare files_len={len(files) if isinstance(files, list) else -1} (must be 1..299)"
+            blocked_rx = re.compile(
+                r"^(?:std/|targets/|api/|skills/|scripts/fetch_stage0\.py$|\.github/actions/setup-stage0/)"
+            )
+            main_allow_rx = re.compile(
+                r"^(?:docs/|site/|apps/|examples/|benchmarks/|tests/|proofs/|editors/|packaging/|packages/taut-compiler/|\.github/|README\.md$|CHANGELOG\.md$|AGENTS\.md$|LICENSE$)|\.md$"
+            )
+            pinned_blocked_ext_rx = re.compile(r"\.(?:taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$")
+            pinned_allow_rx = re.compile(
+                r"^(?:\.github/|docs/|site/|README\.md$|CHANGELOG\.md$|AGENTS\.md$|LICENSE$)|\.md$"
+            )
+            for entry in files:
+                fn = entry.get("filename")
+                if not fn:
+                    return False, "missing filename in compare response"
+                paths = [fn]
+                if entry.get("previous_filename"):
+                    paths.append(entry["previous_filename"])
+                for p in paths:
+                    if blocked_rx.match(p):
+                        return False, f"toolchain-affecting file: {p}"
+                    if is_main_ref:
+                        if not main_allow_rx.search(p):
+                            return False, f"non-allowlisted file: {p}"
+                    else:
+                        if pinned_blocked_ext_rx.search(p):
+                            return False, f"code/config file on pinned ref: {p}"
+                        if not pinned_allow_rx.search(p):
+                            return False, f"non-allowlisted file on pinned ref: {p}"
+            return True, f"{len(files)}"
+
+        manifest_raw = fetch_text(f"{base_url}/nightly-manifest.json", use_auth=False, timeout=15)
+        sums_raw = fetch_text(f"{base_url}/SHA256SUMS.txt", use_auth=False, timeout=15)
+        if not manifest_raw or not sums_raw:
+            print("Taut nightly manifest or SHA256SUMS.txt unavailable; will use frozen Stage-0 seed + exact taut_sha overlay.")
+            write_out(False)
+            raise SystemExit(0)
+
+        try:
+            manifest = json.loads(manifest_raw)
+        except Exception:
+            print("Taut nightly manifest JSON malformed; will use frozen Stage-0 seed + exact taut_sha overlay.")
+            write_out(False)
+            raise SystemExit(0)
+
+        manifest_sha = str(manifest.get("sha") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", manifest_sha):
+            print("Taut nightly manifest missing valid 40-char sha; will use frozen Stage-0 seed + exact taut_sha overlay.")
+            write_out(False)
+            raise SystemExit(0)
+
+        archive = f"taut-nightly-{triple}.{ext}"
+        sums = parse_sums(sums_raw)
+        expected_sha = sums.get(archive, "")
+        target_info = (manifest.get("targets") or {}).get(triple) or {}
+        manifest_target_sha = str(target_info.get("sha256") or "").strip().lower()
+        if not expected_sha:
+            print(f"Asset {archive} not found in taut nightly SHA256SUMS.txt; will use frozen Stage-0 seed + exact taut_sha overlay.")
+            write_out(False)
+            raise SystemExit(0)
+        if manifest_target_sha and manifest_target_sha != expected_sha:
+            print(f"Taut nightly manifest/SHA256SUMS digest mismatch for {archive}; will use frozen Stage-0 seed + exact taut_sha overlay.")
+            write_out(False)
+            raise SystemExit(0)
+
+        is_main_ref = taut_ref == "refs/heads/main"
+        if manifest_sha == taut_sha:
+            print(f"Taut rolling nightly matches resolved taut@{taut_sha[:12]} exactly (archive={archive}, sha256={expected_sha[:12]}).")
+            write_out(True, manifest_sha, archive, expected_sha)
+        elif is_main_ref and prefer_nightly:
+            print(f"Taut nightly fast-path selected (taut-prefer-nightly=true): using rolling nightly@{manifest_sha[:12]} (archive={archive}, sha256={expected_sha[:12]}; taut/main={taut_sha[:12]}).")
+            write_out(True, manifest_sha, archive, expected_sha)
+        else:
+            ok, detail = check_safe_taut_diff(manifest_sha, taut_sha, is_main_ref)
+            if ok:
+                print(f"All {detail} commit diff file(s) between taut@{manifest_sha[:12]}..{taut_sha[:12]} do not affect bin/taut+std/targets/api; reusing SHA-256-verified rolling nightly ({manifest_sha[:12]}, sha256={expected_sha[:12]})!")
+                write_out(True, manifest_sha, archive, expected_sha)
+            else:
+                print(f"Taut nightly SHA ({manifest_sha[:12]}) != resolved ({taut_sha[:12]}) [{detail}]; will use frozen Stage-0 seed + exact taut_sha overlay.")
+                write_out(False)
+        PY
+
+    - name: Restore cached rolling-nightly Taut toolchain
+      id: taut_nightly_cache
+      if: steps.taut_meta.outputs.use_nightly == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/taut-prefix
+        key: taut-v6-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+
+    - name: Fast-path download rolling nightly Taut prebuilt (Unix, SHA-256 verified)
+      id: taut_nightly_unix
+      if: steps.taut_meta.outputs.use_nightly == 'true' && steps.taut_nightly_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        EXPECTED_MANIFEST_SHA="${{ steps.taut_meta.outputs.nightly_sha }}"
+        ARCHIVE="${{ steps.taut_meta.outputs.nightly_archive }}"
+        EXPECTED_SHA="${{ steps.taut_meta.outputs.nightly_archive_sha256 }}"
         BASE_URL="https://github.com/taut-lang/taut/releases/download/nightly"
         PREFIX="${{ runner.temp }}/taut-prefix"
         DL_DIR="${{ runner.temp }}/taut-nightly-dl"
-        rm -rf "$DL_DIR"
+        rm -rf "$DL_DIR" "$PREFIX"
         mkdir -p "$DL_DIR"
 
-        check_docs_ci_only_diff() {
-          local repo="$1" base_sha="$2" head_sha="$3" out_file="$4"
-          if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ ]] || [[ ! "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "invalid SHA format"; return 1
-          fi
-          if ! command -v jq >/dev/null 2>&1; then
-            echo "jq unavailable"; return 1
-          fi
-          local api_url="https://api.github.com/repos/taut-lang/${repo}/compare/${base_sha}...${head_sha}"
-          local curl_args=(-fsSL --connect-timeout 5 --max-time 15 -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: taut-kit-setup-taut-kova")
-          local fetched=0
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            if curl "${curl_args[@]}" -H "Authorization: Bearer ${GITHUB_TOKEN}" "$api_url" -o "$out_file" 2>/dev/null; then
-              fetched=1
-            fi
-          fi
-          if [ "$fetched" -eq 0 ]; then
-            if ! curl "${curl_args[@]}" "$api_url" -o "$out_file" 2>/dev/null; then
-              echo "GitHub Compare API request failed"; return 1
-            fi
-          fi
-          local status files_len
-          status=$(jq -r '.status // empty' "$out_file" 2>/dev/null || true)
-          files_len=$(jq -r 'if (.files | type) == "array" then (.files | length) else -1 end' "$out_file" 2>/dev/null || echo "-1")
-          if [ "$status" != "ahead" ]; then
-            echo "compare status=${status:-unknown} (expected ahead)"; return 1
-          fi
-          if [ "$files_len" -le 0 ] || [ "$files_len" -ge 300 ]; then
-            echo "compare files_len=${files_len} (must be 1..299)"; return 1
-          fi
-          if ! jq -er '.files[] | (.filename // error("missing filename")), (.previous_filename // empty)' "$out_file" > "${out_file}.paths" 2>/dev/null; then
-            echo "failed parsing compare files"; return 1
-          fi
-          if [ ! -s "${out_file}.paths" ]; then
-            echo "empty compare file list"; return 1
-          fi
-          local f
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
-            if [[ "$f" =~ ^(std|api|targets|skills|packages)/ ]] || [[ "$f" =~ \.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]]; then
-              echo "toolchain-affecting file: ${f}"; return 1
-            fi
-            if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
-              echo "non-allowlisted file: ${f}"; return 1
-            fi
-          done < "${out_file}.paths"
-          echo "$files_len"
-          return 0
+        fail_fallback() {
+          echo "$1; falling back to frozen Stage-0 seed + exact taut_sha overlay." >&2
+          rm -rf "$DL_DIR" "$PREFIX"
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
         }
 
-        if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
-          echo "No taut nightly manifest available; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        if command -v jq >/dev/null 2>&1; then
-          MANIFEST_SHA=$(jq -r '.sha // empty' "${DL_DIR}/manifest.json" 2>/dev/null || true)
-        else
-          MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
-        fi
-        if [ "$MANIFEST_SHA" != "$TAUT_SHA" ]; then
-          if DIFF_COUNT=$(check_docs_ci_only_diff "taut" "$MANIFEST_SHA" "$TAUT_SHA" "${DL_DIR}/compare.json"); then
-            echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${TAUT_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
-          else
-            echo "Taut nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TAUT_SHA}) [${DIFF_COUNT}]; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-            echo "hit=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-        fi
-
-        ARCHIVE="taut-nightly-${TRIPLE}.${EXT}"
-        if ! curl -fsSL --connect-timeout 5 --max-time 60 "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-          echo "Taut nightly SHA256SUMS.txt unavailable; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")
-        if [ -z "$EXPECTED_SHA" ]; then
-          echo "Asset ${ARCHIVE} not found in taut nightly SHA256SUMS.txt; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
         if ! curl -fsSL --connect-timeout 5 --max-time 120 "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}" 2>/dev/null; then
-          echo "Failed to download ${ARCHIVE}; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Failed to download ${ARCHIVE}"
         fi
         if command -v sha256sum >/dev/null 2>&1; then
           ACTUAL_SHA=$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
@@ -309,9 +481,7 @@ runs:
           ACTUAL_SHA=$(shasum -a 256 "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
         fi
         if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-          echo "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA}); falling back to frozen Stage-0 seed + exact taut_sha overlay." >&2
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA})"
         fi
 
         mkdir -p "${DL_DIR}/unpack"
@@ -321,13 +491,20 @@ runs:
         STD_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std" | head -n 1 || true)
         STD_META_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std_meta" | head -n 1 || true)
         API_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/api" | head -n 1 || true)
+        TARGETS_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/targets" | head -n 1 || true)
+        SKILLS_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/skills" | head -n 1 || true)
         PACKAGES_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/packages" | head -n 1 || true)
+        COMMIT_FILE=$(find "${DL_DIR}/unpack" -maxdepth 2 -type f -name "COMMIT_SHA" | head -n 1 || true)
         if [ -z "$TAUT_BIN" ] || [ -z "$STD_DIR" ]; then
-          echo "Unexpected archive layout in ${ARCHIVE}; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Unexpected archive layout in ${ARCHIVE}"
         fi
-        rm -rf "$PREFIX"
+        if [ -n "$COMMIT_FILE" ]; then
+          ARCHIVE_COMMIT=$(tr -d '[:space:]' < "$COMMIT_FILE" | tr '[:upper:]' '[:lower:]')
+          if [ "$ARCHIVE_COMMIT" != "$EXPECTED_MANIFEST_SHA" ]; then
+            fail_fallback "Archive COMMIT_SHA mismatch (${ARCHIVE_COMMIT} != ${EXPECTED_MANIFEST_SHA})"
+          fi
+        fi
+
         mkdir -p "$PREFIX/bin" "$PREFIX/share/taut"
         cp "$TAUT_BIN" "$PREFIX/bin/taut"
         chmod +x "$PREFIX/bin/taut"
@@ -343,123 +520,71 @@ runs:
         if [ -n "$API_DIR" ]; then
           cp -R "$API_DIR" "$PREFIX/share/taut/api"
         fi
+        if [ -n "$TARGETS_DIR" ]; then
+          cp -R "$TARGETS_DIR" "$PREFIX/share/taut/targets"
+        fi
+        if [ -n "$SKILLS_DIR" ]; then
+          cp -R "$SKILLS_DIR" "$PREFIX/share/taut/skills"
+        fi
         if [ -n "$PACKAGES_DIR" ]; then
           cp -R "$PACKAGES_DIR" "$PREFIX/share/taut/packages"
           echo "Preserved bundled share/taut/packages from nightly archive."
         fi
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/taut" --version >/dev/null 2>&1; then
-          echo "Downloaded taut binary failed smoke check; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          rm -rf "$PREFIX"
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Downloaded taut binary failed smoke check"
         fi
-        echo "Installed taut@${TAUT_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
+        echo "Installed taut@${EXPECTED_MANIFEST_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
         echo "hit=true" >> "$GITHUB_OUTPUT"
 
     - name: Fast-path download rolling nightly Taut prebuilt (Windows, SHA-256 verified)
       id: taut_nightly_win
-      if: steps.taut_cache.outputs.cache-hit != 'true' && runner.os == 'Windows' && steps.meta.outputs.taut_triple != ''
+      if: steps.taut_meta.outputs.use_nightly == 'true' && steps.taut_nightly_cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
       shell: pwsh
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
       run: |
         $ErrorActionPreference = "Stop"
-        $TautSha = "${{ steps.meta.outputs.taut_sha }}"
-        $Triple = "${{ steps.meta.outputs.taut_triple }}"
-        $Ext = "${{ steps.meta.outputs.ext }}"
+        $ExpectedManifestSha = "${{ steps.taut_meta.outputs.nightly_sha }}".ToLowerInvariant()
+        $Archive = "${{ steps.taut_meta.outputs.nightly_archive }}"
+        $ExpectedSha = "${{ steps.taut_meta.outputs.nightly_archive_sha256 }}".ToLowerInvariant()
         $BaseUrl = "https://github.com/taut-lang/taut/releases/download/nightly"
         $Prefix = "${{ runner.temp }}\taut-prefix"
         $DlDir = "${{ runner.temp }}\taut-nightly-dl"
         if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
+        if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
         New-Item -ItemType Directory -Force -Path $DlDir | Out-Null
 
-        function Test-DocsCiOnlyDiff([string]$Repo, [string]$BaseSha, [string]$HeadSha) {
-          if ($BaseSha -notmatch '^[0-9a-fA-F]{40}$' -or $HeadSha -notmatch '^[0-9a-fA-F]{40}$') {
-            return @{ ok = $false; reason = "invalid SHA format" }
-          }
-          $uri = "https://api.github.com/repos/taut-lang/$Repo/compare/$BaseSha...$HeadSha"
-          $headers = @{
-            "Accept"               = "application/vnd.github+json"
-            "X-GitHub-Api-Version" = "2022-11-28"
-            "User-Agent"           = "taut-kit-setup-taut-kova"
-          }
-          $cmp = $null
-          if ($env:GITHUB_TOKEN) {
-            $authHeaders = $headers.Clone()
-            $authHeaders["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
-            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $authHeaders -TimeoutSec 15 } catch { $cmp = $null }
-          }
-          if (-not $cmp) {
-            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 15 } catch {
-              return @{ ok = $false; reason = "GitHub Compare API request failed" }
-            }
-          }
-          if ($cmp.status -ne "ahead") {
-            return @{ ok = $false; reason = "compare status=$($cmp.status) (expected ahead)" }
-          }
-          $files = @($cmp.files)
-          if ($files.Count -le 0 -or $files.Count -ge 300) {
-            return @{ ok = $false; reason = "compare files_len=$($files.Count) (must be 1..299)" }
-          }
-          foreach ($entry in $files) {
-            if (-not $entry.filename) {
-              return @{ ok = $false; reason = "missing filename in compare response" }
-            }
-            $paths = @($entry.filename)
-            if ($entry.previous_filename) { $paths += $entry.previous_filename }
-            foreach ($f in $paths) {
-              if ($f -match '^(std|api|targets|skills|packages)/' -or $f -match '\.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$') {
-                return @{ ok = $false; reason = "toolchain-affecting file: $f" }
-              }
-              if ($f -notmatch '^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$)' -and $f -notmatch '\.md$') {
-                return @{ ok = $false; reason = "non-allowlisted file: $f" }
-              }
-            }
-          }
-          return @{ ok = $true; count = $files.Count }
+        function Fail-Fallback([string]$msg) {
+          Write-Host "$msg; falling back to frozen Stage-0 seed + exact taut_sha overlay."
+          if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
+          if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
+          "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          exit 0
         }
 
         try {
-          $manifest = Invoke-RestMethod -Uri "$BaseUrl/nightly-manifest.json" -TimeoutSec 15
-          if ($manifest.sha -ne $TautSha) {
-            $diffCheck = Test-DocsCiOnlyDiff -Repo "taut" -BaseSha "$($manifest.sha)" -HeadSha $TautSha
-            if ($diffCheck.ok) {
-              Write-Host "All $($diffCheck.count) commit diff file(s) between $($manifest.sha.Substring(0,12))..$($TautSha.Substring(0,12)) are docs/CI-only; reusing SHA-256-verified rolling nightly ($($manifest.sha.Substring(0,12)))!"
-            } else {
-              Write-Host "Taut nightly SHA ($($manifest.sha)) != resolved ($TautSha) [$($diffCheck.reason)]; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-              "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-              exit 0
-            }
-          }
-          $Archive = "taut-nightly-$Triple.$Ext"
-          Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile "$DlDir\SHA256SUMS.txt" -TimeoutSec 30
-          $expectedLine = Get-Content "$DlDir\SHA256SUMS.txt" | Where-Object { $_ -match "\s\*?$([regex]::Escape($Archive))$" } | Select-Object -First 1
-          if (-not $expectedLine) {
-            Write-Host "Asset $Archive not found in taut nightly SHA256SUMS.txt; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
-          }
-          $expectedSha = ($expectedLine -split '\s+')[0].ToLowerInvariant()
           Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile "$DlDir\$Archive" -TimeoutSec 120
           $actualSha = (Get-FileHash "$DlDir\$Archive" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualSha -ne $expectedSha) {
-            Write-Host "SHA-256 mismatch for $Archive; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+          if ($actualSha -ne $ExpectedSha) {
+            Fail-Fallback "SHA-256 mismatch for $Archive (expected=$ExpectedSha, got=$actualSha)"
           }
           Expand-Archive -Path "$DlDir\$Archive" -DestinationPath "$DlDir\unpack" -Force
           $tautBin = Get-ChildItem -Path "$DlDir\unpack" -Filter "taut.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
           $stdDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std$" } | Select-Object -First 1
           $stdMetaDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std_meta$" } | Select-Object -First 1
           $apiDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]api$" } | Select-Object -First 1
+          $targetsDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]targets$" } | Select-Object -First 1
+          $skillsDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]skills$" } | Select-Object -First 1
           $packagesDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]packages$" } | Select-Object -First 1
+          $commitFile = Get-ChildItem -Path "$DlDir\unpack" -Filter "COMMIT_SHA" -Recurse -Depth 2 | Select-Object -First 1
           if (-not $tautBin -or -not $stdDir) {
-            Write-Host "Unexpected archive layout in $Archive; falling back to frozen Stage-0 seed + exact taut_sha overlay."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+            Fail-Fallback "Unexpected archive layout in $Archive"
           }
-          if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
+          if ($commitFile) {
+            $archiveCommit = (Get-Content -Raw $commitFile.FullName).Trim().ToLowerInvariant()
+            if ($archiveCommit -ne $ExpectedManifestSha) {
+              Fail-Fallback "Archive COMMIT_SHA mismatch ($archiveCommit != $ExpectedManifestSha)"
+            }
+          }
           New-Item -ItemType Directory -Force -Path "$Prefix\bin", "$Prefix\share\taut" | Out-Null
           Copy-Item $tautBin.FullName "$Prefix\bin\taut.exe"
           Copy-Item -Recurse $stdDir.FullName "$Prefix\share\taut\std"
@@ -467,9 +592,9 @@ runs:
             Copy-Item -Recurse $stdMetaDir.FullName "$Prefix\share\taut\std_meta"
             Write-Host "Preserved bundled share/taut/std_meta from nightly archive."
           }
-          if ($apiDir) {
-            Copy-Item -Recurse $apiDir.FullName "$Prefix\share\taut\api"
-          }
+          if ($apiDir) { Copy-Item -Recurse $apiDir.FullName "$Prefix\share\taut\api" }
+          if ($targetsDir) { Copy-Item -Recurse $targetsDir.FullName "$Prefix\share\taut\targets" }
+          if ($skillsDir) { Copy-Item -Recurse $skillsDir.FullName "$Prefix\share\taut\skills" }
           if ($packagesDir) {
             Copy-Item -Recurse $packagesDir.FullName "$Prefix\share\taut\packages"
             Write-Host "Preserved bundled share/taut/packages from nightly archive."
@@ -477,36 +602,57 @@ runs:
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\taut.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            Remove-Item -Recurse -Force $Prefix
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+            Fail-Fallback "Downloaded taut.exe failed smoke check"
           }
-          Write-Host "Installed taut@$($TautSha.Substring(0,12)) from rolling nightly release (SHA-256 verified)!"
+          Write-Host "Installed taut@$($ExpectedManifestSha.Substring(0,12)) from rolling nightly release (SHA-256 verified)!"
           "hit=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         } catch {
-          Write-Host "Taut nightly fast-path unavailable ($($_.Exception.Message)); falling back to frozen Stage-0 seed + exact taut_sha overlay."
-          "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Fail-Fallback "Taut nightly fast-path unavailable ($($_.Exception.Message))"
         }
+
+    - name: Save rolling-nightly Taut toolchain cache immediately
+      if: steps.taut_meta.outputs.use_nightly == 'true' && steps.taut_nightly_cache.outputs.cache-hit != 'true' && (steps.taut_nightly_unix.outputs.hit == 'true' || steps.taut_nightly_win.outputs.hit == 'true')
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/taut-prefix
+        key: taut-v6-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+
+    - name: Restore cached fallback Taut toolchain (strictly separated from nightly cache)
+      id: taut_src_cache
+      if: steps.taut_nightly_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/taut-prefix
+        key: taut-v6-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     - name: Restore cached frozen Stage-0 archive (on Taut nightly miss)
       id: taut_stage0_cache
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
+      if: steps.taut_nightly_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_src_cache.outputs.cache-hit != 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-stage0-archive-cache
         key: taut-stage0-v1-v0.6.1-stage0-frozen-${{ steps.meta.outputs.taut_triple }}
 
     - name: Assemble Taut toolchain from frozen Stage-0 seed + exact taut_sha overlay (zero Cargo)
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
+      if: steps.taut_nightly_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_src_cache.outputs.cache-hit != 'true'
       shell: bash
       env:
-        GITHUB_TOKEN: ${{ github.token }}
         TAUT_SHA: ${{ steps.meta.outputs.taut_sha }}
         TAUT_TRIPLE: ${{ steps.meta.outputs.taut_triple }}
       run: |
         set -euo pipefail
-        PY="python3"
-        if ! "$PY" --version >/dev/null 2>&1; then PY="python"; fi
+        PY=""
+        for cand in python3 python; do
+          if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+            PY="$cand"
+            break
+          fi
+        done
+        if [ -z "$PY" ]; then
+          echo "ERROR: Python 3.8+ is required to assemble Stage-0 Taut toolchain" >&2
+          exit 1
+        fi
         "$PY" - <<'PY'
         import hashlib, os, pathlib, shutil, stat, subprocess, tarfile, tempfile, time, urllib.error, urllib.request, zipfile
 
@@ -566,10 +712,7 @@ runs:
 
         if not cached_arc.is_file():
             url = f"https://github.com/{STAGE0_REPO}/releases/download/{STAGE0_TAG}/{archive_name}"
-            headers = {"User-Agent": "taut-kit-setup-taut-kova/2.0"}
-            token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
+            headers = {"User-Agent": "taut-kit-setup-taut-kova/3.0"}
             tmp_arc = cached_arc.with_suffix(cached_arc.suffix + f".tmp.{os.getpid()}")
             last_err = None
             for attempt in range(1, 5):
@@ -684,140 +827,246 @@ runs:
         PY
 
     - name: Save frozen Stage-0 archive cache immediately
-      if: steps.taut_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_stage0_cache.outputs.cache-hit != 'true'
+      if: steps.taut_nightly_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_src_cache.outputs.cache-hit != 'true' && steps.taut_stage0_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-stage0-archive-cache
         key: taut-stage0-v1-v0.6.1-stage0-frozen-${{ steps.meta.outputs.taut_triple }}
 
-    - name: Save Taut toolchain cache immediately
-      if: steps.taut_cache.outputs.cache-hit != 'true'
+    - name: Save fallback Taut toolchain cache immediately
+      if: steps.taut_nightly_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true' && steps.taut_src_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v5-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v6-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     # =========================================================================
-    # 3. Independent Kova Backend (Decoupled Cache -> Nightly Tarball -> Source)
+    # 3. Independent Kova Backend (Meta -> Nightly Cache/DL -> Source Fallback)
     # =========================================================================
-    - name: Restore cached Kova backend
-      id: kova_cache
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ runner.temp }}/kova-prefix
-        key: kova-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}-libkova-${{ inputs.require-libkova }}
-
-    - name: Fast-path download rolling nightly Kova prebuilt (Unix, SHA-256 verified)
-      id: kova_nightly_unix
-      if: steps.kova_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.kova_triple != ''
+    - name: Resolve Kova rolling nightly eligibility & pinned digest
+      id: kova_meta
       shell: bash
       env:
-        REQUIRE_LIBKOVA: ${{ inputs.require-libkova }}
+        KOVA_SHA: ${{ steps.meta.outputs.kova_sha }}
+        INPUT_KOVA_REF: ${{ inputs.kova-ref }}
+        KOVA_PREFER_NIGHTLY: ${{ inputs.kova-prefer-nightly }}
+        KOVA_TRIPLE: ${{ steps.meta.outputs.kova_triple }}
+        KOVA_ALT_TRIPLE: ${{ steps.meta.outputs.kova_alt_triple }}
+        EXT: ${{ steps.meta.outputs.ext }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        KOVA_SHA="${{ steps.meta.outputs.kova_sha }}"
-        TRIPLE="${{ steps.meta.outputs.kova_triple }}"
-        ALT_TRIPLE="${{ steps.meta.outputs.kova_alt_triple }}"
-        EXT="${{ steps.meta.outputs.ext }}"
+        PY=""
+        for cand in python3 python; do
+          if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+            PY="$cand"
+            break
+          fi
+        done
+        if [ -z "$PY" ] || [ -z "$KOVA_TRIPLE" ]; then
+          {
+            echo "use_nightly=false"
+            echo "nightly_sha="
+            echo "nightly_sha_short="
+            echo "nightly_archive="
+            echo "nightly_archive_sha256="
+            echo "nightly_archive_sha256_short="
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        "$PY" - <<'PY'
+        import json, os, re, time, urllib.error, urllib.request
+
+        kova_sha = os.environ["KOVA_SHA"].strip().lower()
+        kova_ref = os.environ["INPUT_KOVA_REF"].strip()
+        prefer_nightly = os.environ.get("KOVA_PREFER_NIGHTLY", "true").strip().lower() == "true"
+        triple = os.environ["KOVA_TRIPLE"].strip()
+        alt_triple = os.environ.get("KOVA_ALT_TRIPLE", "").strip()
+        ext = os.environ["EXT"].strip()
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        gh_out = os.environ["GITHUB_OUTPUT"]
+        base_url = "https://github.com/taut-lang/kova/releases/download/nightly"
+
+        def write_out(use_nightly=False, sha="", archive="", archive_sha=""):
+            with open(gh_out, "a", encoding="utf-8") as f:
+                f.write(f"use_nightly={'true' if use_nightly else 'false'}\n")
+                f.write(f"nightly_sha={sha}\n")
+                f.write(f"nightly_sha_short={sha[:12]}\n")
+                f.write(f"nightly_archive={archive}\n")
+                f.write(f"nightly_archive_sha256={archive_sha}\n")
+                f.write(f"nightly_archive_sha256_short={archive_sha[:16]}\n")
+
+        def fetch_text(url, use_auth=False, timeout=15):
+            base_headers = {"User-Agent": "taut-kit-setup-taut-kova/3.0"}
+            if use_auth:
+                base_headers["Accept"] = "application/vnd.github+json"
+                base_headers["X-GitHub-Api-Version"] = "2022-11-28"
+            attempts = []
+            if use_auth and token:
+                h_auth = dict(base_headers)
+                h_auth["Authorization"] = f"Bearer {token}"
+                attempts.append(h_auth)
+            attempts.append(base_headers)
+            for headers in attempts:
+                for retry in range(2):
+                    try:
+                        req = urllib.request.Request(url, headers=headers)
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            return resp.read().decode("utf-8", errors="replace")
+                    except urllib.error.HTTPError as exc:
+                        if exc.code in (401, 403) and "Authorization" in headers:
+                            break
+                        if exc.code >= 500 and retry == 0:
+                            time.sleep(1)
+                            continue
+                        break
+                    except (urllib.error.URLError, TimeoutError, OSError):
+                        if retry == 0:
+                            time.sleep(1)
+                            continue
+                        break
+            return None
+
+        def parse_sums(text):
+            out = {}
+            for line in text.splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2 and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+                    out[parts[1].lstrip("*")] = parts[0].lower()
+            return out
+
+        def check_docs_ci_only_diff(base_sha, head_sha):
+            if not (re.fullmatch(r"[0-9a-f]{40}", base_sha) and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
+                return False, "invalid SHA format"
+            raw = fetch_text(
+                f"https://api.github.com/repos/taut-lang/kova/compare/{base_sha}...{head_sha}",
+                use_auth=True,
+                timeout=15,
+            )
+            if not raw:
+                return False, "GitHub Compare API request failed"
+            try:
+                data = json.loads(raw)
+            except Exception:
+                return False, "invalid compare JSON"
+            if data.get("status") != "ahead":
+                return False, f"compare status={data.get('status') or 'unknown'} (expected ahead)"
+            files = data.get("files")
+            if not isinstance(files, list) or len(files) <= 0 or len(files) >= 300:
+                return False, f"compare files_len={len(files) if isinstance(files, list) else -1} (must be 1..299)"
+            blocked_ext_rx = re.compile(r"\.(?:taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$")
+            allow_rx = re.compile(r"^(?:\.github/|docs/|site/|README\.md$|CHANGELOG\.md$|AGENTS\.md$|LICENSE$)|\.md$")
+            for entry in files:
+                fn = entry.get("filename")
+                if not fn:
+                    return False, "missing filename in compare response"
+                paths = [fn]
+                if entry.get("previous_filename"):
+                    paths.append(entry["previous_filename"])
+                for p in paths:
+                    if blocked_ext_rx.search(p):
+                        return False, f"build-affecting file: {p}"
+                    if not allow_rx.search(p):
+                        return False, f"non-allowlisted file: {p}"
+            return True, f"{len(files)}"
+
+        manifest_raw = fetch_text(f"{base_url}/nightly-manifest.json", use_auth=False, timeout=15)
+        sums_raw = fetch_text(f"{base_url}/SHA256SUMS.txt", use_auth=False, timeout=15)
+        if not manifest_raw or not sums_raw:
+            print("Kova nightly manifest or SHA256SUMS.txt unavailable; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        try:
+            manifest = json.loads(manifest_raw)
+        except Exception:
+            print("Kova nightly manifest JSON malformed; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        manifest_sha = str(manifest.get("sha") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", manifest_sha):
+            print("Kova nightly manifest missing valid 40-char sha; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        sums = parse_sums(sums_raw)
+        targets = manifest.get("targets") or {}
+        candidates = [triple] + ([alt_triple] if alt_triple else [])
+        selected_triple = ""
+        archive = ""
+        expected_sha = ""
+        for cand_triple in candidates:
+            cand_archive = f"kova-nightly-{cand_triple}.{ext}"
+            cand_sha = sums.get(cand_archive, "")
+            if cand_sha:
+                selected_triple = cand_triple
+                archive = cand_archive
+                expected_sha = cand_sha
+                break
+        if not expected_sha:
+            print(f"No matching asset ({', '.join(candidates)}) in kova nightly SHA256SUMS.txt; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        manifest_target_sha = str((targets.get(selected_triple) or {}).get("sha256") or "").strip().lower()
+        if manifest_target_sha and manifest_target_sha != expected_sha:
+            print(f"Kova nightly manifest/SHA256SUMS digest mismatch for {archive}; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        if kova_ref == "refs/heads/main" and prefer_nightly:
+            print(f"Kova nightly fast-path selected (kova-prefer-nightly=true): using rolling nightly@{manifest_sha[:12]} (archive={archive}, sha256={expected_sha[:12]}; kova/main={kova_sha[:12]}).")
+            write_out(True, manifest_sha, archive, expected_sha)
+        elif manifest_sha == kova_sha:
+            print(f"Kova rolling nightly matches resolved kova@{kova_sha[:12]} exactly (archive={archive}, sha256={expected_sha[:12]}).")
+            write_out(True, manifest_sha, archive, expected_sha)
+        else:
+            ok, detail = check_docs_ci_only_diff(manifest_sha, kova_sha)
+            if ok:
+                print(f"All {detail} commit diff file(s) between kova@{manifest_sha[:12]}..{kova_sha[:12]} are docs/CI-only; reusing SHA-256-verified rolling nightly ({manifest_sha[:12]}, sha256={expected_sha[:12]})!")
+                write_out(True, manifest_sha, archive, expected_sha)
+            else:
+                print(f"Kova nightly SHA ({manifest_sha[:12]}) != resolved ({kova_sha[:12]}) [{detail}]; falling back to source build.")
+                write_out(False)
+        PY
+
+    - name: Restore cached rolling-nightly Kova backend
+      id: kova_nightly_cache
+      if: steps.kova_meta.outputs.use_nightly == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/kova-prefix
+        key: kova-v5-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.kova_meta.outputs.nightly_sha_short }}-${{ steps.kova_meta.outputs.nightly_archive_sha256_short }}-libkova-${{ inputs.require-libkova }}
+
+    - name: Fast-path download rolling nightly Kova prebuilt (Unix, SHA-256 verified)
+      id: kova_nightly_unix
+      if: steps.kova_meta.outputs.use_nightly == 'true' && steps.kova_nightly_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      env:
+        REQUIRE_LIBKOVA: ${{ inputs.require-libkova }}
+      run: |
+        set -euo pipefail
+        MANIFEST_SHA="${{ steps.kova_meta.outputs.nightly_sha }}"
+        ARCHIVE="${{ steps.kova_meta.outputs.nightly_archive }}"
+        EXPECTED_SHA="${{ steps.kova_meta.outputs.nightly_archive_sha256 }}"
         BASE_URL="https://github.com/taut-lang/kova/releases/download/nightly"
         PREFIX="${{ runner.temp }}/kova-prefix"
         DL_DIR="${{ runner.temp }}/kova-nightly-dl"
-        rm -rf "$DL_DIR"
+        rm -rf "$DL_DIR" "$PREFIX"
         mkdir -p "$DL_DIR"
 
-        check_docs_ci_only_diff() {
-          local repo="$1" base_sha="$2" head_sha="$3" out_file="$4"
-          if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ ]] || [[ ! "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "invalid SHA format"; return 1
-          fi
-          if ! command -v jq >/dev/null 2>&1; then
-            echo "jq unavailable"; return 1
-          fi
-          local api_url="https://api.github.com/repos/taut-lang/${repo}/compare/${base_sha}...${head_sha}"
-          local curl_args=(-fsSL --connect-timeout 5 --max-time 15 -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: taut-kit-setup-taut-kova")
-          local fetched=0
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            if curl "${curl_args[@]}" -H "Authorization: Bearer ${GITHUB_TOKEN}" "$api_url" -o "$out_file" 2>/dev/null; then
-              fetched=1
-            fi
-          fi
-          if [ "$fetched" -eq 0 ]; then
-            if ! curl "${curl_args[@]}" "$api_url" -o "$out_file" 2>/dev/null; then
-              echo "GitHub Compare API request failed"; return 1
-            fi
-          fi
-          local status files_len
-          status=$(jq -r '.status // empty' "$out_file" 2>/dev/null || true)
-          files_len=$(jq -r 'if (.files | type) == "array" then (.files | length) else -1 end' "$out_file" 2>/dev/null || echo "-1")
-          if [ "$status" != "ahead" ]; then
-            echo "compare status=${status:-unknown} (expected ahead)"; return 1
-          fi
-          if [ "$files_len" -le 0 ] || [ "$files_len" -ge 300 ]; then
-            echo "compare files_len=${files_len} (must be 1..299)"; return 1
-          fi
-          if ! jq -er '.files[] | (.filename // error("missing filename")), (.previous_filename // empty)' "$out_file" > "${out_file}.paths" 2>/dev/null; then
-            echo "failed parsing compare files"; return 1
-          fi
-          if [ ! -s "${out_file}.paths" ]; then
-            echo "empty compare file list"; return 1
-          fi
-          local f
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
-            if [[ "$f" =~ \.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]]; then
-              echo "build-affecting file: ${f}"; return 1
-            fi
-            if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
-              echo "non-allowlisted file: ${f}"; return 1
-            fi
-          done < "${out_file}.paths"
-          echo "$files_len"
-          return 0
+        fail_fallback() {
+          echo "$1; falling back to source build." >&2
+          rm -rf "$DL_DIR" "$PREFIX"
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
         }
 
-        if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
-          echo "No kova nightly manifest available; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        if command -v jq >/dev/null 2>&1; then
-          MANIFEST_SHA=$(jq -r '.sha // empty' "${DL_DIR}/manifest.json" 2>/dev/null || true)
-        else
-          MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
-        fi
-        if [ "$MANIFEST_SHA" != "$KOVA_SHA" ]; then
-          if DIFF_COUNT=$(check_docs_ci_only_diff "kova" "$MANIFEST_SHA" "$KOVA_SHA" "${DL_DIR}/compare.json"); then
-            echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${KOVA_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
-          else
-            echo "Kova nightly SHA (${MANIFEST_SHA:-none}) != resolved (${KOVA_SHA}) [${DIFF_COUNT}]; falling back to source build."
-            echo "hit=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-        fi
-
-        if ! curl -fsSL --connect-timeout 5 --max-time 60 "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-          echo "Kova nightly SHA256SUMS.txt unavailable; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        ARCHIVE="kova-nightly-${TRIPLE}.${EXT}"
-        EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")
-        if [ -z "$EXPECTED_SHA" ] && [ -n "$ALT_TRIPLE" ]; then
-          ARCHIVE="kova-nightly-${ALT_TRIPLE}.${EXT}"
-          EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")
-        fi
-        if [ -z "$EXPECTED_SHA" ]; then
-          echo "No matching asset in kova nightly SHA256SUMS.txt; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
         if ! curl -fsSL --connect-timeout 5 --max-time 120 "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}" 2>/dev/null; then
-          echo "Failed to download ${ARCHIVE}; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Failed to download ${ARCHIVE}"
         fi
         if command -v sha256sum >/dev/null 2>&1; then
           ACTUAL_SHA=$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
@@ -825,9 +1074,7 @@ runs:
           ACTUAL_SHA=$(shasum -a 256 "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
         fi
         if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-          echo "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA}); falling back to source build." >&2
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA})"
         fi
 
         mkdir -p "${DL_DIR}/unpack"
@@ -840,11 +1087,8 @@ runs:
         fi
         LIB_PATH=$(find "${DL_DIR}/unpack" -type f -path "*/lib/${LIB_NAME}" | head -n 1 || true)
         if [ -z "$KOVA_BIN" ] || { [ "$REQUIRE_LIBKOVA" = "true" ] && [ -z "$LIB_PATH" ]; }; then
-          echo "Unexpected archive layout in ${ARCHIVE} (kova='${KOVA_BIN}', lib='${LIB_PATH}'); falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Unexpected archive layout in ${ARCHIVE} (kova='${KOVA_BIN}', lib='${LIB_PATH}')"
         fi
-        rm -rf "$PREFIX"
         mkdir -p "$PREFIX/bin" "$PREFIX/lib"
         cp "$KOVA_BIN" "$PREFIX/bin/kova"
         chmod +x "$PREFIX/bin/kova"
@@ -853,133 +1097,79 @@ runs:
         fi
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/kova" --version >/dev/null 2>&1; then
-          echo "Downloaded kova binary failed smoke check; falling back to source build."
-          rm -rf "$PREFIX"
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Downloaded kova binary failed smoke check"
         fi
-        echo "Installed kova@${KOVA_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
+        echo "Installed kova@${MANIFEST_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
         echo "hit=true" >> "$GITHUB_OUTPUT"
 
     - name: Fast-path download rolling nightly Kova prebuilt (Windows, SHA-256 verified)
       id: kova_nightly_win
-      if: steps.kova_cache.outputs.cache-hit != 'true' && runner.os == 'Windows' && steps.meta.outputs.kova_triple != ''
+      if: steps.kova_meta.outputs.use_nightly == 'true' && steps.kova_nightly_cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
       shell: pwsh
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
       run: |
         $ErrorActionPreference = "Stop"
-        $KovaSha = "${{ steps.meta.outputs.kova_sha }}"
-        $Triple = "${{ steps.meta.outputs.kova_triple }}"
-        $Ext = "${{ steps.meta.outputs.ext }}"
+        $ManifestSha = "${{ steps.kova_meta.outputs.nightly_sha }}"
+        $Archive = "${{ steps.kova_meta.outputs.nightly_archive }}"
+        $ExpectedSha = "${{ steps.kova_meta.outputs.nightly_archive_sha256 }}".ToLowerInvariant()
         $BaseUrl = "https://github.com/taut-lang/kova/releases/download/nightly"
         $Prefix = "${{ runner.temp }}\kova-prefix"
         $DlDir = "${{ runner.temp }}\kova-nightly-dl"
         if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
+        if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
         New-Item -ItemType Directory -Force -Path $DlDir | Out-Null
 
-        function Test-DocsCiOnlyDiff([string]$Repo, [string]$BaseSha, [string]$HeadSha) {
-          if ($BaseSha -notmatch '^[0-9a-fA-F]{40}$' -or $HeadSha -notmatch '^[0-9a-fA-F]{40}$') {
-            return @{ ok = $false; reason = "invalid SHA format" }
-          }
-          $uri = "https://api.github.com/repos/taut-lang/$Repo/compare/$BaseSha...$HeadSha"
-          $headers = @{
-            "Accept"               = "application/vnd.github+json"
-            "X-GitHub-Api-Version" = "2022-11-28"
-            "User-Agent"           = "taut-kit-setup-taut-kova"
-          }
-          $cmp = $null
-          if ($env:GITHUB_TOKEN) {
-            $authHeaders = $headers.Clone()
-            $authHeaders["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
-            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $authHeaders -TimeoutSec 15 } catch { $cmp = $null }
-          }
-          if (-not $cmp) {
-            try { $cmp = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 15 } catch {
-              return @{ ok = $false; reason = "GitHub Compare API request failed" }
-            }
-          }
-          if ($cmp.status -ne "ahead") {
-            return @{ ok = $false; reason = "compare status=$($cmp.status) (expected ahead)" }
-          }
-          $files = @($cmp.files)
-          if ($files.Count -le 0 -or $files.Count -ge 300) {
-            return @{ ok = $false; reason = "compare files_len=$($files.Count) (must be 1..299)" }
-          }
-          foreach ($entry in $files) {
-            if (-not $entry.filename) {
-              return @{ ok = $false; reason = "missing filename in compare response" }
-            }
-            $paths = @($entry.filename)
-            if ($entry.previous_filename) { $paths += $entry.previous_filename }
-            foreach ($f in $paths) {
-              if ($f -match '\.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$') {
-                return @{ ok = $false; reason = "build-affecting file: $f" }
-              }
-              if ($f -notmatch '^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$)' -and $f -notmatch '\.md$') {
-                return @{ ok = $false; reason = "non-allowlisted file: $f" }
-              }
-            }
-          }
-          return @{ ok = $true; count = $files.Count }
+        function Fail-Fallback([string]$msg) {
+          Write-Host "$msg; falling back to source build."
+          if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
+          if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
+          "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          exit 0
         }
 
         try {
-          $manifest = Invoke-RestMethod -Uri "$BaseUrl/nightly-manifest.json" -TimeoutSec 15
-          if ($manifest.sha -ne $KovaSha) {
-            $diffCheck = Test-DocsCiOnlyDiff -Repo "kova" -BaseSha "$($manifest.sha)" -HeadSha $KovaSha
-            if ($diffCheck.ok) {
-              Write-Host "All $($diffCheck.count) commit diff file(s) between $($manifest.sha.Substring(0,12))..$($KovaSha.Substring(0,12)) are docs/CI-only; reusing SHA-256-verified rolling nightly ($($manifest.sha.Substring(0,12)))!"
-            } else {
-              Write-Host "Kova nightly SHA ($($manifest.sha)) != resolved ($KovaSha) [$($diffCheck.reason)]; falling back to source build."
-              "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-              exit 0
-            }
-          }
-          $Archive = "kova-nightly-$Triple.$Ext"
-          Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile "$DlDir\SHA256SUMS.txt" -TimeoutSec 30
-          $expectedLine = Get-Content "$DlDir\SHA256SUMS.txt" | Where-Object { $_ -match "\s\*?$([regex]::Escape($Archive))$" } | Select-Object -First 1
-          if (-not $expectedLine) {
-            Write-Host "Asset $Archive not found in kova nightly SHA256SUMS.txt; falling back to source build."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
-          }
-          $expectedSha = ($expectedLine -split '\s+')[0].ToLowerInvariant()
           Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile "$DlDir\$Archive" -TimeoutSec 120
           $actualSha = (Get-FileHash "$DlDir\$Archive" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualSha -ne $expectedSha) {
-            Write-Host "SHA-256 mismatch for $Archive; falling back to source build."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+          if ($actualSha -ne $ExpectedSha) {
+            Fail-Fallback "SHA-256 mismatch for $Archive (expected=$ExpectedSha, got=$actualSha)"
           }
           Expand-Archive -Path "$DlDir\$Archive" -DestinationPath "$DlDir\unpack" -Force
           $kovaBin = Get-ChildItem -Path "$DlDir\unpack" -Filter "kova.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
           if (-not $kovaBin) {
-            Write-Host "Unexpected archive layout in $Archive; falling back to source build."
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+            Fail-Fallback "Unexpected archive layout in $Archive"
           }
           $kovaDll = Get-ChildItem -Path "$DlDir\unpack" -Filter "libkova.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
           New-Item -ItemType Directory -Force -Path "$Prefix\bin", "$Prefix\lib" | Out-Null
           Copy-Item $kovaBin.FullName "$Prefix\bin\kova.exe"
           if ($kovaDll) { Copy-Item $kovaDll.FullName "$Prefix\lib\libkova.dll" }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\kova.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            Remove-Item -Recurse -Force $Prefix
-            "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-            exit 0
+            Fail-Fallback "Downloaded kova.exe failed smoke check"
           }
-          Write-Host "Installed kova@$($KovaSha.Substring(0,12)) from rolling nightly release (SHA-256 verified)!"
+          Write-Host "Installed kova@$($ManifestSha.Substring(0,12)) from rolling nightly release (SHA-256 verified)!"
           "hit=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         } catch {
-          Write-Host "Kova nightly fast-path unavailable ($($_.Exception.Message)); falling back to source build."
-          "hit=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Fail-Fallback "Kova nightly fast-path unavailable ($($_.Exception.Message))"
         }
 
+    - name: Save rolling-nightly Kova backend cache immediately
+      if: steps.kova_meta.outputs.use_nightly == 'true' && steps.kova_nightly_cache.outputs.cache-hit != 'true' && (steps.kova_nightly_unix.outputs.hit == 'true' || steps.kova_nightly_win.outputs.hit == 'true')
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/kova-prefix
+        key: kova-v5-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.kova_meta.outputs.nightly_sha_short }}-${{ steps.kova_meta.outputs.nightly_archive_sha256_short }}-libkova-${{ inputs.require-libkova }}
+
+    - name: Restore cached source-built Kova backend (strictly separated from nightly cache)
+      id: kova_src_cache
+      if: steps.kova_nightly_cache.outputs.cache-hit != 'true' && steps.kova_nightly_unix.outputs.hit != 'true' && steps.kova_nightly_win.outputs.hit != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/kova-prefix
+        key: kova-v5-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-libkova-${{ inputs.require-libkova }}
+
     - name: Build Kova + libkova from exact resolved SHA (Unix, fallback)
-      if: steps.kova_cache.outputs.cache-hit != 'true' && steps.kova_nightly_unix.outputs.hit != 'true' && runner.os != 'Windows'
+      if: steps.kova_nightly_cache.outputs.cache-hit != 'true' && steps.kova_nightly_unix.outputs.hit != 'true' && steps.kova_src_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
       shell: bash
       run: |
         set -euo pipefail
@@ -1005,7 +1195,7 @@ runs:
         rm -rf "$KOVA_SRC"
 
     - name: Build Kova from exact resolved SHA (Windows, fallback)
-      if: steps.kova_cache.outputs.cache-hit != 'true' && steps.kova_nightly_win.outputs.hit != 'true' && runner.os == 'Windows'
+      if: steps.kova_nightly_cache.outputs.cache-hit != 'true' && steps.kova_nightly_win.outputs.hit != 'true' && steps.kova_src_cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
       shell: pwsh
       run: |
         $ErrorActionPreference = "Stop"
@@ -1023,18 +1213,19 @@ runs:
         git -C $KovaSrc fetch --depth 1 origin $KovaSha
         git -C $KovaSrc checkout -q FETCH_HEAD
         Push-Location $KovaSrc
-        & "$TautPrefix\bin\taut.exe" build main.taut --target windows-x86_64 --opt O2 -o "$KovaPrefix\bin\kova.exe"
+        $tautTarget = if ("${{ runner.arch }}" -eq "ARM64") { "windows-arm64" } else { "windows-x86_64" }
+        & "$TautPrefix\bin\taut.exe" build main.taut --target $tautTarget --opt O2 -o "$KovaPrefix\bin\kova.exe"
         if ($LASTEXITCODE -ne 0) { throw "kova.exe build failed" }
         Pop-Location
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $KovaSrc
 
-    - name: Save Kova backend cache immediately
-      if: steps.kova_cache.outputs.cache-hit != 'true'
+    - name: Save source-built Kova backend cache immediately
+      if: steps.kova_nightly_cache.outputs.cache-hit != 'true' && steps.kova_nightly_unix.outputs.hit != 'true' && steps.kova_nightly_win.outputs.hit != 'true' && steps.kova_src_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/kova-prefix
-        key: kova-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-${{ steps.meta.outputs.taut_sha_short }}-libkova-${{ inputs.require-libkova }}
+        key: kova-v5-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.kova_sha }}-libkova-${{ inputs.require-libkova }}
 
     # =========================================================================
     # 4. Optional Cached Lean 4 (elan) Setup
@@ -1075,18 +1266,21 @@ runs:
     # =========================================================================
     # 4b. Optional Cached Pure-Taut `taut-lean` Engine (Nightly Fast-Path -> Source)
     # =========================================================================
-    - name: Resolve taut-lang/taut-lean SHA
+    - name: Resolve taut-lang/taut-lean SHA & rolling nightly eligibility
       id: taut_lean_meta
       if: inputs.install-taut-lean == 'true' && runner.os != 'Windows'
       shell: bash
       env:
         INPUT_TAUT_LEAN_REF: ${{ inputs.taut-lean-ref }}
+        TAUT_LEAN_PREFER_NIGHTLY: ${{ inputs.taut-lean-prefer-nightly }}
+        TAUT_TRIPLE: ${{ steps.meta.outputs.taut_triple }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         if [[ "$INPUT_TAUT_LEAN_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
-          TL_SHA="$INPUT_TAUT_LEAN_REF"
+          TL_SHA=$(echo "$INPUT_TAUT_LEAN_REF" | tr '[:upper:]' '[:lower:]')
         else
-          TL_SHA=$(git ls-remote "https://github.com/taut-lang/taut-lean.git" "$INPUT_TAUT_LEAN_REF" | awk '{print $1}' | head -n 1)
+          TL_SHA=$(git ls-remote "https://github.com/taut-lang/taut-lean.git" "$INPUT_TAUT_LEAN_REF" | awk '{print $1}' | head -n 1 | tr '[:upper:]' '[:lower:]')
         fi
         if [ -z "$TL_SHA" ]; then
           echo "ERROR: failed to resolve taut-lang/taut-lean ref '${INPUT_TAUT_LEAN_REF}'" >&2
@@ -1096,116 +1290,200 @@ runs:
         echo "sha_short=${TL_SHA:0:12}" >> "$GITHUB_OUTPUT"
         echo "Resolved taut-lean=${TL_SHA}"
 
-    - name: Restore cached taut-lean binary
-      id: taut_lean_cache
-      if: inputs.install-taut-lean == 'true' && runner.os != 'Windows'
+        PY=""
+        for cand in python3 python; do
+          if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+            PY="$cand"
+            break
+          fi
+        done
+        if [ -z "$PY" ] || [ -z "$TAUT_TRIPLE" ]; then
+          {
+            echo "use_nightly=false"
+            echo "nightly_sha="
+            echo "nightly_sha_short="
+            echo "nightly_archive="
+            echo "nightly_archive_sha256="
+            echo "nightly_archive_sha256_short="
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        export TL_SHA
+        "$PY" - <<'PY'
+        import json, os, re, time, urllib.error, urllib.request
+
+        tl_sha = os.environ["TL_SHA"].strip().lower()
+        tl_ref = os.environ["INPUT_TAUT_LEAN_REF"].strip()
+        prefer_nightly = os.environ.get("TAUT_LEAN_PREFER_NIGHTLY", "true").strip().lower() == "true"
+        triple = os.environ["TAUT_TRIPLE"].strip()
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        gh_out = os.environ["GITHUB_OUTPUT"]
+        base_url = "https://github.com/taut-lang/taut-lean/releases/download/nightly"
+
+        def write_out(use_nightly=False, sha="", archive="", archive_sha=""):
+            with open(gh_out, "a", encoding="utf-8") as f:
+                f.write(f"use_nightly={'true' if use_nightly else 'false'}\n")
+                f.write(f"nightly_sha={sha}\n")
+                f.write(f"nightly_sha_short={sha[:12]}\n")
+                f.write(f"nightly_archive={archive}\n")
+                f.write(f"nightly_archive_sha256={archive_sha}\n")
+                f.write(f"nightly_archive_sha256_short={archive_sha[:16]}\n")
+
+        def fetch_text(url, use_auth=False, timeout=15):
+            base_headers = {"User-Agent": "taut-kit-setup-taut-kova/3.0"}
+            if use_auth:
+                base_headers["Accept"] = "application/vnd.github+json"
+                base_headers["X-GitHub-Api-Version"] = "2022-11-28"
+            attempts = []
+            if use_auth and token:
+                h_auth = dict(base_headers)
+                h_auth["Authorization"] = f"Bearer {token}"
+                attempts.append(h_auth)
+            attempts.append(base_headers)
+            for headers in attempts:
+                for retry in range(2):
+                    try:
+                        req = urllib.request.Request(url, headers=headers)
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            return resp.read().decode("utf-8", errors="replace")
+                    except urllib.error.HTTPError as exc:
+                        if exc.code in (401, 403) and "Authorization" in headers:
+                            break
+                        if exc.code >= 500 and retry == 0:
+                            time.sleep(1)
+                            continue
+                        break
+                    except (urllib.error.URLError, TimeoutError, OSError):
+                        if retry == 0:
+                            time.sleep(1)
+                            continue
+                        break
+            return None
+
+        def parse_sums(text):
+            out = {}
+            for line in text.splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2 and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+                    out[parts[1].lstrip("*")] = parts[0].lower()
+            return out
+
+        def check_docs_ci_only_diff(base_sha, head_sha):
+            if not (re.fullmatch(r"[0-9a-f]{40}", base_sha) and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
+                return False, "invalid SHA format"
+            raw = fetch_text(
+                f"https://api.github.com/repos/taut-lang/taut-lean/compare/{base_sha}...{head_sha}",
+                use_auth=True,
+                timeout=15,
+            )
+            if not raw:
+                return False, "GitHub Compare API request failed"
+            try:
+                data = json.loads(raw)
+            except Exception:
+                return False, "invalid compare JSON"
+            if data.get("status") != "ahead":
+                return False, f"compare status={data.get('status') or 'unknown'} (expected ahead)"
+            files = data.get("files")
+            if not isinstance(files, list) or len(files) <= 0 or len(files) >= 300:
+                return False, f"compare files_len={len(files) if isinstance(files, list) else -1} (must be 1..299)"
+            blocked_ext_rx = re.compile(r"\.(?:taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$")
+            allow_rx = re.compile(r"^(?:\.github/|docs/|site/|README\.md$|CHANGELOG\.md$|AGENTS\.md$|LICENSE$)|\.md$")
+            for entry in files:
+                fn = entry.get("filename")
+                if not fn:
+                    return False, "missing filename in compare response"
+                paths = [fn]
+                if entry.get("previous_filename"):
+                    paths.append(entry["previous_filename"])
+                for p in paths:
+                    if blocked_ext_rx.search(p):
+                        return False, f"build-affecting file: {p}"
+                    if not allow_rx.search(p):
+                        return False, f"non-allowlisted file: {p}"
+            return True, f"{len(files)}"
+
+        manifest_raw = fetch_text(f"{base_url}/nightly-manifest.json", use_auth=False, timeout=15)
+        sums_raw = fetch_text(f"{base_url}/SHA256SUMS.txt", use_auth=False, timeout=15)
+        if not manifest_raw or not sums_raw:
+            print("taut-lean nightly manifest or SHA256SUMS.txt unavailable; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        try:
+            manifest = json.loads(manifest_raw)
+        except Exception:
+            print("taut-lean nightly manifest JSON malformed; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        manifest_sha = str(manifest.get("sha") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", manifest_sha):
+            print("taut-lean nightly manifest missing valid 40-char sha; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        archive = f"taut-lean-nightly-{triple}.tar.gz"
+        sums = parse_sums(sums_raw)
+        expected_sha = sums.get(archive, "")
+        manifest_target_sha = str(((manifest.get("targets") or {}).get(triple) or {}).get("sha256") or "").strip().lower()
+        if not expected_sha:
+            print(f"Asset {archive} not found in taut-lean nightly SHA256SUMS.txt; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+        if manifest_target_sha and manifest_target_sha != expected_sha:
+            print(f"taut-lean nightly manifest/SHA256SUMS digest mismatch for {archive}; falling back to source build.")
+            write_out(False)
+            raise SystemExit(0)
+
+        if tl_ref == "refs/heads/main" and prefer_nightly:
+            print(f"taut-lean nightly fast-path selected (taut-lean-prefer-nightly=true): using rolling nightly@{manifest_sha[:12]} (archive={archive}, sha256={expected_sha[:12]}; taut-lean/main={tl_sha[:12]}).")
+            write_out(True, manifest_sha, archive, expected_sha)
+        elif manifest_sha == tl_sha:
+            print(f"taut-lean rolling nightly matches resolved taut-lean@{tl_sha[:12]} exactly (archive={archive}, sha256={expected_sha[:12]}).")
+            write_out(True, manifest_sha, archive, expected_sha)
+        else:
+            ok, detail = check_docs_ci_only_diff(manifest_sha, tl_sha)
+            if ok:
+                print(f"All {detail} commit diff file(s) between taut-lean@{manifest_sha[:12]}..{tl_sha[:12]} are docs/CI-only; reusing SHA-256-verified rolling nightly ({manifest_sha[:12]}, sha256={expected_sha[:12]})!")
+                write_out(True, manifest_sha, archive, expected_sha)
+            else:
+                print(f"taut-lean nightly SHA ({manifest_sha[:12]}) != resolved ({tl_sha[:12]}) [{detail}]; falling back to source build.")
+                write_out(False)
+        PY
+
+    - name: Restore cached rolling-nightly taut-lean binary
+      id: taut_lean_nightly_cache
+      if: inputs.install-taut-lean == 'true' && runner.os != 'Windows' && steps.taut_lean_meta.outputs.use_nightly == 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-lean-prefix
-        key: taut-lean-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
+        key: taut-lean-v2-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.nightly_sha_short }}-${{ steps.taut_lean_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Fast-path download rolling nightly taut-lean prebuilt (Unix, SHA-256 verified)
       id: taut_lean_nightly
-      if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && runner.os != 'Windows' && steps.meta.outputs.taut_triple != ''
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_meta.outputs.use_nightly == 'true' && steps.taut_lean_nightly_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
       shell: bash
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        TL_SHA="${{ steps.taut_lean_meta.outputs.sha }}"
-        TRIPLE="${{ steps.meta.outputs.taut_triple }}"
+        MANIFEST_SHA="${{ steps.taut_lean_meta.outputs.nightly_sha }}"
+        ARCHIVE="${{ steps.taut_lean_meta.outputs.nightly_archive }}"
+        EXPECTED_SHA="${{ steps.taut_lean_meta.outputs.nightly_archive_sha256 }}"
         BASE_URL="https://github.com/taut-lang/taut-lean/releases/download/nightly"
         PREFIX="${{ runner.temp }}/taut-lean-prefix"
         DL_DIR="${{ runner.temp }}/taut-lean-nightly-dl"
-        rm -rf "$DL_DIR"
+        rm -rf "$DL_DIR" "$PREFIX"
         mkdir -p "$DL_DIR"
 
-        check_docs_ci_only_diff() {
-          local repo="$1" base_sha="$2" head_sha="$3" out_file="$4"
-          if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ ]] || [[ ! "$head_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "invalid SHA format"; return 1
-          fi
-          if ! command -v jq >/dev/null 2>&1; then
-            echo "jq unavailable"; return 1
-          fi
-          local api_url="https://api.github.com/repos/taut-lang/${repo}/compare/${base_sha}...${head_sha}"
-          local curl_args=(-fsSL --connect-timeout 5 --max-time 15 -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: taut-kit-setup-taut-kova")
-          local fetched=0
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            if curl "${curl_args[@]}" -H "Authorization: Bearer ${GITHUB_TOKEN}" "$api_url" -o "$out_file" 2>/dev/null; then
-              fetched=1
-            fi
-          fi
-          if [ "$fetched" -eq 0 ]; then
-            if ! curl "${curl_args[@]}" "$api_url" -o "$out_file" 2>/dev/null; then
-              echo "GitHub Compare API request failed"; return 1
-            fi
-          fi
-          local status files_len
-          status=$(jq -r '.status // empty' "$out_file" 2>/dev/null || true)
-          files_len=$(jq -r 'if (.files | type) == "array" then (.files | length) else -1 end' "$out_file" 2>/dev/null || echo "-1")
-          if [ "$status" != "ahead" ]; then
-            echo "compare status=${status:-unknown} (expected ahead)"; return 1
-          fi
-          if [ "$files_len" -le 0 ] || [ "$files_len" -ge 300 ]; then
-            echo "compare files_len=${files_len} (must be 1..299)"; return 1
-          fi
-          if ! jq -er '.files[] | (.filename // error("missing filename")), (.previous_filename // empty)' "$out_file" > "${out_file}.paths" 2>/dev/null; then
-            echo "failed parsing compare files"; return 1
-          fi
-          if [ ! -s "${out_file}.paths" ]; then
-            echo "empty compare file list"; return 1
-          fi
-          local f
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
-            if [[ "$f" =~ \.(taut|c|cc|cpp|h|hpp|toml|py|sh|ps1|lock)$ ]]; then
-              echo "build-affecting file: ${f}"; return 1
-            fi
-            if [[ ! "$f" =~ ^(\.github/|docs/|site/|README\.md$|CHANGELOG\.md$) ]] && [[ ! "$f" =~ \.md$ ]]; then
-              echo "non-allowlisted file: ${f}"; return 1
-            fi
-          done < "${out_file}.paths"
-          echo "$files_len"
-          return 0
+        fail_fallback() {
+          echo "$1; falling back to source build." >&2
+          rm -rf "$DL_DIR" "$PREFIX"
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
         }
 
-        if ! curl -fsSL --connect-timeout 5 --max-time 15 "${BASE_URL}/nightly-manifest.json" -o "${DL_DIR}/manifest.json" 2>/dev/null; then
-          echo "No taut-lean nightly manifest available; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        if command -v jq >/dev/null 2>&1; then
-          MANIFEST_SHA=$(jq -r '.sha // empty' "${DL_DIR}/manifest.json" 2>/dev/null || true)
-        else
-          MANIFEST_SHA=$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${DL_DIR}/manifest.json" | head -n 1 || true)
-        fi
-        if [ "$MANIFEST_SHA" != "$TL_SHA" ]; then
-          if DIFF_COUNT=$(check_docs_ci_only_diff "taut-lean" "$MANIFEST_SHA" "$TL_SHA" "${DL_DIR}/compare.json"); then
-            echo "All ${DIFF_COUNT} commit diff file(s) between ${MANIFEST_SHA:0:12}..${TL_SHA:0:12} are docs/CI-only; reusing SHA-256-verified rolling nightly (${MANIFEST_SHA:0:12})!"
-          else
-            echo "taut-lean nightly SHA (${MANIFEST_SHA:-none}) != resolved (${TL_SHA}) [${DIFF_COUNT}]; falling back to source build."
-            echo "hit=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-        fi
-
-        ARCHIVE="taut-lean-nightly-${TRIPLE}.tar.gz"
-        if ! curl -fsSL --connect-timeout 5 --max-time 60 "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-          echo "taut-lean nightly SHA256SUMS.txt unavailable; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        EXPECTED_SHA=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")
-        if [ -z "$EXPECTED_SHA" ]; then
-          echo "Asset ${ARCHIVE} not found in taut-lean nightly SHA256SUMS.txt; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
         if ! curl -fsSL --connect-timeout 5 --max-time 120 "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}" 2>/dev/null; then
-          echo "Failed to download ${ARCHIVE}; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Failed to download ${ARCHIVE}"
         fi
         if command -v sha256sum >/dev/null 2>&1; then
           ACTUAL_SHA=$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
@@ -1213,35 +1491,50 @@ runs:
           ACTUAL_SHA=$(shasum -a 256 "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
         fi
         if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-          echo "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA}); falling back to source build." >&2
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "SHA-256 mismatch for ${ARCHIVE} (expected=${EXPECTED_SHA}, got=${ACTUAL_SHA})"
         fi
 
         mkdir -p "${DL_DIR}/unpack"
         tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${DL_DIR}/unpack"
         TL_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/taut-lean" | head -n 1 || true)
+        COMMIT_FILE=$(find "${DL_DIR}/unpack" -maxdepth 2 -type f -name "COMMIT_SHA" | head -n 1 || true)
         if [ -z "$TL_BIN" ]; then
-          echo "Unexpected archive layout in ${ARCHIVE}; falling back to source build."
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Unexpected archive layout in ${ARCHIVE}"
         fi
-        rm -rf "$PREFIX"
+        if [ -n "$COMMIT_FILE" ]; then
+          ARCHIVE_COMMIT=$(tr -d '[:space:]' < "$COMMIT_FILE" | tr '[:upper:]' '[:lower:]')
+          if [ "$ARCHIVE_COMMIT" != "$MANIFEST_SHA" ]; then
+            fail_fallback "Archive COMMIT_SHA mismatch (${ARCHIVE_COMMIT} != ${MANIFEST_SHA})"
+          fi
+        fi
         mkdir -p "$PREFIX/bin"
         cp "$TL_BIN" "$PREFIX/bin/taut-lean"
         chmod +x "$PREFIX/bin/taut-lean"
         rm -rf "$DL_DIR"
         if ! "$PREFIX/bin/taut-lean" --help >/dev/null 2>&1; then
-          echo "Downloaded taut-lean binary failed smoke check; falling back to source build."
-          rm -rf "$PREFIX"
-          echo "hit=false" >> "$GITHUB_OUTPUT"
-          exit 0
+          fail_fallback "Downloaded taut-lean binary failed smoke check"
         fi
-        echo "Installed taut-lean@${TL_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
+        echo "Installed taut-lean@${MANIFEST_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
         echo "hit=true" >> "$GITHUB_OUTPUT"
 
-    - name: Build taut-lean from exact resolved SHA (Unix, fallback)
-      if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && steps.taut_lean_nightly.outputs.hit != 'true' && runner.os != 'Windows'
+    - name: Save rolling-nightly taut-lean binary cache immediately
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_meta.outputs.use_nightly == 'true' && steps.taut_lean_nightly_cache.outputs.cache-hit != 'true' && steps.taut_lean_nightly.outputs.hit == 'true' && runner.os != 'Windows'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/taut-lean-prefix
+        key: taut-lean-v2-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.nightly_sha_short }}-${{ steps.taut_lean_meta.outputs.nightly_archive_sha256_short }}
+
+    - name: Restore cached source-built taut-lean binary (strictly separated from nightly cache)
+      id: taut_lean_src_cache
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_nightly_cache.outputs.cache-hit != 'true' && steps.taut_lean_nightly.outputs.hit != 'true' && runner.os != 'Windows'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/taut-lean-prefix
+        key: taut-lean-v2-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
+
+    - name: Build taut-lean from exact resolved SHA with prelude cache (Unix, fallback)
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_nightly_cache.outputs.cache-hit != 'true' && steps.taut_lean_nightly.outputs.hit != 'true' && steps.taut_lean_src_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
       shell: bash
       run: |
         set -euo pipefail
@@ -1270,24 +1563,29 @@ runs:
         git -C "$SRC" fetch --depth 1 origin "$TL_SHA"
         git -C "$SRC" checkout -q FETCH_HEAD
         if [ -n "${TAUT_LIBKOVA:-}" ]; then
-          (cd "$SRC" && taut build --backend kova --opt O3 cli/main.taut -o "$PREFIX/bin/taut-lean")
+          TL_BACKEND="kova"
         else
-          (cd "$SRC" && taut build --backend llvm --opt O3 cli/main.taut -o "$PREFIX/bin/taut-lean")
+          TL_BACKEND="llvm"
+        fi
+        if [ -x "$SRC/scripts/gen_prelude_tolean.sh" ]; then
+          (cd "$SRC" && TAUT_BIN="${TAUT_PREFIX}/bin/taut" TAUT_BACKEND="${TL_BACKEND}" TAUT_OPT="O3" ./scripts/gen_prelude_tolean.sh --build "$PREFIX/bin/taut-lean")
+        else
+          (cd "$SRC" && taut build --backend "${TL_BACKEND}" --opt O3 cli/main.taut -o "$PREFIX/bin/taut-lean")
         fi
         chmod +x "$PREFIX/bin/taut-lean"
         "$PREFIX/bin/taut-lean" --help >/dev/null
         rm -rf "$SRC"
 
-    - name: Save taut-lean binary cache immediately
-      if: inputs.install-taut-lean == 'true' && steps.taut_lean_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+    - name: Save source-built taut-lean binary cache immediately
+      if: inputs.install-taut-lean == 'true' && steps.taut_lean_nightly_cache.outputs.cache-hit != 'true' && steps.taut_lean_nightly.outputs.hit != 'true' && steps.taut_lean_src_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-lean-prefix
-        key: taut-lean-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
+        key: taut-lean-v2-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_lean_meta.outputs.sha }}
 
     # =========================================================================
-    # 5. Export PATH, ENV, and Action Outputs
+    # 5. Export PATH, ENV, and Action Outputs (including content-addressed taut_cache_key)
     # =========================================================================
     - name: Export Taut & Kova PATH/ENV (Unix)
       id: export_unix
@@ -1331,6 +1629,56 @@ runs:
           exit 1
         fi
 
+        PY=""
+        for cand in python3 python; do
+          if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+            PY="$cand"
+            break
+          fi
+        done
+        if [ -z "$PY" ]; then
+          echo "ERROR: Python 3.8+ is required to compute taut_cache_key" >&2
+          exit 1
+        fi
+        TAUT_CACHE_KEY=$("$PY" - "$TAUT_PREFIX" <<'PY'
+        import hashlib, pathlib, sys
+
+        prefix = pathlib.Path(sys.argv[1]).resolve()
+        h = hashlib.sha256()
+
+        def feed_file(tag: str, path: pathlib.Path) -> None:
+            h.update(tag.encode("utf-8"))
+            h.update(b"\0")
+            with path.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    h.update(chunk)
+            h.update(b"\0")
+
+        taut_bin = prefix / "bin" / "taut"
+        if not taut_bin.is_file():
+            raise SystemExit(f"ERROR: missing taut binary at {taut_bin}")
+        feed_file("bin/taut", taut_bin)
+
+        std_dir = prefix / "share" / "taut" / "std"
+        if std_dir.is_dir():
+            for p in sorted(std_dir.rglob("*.taut"), key=lambda q: q.relative_to(std_dir).as_posix()):
+                if p.is_file():
+                    feed_file("std/" + p.relative_to(std_dir).as_posix(), p)
+
+        targets_dir = prefix / "share" / "taut" / "targets"
+        if targets_dir.is_dir():
+            for p in sorted(targets_dir.rglob("*"), key=lambda q: q.relative_to(targets_dir).as_posix()):
+                if p.is_file():
+                    feed_file("targets/" + p.relative_to(targets_dir).as_posix(), p)
+
+        print(h.hexdigest()[:16])
+        PY
+        )
+        if [[ ! "$TAUT_CACHE_KEY" =~ ^[0-9a-f]{16}$ ]]; then
+          echo "ERROR: computed invalid taut_cache_key='${TAUT_CACHE_KEY}'" >&2
+          exit 1
+        fi
+
         echo "${TAUT_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "${KOVA_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "TAUT_STD_DIR=${TAUT_STD}" >> "$GITHUB_ENV"
@@ -1369,6 +1717,7 @@ runs:
           echo "taut_bin=${TAUT_BIN}"
           echo "taut_std_dir=${TAUT_STD}"
           echo "taut_std_meta_dir=${TAUT_STD_META}"
+          echo "taut_cache_key=${TAUT_CACHE_KEY}"
           echo "kova_bin=${KOVA_BIN}"
           echo "libkova_path=${LIBKOVA}"
           echo "taut_lean_bin=${TAUT_LEAN_BIN}"
@@ -1376,6 +1725,7 @@ runs:
 
         "$TAUT_BIN" --version
         "$KOVA_BIN" --version
+        echo "Content-addressed taut_cache_key=${TAUT_CACHE_KEY}"
         if [ -n "$TAUT_LEAN_BIN" ]; then
           "$TAUT_LEAN_BIN" --help >/dev/null
           echo "taut-lean ready: ${TAUT_LEAN_BIN}"
@@ -1402,6 +1752,72 @@ runs:
         $LibKova = ""
         if (Test-Path "$KovaPrefix\lib\libkova.dll") {
           $LibKova = "$KovaPrefix\lib\libkova.dll"
+        }
+
+        function Get-TautCacheKey([string]$PrefixDir) {
+          $sha = [System.Security.Cryptography.IncrementalHash]::CreateHash([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+          try {
+            $zero = [byte[]]@(0)
+            $feedFile = {
+              param([string]$Tag, [string]$FilePath)
+              $tagBytes = [System.Text.Encoding]::UTF8.GetBytes($Tag)
+              $sha.AppendData($tagBytes)
+              $sha.AppendData($zero)
+              $stream = [System.IO.File]::OpenRead($FilePath)
+              try {
+                $buf = New-Object byte[] 1048576
+                while (($n = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+                  $sha.AppendData($buf, 0, $n)
+                }
+              } finally {
+                $stream.Dispose()
+              }
+              $sha.AppendData($zero)
+            }
+            $binPath = Join-Path $PrefixDir "bin\taut.exe"
+            if (-not (Test-Path -LiteralPath $binPath -PathType Leaf)) {
+              throw "ERROR: missing taut binary at $binPath"
+            }
+            & $feedFile "bin/taut.exe" $binPath
+
+            $stdRoot = Join-Path $PrefixDir "share\taut\std"
+            if (Test-Path -LiteralPath $stdRoot -PathType Container) {
+              $stdPrefix = [System.IO.Path]::GetFullPath($stdRoot).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+              $stdMap = [System.Collections.Generic.SortedDictionary[string, string]]::new([System.StringComparer]::Ordinal)
+              foreach ($f in (Get-ChildItem -LiteralPath $stdRoot -Filter "*.taut" -File -Recurse)) {
+                $full = [System.IO.Path]::GetFullPath($f.FullName)
+                $rel = $full.Substring($stdPrefix.Length).Replace('\', '/')
+                $stdMap[$rel] = $full
+              }
+              foreach ($kv in $stdMap.GetEnumerator()) {
+                & $feedFile ("std/" + $kv.Key) $kv.Value
+              }
+            }
+
+            $targetsRoot = Join-Path $PrefixDir "share\taut\targets"
+            if (Test-Path -LiteralPath $targetsRoot -PathType Container) {
+              $targetsPrefix = [System.IO.Path]::GetFullPath($targetsRoot).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+              $targetsMap = [System.Collections.Generic.SortedDictionary[string, string]]::new([System.StringComparer]::Ordinal)
+              foreach ($f in (Get-ChildItem -LiteralPath $targetsRoot -File -Recurse)) {
+                $full = [System.IO.Path]::GetFullPath($f.FullName)
+                $rel = $full.Substring($targetsPrefix.Length).Replace('\', '/')
+                $targetsMap[$rel] = $full
+              }
+              foreach ($kv in $targetsMap.GetEnumerator()) {
+                & $feedFile ("targets/" + $kv.Key) $kv.Value
+              }
+            }
+
+            $digest = ([System.BitConverter]::ToString($sha.GetHashAndReset())).Replace("-", "").ToLowerInvariant()
+            return $digest.Substring(0, 16)
+          } finally {
+            $sha.Dispose()
+          }
+        }
+
+        $TautCacheKey = Get-TautCacheKey $TautPrefix
+        if ($TautCacheKey -notmatch '^[0-9a-f]{16}$') {
+          throw "ERROR: computed invalid taut_cache_key='$TautCacheKey'"
         }
 
         "$TautPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
@@ -1432,8 +1848,10 @@ runs:
         "taut_bin=$TautBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "taut_std_dir=$TautStd" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "taut_std_meta_dir=$TautStdMeta" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "taut_cache_key=$TautCacheKey" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "kova_bin=$KovaBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "libkova_path=$LibKova" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
         & $TautBin --version
         & $KovaBin --version
+        Write-Host "Content-addressed taut_cache_key=$TautCacheKey"
