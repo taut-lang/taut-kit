@@ -1,0 +1,405 @@
+// tests/style_s053_arch_dag_test.taut — FTDD Positive & Negative Unit Tests for:
+//   1. `S053` (`loop_text_concat`) — O(N^2) runtime `Text` `++` loop detector (skipping `@comptime` `quote` builders)
+//   2. `--max-file-loc` (`count_source_lines` + `check_max_file_loc`) — modular file-size ratchet
+//   3. `--dag-config` (`ArchDagConfig`, `extract_file_imports`, `ArchDagConfig.check`) — 1-way module layering & cycle guard
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s053_loop_text_concat() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: Real `kova/backend/pipeline/targets_info.taut` + `taut-lean` `x = ... ++ x` + field concat + multiline
+    let s053_pos = """pub pure fn json_list(items List[Text]) Text {
+    var out = "["
+    var i = 0
+    while i < len(items) {
+        if i > 0 { out = out ++ ", " }
+        out = out ++ items[i]
+        i += 1
+    }
+    out ++ "]"
+}
+pub pure fn smt_stores(keys List[Text]) Text {
+    var acc = "base"
+    for _, k in keys {
+        acc = "(store " ++ acc ++ " " ++ k ++ ")"
+    }
+    acc
+}
+pub pure fn prefix_loop(n Int) Text {
+    var nm = "x"
+    var i = 0
+    while i < n {
+        nm = "_" ++ nm
+        i += 1
+    }
+    nm
+}
+pub pure fn multiline_and_field(items List[Text], inout st State) {
+    var out = ""
+    for _, it in items {
+        out = out
+            ++ it
+        st.buf = st.buf ++ it
+    }
+    discard out
+}
+"""
+    let f53 = linter.lint_file_with_path(fid, "backend/pipeline/targets_info.taut", s053_pos)
+    assert len(f53) == 6
+    for _, f in f53 {
+        assert f.rule_id == "S053" && f.severity == diag.Severity.Warning
+    }
+    let f53_strict = strict_linter.lint_file_with_path(fid, "backend/pipeline/targets_info.taut", s053_pos)
+    assert len(f53_strict) == 6 && f53_strict[0].severity == diag.Severity.Error
+
+    // Positive 2: Empty/missing reason in `// @allow(loop_text_concat)` & wrong slug MUST fail closed!
+    let bad_allow = """pub pure fn bad_sup(xs List[Text]) Text {
+    var s = ""
+    for _, x in xs {
+        // @allow(loop_text_concat:)
+        s = s ++ x
+        // @allow(loop_text_concat)
+        s = s ++ x
+        // @allow(panic: wrong slug)
+        s = s ++ x
+    }
+    s
+}
+"""
+    let f_bad = linter.lint_file_with_path(fid, "core/render.taut", bad_allow)
+    assert len(f_bad) == 3
+    for _, f in f_bad {
+        assert f.rule_id == "S053"
+    }
+
+    // Negative 1: `@comptime` `quote` builders (direct `++ quote` & indirect `var out = quote ...`),
+    // non-loop concat, non-self concat, `impl Trait for Type`, record literals, named args, comments/strings, suppressions.
+    let s053_neg = """// while true { out = out ++ "comment" }
+/* for _, x in xs { out = out ++ x } */
+comptime fn gen_a64_encoders(specs List[(Text, Int)]) QuoteItems {
+    var out = quote items {}
+    var i = 0
+    while i < len(specs) {
+        let (nm, base) = specs[i]
+        out = out ++ quote items {
+            pub pure fn unquote_ident(nm)() Int { unquote(base) }
+        }
+        i += 1
+    }
+    out
+}
+
+comptime fn gen_indirect_quote(ops List[Int]) QuoteMatchArms {
+    var out = quote match_arms {}
+    var i = 0
+    while i < len(ops) {
+        let arm = quote match_arms { 1 => true }
+        out = out ++ arm
+        i += 1
+    }
+    out
+}
+
+pub pure fn straight_line_concat(a Text, b Text) Text {
+    var out = "{\n"
+    out = out ++ a
+    out = out ++ b
+    out = out ++ "\n}"
+    out
+}
+
+pub pure fn non_self_and_record_and_call(xs List[Text], name Text) List[Rec] {
+    var res List[Rec] = []
+    var cur = ""
+    for _, x in xs {
+        cur = x ++ "!"
+        let msg = "out = out ++ x"
+        let r = Rec {
+            name = name ++ "_item",
+            tag = cur,
+        }
+        discard helper(name = name ++ "_arg", msg = msg)
+        res.push(r)
+    }
+    res
+}
+
+pub record ImplTarget {
+    val Text
+}
+
+impl Display for ImplTarget {
+    pub pure fn fmt(self) Text {
+        var out = self.val
+        out = out ++ "!"
+        out
+    }
+}
+
+pub pure fn suppressed_loops(xs List[Text]) Text {
+    var s = ""
+    for _, x in xs {
+        // @allow(loop_text_concat: bounded 2-element header)
+        s = s ++ x
+        s = s ++ "," // @allow(loop_text_concat: inline justification)
+    }
+    // @allow(S053: fixed 3-item loop)
+    while len(s) < 3 {
+        s = s ++ "a"
+    }
+    s
+}
+
+@allow(loop_text_concat)
+pub pure fn attr_suppressed(xs List[Text]) Text {
+    var s = ""
+    for _, x in xs {
+        s = s ++ x
+    }
+    s
+}
+
+@test
+fn test_inline_skipped() {
+    var s = ""
+    var i = 0
+    while i < 3 {
+        s = s ++ "a"
+        i += 1
+    }
+    discard s
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "target/aarch64/aarch64.taut", s053_neg)) == 0
+    assert len(linter.lint_file_with_path(fid, "tests/targets_test.taut", s053_pos)) == 0
+
+    // Rule filter & `--allow` integration for S053
+    match fmt_lint.StyleLinter.from_rule_filter(["S053"]) {
+        Ok(only53) => {
+            assert len(only53.lint_file_with_path(fid, "backend/pipeline/targets_info.taut", s053_pos)) == 6
+        }
+        Err(_) => { assert false }
+    }
+    match linter.with_allow(["loop_text_concat"]) {
+        Ok(relaxed) => {
+            assert len(relaxed.lint_file_with_path(fid, "backend/pipeline/targets_info.taut", s053_pos)) == 0
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_arch_max_file_loc_ratchet() {
+    assert fmt_lint.count_source_lines("") == 0
+    assert fmt_lint.count_source_lines("a") == 1
+    assert fmt_lint.count_source_lines("a\n") == 1
+    assert fmt_lint.count_source_lines("a\nb") == 2
+    assert fmt_lint.count_source_lines("a\nb\n") == 2
+    assert fmt_lint.count_source_lines("a\r\nb\r\n") == 2
+
+    let fid = diag.FileId.from(0)
+    let four_lines = "line1\nline2\nline3\nline4\n"
+    let five_lines = "line1\nline2\nline3\nline4\nline5\n"
+
+    // Exact cap passes
+    assert fmt_lint.check_max_file_loc(fid, "pkg/mod.taut", four_lines, 4).is_none()
+
+    // Exceeding cap fails closed with `ARCH_LOC` Error
+    match fmt_lint.check_max_file_loc(fid, "pkg/mod.taut", five_lines, 4) {
+        Some(f) => {
+            assert f.rule_id == "ARCH_LOC"
+            assert f.severity == diag.Severity.Error
+            assert f.message.contains("5 lines")
+            assert f.message.contains("--max-file-loc 4")
+        }
+        None => { assert false }
+    }
+
+    // Test files & examples skipped
+    assert fmt_lint.check_max_file_loc(fid, "tests/unit_test.taut", five_lines, 4).is_none()
+    assert fmt_lint.check_max_file_loc(fid, "pkg/mod_test.taut", five_lines, 4).is_none()
+    assert fmt_lint.check_max_file_loc(fid, "examples/demo.taut", five_lines, 4).is_none()
+}
+
+@test
+fn test_arch_dag_config_parsing_and_import_extraction() {
+    let valid_cfg = """# Sample arch_dag.txt
+forbid opt -> target # mid-end stays target-independent
+forbid backend.codegen -> backend.verify
+exclude examples
+forbid_cycles # detect any SCC cycle
+"""
+    match fmt_lint.ArchDagConfig.parse(valid_cfg) {
+        Ok(cfg) => {
+            assert len(cfg.rules) == 2
+            assert cfg.rules[0].from_prefix == "opt"
+            assert cfg.rules[0].to_prefix == "target"
+            assert cfg.rules[0].reason == "mid-end stays target-independent"
+            assert cfg.rules[1].from_prefix == "backend.codegen"
+            assert cfg.rules[1].to_prefix == "backend.verify"
+            assert cfg.rules[1].reason.contains("backend.codegen")
+            assert cfg.forbid_cycles
+            assert len(cfg.excludes) == 1 && cfg.excludes[0] == "examples"
+        }
+        Err(_) => { assert false }
+    }
+
+    // Fail-closed malformed configs
+    assert fmt_lint.ArchDagConfig.parse("forbid a b").is_err()
+    assert fmt_lint.ArchDagConfig.parse("forbid -> b").is_err()
+    assert fmt_lint.ArchDagConfig.parse("forbid a ->").is_err()
+    assert fmt_lint.ArchDagConfig.parse("forbid a..b -> c").is_err()
+    assert fmt_lint.ArchDagConfig.parse("allow a -> b").is_err()
+    assert fmt_lint.ArchDagConfig.parse("exclude   ").is_err()
+
+    // Comment/string/block-safe top-level import extraction
+    let sample_src = """// import fake_comment
+/* import fake_block */
+import diag
+pub import kova_sdk.*
+import std.core.{Default, Display}
+import kova_kbc.{
+    KbcBuilder,
+}
+import backend.verify as bv
+pub pure fn f() Text {
+    let s = "import fake_str"
+    let m = \"\"\"
+import fake_triple
+\"\"\"
+    let r = r#"import fake_raw"#
+    s ++ m ++ r
+}
+"""
+    let imps = fmt_lint.extract_file_imports(sample_src)
+    assert len(imps) == 5
+    assert imps[0].target == "diag" && imps[0].line == 3
+    assert imps[1].target == "kova_sdk" && imps[1].line == 4
+    assert imps[2].target == "std.core" && imps[2].line == 5
+    assert imps[3].target == "kova_kbc" && imps[3].line == 6
+    assert imps[4].target == "backend.verify" && imps[4].line == 9
+
+    // Module naming & exact segment prefix matching (POSIX & Windows slashes, `-` vs `_`)
+    assert fmt_lint.module_name_for_path("backend/codegen/emit.taut") == "backend.codegen"
+    assert fmt_lint.module_name_for_path("backend\\codegen\\emit.taut") == "backend.codegen"
+    assert fmt_lint.module_name_for_path("./fmt_lint/style_lint.taut") == "fmt_lint"
+    assert fmt_lint.module_name_for_path("main.taut") == "."
+
+    assert fmt_lint.dag_prefix_matches("backend.codegen", "backend.codegen")
+    assert fmt_lint.dag_prefix_matches("backend.codegen.x64", "backend.codegen")
+    assert !fmt_lint.dag_prefix_matches("backend.codegen_extra", "backend.codegen")
+    assert !fmt_lint.dag_prefix_matches("option", "opt")
+    assert fmt_lint.dag_prefix_matches("packages.taut-compiler.mir", "packages.taut_compiler.mir")
+}
+
+@test
+fn test_arch_dag_forbid_rules_and_cycle_detection() {
+    let cfg = match fmt_lint.ArchDagConfig.parse("""
+forbid opt -> target # opt must stay target-independent
+forbid backend.codegen -> backend.verify # codegen must not depend on verify
+forbid fmt_lint -> tools # foundation libs must not depend on CLI tools
+forbid taut_kernel -> std.os.process # pure TCB kernel must not spawn processes
+exclude examples
+forbid_cycles
+""") {
+        Ok(c) => c
+        Err(_) => {
+            assert false
+            fmt_lint.ArchDagConfig.new()
+        }
+    }
+
+    // 1. Clean diamond DAG (0 violations)
+    let clean_paths = [
+        "ir/ir.taut",
+        "opt/pass.taut",
+        "target/a64/enc.taut",
+        "backend/codegen/cg.taut",
+        "backend/verify/vf.taut",
+        "backend/codegen/cg_test.taut",
+        "examples/demo/main.taut",
+    ]
+    let clean_srcs = [
+        "pub pure fn id(x Int) Int { x }\n",
+        "import ir\npub pure fn run() Int { ir.id(1) }\n",
+        "import ir\npub pure fn enc() Int { ir.id(2) }\n",
+        "import ir\nimport target.a64\npub pure fn emit() Int { target.a64.enc() }\n",
+        "import ir\nimport opt\nimport backend.codegen\npub pure fn check() Int { backend.codegen.emit() }\n",
+        // Test file importing backend.verify is skipped!
+        "import backend.verify\n@test fn t() { assert backend.verify.check() > 0 }\n",
+        // Excluded `examples/` importing anything is skipped!
+        "import backend.verify\npub fn main() Int { 0 }\n",
+    ]
+    let clean_rep = cfg.check(clean_paths, clean_srcs)
+    assert clean_rep.is_ok()
+    assert clean_rep.packages_checked == 5
+    assert clean_rep.files_checked == 5
+
+    // 2. Forbidden edges (`codegen -> verify`, `fmt_lint -> tools`, `taut_kernel -> std.os.process`)
+    let bad_edge_paths = [
+        "backend/codegen/bad.taut",
+        "backend/verify/vf.taut",
+        "fmt_lint/lint.taut",
+        "taut_kernel/farkas.taut",
+    ]
+    let bad_edge_srcs = [
+        "import ir\nimport backend.verify\npub pure fn f() Int { 1 }\n",
+        "pub pure fn v() Int { 2 }\n",
+        "import tools.lint_style\npub pure fn l() Int { 3 }\n",
+        "import std.os.process\npub pure fn p() Int { 4 }\n",
+    ]
+    let bad_edge_rep = cfg.check(bad_edge_paths, bad_edge_srcs)
+    assert !bad_edge_rep.is_ok()
+    assert len(bad_edge_rep.violations) == 3
+    assert bad_edge_rep.violations[0].kind == "forbid"
+    assert bad_edge_rep.violations[0].file_path == "backend/codegen/bad.taut"
+    assert bad_edge_rep.violations[0].line == 2
+    assert bad_edge_rep.violations[0].import_target == "backend.verify"
+    assert bad_edge_rep.violations[0].message.contains("codegen must not depend on verify")
+    assert bad_edge_rep.violations[1].file_path == "fmt_lint/lint.taut"
+    assert bad_edge_rep.violations[1].import_target == "tools.lint_style"
+    assert bad_edge_rep.violations[2].file_path == "taut_kernel/farkas.taut"
+    assert bad_edge_rep.violations[2].import_target == "std.os.process"
+
+    // 3. 3-node import cycle (`alpha -> beta -> gamma -> alpha`) + disjoint 2-node cycle (`x -> y -> x`)
+    let cyc_paths = [
+        "alpha/a.taut",
+        "beta/b.taut",
+        "gamma/c.taut",
+        "x/x.taut",
+        "y/y.taut",
+    ]
+    let cyc_srcs = [
+        "import beta\npub pure fn a() Int { 1 }\n",
+        "import gamma\npub pure fn b() Int { 2 }\n",
+        "\n\nimport alpha\npub pure fn c() Int { 3 }\n",
+        "import y\npub pure fn x() Int { 4 }\n",
+        "import x\npub pure fn y() Int { 5 }\n",
+    ]
+    let cyc_rep = cfg.check(cyc_paths, cyc_srcs)
+    assert !cyc_rep.is_ok()
+    assert len(cyc_rep.violations) == 2
+    var saw_abc = false
+    var saw_xy = false
+    for _, v in cyc_rep.violations {
+        assert v.kind == "cycle"
+        if v.message.contains("alpha -> beta -> gamma -> alpha") {
+            assert v.file_path == "gamma/c.taut"
+            assert v.line == 3
+            assert v.import_target == "alpha"
+            saw_abc = true
+        }
+        if v.message.contains("x -> y -> x") {
+            assert v.file_path == "y/y.taut"
+            assert v.line == 1
+            assert v.import_target == "x"
+            saw_xy = true
+        }
+    }
+    assert saw_abc && saw_xy
+}

@@ -62,6 +62,7 @@ jobs:
           taut check tests/style_s020_test.taut
           taut check tests/style_s042_s048_test.taut
           taut check tests/style_s049_s052_test.taut
+          taut check tests/style_s053_arch_dag_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -71,7 +72,7 @@ jobs:
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP & Idiomatic Style Lint Gate (`lint_style` S001–S052, All Packages & Tools)
+      - name: OOP, Idiomatic Style (S001–S053), Modular LOC & Arch DAG Gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -83,9 +84,9 @@ jobs:
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings
+            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt
           fi
-          ./build/lint_style --strict --deny-warnings .
+          ./build/lint_style --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt .
 
       - name: Marmot Source Token-Hash Pins (41/41 + --self-test)
         run: |
@@ -171,6 +172,7 @@ jobs:
           taut check tests/style_s020_test.taut
           taut check tests/style_s042_s048_test.taut
           taut check tests/style_s049_s052_test.taut
+          taut check tests/style_s053_arch_dag_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -191,9 +193,9 @@ jobs:
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings
+            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt
           fi
-          ./build/lint_style --strict --deny-warnings .
+          ./build/lint_style --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt .
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |
@@ -261,6 +263,7 @@ jobs:
           taut check tests/style_s020_test.taut
           taut check tests/style_s042_s048_test.taut
           taut check tests/style_s049_s052_test.taut
+          taut check tests/style_s053_arch_dag_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -307,6 +310,7 @@ jobs:
           taut check tests/style_s020_test.taut; Check-Exit "check style_s020_test"
           taut check tests/style_s042_s048_test.taut; Check-Exit "check style_s042_s048_test"
           taut check tests/style_s049_s052_test.taut; Check-Exit "check style_s049_s052_test"
+          taut check tests/style_s053_arch_dag_test.taut; Check-Exit "check style_s053_arch_dag_test"
           taut check tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
           taut check tests/kova_kbc_ssa_view_test.taut; Check-Exit "check kova_kbc_ssa_view_test"
           taut check tests/kbc_v1_contract_test.taut; Check-Exit "check kbc_v1_contract_test"

@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S052`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S053`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -8,6 +8,8 @@
 //   - `style_ffi_types.taut`: `S042`–`S048` (FFI pointers/sizes, nominal ptr types, pre-OOP records, `@ffi.repr` enums, `D-80` refinements)
 //   - `style_guardrails_match.taut`: shared path/match-arm helpers & `S049` (closed-enum exhaustiveness)
 //   - `style_guardrails_safety.taut`: `S050`–`S052` (cross-OS POSIX paths, fail-closed error boundaries, RAII `ops.Drop`)
+//   - `style_loop_concat.taut`: `S053` (`loop_text_concat` O(N^2) runtime `Text` `++` loop detector)
+//   - `style_arch_dag.taut`: `--max-file-loc` modular file-size ratchet & `--dag-config` 1-way module layering DAG guard
 //   - `style_incremental.taut`: unified diff parser & changed-line interval filtering
 //   - `style_autofix.taut`: deterministic ordering, non-overlap & fixed-point `fix_file`
 
@@ -179,6 +181,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S050" => ["s050", "hardcoded_posix_path", "all", "style"]
         "S051" => ["s051", "silent_err_swallow", "panic", "all", "style"]
         "S052" => ["s052", "missing_resource_drop", "all", "style"]
+        "S053" => ["s053", "loop_text_concat", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -225,7 +228,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI & formal guardrails linter (`S001`–`S052`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI & formal guardrails linter (`S001`–`S053`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -246,6 +249,7 @@ pub record StyleLinter {
     pub check_s050 Bool
     pub check_s051 Bool
     pub check_s052 Bool
+    pub check_s053 Bool
     pub strict     Bool
 }
 
@@ -271,6 +275,7 @@ impl StyleLinter {
             check_s050 = true,
             check_s051 = true,
             check_s052 = true,
+            check_s053 = true,
             strict = false,
         }
     }
@@ -300,11 +305,12 @@ impl StyleLinter {
             check_s050 = false,
             check_s051 = false,
             check_s052 = false,
+            check_s053 = false,
             strict = false,
         }
     }
 
-    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S052` Warning -> Error, `S047` Note -> Warning).
+    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S053` Warning -> Error, `S047` Note -> Warning).
     pub pure fn with_strict(self, strict Bool) StyleLinter {
         StyleLinter { ..self, strict }
     }
@@ -357,8 +363,10 @@ impl StyleLinter {
                 linter.check_s051 = false
             } else if norm == "s052" || norm == "missing_resource_drop" {
                 linter.check_s052 = false
+            } else if norm == "s053" || norm == "loop_text_concat" {
+                linter.check_s053 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053)")
             }
         }
         Ok(linter)
@@ -412,14 +420,16 @@ impl StyleLinter {
                 linter.check_s051 = true
             } else if norm == "s052" || norm == "missing_resource_drop" {
                 linter.check_s052 = true
+            } else if norm == "s053" || norm == "loop_text_concat" {
+                linter.check_s053 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053)")
             }
         }
         Ok(linter)
     }
 
-    /// Canonical rule catalog (`S001`–`S052`).
+    /// Canonical rule catalog (`S001`–`S053`).
     pub pure fn rules() List[LintRule] {
         let retired_ovf = f"--strict-{"overflow"}"
         [
@@ -523,6 +533,11 @@ impl StyleLinter {
                 "missing-resource-drop: require `impl ops.Drop` (or `@linear`) on records holding OS/FFI handle fields and defining `.close(...)`",
                 diag.Severity.Warning,
             ),
+            LintRule.new(
+                "S053",
+                "loop-text-concat: disallow O(N^2) runtime `Text` `++` self-concatenation inside `while`/`for` loops (skips `@comptime` `quote` builders)",
+                diag.Severity.Warning,
+            ),
         ]
     }
 
@@ -582,10 +597,13 @@ impl StyleLinter {
         if self.check_s051 {
             sl_check_s051(fid, file_path, toks, self.strict, c_allows, r_allows, findings)
         }
+        if self.check_s053 {
+            sl_check_s053(fid, file_path, toks, self.strict, c_allows, r_allows, findings)
+        }
         findings
     }
 
-    /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S052`.
+    /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S053`.
     pub pure fn lint_file_with_path(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding] {
         var findings = self.lint_syntax_only(file_id, file_path, src)
         if self.check_s020 {
@@ -603,7 +621,7 @@ impl StyleLinter {
         sl_sort_and_disjoint_fixes(findings)
     }
 
-    /// Lints a single `.taut` source file across all enabled `S001`–`S052` rules (including `S020` via `OopStyleLinter`).
+    /// Lints a single `.taut` source file across all enabled `S001`–`S053` rules (including `S020` via `OopStyleLinter`).
     pub pure fn lint_file(self, file_id diag.FileId, src Text) List[LintFinding] {
         self.lint_file_with_path(file_id, "", src)
     }

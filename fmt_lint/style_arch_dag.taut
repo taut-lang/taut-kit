@@ -1,0 +1,818 @@
+// fmt_lint/style_arch_dag.taut — Ecosystem Modular File-Size Ratchet (`--max-file-loc`)
+// and 1-Way Module Layering DAG Guard (`--dag-config`, generalizing `kova#80` + `taut` `H15`).
+//
+// Features:
+//   - Exact `splitlines()`-compatible `count_source_lines` & `check_max_file_loc` (`ARCH_LOC`)
+//   - Declarative fail-closed `ArchDagConfig` (`forbid <from> -> <to> [# reason]`, `forbid_cycles`, `exclude <prefix>`)
+//   - Comment/string-safe top-level `extract_file_imports`
+//   - O(V + E) deterministic iterative Tarjan SCC cycle detection with minimal witness cycle reporting
+
+import diag
+import std.collections
+import std.text
+
+// ---------------------------------------------------------------------------
+// 1. Modular File-Size Ratchet (`--max-file-loc <N>`)
+// ---------------------------------------------------------------------------
+
+/// Counts lines identically to `len(src.splitlines())` / POSIX `wc -l` (for newline-terminated files).
+pub pure fn count_source_lines(src Text) Int {
+    let n = src.len()
+    if n == 0 {
+        return 0
+    }
+    var newlines = 0
+    var i = 0
+    while i < n && i < 1000000000 {
+        if src.byte_at(i) == 10 && newlines < 1000000000 {
+            newlines += 1
+        }
+        i += 1
+    }
+    if src.byte_at(n - 1) == 10 {
+        newlines
+    } else if newlines < 1000000000 {
+        newlines + 1
+    } else {
+        newlines
+    }
+}
+
+/// Enforces a modular per-file LOC cap on non-test production `.taut` files.
+pub pure fn check_max_file_loc(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    max_lines Int,
+) Option[LintFinding] {
+    if max_lines <= 0 || sl_is_test_file_path(file_path) {
+        return None
+    }
+    let n_lines = count_source_lines(src)
+    if n_lines <= max_lines {
+        return None
+    }
+    let fid = file_id.raw()
+    let end_off = if src.len() > 0 { 1 } else { 0 }
+    if fid < 0 || end_off < 0 {
+        return None
+    }
+    Some(
+        LintFinding.new(
+            "ARCH_LOC",
+            diag.Severity.Error,
+            f"file `{file_path}` has {n_lines} lines, exceeding `--max-file-loc {max_lines}` cap (decompose into focused submodules)",
+            diag.Span.new(fid, 0, end_off),
+            f"{n_lines} > {max_lines} LOC",
+        )
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 2. Declarative 1-Way Module Layering DAG Config (`arch_dag.txt`)
+// ---------------------------------------------------------------------------
+
+pub record DagForbidRule {
+    pub from_prefix Text
+    pub to_prefix   Text
+    pub reason      Text
+    pub line        Int
+}
+
+pub record ArchDagConfig {
+    pub rules         List[DagForbidRule]
+    pub forbid_cycles Bool
+    pub excludes      List[Text]
+}
+
+pure fn dag_is_valid_prefix(s Text) Bool {
+    let n = s.len()
+    if n == 0 || n > 256 {
+        return false
+    }
+    if s == "." {
+        return true
+    }
+    var prev_dot = true
+    var i = 0
+    while i < n && i < 256 {
+        let b = s.byte_at(i)
+        if b == 46 {
+            if prev_dot || i + 1 == n {
+                return false
+            }
+            prev_dot = true
+        } else if sl_is_ident_byte(b) || b == 45 {
+            prev_dot = false
+        } else {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pure fn dag_find_sub(s Text, needle Text) Int {
+    let n = s.len()
+    let m = needle.len()
+    if m == 0 || n < m {
+        return -1
+    }
+    var i = 0
+    while i <= n - m && i < 1000000 {
+        if s[i..(i + m)] == needle {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+pure fn dag_split_comment(raw_line Text) (Text, Text) {
+    let n = raw_line.len()
+    var i = 0
+    while i < n && i < 1000000 {
+        if raw_line.byte_at(i) == 35 {
+            let head = raw_line[0..i].trim()
+            let tail = if i + 1 <= n { raw_line[(i + 1)..n].trim() } else { "" }
+            return (head, tail)
+        }
+        i += 1
+    }
+    (raw_line.trim(), "")
+}
+
+impl ArchDagConfig {
+    pub pure fn new() ArchDagConfig {
+        ArchDagConfig {
+            rules = [],
+            forbid_cycles = false,
+            excludes = [],
+        }
+    }
+
+    /// Parses a declarative `arch_dag.txt` policy file fail-closed.
+    ///
+    /// Grammar (one directive per non-empty line, `#` starts line/trailing comments):
+    ///   - `forbid <from_prefix> -> <to_prefix> [# <reason>]`
+    ///   - `forbid_cycles [# <comment>]`
+    ///   - `exclude <path_prefix> [# <comment>]`
+    pub pure fn parse(config_text Text) Result[ArchDagConfig, Text] {
+        var cfg = ArchDagConfig.new()
+        var line_no = 0
+        for _, raw_line in config_text.split("\n") {
+            if line_no < 1000000000 { line_no += 1 }
+            let clean = if raw_line.ends_with("\r") && raw_line.len() > 0 {
+                raw_line[0..(raw_line.len() - 1)]
+            } else {
+                raw_line
+            }
+            let (body, comment) = dag_split_comment(clean)
+            if body.is_empty() {
+                continue
+            }
+            if body == "forbid_cycles" {
+                cfg.forbid_cycles = true
+                continue
+            }
+            if body.starts_with("exclude ") || body.starts_with("exclude\t") {
+                let ex = body[7..body.len()].trim()
+                if ex.is_empty() {
+                    return Err(f"arch_dag config line {line_no}: `exclude` requires a non-empty path prefix")
+                }
+                cfg.excludes.push(sl_norm_path_slashes(ex))
+                continue
+            }
+            if body.starts_with("forbid ") || body.starts_with("forbid\t") {
+                let rest = body[6..body.len()].trim()
+                let arrow = dag_find_sub(rest, "->")
+                if arrow < 0 {
+                    return Err(
+                        f"arch_dag config line {line_no}: expected `forbid <from_prefix> -> <to_prefix>` (missing `->`)"
+                    )
+                }
+                let from_p = rest[0..arrow].trim()
+                let to_p = if arrow + 2 <= rest.len() { rest[(arrow + 2)..rest.len()].trim() } else { "" }
+                if !dag_is_valid_prefix(from_p) {
+                    return Err(f"arch_dag config line {line_no}: invalid `from` module prefix `{from_p}`")
+                }
+                if !dag_is_valid_prefix(to_p) {
+                    return Err(f"arch_dag config line {line_no}: invalid `to` module prefix `{to_p}`")
+                }
+                let reason = if comment.is_empty() {
+                    f"`{from_p}` must not depend on `{to_p}`"
+                } else {
+                    comment
+                }
+                cfg.rules.push(DagForbidRule { from_prefix = from_p, to_prefix = to_p, reason, line = line_no })
+                continue
+            }
+            return Err(
+                f"arch_dag config line {line_no}: unknown directive `{body}` (expected `forbid <from> -> <to>`, `forbid_cycles`, or `exclude <prefix>`)"
+            )
+        }
+        Ok(cfg)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Import Extraction, Module Naming & Prefix Matching
+// ---------------------------------------------------------------------------
+
+pub record ExtractedImport {
+    pub target Text
+    pub line   Int
+    pub start  Int
+    pub end    Int
+}
+
+/// Extracts all top-level (`brace_depth == 0`) `import` / `pub import` targets from a `.taut` source
+/// using the comment/string/raw-string/f-string-safe `sl_lex` lexer.
+pub pure fn extract_file_imports(src Text) List[ExtractedImport] {
+    var out List[ExtractedImport] = []
+    let lexed = sl_lex(src)
+    let toks = lexed.tokens
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+            i += 1
+            continue
+        }
+        if tk == "}" {
+            if depth > 0 { depth -= 1 }
+            i += 1
+            continue
+        }
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "import" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const" | ":")
+            if !prev_blocks {
+                let imp_line = toks[i].line
+                let imp_start = toks[i].start
+                let tb = text.TextBuilder.new()
+                tb.push(toks[i + 1].text)
+                var end_off = toks[i + 1].end
+                var k = i + 2
+                while k + 1 < nt && k < 1000000000 && toks[k].text == "." && toks[k + 1].kind == STK_IDENT {
+                    tb.push(".")
+                    tb.push(toks[k + 1].text)
+                    end_off = toks[k + 1].end
+                    k += 2
+                }
+                let target = tb.finish()
+                if !target.is_empty() && imp_start >= 0 && end_off >= imp_start {
+                    out.push(ExtractedImport { target, line = imp_line, start = imp_start, end = end_off })
+                }
+                i = k
+                continue
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pure fn dag_norm_ident_dashes(s Text) Text {
+    let tb = text.TextBuilder.new()
+    let n = s.len()
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = s.byte_at(i)
+        if b == 45 {
+            tb.push_byte(95)
+        } else {
+            tb.push_byte(b)
+        }
+        i += 1
+    }
+    tb.finish()
+}
+
+/// Maps a repo-relative `.taut` file path to its owning dotted package/module name
+/// (e.g. `"backend/codegen/a.taut"` -> `"backend.codegen"`, `"main.taut"` -> `"."`).
+pub pure fn module_name_for_path(rel_path Text) Text {
+    var s = sl_norm_path_slashes(rel_path.trim())
+    while s.starts_with("./") && s.len() > 2 {
+        s = s[2..s.len()]
+    }
+    while s.starts_with("/") && s.len() > 1 {
+        s = s[1..s.len()]
+    }
+    let n = s.len()
+    var last_slash = -1
+    var i = 0
+    while i < n && i < 1000000 {
+        if s.byte_at(i) == 47 {
+            last_slash = i
+        }
+        i += 1
+    }
+    if last_slash <= 0 {
+        return "."
+    }
+    let dir_part = s[0..last_slash]
+    let tb = text.TextBuilder.new()
+    let dn = dir_part.len()
+    var k = 0
+    while k < dn && k < 1000000 {
+        let b = dir_part.byte_at(k)
+        if b == 47 {
+            tb.push_byte(46)
+        } else {
+            tb.push_byte(b)
+        }
+        k += 1
+    }
+    tb.finish()
+}
+
+/// Exact dotted-segment prefix match (`a.b` matches `a` and `a.b`, NOT `a_other`; normalizes `-` to `_`).
+pub pure fn dag_prefix_matches(module_name Text, prefix Text) Bool {
+    if module_name.is_empty() || prefix.is_empty() {
+        return false
+    }
+    let nm = dag_norm_ident_dashes(module_name)
+    let np = dag_norm_ident_dashes(prefix)
+    nm == np || nm.starts_with(f"{np}.")
+}
+
+pure fn dag_path_is_excluded(rel_path Text, excludes List[Text]) Bool {
+    var s = sl_norm_path_slashes(rel_path.trim())
+    while s.starts_with("./") && s.len() > 2 {
+        s = s[2..s.len()]
+    }
+    for _, raw_ex in excludes {
+        var ex = sl_norm_path_slashes(raw_ex.trim())
+        while ex.starts_with("./") && ex.len() > 2 {
+            ex = ex[2..ex.len()]
+        }
+        if ex.ends_with("/") && ex.len() > 1 {
+            ex = ex[0..(ex.len() - 1)]
+        }
+        if ex.is_empty() {
+            continue
+        }
+        if s == ex || s.starts_with(f"{ex}/") {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// 4. DAG Evaluation & Deterministic Iterative Tarjan SCC Cycle Detection
+// ---------------------------------------------------------------------------
+
+pub record DagViolation {
+    pub kind          Text
+    pub file_path     Text
+    pub line          Int
+    pub start         Int
+    pub end           Int
+    pub from_module   Text
+    pub import_target Text
+    pub message       Text
+}
+
+pub record DagAuditReport {
+    pub packages_checked Int
+    pub files_checked    Int
+    pub edges_checked    Int
+    pub violations       List[DagViolation]
+}
+
+impl DagAuditReport {
+    pub pure fn is_ok(self) Bool {
+        len(self.violations) == 0
+    }
+}
+
+record DagEdgeWitness {
+    file_path     Text
+    line          Int
+    start         Int
+    end           Int
+    from_module   Text
+    import_target Text
+}
+
+record DagFileImports {
+    rel_path Text
+    pkg_name Text
+    pkg_norm Text
+    imports  List[ExtractedImport]
+}
+
+pure fn dag_sort_unique_texts(items List[Text]) List[Text] {
+    var arr = items
+    let n = len(arr)
+    var i = 1
+    while i < n && i < 1000000 {
+        let key = arr[i]
+        var j = i
+        while j > 0 {
+            if arr[j - 1] > key {
+                arr[j] = arr[j - 1]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        arr[j] = key
+        i += 1
+    }
+    var uniq List[Text] = []
+    for _, x in arr {
+        if len(uniq) == 0 || uniq[len(uniq) - 1] != x {
+            uniq.push(x)
+        }
+    }
+    uniq
+}
+
+pure fn dag_sort_unique_ints(items List[Int]) List[Int] {
+    var arr = items
+    let n = len(arr)
+    var i = 1
+    while i < n && i < 1000000 {
+        let key = arr[i]
+        var j = i
+        while j > 0 {
+            if arr[j - 1] > key {
+                arr[j] = arr[j - 1]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        arr[j] = key
+        i += 1
+    }
+    var uniq List[Int] = []
+    for _, x in arr {
+        if len(uniq) == 0 || uniq[len(uniq) - 1] != x {
+            uniq.push(x)
+        }
+    }
+    uniq
+}
+
+pure fn dag_resolve_local_pkg_idx(imp_target Text, node_index collections.Map[Text, Int]) Int {
+    let norm = dag_norm_ident_dashes(imp_target)
+    match node_index.get(norm) {
+        Some(idx) => { return idx }
+        None => {}
+    }
+    // Fall back to longest dotted prefix present in local repo packages (e.g. `diag.Span` -> `diag`).
+    var cut = norm.len() - 1
+    while cut > 0 {
+        if norm.byte_at(cut) == 46 {
+            let pref = norm[0..cut]
+            match node_index.get(pref) {
+                Some(idx) => { return idx }
+                None => {}
+            }
+        }
+        cut -= 1
+    }
+    -1
+}
+
+pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List[Int]] {
+    var disc List[Int] = []
+    var low List[Int] = []
+    var on_stack List[Bool] = []
+    var init_i = 0
+    while init_i < num_nodes && init_i < 1000000 {
+        disc.push(-1)
+        low.push(0)
+        on_stack.push(false)
+        init_i += 1
+    }
+
+    var tarjan_stack List[Int] = []
+    var next_idx = 0
+    var sccs List[List[Int]] = []
+
+    var start = 0
+    while start < num_nodes && start < 1000000 {
+        if disc[start] != -1 {
+            start += 1
+            continue
+        }
+        var call_u List[Int] = [start]
+        var call_ei List[Int] = [0]
+        disc[start] = next_idx
+        low[start] = next_idx
+        if next_idx < 1000000000 { next_idx += 1 }
+        tarjan_stack.push(start)
+        on_stack[start] = true
+
+        var steps = 0
+        while len(call_u) > 0 && steps < 10000000 {
+            steps += 1
+            let top = len(call_u) - 1
+            let u = call_u[top]
+            let ei = call_ei[top]
+            if u < 0 || u >= num_nodes || u >= len(adj) {
+                discard call_u.pop()
+                discard call_ei.pop()
+                continue
+            }
+            let nbrs = adj[u]
+            if ei < len(nbrs) {
+                if ei < 1000000000 { call_ei[top] = ei + 1 }
+                let v = nbrs[ei]
+                if v >= 0 && v < num_nodes {
+                    if disc[v] == -1 {
+                        disc[v] = next_idx
+                        low[v] = next_idx
+                        if next_idx < 1000000000 { next_idx += 1 }
+                        tarjan_stack.push(v)
+                        on_stack[v] = true
+                        call_u.push(v)
+                        call_ei.push(0)
+                    } else if on_stack[v] && disc[v] < low[u] {
+                        low[u] = disc[v]
+                    }
+                }
+            } else {
+                discard call_u.pop()
+                discard call_ei.pop()
+                if len(call_u) > 0 {
+                    let parent = call_u[len(call_u) - 1]
+                    if parent >= 0 && parent < num_nodes && low[u] < low[parent] {
+                        low[parent] = low[u]
+                    }
+                }
+                if low[u] == disc[u] {
+                    var comp List[Int] = []
+                    var pop_guard = 0
+                    while len(tarjan_stack) > 0 && pop_guard < 1000000 {
+                        pop_guard += 1
+                        let w = tarjan_stack[len(tarjan_stack) - 1]
+                        discard tarjan_stack.pop()
+                        if w >= 0 && w < num_nodes {
+                            on_stack[w] = false
+                            comp.push(w)
+                        }
+                        if w == u {
+                            break
+                        }
+                    }
+                    if len(comp) >= 2 {
+                        sccs.push(dag_sort_unique_ints(comp))
+                    }
+                }
+            }
+        }
+        start += 1
+    }
+    sccs
+}
+
+pure fn dag_extract_scc_cycle_violation(
+    comp List[Int],
+    nodes List[Text],
+    adj List[List[Int]],
+    edge_witnesses collections.Map[Text, DagEdgeWitness],
+) DagViolation {
+    let num_nodes = len(nodes)
+    var in_comp = collections.Set[Int].new()
+    for _, idx in comp {
+        in_comp.insert(idx)
+    }
+    let root = comp[0]
+
+    var prev List[Int] = []
+    var visited List[Bool] = []
+    var init_i = 0
+    while init_i < num_nodes && init_i < 1000000 {
+        prev.push(-1)
+        visited.push(false)
+        init_i += 1
+    }
+
+    var queue List[Int] = []
+    if root >= 0 && root < len(adj) {
+        for _, v in adj[root] {
+            if v >= 0 && v < num_nodes && in_comp.contains(v) && !visited[v] {
+                visited[v] = true
+                prev[v] = root
+                queue.push(v)
+            }
+        }
+    }
+
+    var closer = -1
+    var qh = 0
+    while qh < len(queue) && qh < 1000000 {
+        let cur = queue[qh]
+        qh += 1
+        if cur >= 0 && cur < len(adj) {
+            for _, nxt in adj[cur] {
+                if nxt == root {
+                    closer = cur
+                    break
+                }
+                if nxt >= 0 && nxt < num_nodes && in_comp.contains(nxt) && !visited[nxt] {
+                    visited[nxt] = true
+                    prev[nxt] = cur
+                    queue.push(nxt)
+                }
+            }
+        }
+        if closer >= 0 {
+            break
+        }
+    }
+
+    var rev_chain List[Int] = []
+    if closer >= 0 {
+        var cur = closer
+        var guard = 0
+        while cur >= 0 && cur != root && guard < 100000 {
+            rev_chain.push(cur)
+            if cur < len(prev) {
+                cur = prev[cur]
+            } else {
+                break
+            }
+            guard += 1
+        }
+    }
+
+    let tb = text.TextBuilder.new()
+    if root >= 0 && root < num_nodes {
+        tb.push(nodes[root])
+    }
+    var ri = len(rev_chain) - 1
+    while ri >= 0 {
+        let node_id = rev_chain[ri]
+        if node_id >= 0 && node_id < num_nodes {
+            tb.push(" -> ")
+            tb.push(nodes[node_id])
+        }
+        ri -= 1
+    }
+    if root >= 0 && root < num_nodes {
+        tb.push(" -> ")
+        tb.push(nodes[root])
+    }
+    let chain = tb.finish()
+
+    let edge_key = f"{closer}:{root}"
+    match edge_witnesses.get(edge_key) {
+        Some(w) => DagViolation {
+            kind = "cycle",
+            file_path = w.file_path,
+            line = w.line,
+            start = w.start,
+            end = w.end,
+            from_module = w.from_module,
+            import_target = w.import_target,
+            message = f"import cycle detected: {chain} (offending import `import {w.import_target}` violates `forbid_cycles`)",
+        }
+        None => {
+            let fallback_mod = if root >= 0 && root < num_nodes { nodes[root] } else { "<unknown>" }
+            DagViolation {
+                kind = "cycle",
+                file_path = fallback_mod,
+                line = 1,
+                start = 0,
+                end = 0,
+                from_module = fallback_mod,
+                import_target = fallback_mod,
+                message = f"import cycle detected: {chain} (violates `forbid_cycles`)",
+            }
+        }
+    }
+}
+
+/// Evaluates `self` (forbidden dependency rules + optional `forbid_cycles` SCC audit)
+/// across all production `.taut` files in a repository.
+impl ArchDagConfig {
+    pub pure fn check(
+        self,
+        rel_paths List[Text],
+        sources List[Text],
+    ) DagAuditReport {
+        let n = if len(rel_paths) < len(sources) { len(rel_paths) } else { len(sources) }
+        var parsed_files List[DagFileImports] = []
+        var raw_pkgs List[Text] = []
+        var files_checked = 0
+        var edges_checked = 0
+        var violations List[DagViolation] = []
+
+        var i = 0
+        while i < n && i < 1000000 {
+            let rp = sl_norm_path_slashes(rel_paths[i])
+            if sl_is_test_file_path(rp) || dag_path_is_excluded(rp, self.excludes) {
+                i += 1
+                continue
+            }
+            let pkg = module_name_for_path(rp)
+            let pkg_norm = dag_norm_ident_dashes(pkg)
+            let imps = extract_file_imports(sources[i])
+            if files_checked < 1000000000 { files_checked += 1 }
+            raw_pkgs.push(pkg_norm)
+            parsed_files.push(DagFileImports { rel_path = rp, pkg_name = pkg, pkg_norm, imports = imps })
+
+            // Phase 1: Check explicit `forbid <from_prefix> -> <to_prefix>` rules (including `std.*` TCB rules).
+            for _, imp in imps {
+                if edges_checked < 1000000000 { edges_checked += 1 }
+                for _, rule in self.rules {
+                    if dag_prefix_matches(pkg, rule.from_prefix) && dag_prefix_matches(imp.target, rule.to_prefix) {
+                        violations.push(
+                            DagViolation {
+                                kind = "forbid",
+                                file_path = rp,
+                                line = imp.line,
+                                start = imp.start,
+                                end = imp.end,
+                                from_module = pkg,
+                                import_target = imp.target,
+                                message = f"forbidden dependency `{pkg}` -> `{imp.target}` violates rule `forbid {rule.from_prefix} -> {rule.to_prefix}`: {rule.reason}",
+                            }
+                        )
+                    }
+                }
+            }
+            i += 1
+        }
+
+        let nodes = dag_sort_unique_texts(raw_pkgs)
+        let num_nodes = len(nodes)
+
+        // Phase 2: Check `forbid_cycles` via deterministic iterative Tarjan SCC.
+        if self.forbid_cycles && num_nodes >= 2 {
+            var node_index = collections.Map[Text, Int].new()
+            var adj_raw List[List[Int]] = []
+            var ni = 0
+            while ni < num_nodes && ni < 1000000 {
+                node_index.set(nodes[ni], ni)
+                adj_raw.push([])
+                ni += 1
+            }
+            var edge_witnesses = collections.Map[Text, DagEdgeWitness].new()
+
+            for _, pf in parsed_files {
+                let src_idx = node_index.get(pf.pkg_norm) ?? -1
+                if src_idx < 0 || src_idx >= num_nodes {
+                    continue
+                }
+                for _, imp in pf.imports {
+                    if imp.target == "std" || imp.target.starts_with("std.") {
+                        continue
+                    }
+                    let dst_idx = dag_resolve_local_pkg_idx(imp.target, node_index)
+                    if dst_idx >= 0 && dst_idx < num_nodes && dst_idx != src_idx {
+                        var row = adj_raw[src_idx]
+                        row.push(dst_idx)
+                        adj_raw[src_idx] = row
+                        let ek = f"{src_idx}:{dst_idx}"
+                        let has_witness = match edge_witnesses.get(ek) {
+                            Some(_) => true
+                            None => false
+                        }
+                        if !has_witness {
+                            edge_witnesses.set(
+                                ek,
+                                DagEdgeWitness {
+                                    file_path = pf.rel_path,
+                                    line = imp.line,
+                                    start = imp.start,
+                                    end = imp.end,
+                                    from_module = pf.pkg_name,
+                                    import_target = imp.target,
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            var adj List[List[Int]] = []
+            var ai = 0
+            while ai < num_nodes && ai < 1000000 {
+                adj.push(dag_sort_unique_ints(adj_raw[ai]))
+                ai += 1
+            }
+
+            let sccs = dag_tarjan_nontrivial_sccs(num_nodes, adj)
+            for _, comp in sccs {
+                violations.push(dag_extract_scc_cycle_violation(comp, nodes, adj, edge_witnesses))
+            }
+        }
+
+        DagAuditReport {
+            packages_checked = num_nodes,
+            files_checked,
+            edges_checked,
+            violations,
+        }
+    }
+}
