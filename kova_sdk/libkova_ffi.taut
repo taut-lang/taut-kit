@@ -47,12 +47,12 @@ pub type NativeCodeAddr = USize
 
 impl DlHandle {
     pub pure fn null() DlHandle { DlHandle.from(0.as(MutPtr[CVoid])) }
-    pub pure fn is_null(self) Bool { (self.raw().as(USize)) == 0usize }
+    pub pure fn is_null(self) Bool { (self.raw().as!(USize)) == 0usize }
 }
 
 impl NativeFnPtr {
     pub pure fn null() NativeFnPtr { NativeFnPtr.from(0.as(Ptr[CVoid])) }
-    pub pure fn is_null(self) Bool { (self.raw().as(USize)) == 0usize }
+    pub pure fn is_null(self) Bool { (self.raw().as!(USize)) == 0usize }
     pub pure fn addr(self) Int { self.raw().as(Int) }
 }
 
@@ -160,25 +160,63 @@ impl LibKovaLoadOptions {
 
     pub pure fn with_min_abi(self, min_abi Int) LibKovaLoadOptions
         requires min_abi >= 700 && min_abi <= 100000
+        ensures result.min_abi == min_abi
     {
-        LibKovaLoadOptions { ..self, min_abi }
+        LibKovaLoadOptions {
+            env_prefix = self.env_prefix,
+            legacy_env_prefix = self.legacy_env_prefix,
+            explicit_path = self.explicit_path,
+            min_abi,
+            require_kbc_jit = self.require_kbc_jit,
+            allow_linux_arm64 = self.allow_linux_arm64,
+        }
     }
 
-    pub pure fn with_require_kbc_jit(self, require Bool) LibKovaLoadOptions {
-        let min_abi = if require && self.min_abi < MIN_LIBKOVA_KBC_ABI {
+    pub pure fn with_require_kbc_jit(self, require Bool) LibKovaLoadOptions
+        ensures result.min_abi >= 700 && result.min_abi <= 100000
+    {
+        let cur_min = if self.min_abi >= 700 && self.min_abi <= 100000 { self.min_abi } else { MIN_LIBKOVA_ABI }
+        let min_abi = if require && cur_min < MIN_LIBKOVA_KBC_ABI {
             MIN_LIBKOVA_KBC_ABI
         } else {
-            self.min_abi
+            cur_min
         }
-        LibKovaLoadOptions { ..self, min_abi, require_kbc_jit = require }
+        LibKovaLoadOptions {
+            env_prefix = self.env_prefix,
+            legacy_env_prefix = self.legacy_env_prefix,
+            explicit_path = self.explicit_path,
+            min_abi,
+            require_kbc_jit = require,
+            allow_linux_arm64 = self.allow_linux_arm64,
+        }
     }
 
-    pub pure fn with_explicit_path(self, path Text) LibKovaLoadOptions {
-        LibKovaLoadOptions { ..self, explicit_path = path }
+    pub pure fn with_explicit_path(self, path Text) LibKovaLoadOptions
+        ensures result.min_abi >= 700 && result.min_abi <= 100000
+    {
+        let cur_min = if self.min_abi >= 700 && self.min_abi <= 100000 { self.min_abi } else { MIN_LIBKOVA_ABI }
+        LibKovaLoadOptions {
+            env_prefix = self.env_prefix,
+            legacy_env_prefix = self.legacy_env_prefix,
+            explicit_path = path,
+            min_abi = cur_min,
+            require_kbc_jit = self.require_kbc_jit,
+            allow_linux_arm64 = self.allow_linux_arm64,
+        }
     }
 
-    pub pure fn with_allow_linux_arm64(self, allow Bool) LibKovaLoadOptions {
-        LibKovaLoadOptions { ..self, allow_linux_arm64 = allow }
+    pub pure fn with_allow_linux_arm64(self, allow Bool) LibKovaLoadOptions
+        ensures result.min_abi >= 700 && result.min_abi <= 100000
+    {
+        let cur_min = if self.min_abi >= 700 && self.min_abi <= 100000 { self.min_abi } else { MIN_LIBKOVA_ABI }
+        LibKovaLoadOptions {
+            env_prefix = self.env_prefix,
+            legacy_env_prefix = self.legacy_env_prefix,
+            explicit_path = self.explicit_path,
+            min_abi = cur_min,
+            require_kbc_jit = self.require_kbc_jit,
+            allow_linux_arm64 = allow,
+        }
     }
 }
 
@@ -326,23 +364,23 @@ impl KovaTargetId {
     pub pure fn from_target_triple(t TargetTriple) Option[KovaTargetId] {
         match t.os {
             .MacOs => match t.arch {
-                .Arm64 => Some(.DarwinArm64)
-                .X86_64 => Some(.DarwinAmd64)
+                .Arm64 => Some(KovaTargetId.DarwinArm64)
+                .X86_64 => Some(KovaTargetId.DarwinAmd64)
                 .Riscv64 | .Wasm32 | .Riscv32 | .Arm32 => None
             }
             .Linux => match t.arch {
-                .X86_64 => Some(.LinuxAmd64)
-                .Arm64 => Some(.LinuxArm64)
-                .Riscv64 => Some(.LinuxRiscv64)
+                .X86_64 => Some(KovaTargetId.LinuxAmd64)
+                .Arm64 => Some(KovaTargetId.LinuxArm64)
+                .Riscv64 => Some(KovaTargetId.LinuxRiscv64)
                 .Wasm32 | .Riscv32 | .Arm32 => None
             }
             .Windows => match t.arch {
-                .X86_64 => Some(.WindowsAmd64)
-                .Arm64 => Some(.WindowsArm64)
+                .X86_64 => Some(KovaTargetId.WindowsAmd64)
+                .Arm64 => Some(KovaTargetId.WindowsArm64)
                 .Riscv64 | .Wasm32 | .Riscv32 | .Arm32 => None
             }
             .Wasm => match t.arch {
-                .Wasm32 => Some(.Wasm32Target)
+                .Wasm32 => Some(KovaTargetId.Wasm32Target)
                 .Arm64 | .X86_64 | .Riscv64 | .Riscv32 | .Arm32 => None
             }
             .Freestanding => None
@@ -366,21 +404,30 @@ fn env_path_for(prefix Text, suffix Text) Text {
     env.Env.get(f"{prefix}_{suffix}").unwrap_or("")
 }
 
-pure fn copy_bytes_prefix(src Bytes, count Int) Bytes {
+pure fn copy_bytes_prefix(src Bytes, count Int) Bytes
+    ensures len(result) >= 0
+{
     let n = if count < 0 { 0 } else if count > len(src) { len(src) } else { count }
     var out = Bytes.with_capacity(n)
     var i = 0
-    while i < n {
+    while i < n && i < len(src)
+        invariant i >= 0 && i <= n && len(out) >= 0
+    {
         out.push(src[i])
         if i < 1000000000 { i += 1 } else { break }
     }
     out
 }
 
-pure fn read_u32_le_bytes(buf Bytes, off Int) Int {
-    let n = len(buf)
-    if off < 0 || off > 1000000000 || off + 4 > n { return 0 }
-    buf.read_u32_le(off).as(Int)
+pure fn read_u32_le_bytes(buf Bytes, off Int) Int
+    ensures result >= 0
+{
+    var out = 0
+    if off >= 0 && off <= 1000000000 && off + 4 <= len(buf) {
+        let v = buf.read_u32_le(off).as(Int)
+        if v >= 0 { out = v }
+    }
+    out
 }
 
 pure fn read_i64_le_bytes(buf Bytes, off Int) Int {
@@ -795,7 +842,13 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_jit_compile_kbc_buf failed (rc={rc})"))
         }
         let (n_fn, n_rel, fn0_off) = KjitCompiledBlob.parse_v1_meta(meta_buf, rc)?
-        if fn0_off < 0 || n_fn < 1 || n_rel != 0 {
+        if fn0_off < 0 {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
+        }
+        if n_fn < 1 {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
+        }
+        if n_rel != 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
         }
         Ok(KjitCompiledBlob {

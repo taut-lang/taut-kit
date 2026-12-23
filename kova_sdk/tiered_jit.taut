@@ -78,6 +78,21 @@ impl JitTier {
 impl Display for JitTier {}
 impl TryFrom[Int] for JitTier {}
 
+pure fn jit_tier_from_int_total(v Int) JitTier {
+    match v {
+        1 => JitTier.Tier1
+        2 => JitTier.Tier2Queued
+        3 => JitTier.Tier2Ready
+        _ => {
+            if v <= 0 {
+                JitTier.Cold
+            } else {
+                JitTier.DeoptFallback
+            }
+        }
+    }
+}
+
 pub record TieredJitPolicy {
     pub tier1_threshold Int
     pub tier2_threshold Int
@@ -234,7 +249,12 @@ impl TieredJitScheduler {
     }
 
     /// Checks whether a valid `.twc` cached native artifact exists for `fn_id`.
-    pub pure fn lookup_twc(self, fn_id Int) Option[TwcCacheEntry] {
+    pub pure fn lookup_twc(self, fn_id Int) Option[TwcCacheEntry]
+        ensures match result {
+        Some(_) => fn_id >= 0 && fn_id < len(self.profiles)
+        None => true
+    }
+    {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return None
         }
@@ -244,7 +264,8 @@ impl TieredJitScheduler {
             None => None
             Some(entry) => {
                 if entry.abi_version >= 0 && entry.abi_version <= 65536
-                    && entry.code_bytes >= 0 && entry.code_bytes <= 1073741824
+                    && entry.code_bytes > 0 && entry.code_bytes <= 1073741824
+                    && entry.abi_version == self.policy.twc_abi_version
                     && prof.deopts >= 0 && prof.deopts <= 1024
                     && jit_twc_cache_eligible(
                     entry.abi_version,
@@ -262,7 +283,10 @@ impl TieredJitScheduler {
     }
 
     /// Records a function call, applying verified `jit_next_tier` and enqueuing background Tier-2 work when promoted.
-    pub fn record_call(inout self, fn_id Int) JitTier {
+    pub fn record_call(inout self, fn_id Int) JitTier
+        ensures len(self.profiles) == old(len(self.profiles))
+        ensures len(self.tier2_queue) >= old(len(self.tier2_queue))
+    {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return JitTier.Cold
         }
@@ -272,17 +296,31 @@ impl TieredJitScheduler {
         }
         let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
         let cur_i = prof.tier.tag().as(Int)
-        let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
-        let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
+        let t1 = if self.policy.tier1_threshold >= 1 && self.policy.tier1_threshold <= 1073741824 {
+            self.policy.tier1_threshold
+        } else {
+            1073741824
+        }
+        let t2 = if self.policy.tier2_threshold >= 1 && self.policy.tier2_threshold <= 1073741824 {
+            self.policy.tier2_threshold
+        } else {
+            1073741824
+        }
+        let max_d = if self.policy.max_deopts >= 1 && self.policy.max_deopts <= 1024 {
+            self.policy.max_deopts
+        } else {
+            1
+        }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
-        let next_i = jit_next_tier(cur_i, calls, t1, t2, 0, 0, dc, self.policy.max_deopts)
-        let next_tier = JitTier.from_int(next_i)
-        if cur_i != 2 && next_i == 2 {
+        let cur_c = if cur_i >= 0 && cur_i <= 4 { cur_i } else { 0 }
+        let next_i = jit_next_tier(cur_c, calls, t1, t2, 0, 0, dc, max_d)
+        let next_tier = jit_tier_from_int_total(next_i)
+        if cur_c != 2 && next_i == 2 {
             // Fast-path `.twc` disk cache hit jumps straight to `Tier2Ready` without background compile!
             match self.lookup_twc(fn_id) {
                 Some(_) => {
-                    let ready_i = jit_next_tier(2, calls, t1, t2, 1, 0, dc, self.policy.max_deopts)
-                    prof.tier = JitTier.from_int(ready_i)
+                    let ready_i = jit_next_tier(2, calls, t1, t2, 1, 0, dc, max_d)
+                    prof.tier = jit_tier_from_int_total(ready_i)
                 }
                 None => {
                     prof.tier = next_tier
@@ -297,7 +335,10 @@ impl TieredJitScheduler {
     }
 
     /// Records a loop backedge in `fn_id`; returns `true` if OSR promotion to background Tier-2 triggered.
-    pub fn record_loop_backedge(inout self, fn_id Int) Bool {
+    pub fn record_loop_backedge(inout self, fn_id Int) Bool
+        ensures len(self.profiles) == old(len(self.profiles))
+        ensures len(self.tier2_queue) >= old(len(self.tier2_queue))
+    {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return false
         }
@@ -311,10 +352,20 @@ impl TieredJitScheduler {
             1073741824
         }
         let cur_i = prof.tier.tag().as(Int)
-        let osr_t = if self.policy.osr_threshold <= 1073741824 { self.policy.osr_threshold } else { 1073741824 }
+        let cur_c = if cur_i >= 0 && cur_i <= 4 { cur_i } else { 0 }
+        let osr_t = if self.policy.osr_threshold >= 1 && self.policy.osr_threshold <= 1073741824 {
+            self.policy.osr_threshold
+        } else {
+            1073741824
+        }
+        let max_d = if self.policy.max_deopts >= 1 && self.policy.max_deopts <= 1024 {
+            self.policy.max_deopts
+        } else {
+            1
+        }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
         var triggered = false
-        if jit_osr_eligible(cur_i, backedges, osr_t, dc, self.policy.max_deopts) {
+        if jit_osr_eligible(cur_c, backedges, osr_t, dc, max_d) {
             if prof.osr_entries < 1000000 { prof.osr_entries += 1 }
             prof.tier = JitTier.Tier2Queued
             self.tier2_queue.push(fn_id)
@@ -326,12 +377,27 @@ impl TieredJitScheduler {
 
     /// Pops the next live (`Tier2Queued`) function ID for the background Kova Tier-2 compiler worker
     /// (amortized O(1) FIFO), automatically skipping stale failed/deoptimized/already-ready entries.
-    pub fn pop_tier2_queue(inout self) Option[Int] {
+    pub fn pop_tier2_queue(inout self) Option[Int]
+        ensures self.queue_head >= 0
+        ensures len(self.profiles) == old(len(self.profiles))
+    {
+        if self.queue_head < 0 {
+            self.tier2_queue = []
+            self.queue_head = 0
+            return None
+        }
         var found Option[Int] = None
-        while self.queue_head >= 0 && self.queue_head < len(self.tier2_queue) {
-            let cand = self.tier2_queue[self.queue_head]
-            if self.queue_head < 1000000000 {
-                self.queue_head += 1
+        while self.queue_head >= 0 && self.queue_head < len(self.tier2_queue)
+            invariant self.queue_head >= 0
+            invariant len(self.profiles) == old(len(self.profiles))
+        {
+            let head_idx = self.queue_head
+            if head_idx < 0 || head_idx >= len(self.tier2_queue) {
+                break
+            }
+            let cand = self.tier2_queue[head_idx]
+            if head_idx < 1000000000 {
+                self.queue_head = head_idx + 1
             } else {
                 break
             }
@@ -341,13 +407,16 @@ impl TieredJitScheduler {
             }
         }
         let n = len(self.tier2_queue)
-        if self.queue_head < 0 || self.queue_head >= n {
+        let qh = self.queue_head
+        if qh < 0 || qh >= n {
             self.tier2_queue = []
             self.queue_head = 0
-        } else if self.queue_head >= 1024 && self.queue_head <= 500000000 && self.queue_head * 2 >= n {
+        } else if qh >= 1024 && qh <= 500000000 && qh * 2 >= n {
             var compacted List[Int] = []
-            var i = self.queue_head
-            while i < n {
+            var i = qh
+            while i < n && i < len(self.tier2_queue)
+                invariant i >= 0 && len(compacted) >= 0
+            {
                 compacted.push(self.tier2_queue[i])
                 if i < 1000000000 { i += 1 } else { break }
             }
@@ -358,7 +427,9 @@ impl TieredJitScheduler {
     }
 
     /// Marks a queued Tier-2 compilation as failed, transitioning fail-closed to `DeoptFallback`.
-    pub fn fail_tier2_compile(inout self, fn_id Int) JitTier {
+    pub fn fail_tier2_compile(inout self, fn_id Int) JitTier
+        ensures len(self.profiles) == old(len(self.profiles))
+    {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return JitTier.Cold
         }
@@ -377,7 +448,13 @@ impl TieredJitScheduler {
         fn_id Int,
         code_bytes Int,
         native_blob_hash Text,
-    ) Result[JitTier, Text] {
+    ) Result[JitTier, Text]
+        ensures len(self.profiles) == old(len(self.profiles))
+        ensures match result {
+        Ok(_) => code_bytes > 0
+        Err(_) => true
+    }
+    {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return Err(f"invalid function id {fn_id}")
         }
@@ -395,12 +472,25 @@ impl TieredJitScheduler {
                 f"invalid Tier-2 compile artifact for fn {fn_id} (code_bytes={code_bytes}); transitioned fail-closed to DeoptFallback"
             )
         }
-        let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
-        let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
+        let t1 = if self.policy.tier1_threshold >= 1 && self.policy.tier1_threshold <= 1073741824 {
+            self.policy.tier1_threshold
+        } else {
+            1073741824
+        }
+        let t2 = if self.policy.tier2_threshold >= 1 && self.policy.tier2_threshold <= 1073741824 {
+            self.policy.tier2_threshold
+        } else {
+            1073741824
+        }
+        let max_d = if self.policy.max_deopts >= 1 && self.policy.max_deopts <= 1024 {
+            self.policy.max_deopts
+        } else {
+            1
+        }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
         let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
-        let next_i = jit_next_tier(cur_i, calls, t1, t2, 1, 0, dc, self.policy.max_deopts)
-        prof.tier = JitTier.from_int(next_i)
+        let next_i = jit_next_tier(2, calls, t1, t2, 1, 0, dc, max_d)
+        prof.tier = jit_tier_from_int_total(next_i)
         self.profiles[fn_id] = prof
         if next_i == 3 {
             let key = TwcCacheEntry.compute_key(self.target, self.policy.twc_abi_version, prof.code_hash)
@@ -420,7 +510,9 @@ impl TieredJitScheduler {
 
     /// Marks background Kova Tier-2 compilation complete and inserts the `.twc` content-addressed entry.
     /// Rejects `code_bytes <= 0`, empty hash, or non-`Tier2Queued` state fail-closed (never produces `Tier2Ready`).
-    pub fn complete_tier2_compile(inout self, fn_id Int, code_bytes Int, native_blob_hash Text) JitTier {
+    pub fn complete_tier2_compile(inout self, fn_id Int, code_bytes Int, native_blob_hash Text) JitTier
+        ensures len(self.profiles) == old(len(self.profiles))
+    {
         match self.try_complete_tier2_compile(fn_id, code_bytes, native_blob_hash) {
             Ok(tier) => tier
             Err(_) => self.tier_of(fn_id)
@@ -429,7 +521,9 @@ impl TieredJitScheduler {
 
     /// Records a runtime deoptimization guard failure, transitioning fail-closed via `jit_next_tier`
     /// without EVER promoting `Cold`/`Tier1` into an unqueued `Tier2Queued` state.
-    pub fn record_deopt(inout self, fn_id Int) JitTier {
+    pub fn record_deopt(inout self, fn_id Int) JitTier
+        ensures len(self.profiles) == old(len(self.profiles))
+    {
         if fn_id < 0 || fn_id >= len(self.profiles) {
             return JitTier.Cold
         }
@@ -439,11 +533,25 @@ impl TieredJitScheduler {
         }
         let dc = if prof.deopts >= 0 && prof.deopts <= 1024 { prof.deopts } else { 1024 }
         let cur_i = prof.tier.tag().as(Int)
-        let t1 = if self.policy.tier1_threshold <= 1073741824 { self.policy.tier1_threshold } else { 1073741824 }
-        let t2 = if self.policy.tier2_threshold <= 1073741824 { self.policy.tier2_threshold } else { 1073741824 }
+        let cur_c = if cur_i >= 0 && cur_i <= 4 { cur_i } else { 0 }
+        let t1 = if self.policy.tier1_threshold >= 1 && self.policy.tier1_threshold <= 1073741824 {
+            self.policy.tier1_threshold
+        } else {
+            1073741824
+        }
+        let t2 = if self.policy.tier2_threshold >= 1 && self.policy.tier2_threshold <= 1073741824 {
+            self.policy.tier2_threshold
+        } else {
+            1073741824
+        }
+        let max_d = if self.policy.max_deopts >= 1 && self.policy.max_deopts <= 1024 {
+            self.policy.max_deopts
+        } else {
+            1
+        }
         let calls = if prof.calls >= 0 && prof.calls <= 1073741824 { prof.calls } else { 1073741824 }
-        let next_i = jit_next_tier(cur_i, calls, t1, t2, 0, 1, dc, self.policy.max_deopts)
-        prof.tier = JitTier.from_int(next_i)
+        let next_i = jit_next_tier(cur_c, calls, t1, t2, 0, 1, dc, max_d)
+        prof.tier = jit_tier_from_int_total(next_i)
         self.profiles[fn_id] = prof
         prof.tier
     }

@@ -28,11 +28,16 @@ pub record KjitCompiledModule {
     pub reloc_count Int
 } where reloc_count == 0
 
-fn publish_raw_code_exec(code Bytes) Result[vmem.ExecCodeMem, LibKovaError] {
-    let n = len(code)
-    if n <= 0 {
+fn publish_raw_code_exec(code Bytes) Result[vmem.ExecCodeMem, LibKovaError]
+    ensures match result {
+    Ok(_) => len(code) > 0
+    Err(_) => true
+}
+{
+    if len(code) <= 0 {
         return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
     }
+    let n = len(code)
     var wmem = match vmem.WritableCodeMem.alloc(n) {
         Ok(m) => m
         Err(rc) => {
@@ -43,16 +48,28 @@ fn publish_raw_code_exec(code Bytes) Result[vmem.ExecCodeMem, LibKovaError] {
         wmem.release()
         return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "WritableCodeMem.write_bytes failed"))
     }
-    match wmem.seal_exec() {
-        Ok(xmem) => Ok(xmem)
-        Err(rc) => Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.seal_exec failed (rc={rc})"))
+    if len(code) <= 0 {
+        wmem.release()
+        return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
     }
+    let xmem = match wmem.seal_exec() {
+        Ok(m) => m
+        Err(rc) => {
+            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, f"WritableCodeMem.seal_exec failed (rc={rc})"))
+        }
+    }
+    Ok(xmem)
 }
 
 impl KjitCompiledBlob {
     /// Validates and parses a KJIT v1 binary metadata buffer (`meta`) paired with `code_len` bytes.
     /// Returns `(fn_count, reloc_count, fn0_offset)` on success, or a structured `LibKovaError`.
-    pub pure fn parse_v1_meta(meta Bytes, code_len Int) Result[(Int, Int, Int), LibKovaError] {
+    pub pure fn parse_v1_meta(meta Bytes, code_len Int) Result[(Int, Int, Int), LibKovaError]
+        ensures match result {
+        Ok(_) => code_len > 0 && len(meta) >= 32
+        Err(_) => true
+    }
+    {
         if code_len <= 0 || code_len > 1073741824 || len(meta) < 32 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 metadata buffer truncated"))
         }
@@ -74,14 +91,28 @@ impl KjitCompiledBlob {
 
     /// Publishes this compiled `KjitCompiledBlob` into a compile-time linear (`E0821`) W^X `ExecCodeMem`
     /// region via `std.os.vmem` (macOS `MAP_JIT`, Linux `mmap`+`mprotect`, Windows `VirtualAlloc`+`VirtualProtect`).
-    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError] {
-        publish_raw_code_exec(self.code)
+    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError]
+        ensures match result {
+        Ok(_) => len(self.code) > 0
+        Err(_) => true
+    }
+    {
+        if len(self.code) <= 0 {
+            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
+        }
+        let xmem = publish_raw_code_exec(self.code)?
+        Ok(xmem)
     }
 }
 
 impl KjitCompiledModule {
     /// Parses all `N` function entries `(name, code_off, code_size)` from a KJIT v1 binary metadata buffer.
-    pub pure fn parse_v1_funcs(meta Bytes, code_len Int) Result[List[KjitFuncEntry], LibKovaError] {
+    pub pure fn parse_v1_funcs(meta Bytes, code_len Int) Result[List[KjitFuncEntry], LibKovaError]
+        ensures match result {
+        Ok(_) => code_len > 0 && len(meta) >= 20
+        Err(_) => true
+    }
+    {
         if code_len <= 0 || code_len > 1073741824 || len(meta) < 20 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 metadata buffer truncated"))
         }
@@ -104,7 +135,9 @@ impl KjitCompiledModule {
         }
         var out List[KjitFuncEntry] = []
         var i = 0
-        while i < n_fn && i < 65535 {
+        while i < n_fn && i < 65535
+            invariant i >= 0 && i <= n_fn && len(out) == i
+        {
             let rec = 20 + i * 16
             let noff = read_u32_le_bytes(meta, rec)
             let nlen = read_u32_le_bytes(meta, rec + 4)
@@ -124,14 +157,39 @@ impl KjitCompiledModule {
             out.push(KjitFuncEntry { name = fname, code_off = coff, code_size = csz })
             i += 1
         }
+        if len(out) < 1 {
+            return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "empty KJIT v1 func table"))
+        }
         Ok(out)
     }
 
-    pub pure fn func_offset(self, idx Int) Option[Int] {
-        if idx >= 0 && idx < len(self.funcs) { Some(self.funcs[idx].code_off) } else { None }
+    pub pure fn func_offset(self, idx Int) Option[Int]
+        ensures match result {
+        Some(off) => off >= 0 && idx >= 0 && idx < len(self.funcs)
+        None => true
+    }
+    {
+        var off = -1
+        if idx < 0 || idx >= len(self.funcs) {
+            return None
+        }
+        off = self.funcs[idx].code_off
+        if off < 0 {
+            return None
+        }
+        Some(off)
     }
 
-    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError] {
-        publish_raw_code_exec(self.code)
+    pub fn publish_exec(self) Result[vmem.ExecCodeMem, LibKovaError]
+        ensures match result {
+        Ok(_) => len(self.code) > 0
+        Err(_) => true
+    }
+    {
+        if len(self.code) <= 0 {
+            return Err(LibKovaError.new(LibKovaStatus.WxPublishFailed, "cannot publish empty machine-code blob"))
+        }
+        let xmem = publish_raw_code_exec(self.code)?
+        Ok(xmem)
     }
 }

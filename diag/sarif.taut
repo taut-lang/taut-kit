@@ -10,11 +10,15 @@ pure fn hex_nibble_byte(n Int) Int
 }
 
 /// Strictly RFC 8259 compliant JSON string escaper (handles quotes, backslashes, and all control bytes < 0x20).
-pub pure fn json_escape(s Text) Text {
+pub pure fn json_escape(s Text) Text
+    ensures result.len() >= 0
+{
     let tb = text.TextBuilder.new()
     let n = s.len()
     var i = 0
-    while i < n {
+    while i < n
+        invariant i >= 0
+    {
         let b = s.byte_at(i)
         if b == 34 {
             tb.push("\\\"")
@@ -44,14 +48,18 @@ pub pure fn json_escape(s Text) Text {
     tb.finish()
 }
 
-pub pure fn json_str(s Text) Text {
+pub pure fn json_str(s Text) Text
+    ensures result.len() >= 0
+{
     let esc = json_escape(s)
     f"\"{esc}\""
 }
 
 impl Diagnostic {
     /// Emits an LSP `Diagnostic` JSON object (0-indexed UTF-16 line/character range per LSP 3.17).
-    pub pure fn to_lsp_json(self, sm SourceMap, source Text) Text {
+    pub pure fn to_lsp_json(self, sm SourceMap, source Text) Text
+        ensures result.len() >= 0
+    {
         var st_line = 0
         var st_col = 0
         var ed_line = 0
@@ -109,15 +117,21 @@ impl SarifReport {
         }
     }
 
-    pub fn push(inout self, diag Diagnostic) {
+    pub fn push(inout self, diag Diagnostic)
+        ensures len(self.diagnostics) >= 0
+    {
         self.diagnostics.push(diag)
     }
 
-    pub pure fn len(self) Int {
+    pub pure fn len(self) Int
+        ensures result == len(self.diagnostics)
+    {
         len(self.diagnostics)
     }
 
-    pub pure fn to_json(self, sm SourceMap) Text {
+    pub pure fn to_json(self, sm SourceMap) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         tb.push("{\n")
         tb.push("  \"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n")

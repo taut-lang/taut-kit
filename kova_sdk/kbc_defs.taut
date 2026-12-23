@@ -521,7 +521,12 @@ pub record KbcDataBlob {
 
 /// Returns `true` iff `name` is a hosted libc or Taut runtime helper symbol disallowed inside
 /// demand-driven freestanding `--no-runtime` `.kbc` v1 modules.
-pub pure fn kbc_is_hosted_runtime_sym(name Text) Bool {
+pub pure fn kbc_is_hosted_runtime_sym(name Text) Bool
+    ensures !result || name.len() > 0
+{
+    if name.len() <= 0 {
+        return false
+    }
     name.match(
         "malloc"
         | "calloc"

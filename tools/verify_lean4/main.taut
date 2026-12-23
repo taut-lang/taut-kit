@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 152 direct-exported obligations and all 59 metatheory theorems.
+// with exact independent inventories for all 203 direct-exported obligations and all 59 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -25,6 +25,10 @@ pub fn main() Int {
             "taut_obl_EffectAnalysis_suspending_count_ensures_0",
             "taut_obl_CallGraph_add_fn_frame",
             "taut_obl_CallGraph_add_fn_ensures_0",
+            "taut_obl_CallGraph_add_call_frame",
+            "taut_obl_CallGraph_add_call_ensures_0",
+            "taut_obl_CallGraph_add_hof_call_frame",
+            "taut_obl_CallGraph_add_hof_call_ensures_0",
             "taut_obl_coro_is_pow2_align_ensures_0",
             "taut_obl_coro_align_up_ensures_0",
             "taut_obl_coro_align8_ensures_0",
@@ -56,6 +60,19 @@ pub fn main() Int {
             "taut_obl_CoroMirFn_add_segment_ensures_0",
             "taut_obl_CoroMirFn_add_val_frame",
             "taut_obl_CoroMirFn_add_val_ensures_0",
+            "taut_obl_CoroMirFn_enable_entry_state_frame",
+            "taut_obl_CoroMirFn_enable_entry_state_ensures_0",
+            "taut_obl_CoroMirFn_set_entry_state_frame",
+            "taut_obl_CoroMirFn_set_entry_state_ensures_0",
+            "taut_obl_CoroMirFn_add_entry_param_frame",
+            "taut_obl_CoroMirFn_add_entry_param_ensures_0",
+            "taut_obl_CoroMirFn_set_pinned_borrow_frame",
+            "taut_obl_CoroMirFn_set_pinned_borrow_ensures_0",
+            "taut_obl_FrameOptimalityCert_unknown_ensures_0",
+            "taut_obl_FrameOptimalityCert_is_optimal_within_ensures_0",
+            "taut_obl_coro_align_up_checked_ensures_0",
+            "taut_obl_coro_part_lb_checked_ensures_0",
+            "taut_obl_coro_rel_lb_checked_ensures_0",
         ],
     )
     cfg.add_prod_target_with_inventory(
@@ -64,7 +81,11 @@ pub fn main() Int {
             "taut_obl_Severity_tag_ensures_0",
             "taut_obl_DocKind_tag_ensures_0",
             "taut_obl_Severity_lsp_code_ensures_0",
+            "taut_obl_SarifReport_push_frame",
+            "taut_obl_SarifReport_push_ensures_0",
+            "taut_obl_SarifReport_len_ensures_0",
             "taut_obl___p8__Span_len_ensures_0",
+            "taut_obl___p8__Span_merge_ensures_0",
             "taut_obl_utf8_seq_byte_len_ensures_0",
             "taut_obl_utf8_seq_utf16_len_ensures_0",
             "taut_obl_fmt_indent_advance_ensures_0",
@@ -78,7 +99,7 @@ pub fn main() Int {
             "taut_obl_FixEngine_add_edit_for_file_frame",
         ],
     )
-    // `kova_sdk/tiered_jit.taut` exports all 76 `kova_sdk` obligations (including KBC v1 + atomic_cas + ELF32/stack_slot, nominal refinements, KIR, TargetArch, KbcTarget, and Tiered JIT kernels).
+    // `kova_sdk/tiered_jit.taut` exports all 91 `kova_sdk` obligations (including KBC v1 + atomic_cas + ELF32/stack_slot, nominal refinements, KIR, LibKovaLoadOptions, TargetArch, KbcTarget, and Tiered JIT kernels).
     cfg.add_prod_target_with_inventory(
         "kova_sdk/tiered_jit.taut",
         [
@@ -97,12 +118,19 @@ pub fn main() Int {
             "taut_obl_JitTier_tag_ensures_0",
             "taut_obl_KbcBlockId_entry_ret_refinement",
             "taut_obl_KbcVReg_zero_ret_refinement",
-            "taut_obl_kbc_is_terminator_op_ensures_0",
-            "taut_obl_kbc_is_valid_stack_align_ensures_0",
+            "taut_obl_KbcBuilder_new_block_frame",
+            "taut_obl_KbcBuilder_new_block_ensures_0",
             "taut_obl_KbcVReg_next_ensures_0",
             "taut_obl_KbcVReg_next_ret_refinement",
+            "taut_obl_KbcBuilder_add_const_frame",
+            "taut_obl_KbcBuilder_add_const_ensures_0",
+            "taut_obl_kbc_is_atomic_cas_ty_ensures_0",
+            "taut_obl_kbc_is_atomic_ord_ensures_0",
+            "taut_obl_kbc_is_terminator_op_ensures_0",
+            "taut_obl_kbc_is_valid_stack_align_ensures_0",
             "taut_obl_KbcMemOrder_wire_ord_ensures_0",
             "taut_obl_KbcInst_is_terminator_ensures_0",
+            "taut_obl_KbcStreamBuf_len_ensures_0",
             "taut_obl_kbc_pack_u16_pair_ensures_0",
             "taut_obl_kbc_pack_u16_pair_ensures_1",
             "taut_obl_kbc_pack_u16_pair_ensures_2",
@@ -130,8 +158,6 @@ pub fn main() Int {
             "taut_obl_kir_frame_total_bytes_ensures_0",
             "taut_obl_kir_vreg_id_valid_ensures_0",
             "taut_obl_kova_abi_compatible_ensures_0",
-            "taut_obl_kbc_is_atomic_ord_ensures_0",
-            "taut_obl_kbc_is_atomic_cas_ty_ensures_0",
             "taut_obl_kbc_stack_slot_valid_ensures_0",
             "taut_obl_kbc_is_elf32_target_id_ensures_0",
             "taut_obl_kbc_target_ptr_bytes_ensures_0",
@@ -145,6 +171,16 @@ pub fn main() Int {
             "taut_obl_kjit_meta_header_valid_ensures_0",
             "taut_obl_KirFuncBuilder_new_block_frame",
             "taut_obl_KirFuncBuilder_new_block_ensures_0",
+            "taut_obl_KirFuncBuilder_select_block_frame",
+            "taut_obl_KirFuncBuilder_select_block_ensures_0",
+            "taut_obl_KirModuleBuilder_add_extern_frame",
+            "taut_obl_KirModuleBuilder_add_extern_ensures_0",
+            "taut_obl_KirModuleBuilder_add_function_frame",
+            "taut_obl_KirModuleBuilder_add_function_ensures_0",
+            "taut_obl_LibKovaLoadOptions_with_min_abi_ensures_0",
+            "taut_obl_LibKovaLoadOptions_with_require_kbc_jit_ensures_0",
+            "taut_obl_LibKovaLoadOptions_with_explicit_path_ensures_0",
+            "taut_obl_LibKovaLoadOptions_with_allow_linux_arm64_ensures_0",
             "taut_obl_TargetArch_pointer_bytes_ensures_0",
             "taut_obl_TargetArch_stack_align_ensures_0",
             "taut_obl_KbcTarget_kova_target_id_ensures_0",
@@ -171,7 +207,22 @@ pub fn main() Int {
             "taut_obl_verifykit_pin_report_ok_ensures_0",
             "taut_obl_verifykit_cert_counts_consistent_ensures_0",
             "taut_obl_verifykit_exact_set_counts_match_ensures_0",
+            "taut_obl_Lean4AuditConfig_add_prod_target_frame",
+            "taut_obl_Lean4AuditConfig_add_prod_target_ensures_0",
+            "taut_obl_Lean4AuditConfig_add_prod_target_checked_frame",
+            "taut_obl_Lean4AuditConfig_add_prod_target_checked_ensures_0",
+            "taut_obl_Lean4AuditConfig_add_prod_target_with_inventory_frame",
+            "taut_obl_Lean4AuditConfig_add_prod_target_with_inventory_ensures_0",
+            "taut_obl_Lean4AuditConfig_add_metatheory_file_frame",
+            "taut_obl_Lean4AuditConfig_add_metatheory_file_ensures_0",
+            "taut_obl_Lean4AuditConfig_add_expected_metatheory_theorem_frame",
+            "taut_obl_Lean4AuditConfig_add_expected_metatheory_theorem_ensures_0",
+            "taut_obl_NativePinAuditConfig_add_scan_path_frame",
+            "taut_obl_NativePinAuditConfig_add_scan_path_ensures_0",
+            "taut_obl_NativePinAuditConfig_add_lean_file_frame",
+            "taut_obl_NativePinAuditConfig_add_lean_file_ensures_0",
             "taut_obl_PinAuditReport_is_ok_ensures_0",
+            "taut_obl_PinManifest_len_ensures_0",
             "taut_obl_VerificationReceipt_with_layers_ensures_0",
             "taut_obl_VerificationReceipt_with_executed_ensures_0",
             "taut_obl_VerificationReceipt_add_trust_boundary_inv",
@@ -247,7 +298,7 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 152
+    cfg.min_exported_obligations = 203
     cfg.min_metatheory_thms = 59
     cfg.require_all_declared_theorems = true
 

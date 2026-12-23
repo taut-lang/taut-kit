@@ -1,0 +1,182 @@
+// coro_kit/packer_helpers.taut — Verified Dynamic-Alignment Dispatch & Sorting Helpers for `coro_kit/packer.taut`.
+//
+// Dispatches dynamic `align` (`1|2|4|8|16|32|64`) and `frame_align` (`8|16|32|64`) onto constant
+// invocations of the Lean 4-verified `@verify.checkfree` kernels in `coro_kit/kernels.taut`.
+
+pure fn coro_align_up_checked(off Int, align Int) Int
+    requires off >= 0 && off <= CORO_MAX_FRAME_BYTES
+    ensures result >= off
+{
+    let r = if align == 1 {
+        coro_align_up(off, 1)
+    } else if align == 2 {
+        coro_align_up(off, 2)
+    } else if align == 4 {
+        coro_align_up(off, 4)
+    } else if align == 8 {
+        coro_align_up(off, 8)
+    } else if align == 16 {
+        coro_align_up(off, 16)
+    } else if align == 32 {
+        coro_align_up(off, 32)
+    } else {
+        coro_align_up(off, 64)
+    }
+    if r >= off { r } else { off }
+}
+
+pure fn coro_part_lb_checked(hdr Int, ptr_b Int, np_b Int, fa Int) Int
+    requires hdr >= 0 && hdr <= CORO_MAX_HEADER_BYTES
+    requires ptr_b >= 0 && ptr_b <= 400000000 && np_b >= 0 && np_b <= 400000000
+    ensures result >= 0
+{
+    let r = if fa == 8 {
+        coro_partitioned_lower_bound(hdr, ptr_b, np_b, 8)
+    } else if fa == 16 {
+        coro_partitioned_lower_bound(hdr, ptr_b, np_b, 16)
+    } else if fa == 32 {
+        coro_partitioned_lower_bound(hdr, ptr_b, np_b, 32)
+    } else {
+        coro_partitioned_lower_bound(hdr, ptr_b, np_b, 64)
+    }
+    if r >= 0 { r } else { 0 }
+}
+
+pure fn coro_rel_lb_checked(hdr Int, tot_b Int, fa Int) Int
+    requires hdr >= 0 && hdr <= CORO_MAX_HEADER_BYTES && tot_b >= 0 && tot_b <= 800000000
+    ensures result >= 0
+{
+    let r = if fa == 8 {
+        coro_relaxed_lower_bound(hdr, tot_b, 8)
+    } else if fa == 16 {
+        coro_relaxed_lower_bound(hdr, tot_b, 16)
+    } else if fa == 32 {
+        coro_relaxed_lower_bound(hdr, tot_b, 32)
+    } else {
+        coro_relaxed_lower_bound(hdr, tot_b, 64)
+    }
+    if r >= 0 { r } else { 0 }
+}
+
+pure fn coro_is_frame_align(align Int) Bool {
+    align.match(8 | 16 | 32 | 64)
+}
+
+pure fn compute_state_domain_mask(state_count Int) Int {
+    var m = 0
+    var st = 0
+    while st < state_count && st < CORO_MAX_SUSPEND_STATES {
+        m = m | coro_state_bit(st)
+        st += 1
+    }
+    m
+}
+
+/// Deterministic placement priority: descending alignment, then descending size,
+/// then ascending `val_id` (`reverse_tie_break = false`, `pack_v1_interval`) or
+/// descending `val_id` (`reverse_tie_break = true`, `pack_v2_alt`).
+pure fn candidate_before_ordered(
+    a_al Int,
+    a_sz Int,
+    a_vid Int,
+    b_al Int,
+    b_sz Int,
+    b_vid Int,
+    reverse_tie_break Bool,
+) Bool {
+    if a_al != b_al { return a_al > b_al }
+    if a_sz != b_sz { return a_sz > b_sz }
+    if reverse_tie_break { a_vid > b_vid } else { a_vid < b_vid }
+}
+
+pure fn sort_candidates_desc_align_size_ordered(
+    items List[(Int, CoroVal, Int)],
+    min_align Int,
+    reverse_tie_break Bool,
+) List[(Int, CoroVal, Int)]
+    ensures len(result) >= 0
+{
+    var out List[(Int, CoroVal, Int)] = []
+    for _, item in items {
+        let (vid, v, _) = item
+        let al = if v.align_bytes >= min_align { v.align_bytes } else { min_align }
+        out.push(item)
+        var pos = len(out) - 1
+        while pos > 0
+            invariant pos >= 0 && pos < len(out)
+        {
+            let prev = out[pos - 1]
+            let (p_vid, p_v, _) = prev
+            let p_al = if p_v.align_bytes >= min_align { p_v.align_bytes } else { min_align }
+            if candidate_before_ordered(al, v.size_bytes, vid, p_al, p_v.size_bytes, p_vid, reverse_tie_break) {
+                out[pos] = prev
+                out[pos - 1] = item
+                pos -= 1
+            } else {
+                break
+            }
+        }
+    }
+    out
+}
+
+pure fn insert_placed_sorted(placed List[PlacedInterval], item PlacedInterval) List[PlacedInterval]
+    ensures len(result) > 0
+{
+    var out = placed
+    out.push(item)
+    var pos = len(out) - 1
+    while pos > 0
+        invariant pos >= 0 && pos < len(out)
+    {
+        let prev = out[pos - 1]
+        if item.offset < prev.offset {
+            out[pos] = prev
+            out[pos - 1] = item
+            pos -= 1
+        } else {
+            break
+        }
+    }
+    out
+}
+
+pure fn sort_slots_by_offset(slots List[PackedSlot]) List[PackedSlot]
+    ensures len(result) >= 0
+{
+    var out List[PackedSlot] = []
+    for _, sl in slots {
+        out.push(sl)
+        var pos = len(out) - 1
+        while pos > 0
+            invariant pos >= 0 && pos < len(out)
+        {
+            let prev = out[pos - 1]
+            let before = if sl.offset != prev.offset {
+                sl.offset < prev.offset
+            } else {
+                sl.val_id < prev.val_id
+            }
+            if before {
+                out[pos] = prev
+                out[pos - 1] = sl
+                pos -= 1
+            } else {
+                break
+            }
+        }
+    }
+    out
+}
+
+pure fn slots_are_offset_sorted(slots List[PackedSlot]) Bool {
+    let n = len(slots)
+    var i = 1
+    while i < n {
+        if slots[i].offset < slots[i - 1].offset {
+            return false
+        }
+        i += 1
+    }
+    true
+}

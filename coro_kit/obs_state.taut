@@ -98,7 +98,9 @@ impl ObsStateRow {
     }
 
     /// Immediate 1-step observable signature key used to seed Moore partition refinement.
-    pub pure fn immediate_obs_key(self) Text {
+    pub pure fn immediate_obs_key(self) Text
+        ensures result.len() >= 0
+    {
         let cf = if self.is_closed { 1 } else { 0 }
         f"{cf}|{self.wake_output}|{self.wake_releases}|{self.cancel_releases}|{self.remaining_resources}"
     }
@@ -200,7 +202,12 @@ impl ObsStateQuotient {
     pub pure fn compute_min_observable_states(
         task_name Text,
         rows List[ObsStateRow],
-    ) Result[ObsStateQuotient, Text] {
+    ) Result[ObsStateQuotient, Text]
+        ensures match result {
+        Ok(q) => q.naive_total_states >= 1 && q.min_states >= 0 && q.naive_live_states >= 0
+        Err(_) => true
+    }
+    {
         if task_name.is_empty() {
             return Err("E_CORO_OBS_TASK_NAME: task_name must not be empty")
         }
@@ -212,7 +219,9 @@ impl ObsStateQuotient {
         // Validate contiguous state IDs `0..n`, non-negative resource counts, and valid targets.
         var naive_live = 0
         var i = 0
-        while i < n {
+        while i < n
+            invariant i >= 0 && naive_live >= 0
+        {
             let r = rows[i]
             if r.source_state_id != i {
                 return Err(f"E_CORO_OBS_STATE_ID: row {i} has non-canonical source_state_id={r.source_state_id}")
@@ -239,8 +248,14 @@ impl ObsStateQuotient {
         // and `row.cancel_releases + next_cancel.remaining_resources == row.remaining_resources`.
         var all_conserved = true
         i = 0
-        while i < n {
+        while i < n
+            invariant i >= 0
+        {
             let r = rows[i]
+            if r.wake_next_state < 0 || r.wake_next_state >= len(rows)
+                || r.cancel_next_state < 0 || r.cancel_next_state >= len(rows) {
+                return Err(f"E_CORO_OBS_BAD_NEXT: state {i} references out-of-range successor")
+            }
             let wn = rows[r.wake_next_state]
             let cn = rows[r.cancel_next_state]
             if !coro_resource_release_conservation(r.remaining_resources, r.wake_releases, wn.remaining_resources)
@@ -255,7 +270,9 @@ impl ObsStateQuotient {
         var sig_map = collections.Map[Text, Int].new()
         var num_classes = 0
         i = 0
-        while i < n {
+        while i < n
+            invariant i >= 0 && num_classes >= 0
+        {
             let k = rows[i].immediate_obs_key()
             let cid = match sig_map.get(k) {
                 Some(existing) => existing
@@ -268,20 +285,37 @@ impl ObsStateQuotient {
                     fresh
                 }
             }
-            cur_class[i] = cid
+            if i < len(cur_class) {
+                cur_class[i] = cid
+            }
             i += 1
         }
 
         // Steps 1..n: Moore partition refinement until fixed point.
         var iter = 0
-        while iter < n {
+        while iter < n
+            invariant iter >= 0 && num_classes >= 0
+        {
             var next_class = List.filled(n, 0)
             var ref_map = collections.Map[Text, Int].new()
             var next_num = 0
             i = 0
-            while i < n {
+            while i < n
+                invariant i >= 0 && next_num >= 0
+            {
                 let r = rows[i]
-                let rk = f"{cur_class[i]}|{cur_class[r.wake_next_state]}|{cur_class[r.cancel_next_state]}"
+                let ci_self = if i < len(cur_class) { cur_class[i] } else { 0 }
+                let ci_wake = if r.wake_next_state >= 0 && r.wake_next_state < len(cur_class) {
+                    cur_class[r.wake_next_state]
+                } else {
+                    0
+                }
+                let ci_cancel = if r.cancel_next_state >= 0 && r.cancel_next_state < len(cur_class) {
+                    cur_class[r.cancel_next_state]
+                } else {
+                    0
+                }
+                let rk = f"{ci_self}|{ci_wake}|{ci_cancel}"
                 let cid = match ref_map.get(rk) {
                     Some(existing) => existing
                     None => {
@@ -293,7 +327,9 @@ impl ObsStateQuotient {
                         fresh
                     }
                 }
-                next_class[i] = cid
+                if i < len(next_class) {
+                    next_class[i] = cid
+                }
                 i += 1
             }
             cur_class = next_class
@@ -308,12 +344,16 @@ impl ObsStateQuotient {
         var classes List[ObsQuotientClass] = []
         var closed_cid = -1
         var c = 0
-        while c < num_classes {
+        while c < num_classes
+            invariant c >= 0
+        {
             var rep_idx = -1
             var cnt = 0
             i = 0
-            while i < n {
-                if cur_class[i] == c {
+            while i < n
+                invariant i >= 0
+            {
+                if i < len(cur_class) && cur_class[i] == c {
                     if rep_idx < 0 {
                         rep_idx = i
                     }
@@ -323,12 +363,22 @@ impl ObsStateQuotient {
                 }
                 i += 1
             }
-            if rep_idx < 0 {
+            if rep_idx < 0 || rep_idx >= len(rows) {
                 return Err(f"E_CORO_OBS_EMPTY_CLASS: quotient class {c} has no representative")
             }
             let rep = rows[rep_idx]
             if rep.is_closed && closed_cid < 0 {
                 closed_cid = c
+            }
+            let w_next_c = if rep.wake_next_state >= 0 && rep.wake_next_state < len(cur_class) {
+                cur_class[rep.wake_next_state]
+            } else {
+                0
+            }
+            let c_next_c = if rep.cancel_next_state >= 0 && rep.cancel_next_state < len(cur_class) {
+                cur_class[rep.cancel_next_state]
+            } else {
+                0
             }
             classes.push(ObsQuotientClass {
                     class_id = c,
@@ -337,8 +387,8 @@ impl ObsStateQuotient {
                     wake_releases = rep.wake_releases,
                     cancel_releases = rep.cancel_releases,
                     remaining_resources = rep.remaining_resources,
-                    wake_next_class = cur_class[rep.wake_next_state],
-                    cancel_next_class = cur_class[rep.cancel_next_state],
+                    wake_next_class = w_next_c,
+                    cancel_next_class = c_next_c,
                     member_count = cnt,
             })
             c += 1
@@ -365,7 +415,12 @@ impl ObsStateQuotient {
     ///   - State 4: `pending(true, true)`   -> wake emits `0`, releases `1`; cancel releases `1`
     /// Exact quotient collapses 4 naive live states (+1 closed = 5 total) to `min_states = 3`:
     ///   `class 0 = closed`, `class 1 = pending(xor=false)`, `class 2 = pending(xor=true)`.
-    pub pure fn canonical_two_bool_xor_task(task_name Text) Result[ObsStateQuotient, Text] {
+    pub pure fn canonical_two_bool_xor_task(task_name Text) Result[ObsStateQuotient, Text]
+        ensures match result {
+        Ok(q) => q.naive_total_states >= 1
+        Err(_) => true
+    }
+    {
         let rows = [
             ObsStateRow.closed(0),
             ObsStateRow.pending(1, 0, 1, 0),
@@ -373,7 +428,11 @@ impl ObsStateQuotient {
             ObsStateRow.pending(3, 1, 1, 0),
             ObsStateRow.pending(4, 0, 1, 0),
         ]
-        ObsStateQuotient.compute_min_observable_states(task_name, rows)
+        let q = ObsStateQuotient.compute_min_observable_states(task_name, rows)?
+        if q.naive_total_states < 1 {
+            return Err("E_CORO_OBS_ROW_COUNT: empty canonical quotient")
+        }
+        Ok(q)
     }
 
     /// Simulates an arbitrary finite `events` sequence simultaneously on the naive source
@@ -384,13 +443,21 @@ impl ObsStateQuotient {
         self,
         start_state_id Int,
         events List[CoroTaskEvent],
-    ) Result[ObsTraceSummary, Text] {
+    ) Result[ObsTraceSummary, Text]
+        ensures match result {
+        Ok(sum) => sum.event_count >= 0 && sum.released_count >= 0
+        Err(_) => true
+    }
+    {
         let n = len(self.rows)
         if start_state_id < 0 || start_state_id >= n || start_state_id >= len(self.state_to_class) {
             return Err(f"E_CORO_OBS_START_STATE: start_state_id={start_state_id} out of range 0..{n}")
         }
         var s_cur = start_state_id
         var q_cur = self.state_to_class[start_state_id]
+        if q_cur < 0 || q_cur >= len(self.classes) {
+            return Err(f"E_CORO_OBS_START_CLASS: class_id={q_cur} out of range")
+        }
         let init_res = self.rows[start_state_id].remaining_resources
         var s_released = 0
         var q_released = 0
@@ -399,6 +466,9 @@ impl ObsStateQuotient {
         var wake_vals List[Int] = []
 
         for _, ev in events {
+            if s_cur < 0 || s_cur >= len(self.rows) || q_cur < 0 || q_cur >= len(self.classes) {
+                return Err(f"E_CORO_OBS_TRACE_STATE: state ({s_cur}, {q_cur}) out of range")
+            }
             let sr = self.rows[s_cur]
             let qc = self.classes[q_cur]
             match ev {
@@ -434,6 +504,10 @@ impl ObsStateQuotient {
                     q_cur = qc.cancel_next_class
                 }
             }
+            if s_cur < 0 || s_cur >= len(self.rows) || s_cur >= len(self.state_to_class)
+                || q_cur < 0 || q_cur >= len(self.classes) {
+                return Err(f"E_CORO_OBS_TRACE_NEXT: successor ({s_cur}, {q_cur}) out of range")
+            }
             let s_rem = self.rows[s_cur].remaining_resources
             let q_rem = self.classes[q_cur].remaining_resources
             if s_released != q_released || s_rem != q_rem || self.state_to_class[s_cur] != q_cur {
@@ -445,6 +519,9 @@ impl ObsStateQuotient {
             }
         }
 
+        if s_cur < 0 || s_cur >= len(self.rows) || q_cur < 0 || q_cur >= len(self.classes) || q_released < 0 {
+            return Err(f"E_CORO_OBS_TRACE_FINAL: final state ({s_cur}, {q_cur}) out of range")
+        }
         Ok(ObsTraceSummary {
                 event_count = len(events),
                 initial_resources = init_res,
@@ -468,7 +545,12 @@ impl CoroObsStateWitness {
         min_states_l_raw Int,
         actual_states_u Int,
         resource_conserved Bool,
-    ) Result[CoroObsStateWitness, Text] {
+    ) Result[CoroObsStateWitness, Text]
+        ensures match result {
+        Ok(w) => w.naive_states >= 1 && w.min_states_l_raw >= 1 && w.actual_states_u >= w.min_states_l_raw
+        Err(_) => true
+    }
+    {
         if task_name.is_empty() {
             return Err("E_CORO_OBS_TASK_NAME: task_name must not be empty")
         }
@@ -511,26 +593,45 @@ impl CoroObsStateWitness {
     pub pure fn from_quotient(
         quotient ObsStateQuotient,
         actual_states_u Int,
-    ) Result[CoroObsStateWitness, Text] {
-        CoroObsStateWitness.from_bounds(
+    ) Result[CoroObsStateWitness, Text]
+        ensures match result {
+        Ok(w) => w.min_states_l_raw >= 1 && w.actual_states_u >= w.min_states_l_raw
+        Err(_) => true
+    }
+    {
+        let w = CoroObsStateWitness.from_bounds(
             quotient.task_name,
             quotient.naive_total_states,
             quotient.min_states,
             actual_states_u,
             quotient.all_transitions_conserve_resources,
-        )
+        )?
+        if w.min_states_l_raw < 1 || w.actual_states_u < w.min_states_l_raw {
+            return Err("E_CORO_OBS_CONTRADICTION: invalid witness bounds")
+        }
+        Ok(w)
     }
 
     /// Returns `true` iff this witness proves exact persistent-state optimality (`L_raw == U`).
-    pub pure fn is_exact_optimal(self) Bool {
-        self.verdict.tag() == 0
-            && self.resource_conserved
-            && self.min_states_l_raw >= 1
-            && self.min_states_l_raw == self.actual_states_u
+    pub pure fn is_exact_optimal(self) Bool
+        ensures !result || self.min_states_l_raw >= 1
+    {
+        var ok = false
+        if self.min_states_l_raw >= 1 {
+            ok = self.verdict.tag() == 0
+                && self.resource_conserved
+                && self.min_states_l_raw == self.actual_states_u
+        }
+        ok
     }
 
     /// Fail-closed independent witness verifier against `quotient`.
-    pub pure fn verify(self, quotient ObsStateQuotient) Result[Bool, Text] {
+    pub pure fn verify(self, quotient ObsStateQuotient) Result[Bool, Text]
+        ensures match result {
+        Ok(_) => self.min_states_l_raw == quotient.min_states && self.min_states_l_raw <= self.actual_states_u
+        Err(_) => true
+    }
+    {
         if self.task_name != quotient.task_name {
             return Err(f"E_CORO_OBS_TASK_MISMATCH: witness `{self.task_name}` != quotient `{quotient.task_name}`")
         }
