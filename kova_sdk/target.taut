@@ -122,7 +122,15 @@ pub enum KbcTarget {
 }
 
 impl KbcTarget {
-    pub pure fn from_name(name Text) Result[KbcTarget, Text] {
+    pub pure fn from_name(name Text) Result[KbcTarget, Text]
+        ensures match result {
+        Ok(_) => name.len() > 0
+        Err(_) => true
+    }
+    {
+        if name.len() <= 0 {
+            return Err("unsupported KBC target ``")
+        }
         let s = name.trim()
         if s.match("macos-arm64" | "aarch64-macos" | "arm64-macos" | "arm64-apple-darwin" | "aarch64-apple-darwin") {
             Ok(KbcTarget.DarwinArm64)
@@ -160,8 +168,19 @@ impl KbcTarget {
         }
     }
 
-    pub pure fn try_from(name Text) Option[KbcTarget] {
-        KbcTarget.from_name(name).ok()
+    pub pure fn try_from(name Text) Option[KbcTarget]
+        ensures match result {
+        Some(_) => name.len() > 0
+        None => true
+    }
+    {
+        if name.len() <= 0 {
+            return None
+        }
+        match KbcTarget.from_name(name) {
+            Ok(t) => Some(t)
+            Err(_) => None
+        }
     }
 
     /// Returns the exact Kova C-ABI wire `target_id` (`1..=12`, matching `kova/backend/pipeline/driver.taut`).
@@ -187,8 +206,18 @@ impl KbcTarget {
         ensures result == 4 || result == 8
     {
         match self {
-            .Riscv32 | .Xtensa | .Wasm32 | .Arm32Thumbv7m | .Arm32Thumbv7em => 4
-            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64 => 8
+            KbcTarget.Riscv32
+                | KbcTarget.Xtensa
+                | KbcTarget.Wasm32
+                | KbcTarget.Arm32Thumbv7m
+                | KbcTarget.Arm32Thumbv7em => 4
+            KbcTarget.DarwinArm64
+                | KbcTarget.DarwinAmd64
+                | KbcTarget.LinuxAmd64
+                | KbcTarget.LinuxArm64
+                | KbcTarget.LinuxRiscv64
+                | KbcTarget.WindowsAmd64
+                | KbcTarget.WindowsArm64 => 8
         }
     }
 
@@ -196,9 +225,17 @@ impl KbcTarget {
         ensures result == 8 || result == 16
     {
         match self {
-            .Arm32Thumbv7m | .Arm32Thumbv7em => 8
-            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
-                | .Riscv32 | .Xtensa | .Wasm32 => 16
+            KbcTarget.Arm32Thumbv7m | KbcTarget.Arm32Thumbv7em => 8
+            KbcTarget.DarwinArm64
+                | KbcTarget.DarwinAmd64
+                | KbcTarget.LinuxAmd64
+                | KbcTarget.LinuxArm64
+                | KbcTarget.LinuxRiscv64
+                | KbcTarget.WindowsAmd64
+                | KbcTarget.WindowsArm64
+                | KbcTarget.Riscv32
+                | KbcTarget.Xtensa
+                | KbcTarget.Wasm32 => 16
         }
     }
 
@@ -381,26 +418,38 @@ impl TargetTriple {
         TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
     }
 
-    pub pure fn all_supported() List[TargetTriple] {
-        [
-            TargetTriple.macos_arm64(),
-            TargetTriple.linux_x86_64(),
-            TargetTriple.linux_arm64(),
-            TargetTriple.linux_riscv64(),
-            TargetTriple.windows_x86_64(),
-            TargetTriple.windows_arm64(),
-            TargetTriple.wasm32(),
-        ]
+    pub pure fn all_supported() List[TargetTriple]
+        ensures len(result) == 7
+    {
+        var xs List[TargetTriple] = []
+        xs.push(TargetTriple.macos_arm64())
+        xs.push(TargetTriple.linux_x86_64())
+        xs.push(TargetTriple.linux_arm64())
+        xs.push(TargetTriple.linux_riscv64())
+        xs.push(TargetTriple.windows_x86_64())
+        xs.push(TargetTriple.windows_arm64())
+        xs.push(TargetTriple.wasm32())
+        xs
     }
 
-    pub pure fn all_freestanding() List[TargetTriple] {
-        [
-            TargetTriple.freestanding_riscv32(),
-            TargetTriple.freestanding_arm32(),
-        ]
+    pub pure fn all_freestanding() List[TargetTriple]
+        ensures len(result) == 2
+    {
+        var xs List[TargetTriple] = []
+        xs.push(TargetTriple.freestanding_riscv32())
+        xs.push(TargetTriple.freestanding_arm32())
+        xs
     }
 
-    pub pure fn from_name(name Text) Result[TargetTriple, Text] {
+    pub pure fn from_name(name Text) Result[TargetTriple, Text]
+        ensures match result {
+        Ok(_) => name.len() > 0
+        Err(_) => true
+    }
+    {
+        if name.len() <= 0 {
+            return Err("unsupported Kova target triple ``")
+        }
         let s = name.trim()
         if s.match("macos-arm64" | "aarch64-macos" | "arm64-apple-darwin") {
             Ok(TargetTriple.macos_arm64())
@@ -433,8 +482,19 @@ impl TargetTriple {
         }
     }
 
-    pub pure fn try_from(name Text) Option[TargetTriple] {
-        TargetTriple.from_name(name).ok()
+    pub pure fn try_from(name Text) Option[TargetTriple]
+        ensures match result {
+        Some(_) => name.len() > 0
+        None => true
+    }
+    {
+        if name.len() <= 0 {
+            return None
+        }
+        match TargetTriple.from_name(name) {
+            Ok(t) => Some(t)
+            Err(_) => None
+        }
     }
 
     pub pure fn arch_name(self) Text {

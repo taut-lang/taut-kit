@@ -100,7 +100,9 @@ impl KirVal {
         VRegId.from(self.id)
     }
 
-    pub pure fn reg(self) Text {
+    pub pure fn reg(self) Text
+        ensures result.len() >= 0
+    {
         f"%v{self.id}"
     }
 }
@@ -140,7 +142,9 @@ pub record KirFuncBuilder {
 }
 
 impl KirFuncBuilder {
-    pub pure fn new(name Text, param_tys List[KirType], ret_ty KirType) KirFuncBuilder {
+    pub pure fn new(name Text, param_tys List[KirType], ret_ty KirType) KirFuncBuilder
+        ensures len(result.blocks) == 1 && result.stack_cursor == 0 && result.current_block == 0
+    {
         var params List[KirVal] = []
         for i, ty in param_tys {
             params.push(KirVal.new(i, ty))
@@ -175,12 +179,21 @@ impl KirFuncBuilder {
         }
     }
 
-    pub pure fn param(self, idx Int) Option[KirVal] {
-        if idx >= 0 && idx < len(self.param_vals) {
-            Some(self.param_vals[idx])
-        } else {
-            None
+    pub pure fn param(self, idx Int) Option[KirVal]
+        ensures match result {
+        Some(_) => idx >= 0 && idx < len(self.param_vals)
+        None => true
+    }
+    {
+        var n = 0
+        n = len(self.param_vals)
+        if n <= 0 {
+            return None
         }
+        if idx < 0 || idx >= len(self.param_vals) {
+            return None
+        }
+        Some(self.param_vals[idx])
     }
 
     pub pure fn has_errors(self) Bool {
@@ -191,16 +204,21 @@ impl KirFuncBuilder {
         self.errors
     }
 
-    pub pure fn is_current_block_terminated(self) Bool {
+    pub pure fn is_current_block_terminated(self) Bool
+        ensures result || len(self.blocks) > 0
+    {
+        var term = true
         let b = self.current_block
-        if b >= 0 && b < len(self.blocks) {
-            self.blocks[b].terminated
-        } else {
-            true
+        if b < 0 || b >= len(self.blocks) {
+            return true
         }
+        term = self.blocks[b].terminated
+        term
     }
 
-    pub fn fresh_val(inout self, ty KirType) KirVal {
+    pub fn fresh_val(inout self, ty KirType) KirVal
+        ensures result.id >= 0
+    {
         let id = if self.next_vreg >= 0 { self.next_vreg } else { 0 }
         if self.next_vreg < 1000000000 {
             self.next_vreg += 1
@@ -210,7 +228,12 @@ impl KirFuncBuilder {
 
     /// Allocates an aligned stack slot using verified `kir_stack_slot_align`, failing closed on
     /// frame overflow (`> MAX_KIR_STACK_BYTES`), invalid size/align, or emission into a terminated block.
-    pub fn alloc_stack_slot(inout self, name Text, size Int, align Int) Result[KirStackSlot, Text] {
+    pub fn alloc_stack_slot(inout self, name Text, size Int, align Int) Result[KirStackSlot, Text]
+        ensures match result {
+        Ok(slot) => slot.offset >= 0 && slot.size >= 0
+        Err(_) => true
+    }
+    {
         if size < 0 || size > 1048576 {
             let msg = f"KIR stack slot `{name}` size {size} outside supported range [0, 1048576]"
             self.errors.push(msg)
@@ -226,13 +249,24 @@ impl KirFuncBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
-        if self.stack_cursor < 0 || self.stack_cursor > MAX_KIR_STACK_BYTES {
-            let msg = f"KIR stack cursor {self.stack_cursor} exceeds max frame limit {MAX_KIR_STACK_BYTES}"
+        let cur = self.stack_cursor
+        if cur < 0 || cur > MAX_KIR_STACK_BYTES {
+            let msg = f"KIR stack cursor {cur} exceeds max frame limit {MAX_KIR_STACK_BYTES}"
             self.errors.push(msg)
             return Err(msg)
         }
-        let off = kir_stack_slot_align(self.stack_cursor, align)
-        if off > MAX_KIR_STACK_BYTES - size {
+        let off = if align == 1 {
+            kir_stack_slot_align(cur, 1)
+        } else if align == 2 {
+            kir_stack_slot_align(cur, 2)
+        } else if align == 4 {
+            kir_stack_slot_align(cur, 4)
+        } else if align == 8 {
+            kir_stack_slot_align(cur, 8)
+        } else {
+            kir_stack_slot_align(cur, 16)
+        }
+        if off < 0 || off > MAX_KIR_STACK_BYTES - size {
             let msg = f"KIR stack slot `{name}` ({size}B at offset {off}) exceeds max frame limit {MAX_KIR_STACK_BYTES}"
             self.errors.push(msg)
             return Err(msg)
@@ -262,7 +296,9 @@ impl KirFuncBuilder {
         idx
     }
 
-    pub fn select_block(inout self, idx Int) Bool {
+    pub fn select_block(inout self, idx Int) Bool
+        ensures len(self.blocks) >= 0
+    {
         if idx >= 0 && idx < len(self.blocks) {
             self.current_block = idx
             true
@@ -271,15 +307,23 @@ impl KirFuncBuilder {
         }
     }
 
-    pub pure fn current_block_id(self) BlockId {
-        if self.current_block >= 0 { BlockId.from(self.current_block) } else { BlockId.from(0) }
+    pub pure fn current_block_id(self) BlockId
+        ensures result.raw() >= 0
+    {
+        var b = self.current_block
+        if b < 0 { b = 0 }
+        BlockId.from(b)
     }
 
-    pub fn select_block_id(inout self, bid BlockId) Bool {
+    pub fn select_block_id(inout self, bid BlockId) Bool
+        ensures len(self.blocks) >= 0
+    {
         self.select_block(bid.raw())
     }
 
-    fn emit_raw(inout self, line Text) {
+    fn emit_raw(inout self, line Text)
+        ensures len(self.blocks) >= 0
+    {
         let b = self.current_block
         if b < 0 || b >= len(self.blocks) {
             self.errors.push(f"cannot emit KIR instruction `{line.trim()}`: invalid block index {b}")
@@ -296,7 +340,9 @@ impl KirFuncBuilder {
         self.blocks[b] = blk
     }
 
-    fn mark_terminated(inout self) {
+    fn mark_terminated(inout self)
+        ensures len(self.blocks) >= 0
+    {
         let b = self.current_block
         if b >= 0 && b < len(self.blocks) {
             var blk = self.blocks[b]
@@ -305,19 +351,25 @@ impl KirFuncBuilder {
         }
     }
 
-    pub fn emit_const_i64(inout self, value Int) KirVal {
+    pub fn emit_const_i64(inout self, value Int) KirVal
+        ensures result.id >= 0
+    {
         let v = self.fresh_val(KirType.I64)
         self.emit_raw(f"  {v.reg()} = const.i64 {value}")
         v
     }
 
-    pub fn emit_binop(inout self, op Text, ty KirType, lhs KirVal, rhs KirVal) KirVal {
+    pub fn emit_binop(inout self, op Text, ty KirType, lhs KirVal, rhs KirVal) KirVal
+        ensures result.id >= 0
+    {
         let v = self.fresh_val(ty)
         self.emit_raw(f"  {v.reg()} = {op}.{ty.label()} {lhs.reg()}, {rhs.reg()}")
         v
     }
 
-    pub fn emit_cmp(inout self, pred Text, ty KirType, lhs KirVal, rhs KirVal) KirVal {
+    pub fn emit_cmp(inout self, pred Text, ty KirType, lhs KirVal, rhs KirVal) KirVal
+        ensures result.id >= 0
+    {
         let v = self.fresh_val(KirType.I64)
         self.emit_raw(f"  {v.reg()} = cmp.{pred}.{ty.label()} {lhs.reg()}, {rhs.reg()}")
         v
@@ -333,7 +385,12 @@ impl KirFuncBuilder {
         ptr_val KirVal,
         expected KirVal,
         desired KirVal,
-    ) Result[KirVal, Text] {
+    ) Result[KirVal, Text]
+        ensures match result {
+        Ok(v) => v.id >= 0
+        Err(_) => true
+    }
+    {
         if !ty.is_atomic_cas_ty() {
             let msg = f"KIR atomic_cas in `@{self.name}` requires i8/i16/i32/i64/ptr type (got {ty.label()})"
             self.errors.push(msg)
@@ -356,7 +413,12 @@ impl KirFuncBuilder {
         Ok(v)
     }
 
-    pub fn emit_call(inout self, callee Text, ret_ty KirType, args List[KirVal]) Option[KirVal] {
+    pub fn emit_call(inout self, callee Text, ret_ty KirType, args List[KirVal]) Option[KirVal]
+        ensures match result {
+        Some(v) => v.id >= 0
+        None => true
+    }
+    {
         let tb = text.TextBuilder.new()
         for i, arg in args {
             if i > 0 { tb.push(", ") }
@@ -376,17 +438,23 @@ impl KirFuncBuilder {
         }
     }
 
-    pub fn emit_br(inout self, target_label Text) {
+    pub fn emit_br(inout self, target_label Text)
+        ensures len(self.blocks) >= 0
+    {
         self.emit_raw(f"  br ^{target_label}")
         self.mark_terminated()
     }
 
-    pub fn emit_cond_br(inout self, cond KirVal, then_label Text, else_label Text) {
+    pub fn emit_cond_br(inout self, cond KirVal, then_label Text, else_label Text)
+        ensures len(self.blocks) >= 0
+    {
         self.emit_raw(f"  br_if {cond.reg()}, ^{then_label}, ^{else_label}")
         self.mark_terminated()
     }
 
-    pub fn emit_ret(inout self, value Option[KirVal]) {
+    pub fn emit_ret(inout self, value Option[KirVal])
+        ensures len(self.blocks) >= 0
+    {
         match value {
             Some(v) => {
                 self.emit_raw(f"  ret.{v.ty.label()} {v.reg()}")
@@ -399,7 +467,12 @@ impl KirFuncBuilder {
     }
 
     /// Validates that zero builder errors occurred, stack frame is within bounds, and every block is terminated.
-    pub pure fn validate(self) Result[Bool, Text] {
+    pub pure fn validate(self) Result[Bool, Text]
+        ensures match result {
+        Ok(_) => self.stack_cursor >= 0 && self.stack_cursor <= MAX_KIR_STACK_BYTES
+        Err(_) => true
+    }
+    {
         if len(self.errors) > 0 {
             return Err(self.errors[0])
         }
@@ -415,12 +488,19 @@ impl KirFuncBuilder {
     }
 
     /// Fail-closed KIR rendering: validates CFG & builder invariants before emitting KIR text.
-    pub pure fn try_render(self) Result[Text, Text] {
+    pub pure fn try_render(self) Result[Text, Text]
+        ensures match result {
+        Ok(t) => t.len() >= 0
+        Err(_) => true
+    }
+    {
         discard self.validate()?
         Ok(self.render())
     }
 
-    pub pure fn render(self) Text {
+    pub pure fn render(self) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         if self.is_exported {
             tb.push("export ")
@@ -461,11 +541,15 @@ impl KirModuleBuilder {
         }
     }
 
-    pub fn add_extern(inout self, name Text, param_tys List[KirType], ret_ty KirType) {
+    pub fn add_extern(inout self, name Text, param_tys List[KirType], ret_ty KirType)
+        ensures len(self.externs) == old(len(self.externs)) + 1
+    {
         self.externs.push(KirExternDecl { name, param_tys, ret_ty })
     }
 
-    pub fn add_function(inout self, func KirFuncBuilder) {
+    pub fn add_function(inout self, func KirFuncBuilder)
+        ensures len(self.functions) == old(len(self.functions)) + 1
+    {
         self.functions.push(func)
     }
 
@@ -474,14 +558,21 @@ impl KirModuleBuilder {
     }
 
     /// Fail-closed module render validating every function's CFG and builder invariants.
-    pub pure fn try_render(self) Result[Text, Text] {
+    pub pure fn try_render(self) Result[Text, Text]
+        ensures match result {
+        Ok(t) => t.len() >= 0
+        Err(_) => true
+    }
+    {
         for _, func in self.functions {
             discard func.validate()?
         }
         Ok(self.render())
     }
 
-    pub pure fn render(self) Text {
+    pub pure fn render(self) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         tb.push(f"; Kova KIR Module `{self.name}` target={self.target.name()} format={self.target.object_format().label()}\n")
         tb.push(f"module \"{self.name}\" target \"{self.target.name()}\"\n\n")

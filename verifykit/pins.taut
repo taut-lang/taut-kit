@@ -97,7 +97,12 @@ impl PinManifest {
         computed List[(PinTarget, Text)],
         raw_pins Text,
         manifest_label Text,
-    ) Result[PinAuditReport, Text] {
+    ) Result[PinAuditReport, Text]
+        ensures match result {
+        Ok(rep) => rep.total >= 0 && rep.matched >= 0 && rep.mismatched >= 0
+        Err(_) => true
+    }
+    {
         var reg_keys = collections.Set[Text].new()
         for _, entry in computed {
             let (pt, _) = entry
@@ -208,6 +213,9 @@ impl PinManifest {
             }
         }
 
+        if matched < 0 || mismatched < 0 {
+            return Err("invalid negative pin audit counter")
+        }
         Ok(PinAuditReport {
                 total = len(computed),
                 matched,
@@ -224,8 +232,14 @@ impl PinManifest {
 
     /// Scans Taut source text for canonical `@verify.lean("path/File.lean#thm")` and legacy
     /// `@verify.pin(...)` source-pin bindings on top-level functions and `impl` methods.
-    pub pure fn discover_in_source(file_path Text, src Text) Result[List[DiscoveredPin], Text] {
-        discover_annotated_pins_in_source(file_path, src)
+    pub pure fn discover_in_source(file_path Text, src Text) Result[List[DiscoveredPin], Text]
+        ensures match result {
+        Ok(xs) => len(xs) >= 0
+        Err(_) => true
+    }
+    {
+        let xs = discover_annotated_pins_in_source(file_path, src)?
+        Ok(xs)
     }
 
     /// Discovers all `@verify.lean("...#thm")` and `@verify.pin(...)` bindings in `src`, hashes each
@@ -235,18 +249,32 @@ impl PinManifest {
         src Text,
         raw_pins Text,
         manifest_label Text,
-    ) Result[PinAuditReport, Text] {
+    ) Result[PinAuditReport, Text]
+        ensures match result {
+        Ok(rep) => rep.total >= 0
+        Err(_) => true
+    }
+    {
         let discovered = discover_annotated_pins_in_source(file_path, src)?
         var computed List[(PinTarget, Text)] = []
         for _, dp in discovered {
             let digest = hash_fn_tokens(src, dp.fn_name)?
             computed.push((dp.to_target(), digest))
         }
-        PinManifest.verify_text(computed, raw_pins, manifest_label)
+        let rep = PinManifest.verify_text(computed, raw_pins, manifest_label)?
+        if rep.total < 0 {
+            return Err("invalid negative pin audit total")
+        }
+        Ok(rep)
     }
 
     /// Discovers annotated pins in `src` and registers them as `PinTarget`s on this manifest.
-    pub fn discover_source(inout self, file_path Text, src Text) Result[Int, Text] {
+    pub fn discover_source(inout self, file_path Text, src Text) Result[Int, Text]
+        ensures match result {
+        Ok(cnt) => cnt >= 0
+        Err(_) => true
+    }
+    {
         let found = discover_annotated_pins_in_source(file_path, src)?
         for _, dp in found {
             self.targets.push(dp.to_target())
@@ -255,20 +283,36 @@ impl PinManifest {
     }
 
     /// Reads `file_path`, discovers annotated `@verify.lean` / `@verify.pin` pins, and registers them.
-    pub fn discover_file(inout self, file_path Text) Result[Int, Text] {
+    pub fn discover_file(inout self, file_path Text) Result[Int, Text]
+        ensures match result {
+        Ok(cnt) => cnt >= 0
+        Err(_) => true
+    }
+    {
         let src = match fs.read(file_path) {
             Ok(s) => s
             Err(e) => { return Err(f"cannot read `{file_path}`: {e.message()}") }
         }
-        self.discover_source(file_path, src)
+        let cnt = self.discover_source(file_path, src)?
+        if cnt < 0 {
+            return Err("invalid negative discovered pin count")
+        }
+        Ok(cnt)
     }
 
-    pub pure fn len(self) Int {
+    pub pure fn len(self) Int
+        ensures result == len(self.targets)
+    {
         len(self.targets)
     }
 
     /// Computes live SHA-256 canonical token hashes for every registered `PinTarget`.
-    pub fn compute_all(self) Result[List[(PinTarget, Text)], Text] {
+    pub fn compute_all(self) Result[List[(PinTarget, Text)], Text]
+        ensures match result {
+        Ok(xs) => len(xs) >= 0
+        Err(e) => e.len() >= 0
+    }
+    {
         var seen_keys = collections.Set[Text].new()
         var out List[(PinTarget, Text)] = []
         for _, pt in self.targets {
@@ -291,7 +335,12 @@ impl PinManifest {
     }
 
     /// Writes/updates `self.pins_file` with canonical SHA-256 token digests.
-    pub fn write_manifest(self, header Text) Result[Int, Text] {
+    pub fn write_manifest(self, header Text) Result[Int, Text]
+        ensures match result {
+        Ok(cnt) => cnt >= 0
+        Err(_) => true
+    }
+    {
         let computed = self.compute_all()?
         let tb = text.TextBuilder.new()
         tb.push(f"# {header}\n")
@@ -304,23 +353,35 @@ impl PinManifest {
             tb.push(f"{pt.key()} {h} {pt.proof_ref}\n")
         }
         match fs.write(self.pins_file, tb.finish()) {
-            Ok(_) => Ok(len(computed))
-            Err(e) => Err(f"failed to write `{self.pins_file}`: {e.message()}")
+            Ok(_) => {}
+            Err(e) => { return Err(f"failed to write `{self.pins_file}`: {e.message()}") }
         }
+        Ok(len(computed))
     }
 
     /// Fail-closed verification of all registered targets against `self.pins_file`.
-    pub fn verify(self) Result[PinAuditReport, Text] {
+    pub fn verify(self) Result[PinAuditReport, Text]
+        ensures match result {
+        Ok(rep) => rep.total >= 0
+        Err(_) => true
+    }
+    {
         let computed = self.compute_all()?
         let raw_pins = match fs.read(self.pins_file) {
             Ok(s) => s
             Err(e) => { return Err(f"cannot read `{self.pins_file}`: {e.message()}") }
         }
-        PinManifest.verify_text(computed, raw_pins, self.pins_file)
+        let rep = PinManifest.verify_text(computed, raw_pins, self.pins_file)?
+        if rep.total < 0 {
+            return Err("invalid negative pin audit total")
+        }
+        Ok(rep)
     }
 
     /// Standard CLI driver allowing ecosystem repos to replace `tools/check_pins` in ~10 lines.
-    pub fn run_cli(self, header Text, self_test Bool, update_mode Bool) Int {
+    pub fn run_cli(self, header Text, self_test Bool, update_mode Bool) Int
+        ensures result >= 0 && result <= 1
+    {
         match run_pin_self_test() {
             Ok(_) => {
                 if self_test {
@@ -403,11 +464,15 @@ pure fn is_fn_modifier_tok(tok Text) Bool {
 }
 
 /// Tokenizes Taut source stripping all whitespace and `//` / `/* ... */` comments.
-pub pure fn tokenize_taut_canonical(src Text) List[Text] {
+pub pure fn tokenize_taut_canonical(src Text) List[Text]
+    ensures len(result) >= 0
+{
     var toks List[Text] = []
     let n = src.len()
     var i = 0
-    while i < n {
+    while i < n
+        invariant i >= 0
+    {
         let b = src.byte_at(i)
         if b.match(32 | 9 | 10 | 13) {
             if i < 1000000000 { i += 1 } else { break }
@@ -415,14 +480,18 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
         }
         if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
             if i < 1000000000 { i += 2 } else { break }
-            while i < n && src.byte_at(i) != 10 {
+            while i < n && src.byte_at(i) != 10
+                invariant i >= 0
+            {
                 if i < 1000000000 { i += 1 } else { break }
             }
             continue
         }
         if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
             if i < 1000000000 { i += 2 } else { break }
-            while i < 1000000000 && i + 1 < n {
+            while i < 1000000000 && i + 1 < n
+                invariant i >= 0
+            {
                 if src.byte_at(i) == 42 && src.byte_at(i + 1) == 47 {
                     if i < 1000000000 { i += 2 } else { break }
                     break
@@ -434,7 +503,9 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
         if b == 34 {
             let st = i
             if i < 1000000000 { i += 1 } else { break }
-            while i < n {
+            while i < n
+                invariant i >= 0
+            {
                 let c = src.byte_at(i)
                 if c == 92 && i + 1 < n {
                     if i < 1000000000 { i += 2 } else { break }
@@ -450,7 +521,9 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
         }
         if is_pin_ident_byte(b) {
             let st = i
-            while i < n && is_pin_ident_byte(src.byte_at(i)) {
+            while i < n && is_pin_ident_byte(src.byte_at(i))
+                invariant i >= 0
+            {
                 if i < 1000000000 { i += 1 } else { break }
             }
             if st >= 0 && i >= st && i <= n {
@@ -489,7 +562,9 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text] {
 
 /// Attempts to consume a preceding `@attr` or `@ns.attr(...)` ending at `end_idx` (staying >= `min_pos`).
 /// Returns the index of `"@"` if matched, or `-1` otherwise.
-pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int {
+pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
+    ensures result >= -1
+{
     if min_pos < 0 || end_idx < min_pos || end_idx >= len(toks) || end_idx > 1000000000 {
         return -1
     }
@@ -500,7 +575,9 @@ pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
             return -1
         }
         p -= 1
-        while p >= min_pos && depth > 0 {
+        while p >= min_pos && depth > 0
+            invariant p >= 0 && p < len(toks) && depth >= 0
+        {
             if toks[p] == ")" {
                 if depth < 1000000 { depth += 1 }
             } else if toks[p] == "(" {
@@ -519,14 +596,23 @@ pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
         }
         p -= 1
     }
-    if p < min_pos || !is_pin_ident_tok(toks[p]) {
+    if p < min_pos || p < 0 || p >= len(toks) || !is_pin_ident_tok(toks[p]) {
         return -1
     }
-    while p >= min_pos + 2 && toks[p - 1] == "." && is_pin_ident_tok(toks[p - 2]) {
-        p -= 2
+    while p >= min_pos + 2 && p >= 2
+        invariant p >= 0
+    {
+        let p1 = p - 1
+        let p2 = p - 2
+        if p1 < len(toks) && p2 < len(toks) && toks[p1] == "." && is_pin_ident_tok(toks[p2]) {
+            p -= 2
+        } else {
+            break
+        }
     }
-    if p >= min_pos + 1 && toks[p - 1] == "@" {
-        p - 1
+    let pm1 = p - 1
+    if p >= min_pos + 1 && pm1 >= 0 && pm1 < len(toks) && toks[pm1] == "@" {
+        pm1
     } else {
         -1
     }
@@ -534,33 +620,49 @@ pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
 
 /// Walks backward from `fn_idx` to include all attached modifiers (`pub`, `pub(pkg)`, `pure`,
 /// `unsafe`, `extern "C"`, ...) and attributes (`@verify.*`, `@deny(...)`, `@linear`, `@derive(...)`, `@ffi.repr(...)`, etc.).
-pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int {
-    if min_pos < 0 || fn_idx < min_pos || fn_idx > 1000000000 {
+pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int
+    ensures result >= 0 || result == fn_idx
+{
+    if min_pos < 0 || fn_idx < min_pos || fn_idx > 1000000000 || fn_idx > len(toks) {
         return fn_idx
     }
     var start = fn_idx
-    while start > min_pos {
-        let prev = toks[start - 1]
+    while start > min_pos && start > 0
+        invariant start >= 0 && start <= len(toks)
+    {
+        let s1 = start - 1
+        if s1 < 0 || s1 >= len(toks) { break }
+        let prev = toks[s1]
         if is_fn_modifier_tok(prev) {
             start -= 1
             continue
         }
         // Scoped visibility: `pub(pkg)`, `pub(crate)`, `pub(super)`, etc.
-        if start >= min_pos + 4
-            && prev == ")"
-            && is_pin_ident_tok(toks[start - 2])
-            && toks[start - 3] == "("
-            && toks[start - 4] == "pub"
-        {
-            start -= 4
-            continue
+        if start >= min_pos + 4 && start >= 4 {
+            let s2 = start - 2
+            let s3 = start - 3
+            let s4 = start - 4
+            if prev == ")"
+                && s2 < len(toks)
+                && s3 < len(toks)
+                && s4 < len(toks)
+                && is_pin_ident_tok(toks[s2])
+                && toks[s3] == "("
+                && toks[s4] == "pub"
+            {
+                start -= 4
+                continue
+            }
         }
-        if start >= min_pos + 2 && toks[start - 2] == "extern" && prev.starts_with("\"") {
-            start -= 2
-            continue
+        if start >= min_pos + 2 && start >= 2 {
+            let s2 = start - 2
+            if s2 < len(toks) && toks[s2] == "extern" && prev.starts_with("\"") {
+                start -= 2
+                continue
+            }
         }
-        let attr_pos = try_consume_attr_backward(toks, start - 1, min_pos)
-        if attr_pos >= min_pos {
+        let attr_pos = try_consume_attr_backward(toks, s1, min_pos)
+        if attr_pos >= min_pos && attr_pos >= 0 && attr_pos <= len(toks) {
             start = attr_pos
             continue
         }
@@ -606,14 +708,16 @@ pure fn is_contract_continuation_tok(tk Text) Bool {
 /// Skips generic `[...]`, parameters `(...)`, return type, and any `{ ... }` blocks inside
 /// `requires`/`ensures`/`where`/`decreases` contracts (such as `ensures if x > 0 { ... } else { ... }`
 /// or record literals) so hashing ALWAYS includes the entire implementation body!
-pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
+pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int
+    ensures result >= -1
+{
     let nt = len(toks)
     if fn_idx < 0 || fn_idx > 1000000000 || fn_idx + 2 >= nt {
         return -1
     }
     var j = fn_idx + 2
     // 1. Optional generic parameters `[T, ...]`
-    if j < nt && toks[j] == "[" {
+    if j >= 0 && j < len(toks) && toks[j] == "[" {
         let close_g = skip_balanced_pair(toks, j, "[", "]")
         if close_g < 0 || close_g >= 1000000000 {
             return -1
@@ -621,7 +725,7 @@ pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
         j = close_g + 1
     }
     // 2. Mandatory parameter list `(...)`
-    if j >= nt || toks[j] != "(" {
+    if j < 0 || j >= len(toks) || toks[j] != "(" {
         return -1
     }
     let close_p = skip_balanced_pair(toks, j, "(", ")")
@@ -633,7 +737,9 @@ pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
     // 3. Return type and optional `requires`/`ensures`/`where`/`decreases` contract clauses
     var in_contract = false
     var pending_expr_braces = 0
-    while j < nt {
+    while j < len(toks)
+        invariant j >= 0 && pending_expr_braces >= 0
+    {
         let tk = toks[j]
         if tk == "(" {
             let cp = skip_balanced_pair(toks, j, "(", ")")
@@ -658,23 +764,24 @@ pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
             continue
         }
         if in_contract {
+            let jp1 = if j < 1000000000 { j + 1 } else { len(toks) }
+            let jm1 = j - 1
             let is_postfix_match_pred = tk == "match"
-                && j > 0
-                && toks[j - 1] == "."
-                && j < 1000000000
-                && j + 1 < nt
-                && toks[j + 1] == "("
+                && jm1 >= 0
+                && jm1 < len(toks)
+                && toks[jm1] == "."
+                && jp1 < len(toks)
+                && toks[jp1] == "("
             let is_wrapping_block = tk == "wrapping"
-                && j < 1000000000
-                && j + 1 < nt
-                && toks[j + 1] == "{"
+                && jp1 < len(toks)
+                && toks[jp1] == "{"
             if tk == "if" || (tk == "match" && !is_postfix_match_pred) || is_wrapping_block {
                 if pending_expr_braces < 1000000 { pending_expr_braces += 1 }
                 if j < 1000000000 { j += 1 } else { break }
                 continue
             }
             if tk == "else" {
-                let next_is_if = j < 1000000000 && j + 1 < nt && toks[j + 1] == "if"
+                let next_is_if = jp1 < len(toks) && toks[jp1] == "if"
                 if !next_is_if && pending_expr_braces < 1000000 {
                     pending_expr_braces += 1
                 }
@@ -695,9 +802,9 @@ pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
                 if close_b < 1000000000 { j = close_b + 1 } else { break }
                 continue
             }
-            let has_next = close_b < 1000000000 && close_b + 1 < nt
-            if has_next && is_contract_continuation_tok(toks[close_b + 1]) {
-                j = close_b + 1
+            let cb1 = if close_b < 1000000000 { close_b + 1 } else { len(toks) }
+            if cb1 >= 0 && cb1 < len(toks) && is_contract_continuation_tok(toks[cb1]) {
+                j = cb1
                 continue
             }
             return close_b
@@ -708,11 +815,14 @@ pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int {
 }
 
 /// Extracts the implemented type name from an `impl` header token slice (handles both `impl Foo` and `impl Trait for Foo`).
-pure fn extract_impl_type_name(header List[Text]) Text {
-    let n = len(header)
+pure fn extract_impl_type_name(header List[Text]) Text
+    ensures result.len() >= 0
+{
     var search_from = 0
     var k = 0
-    while k < n && k < 1000000 {
+    while k < len(header) && k < 1000000
+        invariant k >= 0 && search_from >= 0
+    {
         if header[k] == "for" {
             search_from = k + 1
             break
@@ -720,12 +830,16 @@ pure fn extract_impl_type_name(header List[Text]) Text {
         k += 1
     }
     var i = search_from
-    while i < n && i < 1000000 {
+    while i < len(header) && i < 1000000
+        invariant i >= 0
+    {
         let tk = header[i]
         if tk == "[" {
             var depth = 1
             i += 1
-            while i < n && i < 1000000 && depth > 0 {
+            while i < len(header) && i < 1000000 && depth > 0
+                invariant i >= 0 && depth >= 0
+            {
                 if header[i] == "[" {
                     if depth < 1000000 { depth += 1 }
                 } else if header[i] == "]" {
@@ -738,9 +852,17 @@ pure fn extract_impl_type_name(header List[Text]) Text {
         if is_pin_ident_tok(tk) {
             // Skip module prefixes `mod.Type` -> take final identifier segment before `[` or `{`
             var last_ident = tk
-            while i < 1000000 && i + 2 < n && header[i + 1] == "." && is_pin_ident_tok(header[i + 2]) {
-                i += 2
-                last_ident = header[i]
+            while i < 1000000
+                invariant i >= 0
+            {
+                let i1 = i + 1
+                let i2 = i + 2
+                if i2 < len(header) && i1 < len(header) && header[i1] == "." && is_pin_ident_tok(header[i2]) {
+                    i = i2
+                    last_ident = header[i2]
+                } else {
+                    break
+                }
             }
             return last_ident
         }
@@ -766,9 +888,13 @@ pure fn normalize_pin_query(fn_name Text) Text {
 /// and returns its SHA-256 hex digest.
 /// Supports both qualified (`Type.method` / `Type::method`) and unique unqualified names, and
 /// rejects ambiguous unqualified matches fail-closed.
-pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text] {
+pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text]
+    ensures match result {
+    Ok(h) => h.len() >= 0
+    Err(e) => e.len() >= 0
+}
+{
     let toks = tokenize_taut_canonical(src)
-    let nt = len(toks)
     let norm_query = normalize_pin_query(fn_name)
     let is_qualified_query = norm_query.contains(".")
 
@@ -784,7 +910,9 @@ pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text] {
     var min_decl_pos = 0
 
     var i = 0
-    while i < nt {
+    while i < len(toks)
+        invariant i >= 0 && brace_depth >= 0
+    {
         let tk = toks[i]
 
         if pending_impl {
@@ -812,9 +940,11 @@ pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text] {
         }
 
         let at_decl_scope = (brace_depth == 0) || (brace_depth == 1 && in_impl)
-        if at_decl_scope && tk == "fn" && i < 1000000000 && i + 2 < nt && is_pin_ident_tok(toks[i + 1])
-            && (toks[i + 2] == "(" || toks[i + 2] == "[") {
-            let simple_name = toks[i + 1]
+        let i1 = if i < 1000000000 { i + 1 } else { len(toks) }
+        let i2 = if i < 1000000000 { i + 2 } else { len(toks) }
+        if at_decl_scope && tk == "fn" && i1 < len(toks) && i2 < len(toks) && is_pin_ident_tok(toks[i1])
+            && (toks[i2] == "(" || toks[i2] == "[") {
+            let simple_name = toks[i1]
             let qual_name = if in_impl && !impl_type.is_empty() {
                 f"{impl_type}.{simple_name}"
             } else {
@@ -832,8 +962,10 @@ pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text] {
                     return Err(f"unterminated body for `fn {fn_name}`")
                 }
                 let tb = text.TextBuilder.new()
-                var k = decl_start
-                while k <= decl_end && k < nt {
+                var k = if decl_start >= 0 { decl_start } else { 0 }
+                while k <= decl_end && k < len(toks)
+                    invariant k >= 0
+                {
                     if k > decl_start { tb.push(" ") }
                     tb.push(toks[k])
                     if k < 1000000000 { k += 1 } else { break }

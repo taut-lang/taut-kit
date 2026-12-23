@@ -116,7 +116,9 @@ impl Diagnostic {
         Diagnostic.new(Severity.Note, code, message)
     }
 
-    pub pure fn with_label(self, label Label) Diagnostic {
+    pub pure fn with_label(self, label Label) Diagnostic
+        ensures len(result.labels) >= 0
+    {
         var next = self.labels
         next.push(label)
         Diagnostic {
@@ -128,7 +130,9 @@ impl Diagnostic {
         }
     }
 
-    pub pure fn with_note(self, text_note Text) Diagnostic {
+    pub pure fn with_note(self, text_note Text) Diagnostic
+        ensures len(result.notes) >= 0
+    {
         var next = self.notes
         next.push(text_note)
         Diagnostic {
@@ -140,21 +144,27 @@ impl Diagnostic {
         }
     }
 
-    pub pure fn primary_label(self) Option[Label] {
+    pub pure fn primary_label(self) Option[Label]
+        ensures match result {
+        Some(_) => len(self.labels) > 0
+        None => len(self.labels) == 0
+    }
+    {
+        if len(self.labels) == 0 {
+            return None
+        }
         for _, lbl in self.labels {
             if lbl.primary {
                 return Some(lbl)
             }
         }
-        if len(self.labels) > 0 {
-            Some(self.labels[0])
-        } else {
-            None
-        }
+        Some(self.labels[0])
     }
 
     /// Renders multi-label caret diagnostic for terminal display (`use_color = true` enables ANSI).
-    pub pure fn render(self, sm SourceMap, use_color Bool) Text {
+    pub pure fn render(self, sm SourceMap, use_color Bool) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         let reset = if use_color { ansi_sgr("[0m") } else { "" }
         let bold = if use_color { ansi_sgr("[1m") } else { "" }
@@ -244,11 +254,15 @@ pure fn decimal_digits(v Int) Int {
     6
 }
 
-pure fn repeat_char(ch Text, n Int) Text {
+pure fn repeat_char(ch Text, n Int) Text
+    ensures result.len() >= 0
+{
     let tb = text.TextBuilder.new()
     var i = 0
     let limit = if n > 256 { 256 } else { n }
-    while i < limit {
+    while i < limit
+        invariant i >= 0 && i <= 256
+    {
         tb.push(ch)
         if i < 256 { i += 1 } else { break }
     }

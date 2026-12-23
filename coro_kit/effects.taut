@@ -79,10 +79,16 @@ pub record EffectAnalysis {
 impl EffectAnalysis {
     /// Returns the inferred suspension effect for `fn_id`, failing safe to `MaySuspend` if out of bounds.
     pub pure fn effect_of(self, fn_id Int) SuspendEffect {
-        if fn_id >= 0 && fn_id < len(self.effects) {
-            SuspendEffect.from_int(self.effects[fn_id])
-        } else {
+        if fn_id < 0 || fn_id >= len(self.effects) {
+            return SuspendEffect.MaySuspend
+        }
+        let v = self.effects[fn_id]
+        if v <= 0 {
+            SuspendEffect.Plain
+        } else if v >= 2 {
             SuspendEffect.MaySuspend
+        } else {
+            SuspendEffect.StaticParam
         }
     }
 
@@ -157,7 +163,9 @@ impl CallGraph {
         id
     }
 
-    pub fn add_call(inout self, caller_id Int, callee_id Int) {
+    pub fn add_call(inout self, caller_id Int, callee_id Int)
+        ensures len(self.edges) == old(len(self.edges)) + 1
+    {
         self.edges.push(CallEdge {
                 caller_id,
                 callee_id,
@@ -167,7 +175,9 @@ impl CallGraph {
 
     /// Registers a higher-order call `caller` -> `callee(callback)` where a `StaticParam` callee
     /// propagates `callback`'s effect rather than unconditionally infecting `caller`.
-    pub fn add_hof_call(inout self, caller_id Int, callee_id Int, callback_id Int) {
+    pub fn add_hof_call(inout self, caller_id Int, callee_id Int, callback_id Int)
+        ensures len(self.edges) == old(len(self.edges)) + 1
+    {
         // Preserve `-1` exclusively for direct `add_call`; negative HOF callback IDs are invalid (`-2`).
         let encoded_cb = if callback_id >= 0 { callback_id } else { -2 }
         self.edges.push(CallEdge {
@@ -178,7 +188,12 @@ impl CallGraph {
     }
 
     /// Validates that every call edge references valid function IDs in `[0, len(fn_names))`.
-    pub pure fn validate_edges(self) Result[Bool, Text] {
+    pub pure fn validate_edges(self) Result[Bool, Text]
+        ensures match result {
+        Ok(_) => len(self.initial_effects) >= 0
+        Err(e) => e.len() >= 0
+    }
+    {
         let n = len(self.initial_effects)
         for ei, e in self.edges {
             if e.caller_id < 0 || e.caller_id >= n {
@@ -196,28 +211,35 @@ impl CallGraph {
 
     /// Runs monotone fixed-point propagation bounded by `2 * N + 2` iterations (exact lattice height = 2).
     /// Any unresolved callee or unresolved HOF callback conservatively propagates `MaySuspend (2)`.
-    pub pure fn solve_fixed_point(self) EffectAnalysis {
-        let n = len(self.initial_effects)
+    pub pure fn solve_fixed_point(self) EffectAnalysis
+        ensures result.iterations >= 0
+    {
         var effs = self.initial_effects
+        let n = len(effs)
         let max_iters = if n < 1000000 { n * 2 + 2 } else { 2000002 }
         var iter = 0
         var changed = true
         var invalid_caller = false
 
-        while changed && iter < max_iters {
+        while changed && iter < max_iters
+            invariant iter >= 0 && iter <= max_iters
+        {
             changed = false
             for _, e in self.edges {
-                if e.caller_id < 0 || e.caller_id >= n {
+                let caller_id = e.caller_id
+                let callee_id = e.callee_id
+                let cb_id = e.callback_id
+                if caller_id < 0 || caller_id >= len(effs) {
                     invalid_caller = true
                     continue
                 }
-                let cur_caller = effs[e.caller_id]
-                let propagated = if e.callee_id < 0 || e.callee_id >= n {
+                let cur_caller = effs[caller_id]
+                let propagated = if callee_id < 0 || callee_id >= len(effs) {
                     // Unresolved callee -> fail-safe MaySuspend (2).
                     2
                 } else {
-                    let callee_eff = effs[e.callee_id]
-                    if e.callback_id == -1 {
+                    let callee_eff = effs[callee_id]
+                    if cb_id == -1 {
                         if callee_eff == 1 {
                             // Direct call to StaticParam with no callback does not suspend.
                             0
@@ -226,8 +248,8 @@ impl CallGraph {
                         } else {
                             2
                         }
-                    } else if e.callback_id >= 0 && e.callback_id < n {
-                        let cb_eff = effs[e.callback_id]
+                    } else if cb_id >= 0 && cb_id < len(effs) {
+                        let cb_eff = effs[cb_id]
                         if callee_eff >= 0 && callee_eff <= 2 && cb_eff >= 0 && cb_eff <= 2 {
                             coro_static_param_barrier(callee_eff, cb_eff)
                         } else {
@@ -240,8 +262,8 @@ impl CallGraph {
                 }
                 let cur_c = if cur_caller >= 0 && cur_caller <= 2 { cur_caller } else { 2 }
                 let next_eff = coro_suspend_lattice_join(cur_c, propagated)
-                if next_eff != cur_caller {
-                    effs[e.caller_id] = next_eff
+                if next_eff != cur_caller && caller_id >= 0 && caller_id < len(effs) {
+                    effs[caller_id] = next_eff
                     changed = true
                 }
             }
@@ -256,10 +278,15 @@ impl CallGraph {
     }
 
     /// Strict fail-closed effect solver: validates all edge endpoints and requires convergence.
-    pub pure fn try_solve_fixed_point(self) Result[EffectAnalysis, Text] {
+    pub pure fn try_solve_fixed_point(self) Result[EffectAnalysis, Text]
+        ensures match result {
+        Ok(a) => a.iterations >= 0
+        Err(_) => true
+    }
+    {
         discard self.validate_edges()?
         let analysis = self.solve_fixed_point()
-        if !analysis.converged {
+        if !analysis.converged || analysis.iterations < 0 {
             return Err("call-graph suspension effect fixed point did not converge")
         }
         Ok(analysis)

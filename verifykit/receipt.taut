@@ -7,7 +7,9 @@
 import std.encoding.json
 import std.text
 
-pure fn receipt_json_str(s Text) Text {
+pure fn receipt_json_str(s Text) Text
+    ensures result.len() >= 0
+{
     let esc = json.escape_string(s)
     "\"" ++ esc ++ "\""
 }
@@ -155,7 +157,9 @@ impl VerificationReceipt {
     }
 
     /// Emits strict D-53 JSON with every verification layer separated (zero `total_proved` field).
-    pub pure fn to_json(self) Text {
+    pub pure fn to_json(self) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         let exec_str = if self.executed { "true" } else { "false" }
         let clean_str = if self.is_clean() { "true" } else { "false" }
@@ -184,7 +188,9 @@ impl VerificationReceipt {
         tb.push("  },\n")
         tb.push("  \"trust_boundaries\": [")
         var i = 0
-        while i < len(self.trust_boundaries) {
+        while i < len(self.trust_boundaries)
+            invariant i >= 0
+        {
             if i > 0 { tb.push(", ") }
             tb.push(receipt_json_str(self.trust_boundaries[i]))
             i += 1

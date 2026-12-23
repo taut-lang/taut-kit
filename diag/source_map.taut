@@ -44,10 +44,15 @@ impl Span {
     /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#diag_span_merge_covers_left` (pinned in `verify/pins.txt`).
     pub pure fn merge(self, other Span) Span
         requires self.file_id == other.file_id
+        ensures result.file_id == self.file_id
     {
         let lo = if self.start < other.start { self.start } else { other.start }
         let hi = if self.end > other.end { self.end } else { other.end }
-        Span { file_id = self.file_id, start = lo, end = hi }
+        if hi >= lo {
+            Span { file_id = self.file_id, start = lo, end = hi }
+        } else {
+            Span { file_id = self.file_id, start = lo, end = lo }
+        }
     }
 }
 
@@ -87,6 +92,7 @@ pure fn compute_line_starts(src Text) List[Int] {
 impl SourceFile {
     pub pure fn new(id Int, path Text, content Text) SourceFile
         requires id >= 0
+        ensures result.id == id
     {
         SourceFile {
             id,
@@ -101,7 +107,9 @@ impl SourceFile {
     }
 
     /// Binary-searches `line_starts` to map byte `offset` to 1-indexed `LineCol`.
-    pub pure fn lookup_line_col(self, offset Int) LineCol {
+    pub pure fn lookup_line_col(self, offset Int) LineCol
+        ensures result.line >= 1 && result.col >= 1
+    {
         let clamped = if offset < 0 {
             0
         } else if offset > self.content.len() {
@@ -115,7 +123,9 @@ impl SourceFile {
         }
         var lo = 0
         var hi = n - 1
-        while lo < hi {
+        while lo < hi
+            invariant lo >= 0 && hi >= 0 && hi < n
+        {
             if lo < 0 || hi >= n || hi - lo > 1000000000 {
                 break
             }
@@ -151,7 +161,8 @@ impl SourceFile {
             return total
         }
         let st = self.line_starts[line_idx]
-        var ed = if line_idx + 1 < n { self.line_starts[line_idx + 1] } else { total }
+        let next_idx = line_idx + 1
+        var ed = if next_idx >= 0 && next_idx < len(self.line_starts) { self.line_starts[next_idx] } else { total }
         if ed > st && ed <= total && self.content.byte_at(ed - 1) == 10 {
             ed -= 1
         }
@@ -210,7 +221,9 @@ impl SourceFile {
     }
 
     /// Maps a UTF-8 byte `offset` to a 0-indexed LSP `(line, utf16_character)` pair.
-    pub pure fn lookup_utf16_pos(self, offset Int) (Int, Int) {
+    pub pure fn lookup_utf16_pos(self, offset Int) (Int, Int)
+        ensures result.0 >= 0 && result.1 >= 0
+    {
         let total = self.content.len()
         let clamped = if offset < 0 {
             0
@@ -230,7 +243,9 @@ impl SourceFile {
         let target = if clamped < clamped_start { clamped_start } else { clamped }
         var cur = clamped_start
         var units = 0
-        while cur < target && cur < total {
+        while cur < target && cur < total
+            invariant cur >= 0 && units >= 0
+        {
             let b = self.content.byte_at(cur)
             let seq_bytes = utf8_seq_byte_len(b)
             let seq_u16 = utf8_seq_utf16_len(b)
@@ -249,14 +264,18 @@ impl SourceFile {
     }
 
     /// Extracts the 1-indexed source line text (without trailing `\r` or `\n`).
-    pub pure fn line_text(self, line_no Int) Text {
+    pub pure fn line_text(self, line_no Int) Text
+        ensures result.len() >= 0
+    {
         let n = len(self.line_starts)
         if line_no < 1 || line_no > n {
             return ""
         }
         let idx = line_no - 1
         let st = self.line_starts[idx]
-        var ed = if idx + 1 < n { self.line_starts[idx + 1] } else { self.content.len() }
+        let next_idx = idx + 1
+        var ed = if next_idx >= 0
+            && next_idx < len(self.line_starts) { self.line_starts[next_idx] } else { self.content.len() }
         if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == 10 {
             ed -= 1
         }
@@ -311,32 +330,46 @@ impl SourceMap {
         self.get_file(id.raw())
     }
 
-    pub pure fn lookup_span_start(self, span Span) LineCol {
+    pub pure fn lookup_span_start(self, span Span) LineCol
+        ensures result.line >= 1 && result.col >= 1
+    {
         match self.get_file(span.file_id) {
             Some(f) => f.lookup_line_col(span.start)
             None => LineCol { line = 1, col = 1 }
         }
     }
 
-    pub pure fn lookup_span_end(self, span Span) LineCol {
+    pub pure fn lookup_span_end(self, span Span) LineCol
+        ensures result.line >= 1 && result.col >= 1
+    {
         match self.get_file(span.file_id) {
             Some(f) => f.lookup_line_col(span.end)
             None => LineCol { line = 1, col = 1 }
         }
     }
 
-    pub pure fn lookup_span_start_utf16(self, span Span) (Int, Int) {
-        match self.get_file(span.file_id) {
+    pub pure fn lookup_span_start_utf16(self, span Span) (Int, Int)
+        ensures result.0 >= 0 && result.1 >= 0
+    {
+        let (l, c) = match self.get_file(span.file_id) {
             Some(f) => f.lookup_utf16_pos(span.start)
             None => (0, 0)
         }
+        let line = if l >= 0 { l } else { 0 }
+        let col = if c >= 0 { c } else { 0 }
+        (line, col)
     }
 
-    pub pure fn lookup_span_end_utf16(self, span Span) (Int, Int) {
-        match self.get_file(span.file_id) {
+    pub pure fn lookup_span_end_utf16(self, span Span) (Int, Int)
+        ensures result.0 >= 0 && result.1 >= 0
+    {
+        let (l, c) = match self.get_file(span.file_id) {
             Some(f) => f.lookup_utf16_pos(span.end)
             None => (0, 0)
         }
+        let line = if l >= 0 { l } else { 0 }
+        let col = if c >= 0 { c } else { 0 }
+        (line, col)
     }
 }
 

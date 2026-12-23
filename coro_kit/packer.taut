@@ -83,7 +83,9 @@ pub record FrameOptimalityCert {
 }
 
 impl FrameOptimalityCert {
-    pub pure fn unknown(reason Text, frame_align Int, baseline_bytes Int, candidate_bytes Int) FrameOptimalityCert {
+    pub pure fn unknown(reason Text, frame_align Int, baseline_bytes Int, candidate_bytes Int) FrameOptimalityCert
+        ensures result.frame_align == frame_align && result.lower_bound_bytes == -1 && result.proven_savings_bytes >= 0
+    {
         let savings = if baseline_bytes >= candidate_bytes && candidate_bytes >= 0 {
             baseline_bytes - candidate_bytes
         } else {
@@ -110,15 +112,27 @@ impl FrameOptimalityCert {
     }
 
     /// Returns `true` iff this layout is mechanically proved exact-optimal (`OptimalWithin(0)`).
-    pub pure fn is_exact_optimal(self) Bool {
-        self.state.tag() == 0
-            && self.epsilon_bytes == 0
-            && self.lower_bound_bytes >= 0
-            && self.candidate_bytes == self.lower_bound_bytes
+    pub pure fn is_exact_optimal(self) Bool
+        ensures !result || (self.lower_bound_bytes >= 0 && self.epsilon_bytes == 0)
+    {
+        var ok = false
+        if self.lower_bound_bytes >= 0 && self.epsilon_bytes == 0 {
+            ok = self.state.tag() == 0 && self.candidate_bytes == self.lower_bound_bytes
+        }
+        ok
     }
 
     /// Returns `true` iff this layout is proved within `max_eps` bytes of the partition lower bound.
-    pub pure fn is_optimal_within(self, max_eps Int) Bool {
+    pub pure fn is_optimal_within(self, max_eps Int) Bool
+        ensures result == (
+        self.state.tag() == 0
+        && self.lower_bound_bytes >= 0
+        && self.epsilon_bytes >= 0
+        && self.epsilon_bytes <= max_eps
+        && self.candidate_bytes >= self.lower_bound_bytes
+        && self.candidate_bytes - self.lower_bound_bytes <= max_eps
+    )
+    {
         self.state.tag() == 0
             && self.lower_bound_bytes >= 0
             && self.epsilon_bytes >= 0
@@ -194,117 +208,6 @@ record PartitionPackResult {
     grp_cnt  Int
 }
 
-pure fn coro_is_frame_align(align Int) Bool {
-    align.match(8 | 16 | 32 | 64)
-}
-
-pure fn compute_state_domain_mask(state_count Int) Int {
-    var m = 0
-    var st = 0
-    while st < state_count && st < CORO_MAX_SUSPEND_STATES {
-        m = m | coro_state_bit(st)
-        st += 1
-    }
-    m
-}
-
-/// Deterministic placement priority: descending alignment, then descending size,
-/// then ascending `val_id` (`reverse_tie_break = false`, `pack_v1_interval`) or
-/// descending `val_id` (`reverse_tie_break = true`, `pack_v2_alt`).
-pure fn candidate_before_ordered(
-    a_al Int,
-    a_sz Int,
-    a_vid Int,
-    b_al Int,
-    b_sz Int,
-    b_vid Int,
-    reverse_tie_break Bool,
-) Bool {
-    if a_al != b_al { return a_al > b_al }
-    if a_sz != b_sz { return a_sz > b_sz }
-    if reverse_tie_break { a_vid > b_vid } else { a_vid < b_vid }
-}
-
-pure fn sort_candidates_desc_align_size_ordered(
-    items List[(Int, CoroVal, Int)],
-    min_align Int,
-    reverse_tie_break Bool,
-) List[(Int, CoroVal, Int)] {
-    var out List[(Int, CoroVal, Int)] = []
-    for _, item in items {
-        let (vid, v, _) = item
-        let al = if v.align_bytes >= min_align { v.align_bytes } else { min_align }
-        out.push(item)
-        var pos = len(out) - 1
-        while pos > 0 {
-            let prev = out[pos - 1]
-            let (p_vid, p_v, _) = prev
-            let p_al = if p_v.align_bytes >= min_align { p_v.align_bytes } else { min_align }
-            if candidate_before_ordered(al, v.size_bytes, vid, p_al, p_v.size_bytes, p_vid, reverse_tie_break) {
-                out[pos] = prev
-                out[pos - 1] = item
-                pos -= 1
-            } else {
-                break
-            }
-        }
-    }
-    out
-}
-
-pure fn insert_placed_sorted(placed List[PlacedInterval], item PlacedInterval) List[PlacedInterval] {
-    var out = placed
-    out.push(item)
-    var pos = len(out) - 1
-    while pos > 0 {
-        let prev = out[pos - 1]
-        if item.offset < prev.offset {
-            out[pos] = prev
-            out[pos - 1] = item
-            pos -= 1
-        } else {
-            break
-        }
-    }
-    out
-}
-
-pure fn sort_slots_by_offset(slots List[PackedSlot]) List[PackedSlot] {
-    var out List[PackedSlot] = []
-    for _, sl in slots {
-        out.push(sl)
-        var pos = len(out) - 1
-        while pos > 0 {
-            let prev = out[pos - 1]
-            let before = if sl.offset != prev.offset {
-                sl.offset < prev.offset
-            } else {
-                sl.val_id < prev.val_id
-            }
-            if before {
-                out[pos] = prev
-                out[pos - 1] = sl
-                pos -= 1
-            } else {
-                break
-            }
-        }
-    }
-    out
-}
-
-pure fn slots_are_offset_sorted(slots List[PackedSlot]) Bool {
-    let n = len(slots)
-    var i = 1
-    while i < n {
-        if slots[i].offset < slots[i - 1].offset {
-            return false
-        }
-        i += 1
-    }
-    true
-}
-
 /// Packs one partition (`ptr` or `nonptr`) starting at `region_start`:
 ///   - When `sequential_only == false`: sorts by `(desc align, desc size, asc val_id)` and runs
 ///     exact first-fit 2D byte-interval placement over offset-sorted `placed` intervals so smaller
@@ -323,7 +226,12 @@ pure fn pack_partition(
     preserve_input_order Bool,
     bucket_base Int,
     reverse_tie_break Bool,
-) Result[PartitionPackResult, Text] {
+) Result[PartitionPackResult, Text]
+    ensures match result {
+    Ok(res) => res.end_off >= 0 && res.grp_cnt >= 0
+    Err(_) => true
+}
+{
     if region_start < 0 || region_start > CORO_MAX_FRAME_BYTES {
         return Err(f"coroutine `{fn_name}` partition start offset {region_start} out of bounds")
     }
@@ -354,9 +262,9 @@ pure fn pack_partition(
             if max_end < 0 || max_end > CORO_MAX_FRAME_BYTES {
                 return Err(f"coroutine `{fn_name}` sequential cursor overflow before `{v.name}`")
             }
-            coro_align_up(max_end, eff_al)
+            coro_align_up_checked(max_end, eff_al)
         } else {
-            coro_align_up(region_start, eff_al)
+            coro_align_up_checked(region_start, eff_al)
         }
 
         if !sequential_only {
@@ -364,8 +272,15 @@ pure fn pack_partition(
                 return Err(f"coroutine `{fn_name}` 2D packing received negative mask for `{v.name}`")
             }
             // Single O(M) exact first-fit scan over offset-sorted `placed` intervals.
+            let nonneg_mask = mask
             for _, p in placed {
-                if p.state_mask < 0 || !coro_slots_disjoint(p.state_mask, mask) {
+                let pm = p.state_mask
+                let conflict = if pm >= 0 && nonneg_mask >= 0 {
+                    !coro_slots_disjoint(pm, nonneg_mask)
+                } else {
+                    true
+                }
+                if conflict {
                     if cand <= CORO_MAX_FRAME_BYTES - sz && cand + sz <= p.offset {
                         // All remaining intervals in `placed` have `offset >= p.offset >= cand + sz`.
                         break
@@ -374,8 +289,8 @@ pure fn pack_partition(
                         return Err(f"coroutine `{fn_name}` placed interval overflow")
                     }
                     let p_end = p.offset + p.size_bytes
-                    if p_end > cand {
-                        cand = coro_align_up(p_end, eff_al)
+                    if p_end > cand && p_end >= 0 && p_end <= CORO_MAX_FRAME_BYTES {
+                        cand = coro_align_up_checked(p_end, eff_al)
                     }
                 }
             }
@@ -426,6 +341,9 @@ pure fn pack_partition(
         })
     }
 
+    if max_end < 0 || next_group < 0 {
+        return Err(f"coroutine `{fn_name}` negative partition result")
+    }
     Ok(PartitionPackResult {
             slots = sort_slots_by_offset(raw_slots),
             end_off = max_end,
@@ -440,8 +358,13 @@ pure fn compute_partitioned_naive_bytes(
     frame_align Int,
     ptr_vals List[(Int, CoroVal, Int)],
     nonptr_vals List[(Int, CoroVal, Int)],
-) Result[Int, Text] {
-    if safe_hdr < 0 || safe_hdr > CORO_MAX_FRAME_BYTES || !coro_is_frame_align(frame_align) {
+) Result[Int, Text]
+    ensures match result {
+    Ok(b) => b >= 0
+    Err(_) => true
+}
+{
+    if safe_hdr < 0 || safe_hdr > CORO_MAX_FRAME_BYTES || frame_align < 8 || !coro_is_frame_align(frame_align) {
         return Err(f"coroutine `{fn_name}` invalid header/frame_align for baseline calculation")
     }
     var cursor = safe_hdr
@@ -454,7 +377,7 @@ pure fn compute_partitioned_naive_bytes(
         if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES {
             return Err(f"coroutine `{fn_name}` baseline cursor overflow")
         }
-        let off = coro_align_up(cursor, al)
+        let off = coro_align_up_checked(cursor, al)
         if off > CORO_MAX_FRAME_BYTES - v.size_bytes {
             return Err(f"coroutine `{fn_name}` naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
         }
@@ -466,7 +389,7 @@ pure fn compute_partitioned_naive_bytes(
         if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES - 8 {
             return Err(f"coroutine `{fn_name}` naive ptrdata exceeds {CORO_MAX_FRAME_BYTES}B limit")
         }
-        coro_align_up(cursor, 8)
+        coro_align_up_checked(cursor, 8)
     }
     var np_cur = naive_ptr_end
     for _, item in nonptr_vals {
@@ -478,16 +401,20 @@ pure fn compute_partitioned_naive_bytes(
         if np_cur < 0 || np_cur > CORO_MAX_FRAME_BYTES {
             return Err(f"coroutine `{fn_name}` baseline scalar cursor overflow")
         }
-        let off = coro_align_up(np_cur, al)
+        let off = coro_align_up_checked(np_cur, al)
         if off > CORO_MAX_FRAME_BYTES - v.size_bytes {
             return Err(f"coroutine `{fn_name}` naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
         }
         np_cur = off + v.size_bytes
     }
-    if np_cur < 0 || np_cur > CORO_MAX_FRAME_BYTES - frame_align {
+    if np_cur < 0 || np_cur > CORO_MAX_FRAME_BYTES || np_cur > CORO_MAX_FRAME_BYTES - frame_align {
         return Err(f"coroutine `{fn_name}` aligned naive frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
     }
-    Ok(coro_align_up(np_cur, frame_align))
+    let aligned_naive = coro_align_up_checked(np_cur, frame_align)
+    if aligned_naive < 0 {
+        return Err(f"coroutine `{fn_name}` negative aligned naive frame size")
+    }
+    Ok(aligned_naive)
 }
 
 impl CoroFrameLayout {
@@ -502,11 +429,13 @@ impl CoroFrameLayout {
     ///   - O(N) live-byte non-overlap sweep (per-state sweep over offset-sorted slots when `<= 60` states;
     ///     strict total pairwise byte-disjointness when `is_fallback_sequential == true`)
     ///   - Exact per-state `StateGcMap` match for every suspend state `0..len(state_gc_maps)` when not fallback!
-    pub pure fn verify_invariants(self) Bool {
+    pub pure fn verify_invariants(self) Bool
+        ensures !result || (self.header_bytes >= 0 && self.total_bytes >= self.header_bytes && self.ptrdata_bytes >= 0)
+    {
         if self.header_bytes < 0 || self.header_bytes > CORO_MAX_HEADER_BYTES || (self.header_bytes % 8) != 0 {
             return false
         }
-        if !coro_is_frame_align(self.frame_align) {
+        if self.frame_align <= 0 || !coro_is_frame_align(self.frame_align) {
             return false
         }
         if self.ptrdata_bytes < 0 || self.total_bytes < 0 || self.total_bytes > CORO_MAX_FRAME_BYTES {
@@ -547,7 +476,7 @@ impl CoroFrameLayout {
                 return false
             }
             seen_vals.insert(a.val_id)
-            if a.offset < self.header_bytes || a.size_bytes <= 0 || a.size_bytes > CORO_MAX_SLOT_BYTES {
+            if a.offset < 0 || a.offset < self.header_bytes || a.size_bytes <= 0 || a.size_bytes > CORO_MAX_SLOT_BYTES {
                 return false
             }
             if a.offset > CORO_MAX_FRAME_BYTES || a.offset > self.total_bytes - a.size_bytes {
@@ -569,11 +498,17 @@ impl CoroFrameLayout {
                 if a.align_bytes < 8 || (a.offset % 8) != 0 {
                     return false
                 }
-                if !coro_ptr_slot_in_prefix(a.offset, a.size_bytes, self.ptrdata_bytes) {
+                let a_off = a.offset
+                let a_sz = a.size_bytes
+                let pd = self.ptrdata_bytes
+                if a_off < 0 || a_off > CORO_MAX_FRAME_BYTES || a_sz <= 0 || a_sz > CORO_MAX_SLOT_BYTES
+                    || pd < 0 || !coro_ptr_slot_in_prefix(a_off, a_sz, pd) {
                     return false
                 }
             } else {
-                if !coro_nonptr_slot_after_prefix(a.offset, self.ptrdata_bytes) {
+                let a_off = a.offset
+                let pd = self.ptrdata_bytes
+                if a_off < 0 || pd < 0 || !coro_nonptr_slot_after_prefix(a_off, pd) {
                     return false
                 }
             }
@@ -598,7 +533,9 @@ impl CoroFrameLayout {
             var last_end = List.filled(n_states, 0)
             for _, sl in ordered_slots {
                 var st = 0
-                while st < n_states {
+                while st < n_states && st < len(last_end)
+                    invariant st >= 0
+                {
                     let sbit = coro_state_bit(st)
                     if (sl.state_mask & sbit) != 0 {
                         if sl.offset < last_end[st] {
@@ -612,7 +549,9 @@ impl CoroFrameLayout {
 
             // Pass 3 (O(N)): Validate exact per-state GC pointer offset maps for every suspend state `0..n_states`.
             var st = 0
-            while st < n_states {
+            while st < n_states
+                invariant st >= 0
+            {
                 let gm = self.state_gc_maps[st]
                 if gm.state_id != st {
                     return false
@@ -656,7 +595,9 @@ impl CoroFrameLayout {
     ///   3. Independent O(N) re-derivation of `lower_bound_bytes` and `relaxed_lower_bound_bytes`
     ///      from the claimed witness state IDs (`ptr_witness_state_id`, `nonptr_witness_state_id`,
     ///      `relaxed_witness_state_id`), rejecting any tampered lower bound or forged `OptimalWithin`.
-    pub pure fn verify_packed_layout(self) Bool {
+    pub pure fn verify_packed_layout(self) Bool
+        ensures !result || (self.naive_bytes >= 0 && self.total_bytes <= self.naive_bytes)
+    {
         if !self.verify_invariants() {
             return false
         }
@@ -746,8 +687,8 @@ impl CoroFrameLayout {
             || rel_sum > 800000000 {
             return false
         }
-        let expected_lb = coro_partitioned_lower_bound(self.header_bytes, ptr_sum, np_sum, self.frame_align)
-        let expected_rel_lb = coro_relaxed_lower_bound(self.header_bytes, rel_sum, self.frame_align)
+        let expected_lb = coro_part_lb_checked(self.header_bytes, ptr_sum, np_sum, self.frame_align)
+        let expected_rel_lb = coro_rel_lb_checked(self.header_bytes, rel_sum, self.frame_align)
         if cert.lower_bound_bytes != expected_lb || cert.relaxed_lower_bound_bytes != expected_rel_lb {
             return false
         }
@@ -793,7 +734,10 @@ impl CoroFrameLayout {
 
     /// Verifies full packed-layout invariants, optimality certificate AND complete spill/stack
     /// partition coverage against `f` + `liveness`.
-    pub pure fn verify_against_liveness(self, f CoroMirFn, liveness LivenessResult) Bool {
+    pub pure fn verify_against_liveness(self, f CoroMirFn, liveness LivenessResult) Bool
+        ensures !result
+        || (len(liveness.live_state_masks) == len(f.vals) && len(self.slots) == len(liveness.spilled_val_ids))
+    {
         if !self.verify_packed_layout() {
             return false
         }
@@ -893,7 +837,12 @@ impl CoroMirFn {
         header_bytes Int,
         frame_align Int,
         reverse_tie_break Bool,
-    ) Result[CoroFrameLayout, Text] {
+    ) Result[CoroFrameLayout, Text]
+        ensures match result {
+        Ok(lay) => lay.header_bytes >= 0 && lay.total_bytes >= 0 && lay.frame_align == frame_align
+        Err(_) => true
+    }
+    {
         let f = self
         discard f.validate_cfg()?
         if header_bytes < 0 || header_bytes > CORO_MAX_HEADER_BYTES {
@@ -991,8 +940,15 @@ impl CoroMirFn {
         var nonptr_vals List[(Int, CoroVal, Int)] = []
         var any_self_ref = false
 
+        let vals = f.vals
         for _, vid in liveness.spilled_val_ids {
-            let v = f.vals[vid]
+            if vid < 0 {
+                return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds")
+            }
+            if vid >= len(vals) {
+                return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds")
+            }
+            let v = vals[vid]
             let mask = liveness.mask_of(vid)
             if liveness.fallback_sequential {
                 if mask != CORO_FALLBACK_STATE_MASK {
@@ -1062,11 +1018,12 @@ impl CoroMirFn {
             ptr_res.grp_cnt,
             reverse_tie_break,
         )?
-        if np_res.end_off < 0 || np_res.end_off > CORO_MAX_FRAME_BYTES - frame_align {
+        let np_end = np_res.end_off
+        if np_end < 0 || np_end > CORO_MAX_FRAME_BYTES || np_end > CORO_MAX_FRAME_BYTES - frame_align {
             return Err(f"coroutine `{f.name}` aligned total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
         }
         var final_ptrdata = ptrdata_bytes
-        var final_total = coro_align_up(np_res.end_off, frame_align)
+        var final_total = coro_align_up_checked(np_end, frame_align)
         var slots List[PackedSlot] = []
         for _, sl in ptr_res.slots {
             slots.push(sl)
@@ -1099,11 +1056,13 @@ impl CoroMirFn {
                 base_ptr.grp_cnt,
                 false,
             )?
-            if base_np.end_off < 0 || base_np.end_off > CORO_MAX_FRAME_BYTES - frame_align {
+            let base_np_end = base_np.end_off
+            if base_np_end < 0 || base_np_end > CORO_MAX_FRAME_BYTES
+                || base_np_end > CORO_MAX_FRAME_BYTES - frame_align {
                 return Err(f"coroutine `{f.name}` baseline total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
             }
             final_ptrdata = base_ptrdata
-            final_total = coro_align_up(base_np.end_off, frame_align)
+            final_total = coro_align_up_checked(base_np_end, frame_align)
             slots = []
             for _, sl in base_ptr.slots {
                 slots.push(sl)
@@ -1131,7 +1090,9 @@ impl CoroMirFn {
             var lb_overflow = false
 
             var st = 0
-            while st < liveness.suspend_state_count && st < CORO_MAX_SUSPEND_STATES {
+            while st < liveness.suspend_state_count && st < CORO_MAX_SUSPEND_STATES
+                invariant st >= 0
+            {
                 let sbit = coro_state_bit(st)
                 var offs List[Int] = []
                 var ptr_sum = 0
@@ -1177,6 +1138,8 @@ impl CoroMirFn {
             }
 
             if lb_overflow
+                || safe_hdr < 0
+                || safe_hdr > CORO_MAX_HEADER_BYTES
                 || max_ptr_sum < 0
                 || max_ptr_sum > 400000000
                 || max_np_sum < 0
@@ -1191,8 +1154,8 @@ impl CoroMirFn {
                     final_total,
                 )
             } else {
-                lb_bytes = coro_partitioned_lower_bound(safe_hdr, max_ptr_sum, max_np_sum, frame_align)
-                rel_lb_bytes = coro_relaxed_lower_bound(safe_hdr, max_tot_sum, frame_align)
+                lb_bytes = coro_part_lb_checked(safe_hdr, max_ptr_sum, max_np_sum, frame_align)
+                rel_lb_bytes = coro_rel_lb_checked(safe_hdr, max_tot_sum, frame_align)
                 primary_witness = if np_witness >= 0 && ptr_witness < 0 {
                     np_witness
                 } else if ptr_witness >= 0 && np_witness < 0 {
@@ -1233,7 +1196,13 @@ impl CoroMirFn {
 
         let savings = if naive_bytes > 0 && naive_bytes <= CORO_MAX_FRAME_BYTES && final_total >= 0
             && final_total <= naive_bytes {
-            coro_frame_savings_pct(naive_bytes, final_total)
+            let safe_nb = naive_bytes
+            let safe_ft = final_total
+            if safe_nb > 0 && safe_nb <= 1000000000 && safe_ft >= 0 && safe_ft <= safe_nb {
+                coro_frame_savings_pct(safe_nb, safe_ft)
+            } else {
+                0
+            }
         } else {
             0
         }
@@ -1241,6 +1210,9 @@ impl CoroMirFn {
         let model = if f.is_push_mvs { CoroModel.MvsPushBased } else { CoroModel.PullBased }
         let try_sync = movable && final_total <= 4096
 
+        if safe_hdr < 0 || final_total < 0 {
+            return Err(f"coroutine `{f.name}` negative frame size")
+        }
         let layout = CoroFrameLayout {
             fn_name = f.name,
             model,
@@ -1275,8 +1247,17 @@ impl CoroMirFn {
         liveness LivenessResult,
         header_bytes Int,
         frame_align Int,
-    ) Result[CoroFrameLayout, Text] {
-        self.pack_frame_aligned_ordered(liveness, header_bytes, frame_align, false)
+    ) Result[CoroFrameLayout, Text]
+        ensures match result {
+        Ok(lay) => lay.header_bytes >= 0 && lay.total_bytes >= 0 && lay.frame_align == frame_align
+        Err(_) => true
+    }
+    {
+        let lay = self.pack_frame_aligned_ordered(liveness, header_bytes, frame_align, false)?
+        if lay.header_bytes < 0 || lay.total_bytes < 0 || lay.frame_align != frame_align {
+            return Err("coro frame alignment invariant violated")
+        }
+        Ok(lay)
     }
 
     /// Equivalent alternative deterministic 2D byte-interval frame packer (`coro_kit.pack_v2_alt`:
@@ -1288,8 +1269,17 @@ impl CoroMirFn {
         liveness LivenessResult,
         header_bytes Int,
         frame_align Int,
-    ) Result[CoroFrameLayout, Text] {
-        self.pack_frame_aligned_ordered(liveness, header_bytes, frame_align, true)
+    ) Result[CoroFrameLayout, Text]
+        ensures match result {
+        Ok(lay) => lay.header_bytes >= 0 && lay.total_bytes >= 0 && lay.frame_align == frame_align
+        Err(_) => true
+    }
+    {
+        let lay = self.pack_frame_aligned_ordered(liveness, header_bytes, frame_align, true)?
+        if lay.header_bytes < 0 || lay.total_bytes < 0 || lay.frame_align != frame_align {
+            return Err("coro frame alignment invariant violated")
+        }
+        Ok(lay)
     }
 
     /// Backwards-compatible default 8-byte aligned frame packer.
@@ -1297,8 +1287,17 @@ impl CoroMirFn {
         self,
         liveness LivenessResult,
         header_bytes Int,
-    ) Result[CoroFrameLayout, Text] {
-        self.pack_frame_aligned(liveness, header_bytes, 8)
+    ) Result[CoroFrameLayout, Text]
+        ensures match result {
+        Ok(lay) => lay.header_bytes >= 0 && lay.total_bytes >= 0 && lay.frame_align == 8
+        Err(_) => true
+    }
+    {
+        let lay = self.pack_frame_aligned(liveness, header_bytes, 8)?
+        if lay.header_bytes < 0 || lay.total_bytes < 0 || lay.frame_align != 8 {
+            return Err("coro frame alignment invariant violated")
+        }
+        Ok(lay)
     }
 
     /// Complete fail-closed coroutine frame pipeline with configurable `frame_align` (`8 | 16 | 32 | 64`):
@@ -1307,15 +1306,33 @@ impl CoroMirFn {
         self,
         header_bytes Int,
         frame_align Int,
-    ) Result[CoroFrameLayout, Text] {
+    ) Result[CoroFrameLayout, Text]
+        ensures match result {
+        Ok(lay) => lay.header_bytes >= 0 && lay.total_bytes >= 0 && lay.frame_align == frame_align
+        Err(_) => true
+    }
+    {
         discard self.validate_cfg()?
         let liveness = self.compute_liveness()?
-        self.pack_frame_aligned(liveness, header_bytes, frame_align)
+        let lay = self.pack_frame_aligned(liveness, header_bytes, frame_align)?
+        if lay.header_bytes < 0 || lay.total_bytes < 0 || lay.frame_align != frame_align {
+            return Err("coro frame alignment invariant violated")
+        }
+        Ok(lay)
     }
 
     /// Complete fail-closed coroutine frame pipeline (default 8-byte alignment):
     /// `self.validate_cfg() -> self.compute_liveness() -> self.pack_frame(...) -> verify_against_liveness()`.
-    pub pure fn compile_frame(self, header_bytes Int) Result[CoroFrameLayout, Text] {
-        self.compile_frame_aligned(header_bytes, 8)
+    pub pure fn compile_frame(self, header_bytes Int) Result[CoroFrameLayout, Text]
+        ensures match result {
+        Ok(lay) => lay.header_bytes >= 0 && lay.total_bytes >= 0 && lay.frame_align == 8
+        Err(_) => true
+    }
+    {
+        let lay = self.compile_frame_aligned(header_bytes, 8)?
+        if lay.header_bytes < 0 || lay.total_bytes < 0 || lay.frame_align != 8 {
+            return Err("coro frame alignment invariant violated")
+        }
+        Ok(lay)
     }
 }

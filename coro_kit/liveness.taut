@@ -53,7 +53,9 @@ impl CoroVal {
         }
     }
 
-    pub pure fn with_use(self, seg_id Int) CoroVal {
+    pub pure fn with_use(self, seg_id Int) CoroVal
+        ensures result.id == self.id && len(result.use_segs) > 0
+    {
         var uses = self.use_segs
         uses.push(seg_id)
         CoroVal {
@@ -119,7 +121,9 @@ impl CfgSegment {
         }
     }
 
-    pub pure fn with_succ(self, succ_id Int) CfgSegment {
+    pub pure fn with_succ(self, succ_id Int) CfgSegment
+        ensures result.id == self.id && len(result.succs) > 0
+    {
         var next = self.succs
         next.push(succ_id)
         CfgSegment {
@@ -149,12 +153,14 @@ pub record LivenessResult {
 }
 
 impl LivenessResult {
-    pub pure fn mask_of(self, val_idx Int) Int {
+    pub pure fn mask_of(self, val_idx Int) Int
+        ensures (val_idx >= 0 && val_idx < len(self.live_state_masks)) || result == 0
+    {
+        var m = 0
         if val_idx >= 0 && val_idx < len(self.live_state_masks) {
-            self.live_state_masks[val_idx]
-        } else {
-            0
+            m = self.live_state_masks[val_idx]
         }
+        m
     }
 
     /// Returns the single-state bitmask for `entry_state_id` (`1 << entry_state_id`), or `0` if
@@ -168,7 +174,9 @@ impl LivenessResult {
     }
 
     /// Returns `true` iff `val_idx` is live at the coroutine entry state (`entry_state_id`).
-    pub pure fn is_entry_live(self, val_idx Int) Bool {
+    pub pure fn is_entry_live(self, val_idx Int) Bool
+        ensures self.entry_state_id >= 0 || !result
+    {
         if self.entry_state_id < 0 {
             return false
         }
@@ -222,12 +230,16 @@ impl CoroMirFn {
     }
 
     /// Enables explicit entry-state modeling at `state 0` (constructor-written params live until first `poll`).
-    pub fn enable_entry_state(inout self) {
+    pub fn enable_entry_state(inout self)
+        ensures self.entry_state_id == 0
+    {
         self.entry_state_id = 0
     }
 
     /// Sets explicit entry-state ID (`-1` disables legacy-compatible entry state; `>= 0` enables it).
-    pub fn set_entry_state(inout self, state_id Int) {
+    pub fn set_entry_state(inout self, state_id Int)
+        ensures self.entry_state_id == state_id
+    {
         self.entry_state_id = state_id
     }
 
@@ -244,7 +256,9 @@ impl CoroMirFn {
     }
 
     /// Adds a constructor-written entry parameter, automatically enabling `entry_state_id = 0` if unset.
-    pub fn add_entry_param(inout self, val CoroVal) Int {
+    pub fn add_entry_param(inout self, val CoroVal) Int
+        ensures result >= 0 && self.entry_state_id >= 0
+    {
         if self.entry_state_id < 0 {
             self.entry_state_id = 0
         }
@@ -253,13 +267,22 @@ impl CoroMirFn {
         id
     }
 
-    pub fn set_pinned_borrow(inout self, pinned Bool) {
+    pub fn set_pinned_borrow(inout self, pinned Bool)
+        ensures self.entry_state_id == old(self.entry_state_id)
+    {
         self.has_pinned_borrow = pinned
     }
 
     /// Validates CFG segment ID uniqueness, successor/def/use references, entry-state consistency,
     /// suspend state domain `[0, CORO_MAX_SEGMENTS)`, and value size/alignment domains fail-closed.
-    pub pure fn validate_cfg(self) Result[Bool, Text] {
+    pub pure fn validate_cfg(self) Result[Bool, Text]
+        ensures match result {
+        Ok(_) => len(self.segments) <= CORO_MAX_SEGMENTS
+            && self.entry_state_id >= -1
+            && self.entry_state_id < CORO_MAX_SEGMENTS
+        Err(_) => true
+    }
+    {
         let nsegs = len(self.segments)
         if nsegs > CORO_MAX_SEGMENTS {
             return Err(f"coroutine `{self.name}` has {nsegs} CFG segments (exceeds limit {CORO_MAX_SEGMENTS})")
@@ -352,7 +375,12 @@ impl CoroMirFn {
     /// - When `suspend_state_count > CORO_MAX_SUSPEND_STATES` (60), cleanly sets `fallback_sequential = true`
     ///   and marks every value crossing >= 1 suspend point (or entry param) with `CORO_FALLBACK_STATE_MASK`
     ///   so `pack_frame` emits conservative sequential non-overlapping slots without truncating bitmasks.
-    pub pure fn compute_liveness(self) Result[LivenessResult, Text] {
+    pub pure fn compute_liveness(self) Result[LivenessResult, Text]
+        ensures match result {
+        Ok(lr) => lr.suspend_state_count >= 0 && lr.entry_state_id == self.entry_state_id
+        Err(_) => true
+    }
+    {
         let nsegs = len(self.segments)
         if nsegs > CORO_MAX_SEGMENTS {
             return Err(f"coroutine `{self.name}` exceeds max CFG segments ({nsegs} > {CORO_MAX_SEGMENTS})")
@@ -400,7 +428,9 @@ impl CoroMirFn {
         // Build exact predecessor adjacency lists `preds[succ_idx].push(pred_idx)` using mapped IDs.
         var preds List[List[Int]] = []
         var pi = 0
-        while pi < nsegs {
+        while pi < nsegs
+            invariant pi >= 0
+        {
             preds.push([])
             pi += 1
         }
@@ -414,8 +444,10 @@ impl CoroMirFn {
                         )
                     }
                 }
-                if succ_idx >= 0 && succ_idx < len(preds) {
-                    preds[succ_idx].push(bi)
+                if succ_idx >= 0 {
+                    if succ_idx < len(preds) {
+                        preds[succ_idx].push(bi)
+                    }
                 }
             }
         }
@@ -453,16 +485,22 @@ impl CoroMirFn {
                         )
                     }
                 }
-                if u_idx >= 0 && u_idx < nsegs && u_idx != def_idx && !live_in[u_idx] {
-                    live_in[u_idx] = true
-                    worklist.push(u_idx)
+                if u_idx >= 0 {
+                    if u_idx < len(live_in) {
+                        if u_idx != def_idx && !live_in[u_idx] {
+                            live_in[u_idx] = true
+                            worklist.push(u_idx)
+                        }
+                    }
                 }
             }
 
             // O(V + E) predecessor worklist propagation: every node enters `worklist` at most once.
             var q_head = 0
             let max_pops = if nsegs < CORO_MAX_SEGMENTS { nsegs + 1 } else { CORO_MAX_SEGMENTS + 1 }
-            while q_head < len(worklist) {
+            while q_head < len(worklist)
+                invariant q_head >= 0
+            {
                 if q_head >= max_pops {
                     return Err(
                         f"coroutine `{self.name}` liveness worklist exceeded convergence budget for value `{v.name}`"
@@ -473,11 +511,15 @@ impl CoroMirFn {
                 if cur >= 0 && cur < len(preds) {
                     let cur_preds = preds[cur]
                     for _, pred_idx in cur_preds {
-                        if pred_idx >= 0 && pred_idx < nsegs {
-                            live_out[pred_idx] = true
-                            if pred_idx != def_idx && !live_in[pred_idx] {
-                                live_in[pred_idx] = true
-                                worklist.push(pred_idx)
+                        if pred_idx >= 0 {
+                            if pred_idx < len(live_out) {
+                                live_out[pred_idx] = true
+                            }
+                            if pred_idx < len(live_in) {
+                                if pred_idx != def_idx && !live_in[pred_idx] {
+                                    live_in[pred_idx] = true
+                                    worklist.push(pred_idx)
+                                }
                             }
                         }
                     }
@@ -490,7 +532,7 @@ impl CoroMirFn {
             if fallback_seq {
                 var crosses_suspend = v.is_entry_param
                 for k, seg in self.segments {
-                    if seg.ends_with_suspend && live_out[k] {
+                    if seg.ends_with_suspend && k >= 0 && k < len(live_out) && live_out[k] {
                         crosses_suspend = true
                         break
                     }
@@ -511,7 +553,7 @@ impl CoroMirFn {
                     0
                 }
                 for k, seg in self.segments {
-                    if seg.ends_with_suspend && live_out[k] {
+                    if seg.ends_with_suspend && k >= 0 && k < len(live_out) && live_out[k] {
                         let st_id = seg.suspend_state_id
                         if st_id >= 0 && st_id < CORO_MAX_SUSPEND_STATES {
                             mask = mask | coro_state_bit(st_id)

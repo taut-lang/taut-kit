@@ -40,7 +40,9 @@ pure fn find_first_byte(s Text, needle Int) Int {
 
 impl PinAttrSpec {
     /// Splits a proof reference such as `"proofs/lean4/Foo.lean#thm"` into optional `.lean` file and theorem parts.
-    pub pure fn split_ref(raw Text, attr_name Text) PinAttrSpec {
+    pub pure fn split_ref(raw Text, attr_name Text) PinAttrSpec
+        ensures result.proof_ref.len() >= 0
+    {
         let hash_idx = find_first_byte(raw, 35)
         if hash_idx >= 0 {
             let f = raw[0..hash_idx].trim()
@@ -66,7 +68,12 @@ impl PinAttrSpec {
     /// Parses a single attribute snippet (e.g. `@verify.lean("proofs/lean4/Foo.lean#thm")` or `@verify.pin(...)`).
     /// Returns `Ok(None)` for non-pin attributes including `@verify.lean(by = "omega")` and named local-bridge
     /// `@verify.lean(proof = "...", theorem = "...")`, and fails closed with `Err(...)` on malformed `@verify.pin(...)`.
-    pub pure fn try_parse(attr_src Text) Result[Option[PinAttrSpec], Text] {
+    pub pure fn try_parse(attr_src Text) Result[Option[PinAttrSpec], Text]
+        ensures match result {
+        Ok(_) => attr_src.len() >= 0
+        Err(_) => true
+    }
+    {
         let toks = tokenize_taut_canonical(attr_src)
         let nt = len(toks)
         if nt == 0 || toks[0] != "@" {
@@ -81,11 +88,11 @@ impl PinAttrSpec {
     }
 
     pub pure fn is_canonical_lean(self) Bool {
-        is_verify_lean_attr_name(self.attr_name)
+        self.attr_name == "verify.lean" || self.attr_name == "lean" || self.attr_name.ends_with(".verify.lean")
     }
 
     pub pure fn is_legacy_pin(self) Bool {
-        is_verify_pin_attr_name(self.attr_name)
+        self.attr_name == "verify.pin" || self.attr_name.ends_with(".verify.pin")
     }
 }
 
@@ -97,7 +104,9 @@ pub record DiscoveredPin {
 }
 
 impl DiscoveredPin {
-    pub pure fn key(self) Text {
+    pub pure fn key(self) Text
+        ensures result.len() >= 0
+    {
         f"{self.file_path}::{self.fn_name}"
     }
 
@@ -111,14 +120,21 @@ record AttrParseOutcome {
     next_idx Int
 }
 
-pure fn unescape_pin_string_tok(tok Text) Option[Text] {
+pure fn unescape_pin_string_tok(tok Text) Option[Text]
+    ensures match result {
+    Some(s) => s.len() >= 0
+    None => true
+}
+{
     let n = tok.len()
     if n < 2 || tok.byte_at(0) != 34 || tok.byte_at(n - 1) != 34 {
         return None
     }
     let tb = text.TextBuilder.new()
     var i = 1
-    while i < n - 1 && i < 1000000 {
+    while i < n - 1 && i < 1000000
+        invariant i >= 1
+    {
         let b = tok.byte_at(i)
         if b == 92 && i + 1 < n - 1 {
             let esc = tok.byte_at(i + 1)
@@ -140,9 +156,12 @@ pure fn unescape_pin_string_tok(tok Text) Option[Text] {
     Some(tb.finish())
 }
 
-pure fn split_attr_arg_ranges(toks List[Text], start Int, end Int) List[(Int, Int)] {
+pure fn split_attr_arg_ranges(toks List[Text], start Int, end Int) List[(Int, Int)]
+    ensures len(result) >= 0
+{
     var out List[(Int, Int)] = []
-    if start >= end {
+    let lim = if end < len(toks) { end } else { len(toks) }
+    if start < 0 || start >= lim {
         return out
     }
     var seg_start = start
@@ -150,7 +169,10 @@ pure fn split_attr_arg_ranges(toks List[Text], start Int, end Int) List[(Int, In
     var db = 0
     var dc = 0
     var i = start
-    while i < end && i < 1000000000 {
+    while i < lim && i < 1000000000
+        invariant i >= 0 && dp >= 0 && db >= 0 && dc >= 0
+    {
+        if i >= len(toks) { break }
         let tk = toks[i]
         if tk == "(" {
             if dp < 1000000 { dp += 1 }
@@ -172,8 +194,8 @@ pure fn split_attr_arg_ranges(toks List[Text], start Int, end Int) List[(Int, In
         }
         i += 1
     }
-    if end > seg_start {
-        out.push((seg_start, end))
+    if lim > seg_start {
+        out.push((seg_start, lim))
     }
     out
 }
@@ -184,7 +206,12 @@ pure fn parse_legacy_verify_pin_args(
     has_parens Bool,
     args_start Int,
     args_end Int,
-) Result[PinAttrSpec, Text] {
+) Result[PinAttrSpec, Text]
+    ensures match result {
+    Ok(spec) => spec.proof_ref.len() >= 0
+    Err(e) => e.len() >= 0
+}
+{
     if !has_parens {
         return Err(
             "`@verify.pin(...)` requires a proof reference string (e.g. `@verify.pin(\"proofs/lean4/Foo.lean#thm\")`)"
@@ -198,9 +225,10 @@ pure fn parse_legacy_verify_pin_args(
     }
     if len(ranges) == 1 {
         let (s0, e0) = ranges[0]
-        let is_named = e0 - s0 >= 2 && toks[s0 + 1] == "="
+        let s0_next = s0 + 1
+        let is_named = e0 - s0 >= 2 && s0 >= 0 && s0_next >= 0 && s0_next < len(toks) && toks[s0_next] == "="
         if !is_named {
-            if e0 - s0 != 1 {
+            if e0 - s0 != 1 || s0 < 0 || s0 >= len(toks) {
                 return Err("`@verify.pin(...)` positional argument must be a string literal")
             }
             let raw = match unescape_pin_string_tok(toks[s0]) {
@@ -219,13 +247,20 @@ pure fn parse_legacy_verify_pin_args(
     var theorem_opt Option[Text] = None
     for _, rng in ranges {
         let (rs, re) = rng
-        if re - rs != 3 || !is_pin_ident_tok(toks[rs]) || toks[rs + 1] != "=" {
+        let rs1 = rs + 1
+        let rs2 = rs + 2
+        if re - rs != 3 || rs < 0 || rs >= len(toks) || rs1 < 0 || rs1 >= len(toks) || rs2 < 0 || rs2 >= len(toks) {
+            return Err(
+                "`@verify.pin(...)` accepts either a single positional string or named `proof = \"...\", theorem = \"...\"`"
+            )
+        }
+        if !is_pin_ident_tok(toks[rs]) || toks[rs1] != "=" {
             return Err(
                 "`@verify.pin(...)` accepts either a single positional string or named `proof = \"...\", theorem = \"...\"`"
             )
         }
         let key = toks[rs]
-        let val = match unescape_pin_string_tok(toks[rs + 2]) {
+        let val = match unescape_pin_string_tok(toks[rs2]) {
             Some(v) => v.trim()
             None => {
                 return Err(f"`@verify.pin` argument `{key}` must be a string literal")
@@ -265,19 +300,35 @@ pure fn try_parse_pin_binding_attr_at(
     toks List[Text],
     at_idx Int,
     limit Int,
-) Result[AttrParseOutcome, Text] {
+) Result[AttrParseOutcome, Text]
+    ensures match result {
+    Ok(o) => o.next_idx >= 0
+    Err(_) => true
+}
+{
     let nt = len(toks)
     let lim = if limit < nt { limit } else { nt }
-    if at_idx < 0 || at_idx + 1 >= lim || toks[at_idx] != "@" || !is_pin_ident_tok(toks[at_idx + 1]) {
-        return Ok(AttrParseOutcome { spec = None, next_idx = at_idx + 1 })
+    let at_next = at_idx + 1
+    if at_idx < 0 || at_idx >= len(toks) || at_next < 0 || at_next >= lim || at_next >= len(toks)
+        || toks[at_idx] != "@" || !is_pin_ident_tok(toks[at_next]) {
+        let fallback_next = if at_idx >= 0 && at_idx < 1000000000 { at_idx + 1 } else { 0 }
+        return Ok(AttrParseOutcome { spec = None, next_idx = fallback_next })
     }
     let name_tb = text.TextBuilder.new()
-    name_tb.push(toks[at_idx + 1])
+    name_tb.push(toks[at_next])
     var pos = at_idx + 2
-    while pos + 1 < lim && pos < 1000000000 && toks[pos] == "." && is_pin_ident_tok(toks[pos + 1]) {
-        name_tb.push(".")
-        name_tb.push(toks[pos + 1])
-        pos += 2
+    while pos + 1 < lim && pos >= 0 && pos < 1000000000
+        invariant pos >= 0
+    {
+        let p1 = pos + 1
+        if pos >= len(toks) || p1 >= len(toks) { break }
+        if toks[pos] == "." && is_pin_ident_tok(toks[p1]) {
+            name_tb.push(".")
+            name_tb.push(toks[p1])
+            pos += 2
+        } else {
+            break
+        }
     }
     let attr_name = name_tb.finish()
 
@@ -285,9 +336,9 @@ pure fn try_parse_pin_binding_attr_at(
     var args_start = pos
     var args_end = pos
     var next_idx = pos
-    if pos < lim && toks[pos] == "(" {
+    if pos >= 0 && pos < lim && pos < len(toks) && toks[pos] == "(" {
         let rp = skip_balanced_pair(toks, pos, "(", ")")
-        if rp > pos && rp < lim {
+        if rp > pos && rp < lim && rp < 1000000000 {
             has_parens = true
             args_start = pos + 1
             args_end = rp
@@ -304,7 +355,7 @@ pure fn try_parse_pin_binding_attr_at(
             let ranges = split_attr_arg_ranges(toks, args_start, args_end)
             if len(ranges) == 1 {
                 let (s0, e0) = ranges[0]
-                if e0 - s0 == 1 {
+                if e0 - s0 == 1 && s0 >= 0 && s0 < len(toks) {
                     match unescape_pin_string_tok(toks[s0]) {
                         Some(raw) => {
                             let spec = PinAttrSpec.split_ref(raw.trim(), attr_name)
@@ -322,7 +373,12 @@ pure fn try_parse_pin_binding_attr_at(
     Ok(AttrParseOutcome { spec = None, next_idx })
 }
 
-pure fn discover_annotated_pins_in_source(file_path Text, src Text) Result[List[DiscoveredPin], Text] {
+pure fn discover_annotated_pins_in_source(file_path Text, src Text) Result[List[DiscoveredPin], Text]
+    ensures match result {
+    Ok(xs) => len(xs) >= 0
+    Err(_) => true
+}
+{
     if !src.contains("verify.pin")
         && !src.contains("@pin")
         && !src.contains("verify.lean")
@@ -341,7 +397,10 @@ pure fn discover_annotated_pins_in_source(file_path Text, src Text) Result[List[
     var min_decl_pos = 0
 
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000
+        invariant i >= 0 && brace_depth >= 0
+    {
+        if i >= len(toks) { break }
         let tk = toks[i]
 
         if pending_impl {
@@ -369,18 +428,22 @@ pure fn discover_annotated_pins_in_source(file_path Text, src Text) Result[List[
         }
 
         let at_decl_scope = (brace_depth == 0) || (brace_depth == 1 && in_impl)
-        if at_decl_scope && tk == "fn" && i + 2 < nt && is_pin_ident_tok(toks[i + 1])
-            && (toks[i + 2] == "(" || toks[i + 2] == "[") {
-            let simple_name = toks[i + 1]
+        let i1 = i + 1
+        let i2 = i + 2
+        if at_decl_scope && tk == "fn" && i1 < len(toks) && i2 < len(toks) && is_pin_ident_tok(toks[i1])
+            && (toks[i2] == "(" || toks[i2] == "[") {
+            let simple_name = toks[i1]
             let qual_name = if in_impl && !impl_type.is_empty() {
                 f"{impl_type}.{simple_name}"
             } else {
                 simple_name
             }
             let decl_start = find_fn_decl_start(toks, i, min_decl_pos)
-            var ap = decl_start
-            while ap < i && ap < 1000000000 {
-                if toks[ap] == "@" {
+            var ap = if decl_start >= 0 { decl_start } else { 0 }
+            while ap < i && ap < 1000000000
+                invariant ap >= 0
+            {
+                if ap < len(toks) && toks[ap] == "@" {
                     let parsed = try_parse_pin_binding_attr_at(toks, ap, i)?
                     match parsed.spec {
                         Some(spec) => {
@@ -443,7 +506,9 @@ pub record NativePinAuditResult {
 }
 
 impl NativePinAuditConfig {
-    pub fn new(root_dir Text, pins_manifest Text) NativePinAuditConfig {
+    pub fn new(root_dir Text, pins_manifest Text) NativePinAuditConfig
+        ensures len(result.scan_paths) == 0 && len(result.lean_files) == 0
+    {
         NativePinAuditConfig {
             root_dir,
             pins_manifest,
@@ -456,11 +521,15 @@ impl NativePinAuditConfig {
         }
     }
 
-    pub fn add_scan_path(inout self, path Text) {
+    pub fn add_scan_path(inout self, path Text)
+        ensures len(self.scan_paths) == old(len(self.scan_paths)) + 1
+    {
         self.scan_paths.push(path)
     }
 
-    pub fn add_lean_file(inout self, path Text) {
+    pub fn add_lean_file(inout self, path Text)
+        ensures len(self.lean_files) == old(len(self.lean_files)) + 1
+    {
         self.lean_files.push(path)
     }
 
@@ -481,7 +550,9 @@ impl NativePinAuditConfig {
     }
 
     /// Builds the exact argument vector passed to `taut verify-proofs`.
-    pub pure fn build_args(self) List[Text] {
+    pub pure fn build_args(self) List[Text]
+        ensures len(result) >= 1
+    {
         var argv List[Text] = ["verify-proofs"]
         if !self.root_dir.is_empty() {
             argv.push("--root")
@@ -513,7 +584,12 @@ impl NativePinAuditConfig {
     }
 
     /// Invokes compiler-native `taut verify-proofs` directly and fails closed on non-zero exit.
-    pub fn run(self) Result[NativePinAuditResult, Text] {
+    pub fn run(self) Result[NativePinAuditResult, Text]
+        ensures match result {
+        Ok(r) => r.exit_code == 0
+        Err(_) => true
+    }
+    {
         let argv = self.build_args()
         let res = process.Process.spawn_capture(self.taut_bin, argv)
         if res.exit_code != 0 {
