@@ -49,6 +49,8 @@ pub fn main() Int {
     manifest.add("kova_sdk/kernels.taut", "kova_abi_compatible", "Lean4:DirectExport+LibKovaAbi")
     manifest.add("kova_sdk/kernels.taut", "kbc_pack_u16_pair", "Lean4:DirectExport+KbcPack")
     manifest.add("kova_sdk/kernels.taut", "kbc_is_terminator_op", "Lean4:DirectExport+KbcTerm")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_atomic_ord", "Lean4:DirectExport+KbcAtomicCas")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_atomic_cas_ty", "Lean4:DirectExport+KbcAtomicCas")
     manifest.add("kova_sdk/kernels.taut", "kbc_module_min_bytes", "Lean4:DirectExport+KbcHeader")
     manifest.add("kova_sdk/kernels.taut", "kjit_meta_header_valid", "Lean4:DirectExport+KjitMeta")
 

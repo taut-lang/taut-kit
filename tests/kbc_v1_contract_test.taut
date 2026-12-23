@@ -13,8 +13,9 @@
 //   4. Drop-in selective-import compatibility and type identity through the thin `kova_kbc` shim.
 
 import kova_kbc.{
-    K_FLAG_CALL_SWIFTSELF, K_FLAG_WRAP, K_INTRIN_V128_USUM_U8_I64, K_OP_ADD, K_OP_CALL, K_TY_I64, KbcBuilder, KbcInst,
-    KbcModuleBuilder, KbcStreamBuf, MK_A0_A1_VID,
+    K_FLAG_CALL_SWIFTSELF, K_FLAG_NONE, K_FLAG_WRAP, K_INTRIN_V128_USUM_U8_I64, K_OP_ADD, K_OP_ATOMIC_CAS, K_OP_CALL,
+    K_ORD_SEQ_CST, K_TY_I64, K_TY_PTR, KbcBuilder, KbcInst, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf,
+    MK_A0_A1_VID, MK_ATOMIC_CAS,
 }
 import kova_sdk
 import std.crypto
@@ -359,5 +360,165 @@ fn test_kbc_v1_k5_swiftself_and_v128_usum_u8_i64_contract() {
     match bad_ind.encode_single_fn("bad_mod") {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("call_indirect.swiftself") }
+    }
+}
+
+/// Builds the exact golden wire bytes of `module "golden_cas" { fn cas_i64(ptr, i64, i64) -> i64 }`
+/// directly via `KbcStreamBuf` to cross-check `KbcBuilder.emit_atomic_cas` byte-for-byte.
+pure fn build_golden_atomic_cas_via_stream_buf() Bytes {
+    var s = KbcStreamBuf.new(256)
+    s.push_header(kova_sdk.KBC_FLAG_EXT_META, 1, "golden_cas")
+
+    // Function 0: `"cas_i64"`, cc = K_CC_C (1), 3 params (ptr, i64, i64), 1 ret (i64)
+    s.push_text_lp("cas_i64")
+    s.push_u32_le(kova_sdk.K_CC_C)
+    s.push_u32_le(3)
+    s.push_u16_le(K_TY_PTR)
+    s.push_u16_le(K_TY_I64)
+    s.push_u16_le(K_TY_I64)
+    s.push_u32_le(1)
+    s.push_u16_le(K_TY_I64)
+    // consts: 0
+    s.push_u32_le(0)
+    // arg_pool: 3 entries -> `[1, 2, 3]` (cas expected=v1, cas desired=v2, ret val=v3)
+    s.push_u32_le(3)
+    s.push_u32_le(1)
+    s.push_u32_le(2)
+    s.push_u32_le(3)
+    // blocks: 1 entry -> `(inst_start=0, inst_count=5, param_count=3, flags=0)`
+    s.push_u32_le(1)
+    s.push_block_header(0, 5, 3, 0)
+    // insts: 5 entries (80B)
+    s.push_u32_le(5)
+    // v0: param 0 (ptr, bb0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(K_TY_PTR, 0),
+        0,
+        0,
+    )
+    // v1: param 1 (i64, bb0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0),
+        1,
+        0,
+    )
+    // v2: param 2 (i64, bb0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0),
+        2,
+        0,
+    )
+    // v3: atomic_cas.seq_cst.i64 v0, pool[0]=v1, pool[1]=v2
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(K_OP_ATOMIC_CAS, K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(K_TY_I64, K_ORD_SEQ_CST),
+        0,
+        0,
+    )
+    // v4: ret pool[2..+1] (v3)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_RET, K_FLAG_NONE),
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_VOID, 0),
+        2,
+        1,
+    )
+
+    // DataBlob section: 0 blobs + extended metadata trailer
+    s.push_u32_le(0)
+    s.push_u32_le(0)
+    s.push_u32_le(kova_sdk.K_SYM_NONE)
+    s.push_u32_le(-1)
+    s.push_u32_le(0)
+    s.push_u32_le(0)
+    s.push_u32_le(0)
+    s.finish()
+}
+
+@test
+fn test_kbc_v1_atomic_cas_wire_contract_and_negative_controls() {
+    // 1. Enum tags, mnemonics, operand mode constant, and verified predicate kernels
+    assert MK_ATOMIC_CAS == 9 && kova_sdk.MK_ATOMIC_CAS == 9
+    assert KbcMemOrder.Relaxed.wire_ord() == 0 && KbcMemOrder.Relaxed.label() == "relaxed"
+    assert KbcMemOrder.Acquire.wire_ord() == 1 && KbcMemOrder.Acquire.label() == "acquire"
+    assert KbcMemOrder.Release.wire_ord() == 2 && KbcMemOrder.Release.label() == "release"
+    assert KbcMemOrder.AcqRel.wire_ord() == 3 && KbcMemOrder.AcqRel.label() == "acq_rel"
+    assert KbcMemOrder.SeqCst.wire_ord() == 4 && KbcMemOrder.SeqCst.label() == "seq_cst"
+    assert kova_sdk.kbc_is_atomic_ord(0) && kova_sdk.kbc_is_atomic_ord(4)
+    assert !kova_sdk.kbc_is_atomic_ord(-1) && !kova_sdk.kbc_is_atomic_ord(5)
+    assert kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_I8) && kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_I16)
+    assert kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_I32) && kova_sdk.kbc_is_atomic_cas_ty(K_TY_I64)
+    assert kova_sdk.kbc_is_atomic_cas_ty(K_TY_PTR) && kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_PTR_LOCAL)
+    assert !kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_VOID) && !kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_I1)
+    assert !kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_F32) && !kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_F64)
+    assert !kova_sdk.kbc_is_atomic_cas_ty(kova_sdk.K_TY_V128)
+
+    // 2. Byte-for-byte golden wire contract via `kova_kbc` shim & SSA view inspection
+    var fb = KbcBuilder.new("cas_i64", [K_TY_PTR, K_TY_I64, K_TY_I64], [K_TY_I64])
+    let old_v = fb.emit_atomic_cas_ord(KbcMemOrder.SeqCst, K_TY_I64, fb.param_vid(0), fb.param_vid(1), fb.param_vid(2))
+    assert old_v == 3 && !fb.has_errors()
+    fb.emit_ret1(old_v)
+    match fb.block_inst(0, 0) {
+        Some(ins) => {
+            assert (ins.op.as(Int)) == K_OP_ATOMIC_CAS
+            assert (ins.flags.as(Int)) == K_FLAG_NONE
+            assert (ins.ty.as(Int)) == K_TY_I64
+            assert (ins.extra.as(Int)) == K_ORD_SEQ_CST
+            assert (ins.a0.as(Int)) == 0
+            assert (ins.mode.as(Int)) == MK_ATOMIC_CAS
+            let pst = ins.a1.as(Int)
+            assert fb.pool_vid(pst) == 1 && fb.pool_vid(pst + 1) == 2
+        }
+        None => { assert false }
+    }
+    let encoded = match fb.encode_single_fn("golden_cas") {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let expected = build_golden_atomic_cas_via_stream_buf()
+    assert bytes_equal(encoded, expected)
+    assert kova_sdk.KbcHeaderInfo.validate(encoded).is_ok()
+
+    // 3. Fail-closed negative controls: wrong operand mode, invalid order/type, OOB pool, self-ref, undefined vreg
+    var bad_mode = KbcBuilder.new("bad_cas_mode", [K_TY_PTR, K_TY_I64, K_TY_I64], [K_TY_I64])
+    match bad_mode.try_emit(K_OP_ATOMIC_CAS, K_FLAG_NONE, K_TY_I64, K_ORD_SEQ_CST, 0, 0, MK_A0_A1_VID) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("requires MK_ATOMIC_CAS") }
+    }
+
+    var bad_ord = KbcBuilder.new("bad_cas_ord", [K_TY_PTR, K_TY_I64, K_TY_I64], [K_TY_I64])
+    assert bad_ord.emit_atomic_cas(5, K_TY_I64, 0, 1, 2) == -1 && bad_ord.has_errors()
+    assert bad_ord.encode_single_fn("bad").is_err()
+
+    var bad_ty = KbcBuilder.new("bad_cas_ty", [K_TY_PTR, kova_sdk.K_TY_F64, kova_sdk.K_TY_F64], [kova_sdk.K_TY_F64])
+    assert bad_ty.emit_atomic_cas(K_ORD_SEQ_CST, kova_sdk.K_TY_F64, 0, 1, 2) == -1 && bad_ty.has_errors()
+    assert bad_ty.encode_single_fn("bad").is_err()
+
+    var bad_pool = KbcBuilder.new("bad_cas_pool", [K_TY_PTR, K_TY_I64], [K_TY_I64])
+    discard bad_pool.push_pool([1])
+    match bad_pool.try_emit(K_OP_ATOMIC_CAS, K_FLAG_NONE, K_TY_I64, K_ORD_SEQ_CST, 0, 0, MK_ATOMIC_CAS) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("arg_pool") }
+    }
+
+    var bad_self = KbcBuilder.new("bad_cas_self", [K_TY_PTR, K_TY_I64], [K_TY_I64])
+    let next_id = bad_self.vreg_count()
+    let sp = bad_self.push_pool([1, next_id])
+    match bad_self.try_emit(K_OP_ATOMIC_CAS, K_FLAG_NONE, K_TY_I64, K_ORD_SEQ_CST, 0, sp, MK_ATOMIC_CAS) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("self-referential") }
+    }
+
+    var bad_undef = KbcBuilder.new("bad_cas_undef", [K_TY_PTR, K_TY_I64], [K_TY_I64])
+    let uv = bad_undef.emit_atomic_cas(K_ORD_SEQ_CST, K_TY_I64, 0, 1, 99)
+    bad_undef.emit_ret1(uv)
+    match bad_undef.encode_single_fn("bad") {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("KBC virtual register") }
     }
 }

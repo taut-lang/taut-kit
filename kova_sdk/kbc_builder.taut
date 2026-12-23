@@ -363,16 +363,42 @@ impl KbcBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
+        if op == K_OP_ATOMIC_CAS {
+            if !kbc_is_atomic_ord(extra) {
+                let msg = f"KBC emit failed in `{self.fn_name}`: invalid atomic_cas memory order {extra} (expected 0..=4)"
+                self.errors.push(msg)
+                return Err(msg)
+            }
+            if !kbc_is_atomic_cas_ty(ty) {
+                let msg = f"KBC emit failed in `{self.fn_name}`: invalid atomic_cas type {ty} (requires i8/i16/i32/i64 or ptr)"
+                self.errors.push(msg)
+                return Err(msg)
+            }
+            if a1 < 0 || a1 > len(self.pool_vids) || 2 > len(self.pool_vids) - a1 {
+                let msg = f"KBC emit failed in `{self.fn_name}`: atomic_cas arg_pool slice [{a1}..+2] out of bounds"
+                self.errors.push(msg)
+                return Err(msg)
+            }
+        }
         let vid = self.next_vid.id()
         if vid < 0 || vid >= 1000000000 {
             let msg = f"KBC emit failed in `{self.fn_name}`: vreg id overflow ({vid})"
             self.errors.push(msg)
             return Err(msg)
         }
-        if canonical_mk.match(MK_A0_VID | MK_BR | MK_CALL_IND | MK_SWITCH) && a0 == vid {
+        if canonical_mk.match(MK_A0_VID | MK_BR | MK_CALL_IND | MK_SWITCH | MK_ATOMIC_CAS) && a0 == vid {
             let msg = f"KBC emit failed in `{self.fn_name}`: self-referential operand v{a0}"
             self.errors.push(msg)
             return Err(msg)
+        }
+        if canonical_mk == MK_ATOMIC_CAS {
+            let exp_v = self.pool_vids[a1].as(Int)
+            let des_v = self.pool_vids[a1 + 1].as(Int)
+            if exp_v == vid || des_v == vid {
+                let msg = f"KBC emit failed in `{self.fn_name}`: self-referential atomic_cas operand (exp=v{exp_v}, des=v{des_v}, self=v{vid})"
+                self.errors.push(msg)
+                return Err(msg)
+            }
         }
         if canonical_mk == MK_A0_A1_VID && (a0 == vid || a1 == vid) {
             let msg = f"KBC emit failed in `{self.fn_name}`: self-referential operand (a0=v{a0}, a1=v{a1}, self=v{vid})"
@@ -492,6 +518,77 @@ impl KbcBuilder {
     /// Emits `OP_SYM_ADDR` yielding the address of function `fn_idx` (for indirect calls / vtables / `RelocRel32`).
     pub pure fn emit_sym_addr_fn(inout self, fn_idx Int) Int {
         self.emit(K_OP_SYM_ADDR, K_FLAG_NONE, K_TY_PTR, fn_idx, 1, 0, MK_RAW)
+    }
+
+    // --- Atomic Operations (`OP_ATOMIC_*`, `extra` = `K_ORD_*` 0..=4) ---
+    /// Emits `OP_ATOMIC_LOAD` (`atomic_load.<ord>.<ty> ptr`) returning the loaded value.
+    pub pure fn emit_atomic_load(inout self, ord Int, ty Int, ptr_vid Int) Int {
+        if !kbc_is_atomic_ord(ord) {
+            self.errors.push(f"KBC emit_atomic_load failed in `{self.fn_name}`: invalid memory order {ord}")
+            return -1
+        }
+        self.emit(K_OP_ATOMIC_LOAD, K_FLAG_NONE, ty, ord, ptr_vid, 0, MK_A0_VID)
+    }
+
+    /// Emits `OP_ATOMIC_STORE` (`atomic_store.<ord>.<ty> ptr, val`).
+    pub pure fn emit_atomic_store(inout self, ord Int, ptr_vid Int, val_vid Int) {
+        if !kbc_is_atomic_ord(ord) {
+            self.errors.push(f"KBC emit_atomic_store failed in `{self.fn_name}`: invalid memory order {ord}")
+            return
+        }
+        discard self.emit(K_OP_ATOMIC_STORE, K_FLAG_NONE, K_TY_VOID, ord, ptr_vid, val_vid, MK_A0_A1_VID)
+    }
+
+    /// Emits `OP_ATOMIC_ADD`/`XCHG`/`AND`/`OR` returning the previous value at `*ptr`.
+    pub pure fn emit_atomic_rmw(inout self, op Int, ord Int, ty Int, ptr_vid Int, val_vid Int) Int {
+        if !op.match(K_OP_ATOMIC_ADD | K_OP_ATOMIC_XCHG | K_OP_ATOMIC_AND | K_OP_ATOMIC_OR) {
+            self.errors.push(f"KBC emit_atomic_rmw failed in `{self.fn_name}`: unsupported atomic rmw op {op}")
+            return -1
+        }
+        if !kbc_is_atomic_ord(ord) {
+            self.errors.push(f"KBC emit_atomic_rmw failed in `{self.fn_name}`: invalid memory order {ord}")
+            return -1
+        }
+        self.emit(op, K_FLAG_NONE, ty, ord, ptr_vid, val_vid, MK_A0_A1_VID)
+    }
+
+    /// Emits `OP_ATOMIC_CAS` (`atomic_cas.<ord>.<ty> ptr, expected, desired`) returning the old value
+    /// of type `ty` (`K_TY_I8`/`I16`/`I32`/`I64` or `K_TY_PTR*`).
+    /// Wire encoding (`kova/ir/parser.taut`, `verify.taut`, `legalize.taut`):
+    ///   `op = K_OP_ATOMIC_CAS (93)`, `flags = K_FLAG_NONE (0)`, `ty`, `extra = ord (0..=4)`,
+    ///   `arg0 = ptr_vid`, `arg1 = pool_start` with `arg_pool[arg1..+2] = [expected_vid, desired_vid]`.
+    pub pure fn emit_atomic_cas(
+        inout self,
+        ord Int,
+        ty Int,
+        ptr_vid Int,
+        expected_vid Int,
+        desired_vid Int,
+    ) Int {
+        if !kbc_is_atomic_ord(ord) {
+            self.errors.push(f"KBC emit_atomic_cas failed in `{self.fn_name}`: invalid memory order {ord}")
+            return -1
+        }
+        if !kbc_is_atomic_cas_ty(ty) {
+            self.errors.push(
+                f"KBC emit_atomic_cas failed in `{self.fn_name}`: invalid type {ty} (requires i8/i16/i32/i64 or ptr)"
+            )
+            return -1
+        }
+        let st = self.push_pool([expected_vid, desired_vid])
+        self.emit(K_OP_ATOMIC_CAS, K_FLAG_NONE, ty, ord, ptr_vid, st, MK_ATOMIC_CAS)
+    }
+
+    /// Strongly-typed `KbcMemOrder` wrapper around `emit_atomic_cas`.
+    pub pure fn emit_atomic_cas_ord(
+        inout self,
+        ord KbcMemOrder,
+        ty Int,
+        ptr_vid Int,
+        expected_vid Int,
+        desired_vid Int,
+    ) Int {
+        self.emit_atomic_cas(ord.wire_ord(), ty, ptr_vid, expected_vid, desired_vid)
     }
 
     // --- Intrinsics (`SMULH`, `FMA`, `v128` SIMD, Pinned Context Registers) ---

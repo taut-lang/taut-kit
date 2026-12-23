@@ -207,6 +207,7 @@ pure fn sl_is_known_compiler_enum(name Text) Bool {
         | "KovaOptLevel"
         | "LibKovaStatus"
         | "KbcType"
+        | "KbcMemOrder"
         | "SuspendEffect"
         | "CoroModel"
         | "Severity"

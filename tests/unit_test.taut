@@ -539,6 +539,45 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
     assert kir.contains("export fn @add_one(%v0: i64) -> i64 { ; frame=16B")
     assert kir.contains("add.i64 %v0, %v1") && kir.contains("ret.i64 %v2")
 
+    // 2b. Typed `KirFuncBuilder.emit_atomic_cas` positive & fail-closed negative controls
+    var cas_fb = kova_sdk.KirFuncBuilder.new(
+        "cas_word",
+        [kova_sdk.KirType.Ptr, kova_sdk.KirType.I64, kova_sdk.KirType.I64],
+        kova_sdk.KirType.I64,
+    )
+    let cas_ptr = cas_fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.Ptr))
+    let cas_exp = cas_fb.param(1).unwrap_or(kova_sdk.KirVal.new(1, kova_sdk.KirType.I64))
+    let cas_des = cas_fb.param(2).unwrap_or(kova_sdk.KirVal.new(2, kova_sdk.KirType.I64))
+    match cas_fb.emit_atomic_cas(kova_sdk.KbcMemOrder.SeqCst, kova_sdk.KirType.I64, cas_ptr, cas_exp, cas_des) {
+        Ok(old_val) => {
+            cas_fb.emit_ret(Some(old_val))
+            match cas_fb.try_render() {
+                Ok(rendered) => {
+                    assert rendered.contains("%v3 = atomic_cas.seq_cst.i64 %v0, %v1, %v2")
+                    assert rendered.contains("ret.i64 %v3")
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+    var bad_cas_fb = kova_sdk.KirFuncBuilder.new(
+        "bad_cas",
+        [kova_sdk.KirType.I64, kova_sdk.KirType.F64],
+        kova_sdk.KirType.Void,
+    )
+    let bad_i = bad_cas_fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.I64))
+    let bad_f = bad_cas_fb.param(1).unwrap_or(kova_sdk.KirVal.new(1, kova_sdk.KirType.F64))
+    assert bad_cas_fb.emit_atomic_cas(kova_sdk.KbcMemOrder.AcqRel, kova_sdk.KirType.F64, cas_ptr, bad_f, bad_f).is_err()
+    assert bad_cas_fb.emit_atomic_cas(kova_sdk.KbcMemOrder.SeqCst, kova_sdk.KirType.I64, bad_i, bad_i, bad_i).is_err()
+    assert bad_cas_fb.emit_atomic_cas(
+        kova_sdk.KbcMemOrder.Acquire,
+        kova_sdk.KirType.I32,
+        cas_ptr,
+        bad_i,
+        bad_i
+    ).is_err()
+
     // 3. Shared Tier-1 -> Background Kova Tier-2 OSR JIT Scheduler & `.twc` cache
     let pol = kova_sdk.TieredJitPolicy.default().with_thresholds(2, 4, 3).with_max_deopts(2)
     var sched = kova_sdk.TieredJitScheduler.new(kova_sdk.TargetTriple.linux_x86_64(), pol)

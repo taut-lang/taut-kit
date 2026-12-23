@@ -73,6 +73,13 @@ impl KirType {
             KirType.Ptr => 8
         }
     }
+
+    pub pure fn is_atomic_cas_ty(self) Bool {
+        match self {
+            KirType.I8 | KirType.I16 | KirType.I32 | KirType.I64 | KirType.Ptr => true
+            KirType.F32 | KirType.F64 | KirType.Void => false
+        }
+    }
 }
 
 impl Display for KirType {}
@@ -312,6 +319,39 @@ impl KirFuncBuilder {
         let v = self.fresh_val(KirType.I64)
         self.emit_raw(f"  {v.reg()} = cmp.{pred}.{ty.label()} {lhs.reg()}, {rhs.reg()}")
         v
+    }
+
+    /// Emits canonical KIR `atomic_cas.<ord>.<ty> %ptr, %expected, %desired`, returning the old value
+    /// (`ty`). Fails closed on unsupported types (`f32`/`f64`/`void`), non-pointer `ptr_val`, or
+    /// mismatched operand types.
+    pub fn emit_atomic_cas(
+        inout self,
+        ord KbcMemOrder,
+        ty KirType,
+        ptr_val KirVal,
+        expected KirVal,
+        desired KirVal,
+    ) Result[KirVal, Text] {
+        if !ty.is_atomic_cas_ty() {
+            let msg = f"KIR atomic_cas in `@{self.name}` requires i8/i16/i32/i64/ptr type (got {ty.label()})"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if ptr_val.ty != KirType.Ptr {
+            let msg = f"KIR atomic_cas in `@{self.name}` requires ptr address operand (got {ptr_val.ty.label()})"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        if expected.ty != ty || desired.ty != ty {
+            let msg = f"KIR atomic_cas in `@{self.name}` expected/desired types ({expected.ty.label()}, {desired.ty.label()}) must match {ty.label()}"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        let v = self.fresh_val(ty)
+        self.emit_raw(
+            f"  {v.reg()} = atomic_cas.{ord.label()}.{ty.label()} {ptr_val.reg()}, {expected.reg()}, {desired.reg()}"
+        )
+        Ok(v)
     }
 
     pub fn emit_call(inout self, callee Text, ret_ty KirType, args List[KirVal]) Option[KirVal] {

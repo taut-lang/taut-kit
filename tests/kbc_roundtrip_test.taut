@@ -52,6 +52,160 @@ fn verify_kbc_with_live_kova_cli(tag Text, kbc Bytes) {
     }
 }
 
+fn verify_atomic_cas_with_live_kova_cli(kbc Bytes) {
+    match resolve_kova_cli() {
+        Some(kova_bin) => {
+            let cwd = env.Env.cwd()
+            let tmp_dir = f"{cwd}/build/unit_kbc_cas_tmp"
+            assert fs.mkdir_all(tmp_dir)
+            let kbc_path = f"{tmp_dir}/atomic_cas.kbc"
+            let kir_path = f"{tmp_dir}/atomic_cas.kir"
+            let obj_path = f"{tmp_dir}/atomic_cas.o"
+            assert fs.write_bytes(kbc_path, kbc).is_ok()
+
+            // 1. Live `kova check` on binary `.kbc`
+            let chk = process.Process.spawn_capture(kova_bin, ["check", kbc_path])
+            assert chk.exit_code == 0
+
+            // 2. Live `kova decode` -> canonical `.kir` containing exact `atomic_cas.<ord>.<ty>` ops
+            let dec = process.Process.spawn_capture(kova_bin, ["decode", kbc_path])
+            assert dec.exit_code == 0
+            assert dec.stdout.contains("atomic_cas.seq_cst.i64")
+            assert dec.stdout.contains("atomic_cas.acq_rel.i32")
+            assert dec.stdout.contains("atomic_cas.acquire.i8")
+            assert dec.stdout.contains("atomic_cas.seq_cst.ptr")
+            assert fs.write(kir_path, dec.stdout).is_ok()
+
+            // 3. Live `kova run` verifying BOTH success-swap AND expected-mismatch failure branches!
+            let r_i64_ok = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_i64_probe", "10", "10", "42"])
+            let r_i64_no = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_i64_probe", "10", "99", "42"])
+            assert r_i64_ok.exit_code == 0 && r_i64_ok.stdout.contains("10042")
+            assert r_i64_no.exit_code == 0 && r_i64_no.stdout.contains("10010")
+
+            let r_i32_ok = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_i32_probe", "7", "7", "19"])
+            let r_i32_no = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_i32_probe", "7", "8", "19"])
+            assert r_i32_ok.exit_code == 0 && r_i32_ok.stdout.contains("7019")
+            assert r_i32_no.exit_code == 0 && r_i32_no.stdout.contains("7007")
+
+            let r_i8_ok = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_i8_probe", "51", "51", "68"])
+            let r_i8_no = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_i8_probe", "51", "99", "68"])
+            assert r_i8_ok.exit_code == 0 && r_i8_ok.stdout.contains("51068")
+            assert r_i8_no.exit_code == 0 && r_i8_no.stdout.contains("51051")
+
+            let r_ptr_ok = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_ptr_probe", "100", "100", "200"])
+            let r_ptr_no = process.Process.spawn_capture(kova_bin, ["run", kir_path, "cas_ptr_probe", "100", "101", "200"])
+            assert r_ptr_ok.exit_code == 0 && r_ptr_ok.stdout.contains("100200")
+            assert r_ptr_no.exit_code == 0 && r_ptr_no.stdout.contains("100100")
+
+            // 4. Live `kova compile` binary `.kbc` -> native host object file at `-O2`
+            let host_triple = kova_sdk.KovaTargetId.host().triple_name()
+            let cmp = process.Process.spawn_capture(kova_bin, ["compile", kbc_path, host_triple, obj_path, "-O2"])
+            assert cmp.exit_code == 0
+            match fs.read_bytes(obj_path) {
+                Ok(obj_bs) => { assert len(obj_bs) >= 64 }
+                Err(_) => { assert false }
+            }
+
+            discard fs.remove_file(kbc_path)
+            discard fs.remove_file(kir_path)
+            discard fs.remove_file(obj_path)
+            discard fs.remove_dir_all(tmp_dir)
+        }
+        None => {}
+    }
+}
+
+pure fn build_atomic_cas_kbc() Result[Bytes, Text] {
+    var modb = kova_sdk.KbcModuleBuilder.new("rt_atomic_cas_mod")
+
+    // fn 0: cas_i64_probe(init i64, exp i64, des i64) -> i64 = old * 1000 + after
+    var f64 = kova_sdk.KbcBuilder.new(
+        "cas_i64_probe",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let slot64 = f64.stack_slot8()
+    f64.emit_atomic_store(kova_sdk.K_ORD_SEQ_CST, slot64, f64.param_vid(0))
+    let old64 = f64.emit_atomic_cas(
+        kova_sdk.K_ORD_SEQ_CST,
+        kova_sdk.K_TY_I64,
+        slot64,
+        f64.param_vid(1),
+        f64.param_vid(2),
+    )
+    let after64 = f64.emit_atomic_load(kova_sdk.K_ORD_SEQ_CST, kova_sdk.K_TY_I64, slot64)
+    let k1000_64 = f64.const_i64(1000)
+    let hi64 = f64.emit_binop_flags(kova_sdk.K_OP_MUL, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, old64, k1000_64)
+    let out64 = f64.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, hi64, after64)
+    f64.emit_ret1(out64)
+    discard modb.add_func(f64)
+
+    // fn 1: cas_i32_probe(init i64, exp i64, des i64) -> i64 = old * 1000 + after
+    var f32 = kova_sdk.KbcBuilder.new(
+        "cas_i32_probe",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let slot32 = f32.stack_slot(4, 4)
+    let init32 = f32.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I32, f32.param_vid(0))
+    let exp32 = f32.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I32, f32.param_vid(1))
+    let des32 = f32.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I32, f32.param_vid(2))
+    f32.store_ty(slot32, init32, 4)
+    let old32 = f32.emit_atomic_cas_ord(kova_sdk.KbcMemOrder.AcqRel, kova_sdk.K_TY_I32, slot32, exp32, des32)
+    let after32 = f32.load_ty(slot32, kova_sdk.K_TY_I32, 4)
+    let old32_64 = f32.emit_unop(kova_sdk.K_OP_SEXT, kova_sdk.K_TY_I64, old32)
+    let after32_64 = f32.emit_unop(kova_sdk.K_OP_SEXT, kova_sdk.K_TY_I64, after32)
+    let k1000_32 = f32.const_i64(1000)
+    let hi32 = f32.emit_binop_flags(kova_sdk.K_OP_MUL, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, old32_64, k1000_32)
+    let out32 = f32.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, hi32, after32_64)
+    f32.emit_ret1(out32)
+    discard modb.add_func(f32)
+
+    // fn 2: cas_i8_probe(init i64, exp i64, des i64) -> i64 = old * 1000 + after
+    var f8 = kova_sdk.KbcBuilder.new(
+        "cas_i8_probe",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let slot8 = f8.stack_slot(4, 4)
+    let init8 = f8.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I8, f8.param_vid(0))
+    let exp8 = f8.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I8, f8.param_vid(1))
+    let des8 = f8.emit_unop(kova_sdk.K_OP_TRUNC, kova_sdk.K_TY_I8, f8.param_vid(2))
+    f8.store_ty(slot8, init8, 1)
+    let old8 = f8.emit_atomic_cas(kova_sdk.K_ORD_ACQUIRE, kova_sdk.K_TY_I8, slot8, exp8, des8)
+    let after8 = f8.load_ty(slot8, kova_sdk.K_TY_I8, 1)
+    let old8_64 = f8.emit_unop(kova_sdk.K_OP_ZEXT, kova_sdk.K_TY_I64, old8)
+    let after8_64 = f8.emit_unop(kova_sdk.K_OP_ZEXT, kova_sdk.K_TY_I64, after8)
+    let k1000_8 = f8.const_i64(1000)
+    let hi8 = f8.emit_binop_flags(kova_sdk.K_OP_MUL, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, old8_64, k1000_8)
+    let out8 = f8.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, hi8, after8_64)
+    f8.emit_ret1(out8)
+    discard modb.add_func(f8)
+
+    // fn 3: cas_ptr_probe(init i64, exp i64, des i64) -> i64 = old * 1000 + after
+    var fp = kova_sdk.KbcBuilder.new(
+        "cas_ptr_probe",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let slotp = fp.stack_slot8()
+    let init_p = fp.emit_int_to_ptr(fp.param_vid(0))
+    let exp_p = fp.emit_int_to_ptr(fp.param_vid(1))
+    let des_p = fp.emit_int_to_ptr(fp.param_vid(2))
+    fp.store_ty(slotp, init_p, 8)
+    let old_p = fp.emit_atomic_cas(kova_sdk.K_ORD_SEQ_CST, kova_sdk.K_TY_PTR, slotp, exp_p, des_p)
+    let after_p = fp.load_ty(slotp, kova_sdk.K_TY_PTR, 8)
+    let old_pi = fp.emit_ptr_to_int(old_p)
+    let after_pi = fp.emit_ptr_to_int(after_p)
+    let k1000_p = fp.const_i64(1000)
+    let hip = fp.emit_binop_flags(kova_sdk.K_OP_MUL, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, old_pi, k1000_p)
+    let outp = fp.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, hip, after_pi)
+    fp.emit_ret1(outp)
+    discard modb.add_func(fp)
+
+    modb.encode()
+}
+
 pure fn build_scalar_loop_switch_smulh_kbc() Result[Bytes, Text] {
     var modb = kova_sdk.KbcModuleBuilder.new("rt_scalar_mod")
 
@@ -320,10 +474,18 @@ pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
             return
         }
     }
+    let kbc_cas = match build_atomic_cas_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
 
     assert kova_sdk.KbcHeaderInfo.validate(kbc_scalar).is_ok()
     assert kova_sdk.KbcHeaderInfo.validate(kbc_simd).is_ok()
     assert kova_sdk.KbcHeaderInfo.validate(kbc_cind).is_ok()
+    assert kova_sdk.KbcHeaderInfo.validate(kbc_cas).is_ok()
     match kova_sdk.KbcHeaderInfo.validate(kbc_reloc) {
         Ok(hdr) => {
             assert hdr.flags == kova_sdk.KBC_FLAG_EXT_META && (hdr.flags & kova_sdk.KBC_FLAG_DATA_RELOC_EXT) == 0
@@ -428,11 +590,12 @@ pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
     assert kova_sdk.TargetTriple.linux_riscv64().as?(kova_sdk.KovaTargetId).match(Some(.LinuxRiscv64))
     assert kova_sdk.KovaTargetId.LinuxAmd64.triple_name() == "x86_64-linux"
 
-    // 2. Formal-Discovery-First live `kova check` verification on ALL 4 backwards-compatible modules!
+    // 2. Formal-Discovery-First live `kova check` / `decode` / `run` / `compile` verification!
     verify_kbc_with_live_kova_cli("scalar_loop_switch_smulh", kbc_scalar)
     verify_kbc_with_live_kova_cli("v128_simd_fma", kbc_simd)
     verify_kbc_with_live_kova_cli("call_indirect", kbc_cind)
     verify_kbc_with_live_kova_cli("reloc_abs64_pinned", kbc_reloc)
+    verify_atomic_cas_with_live_kova_cli(kbc_cas)
 
     // 3. Live in-process `libkova` verification: W^X JIT execution + lock-free `kova_compile_kbc_mem_reentrant`!
     let jit_opts = kova_sdk.LibKovaLoadOptions.default().with_require_kbc_jit(true)
@@ -504,6 +667,41 @@ pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
                             let got = unsafe { c_call_ptr(disp_addr, tgt_addr, 11) }
                             xmem.release()
                             assert got == 40
+                        }
+                        Err(_) => { assert false }
+                    }
+                }
+                Err(_) => { assert false }
+            }
+
+            // 3c-2. Execute `atomic_cas` (`i64`/`i32`/`i8`/`ptr`) natively in W^X ExecCodeMem on BOTH
+            // success-swap AND expected-mismatch failure branches!
+            match lib.jit_compile_kbc_module(kbc_cas, host_tid, kova_sdk.KovaOptLevel.O2) {
+                Ok(cm) => {
+                    assert len(cm.funcs) == 4
+                    assert cm.funcs[0].name == "cas_i64_probe" && cm.funcs[1].name == "cas_i32_probe"
+                        && cm.funcs[2].name == "cas_i8_probe" && cm.funcs[3].name == "cas_ptr_probe"
+                    let off0 = cm.func_offset(0) ?? -1
+                    let off1 = cm.func_offset(1) ?? -1
+                    let off2 = cm.func_offset(2) ?? -1
+                    let off3 = cm.func_offset(3) ?? -1
+                    assert off0 >= 0 && off1 >= 0 && off2 >= 0 && off3 >= 0
+                    match cm.publish_exec() {
+                        Ok(xmem) => {
+                            let base = xmem.addr()
+                            let r64_ok = unsafe { c_call_ptr(wrapping { base + off0 }, 10, 10, 42) }
+                            let r64_no = unsafe { c_call_ptr(wrapping { base + off0 }, 10, 99, 42) }
+                            let r32_ok = unsafe { c_call_ptr(wrapping { base + off1 }, 7, 7, 19) }
+                            let r32_no = unsafe { c_call_ptr(wrapping { base + off1 }, 7, 8, 19) }
+                            let r8_ok = unsafe { c_call_ptr(wrapping { base + off2 }, 51, 51, 68) }
+                            let r8_no = unsafe { c_call_ptr(wrapping { base + off2 }, 51, 99, 68) }
+                            let rp_ok = unsafe { c_call_ptr(wrapping { base + off3 }, 100, 100, 200) }
+                            let rp_no = unsafe { c_call_ptr(wrapping { base + off3 }, 100, 101, 200) }
+                            xmem.release()
+                            assert r64_ok == 10042 && r64_no == 10010
+                            assert r32_ok == 7019 && r32_no == 7007
+                            assert r8_ok == 51068 && r8_no == 51051
+                            assert rp_ok == 100200 && rp_no == 100100
                         }
                         Err(_) => { assert false }
                     }

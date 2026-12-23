@@ -177,6 +177,24 @@ pub pure fn kbc_is_terminator_op(op Int) Bool
     (op >= 60 && op <= 69) || op == 102
 }
 
+/// Checks whether a `.kbc` v1 integer tag encodes a valid atomic memory ordering (`0..=4`:
+/// `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`).
+@verify.checkfree
+pub pure fn kbc_is_atomic_ord(ord Int) Bool
+    ensures result == (ord >= 0 && ord <= 4)
+{
+    ord >= 0 && ord <= 4
+}
+
+/// Checks whether a `.kbc` v1 type tag is valid for `OP_ATOMIC_CAS` (`i8`/`i16`/`i32`/`i64` in
+/// `2..=5`, or pointer address spaces `10..=15`).
+@verify.checkfree
+pub pure fn kbc_is_atomic_cas_ty(ty Int) Bool
+    ensures result == ((ty >= 2 && ty <= 5) || (ty >= 10 && ty <= 15))
+{
+    (ty >= 2 && ty <= 5) || (ty >= 10 && ty <= 15)
+}
+
 /// Computes the minimum valid byte length of a `.kbc` v1 module with `fn_count` functions
 /// (16B header + >=4B module name len + 12B trailer + 16B per-function extended metadata).
 @verify.checkfree

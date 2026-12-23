@@ -483,6 +483,33 @@ impl KbcBuilder {
                             si += 1
                         }
                         a1 = dp
+                    } else if mk == MK_ATOMIC_CAS {
+                        a0 = kbc_map_vid_checked(vid_to_flat, a0, self_vid, ctx)?
+                        if a1 < 0 || a1 > len(self.pool_vids) || 2 > len(self.pool_vids) - a1 {
+                            return Err(f"KBC atomic_cas arg slice [{a1}..+2] out of bounds in {ctx}")
+                        }
+                        let ps = len(flat_pool)
+                        if ps > 2147483647 {
+                            return Err(f"KBC atomic_cas arg_pool index {ps} out of Int32 range in {ctx}")
+                        }
+                        let exp_mapped = kbc_map_vid_checked(
+                            vid_to_flat,
+                            self.pool_vids[a1].as(Int),
+                            self_vid,
+                            ctx,
+                        )?
+                        let des_mapped = kbc_map_vid_checked(
+                            vid_to_flat,
+                            self.pool_vids[a1 + 1].as(Int),
+                            self_vid,
+                            ctx,
+                        )?
+                        if exp_mapped < 0 || exp_mapped > 2147483647 || des_mapped < 0 || des_mapped > 2147483647 {
+                            return Err(f"KBC mapped atomic_cas vreg out of Int32 range in {ctx}")
+                        }
+                        flat_pool.push(exp_mapped.as(Int32))
+                        flat_pool.push(des_mapped.as(Int32))
+                        a1 = ps
                     }
                     let w0 = kbc_pack_pair_checked(op, fl, ctx)?
                     let w1 = kbc_pack_pair_checked(ty, ex, ctx)?

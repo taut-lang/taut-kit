@@ -57,13 +57,14 @@ pub fn main() Int {
             "taut_obl_FixEngine_add_edit_for_file_frame",
         ],
     )
-    // `kova_sdk/tiered_jit.taut` exports all 43 `kova_sdk` obligations (including KBC v1, nominal refinements, KIR, TargetTriple, and Tiered JIT kernels).
+    // `kova_sdk/tiered_jit.taut` exports all 46 `kova_sdk` obligations (including KBC v1 + atomic_cas, nominal refinements, KIR, TargetTriple, and Tiered JIT kernels).
     cfg.add_prod_target_with_inventory(
         "kova_sdk/tiered_jit.taut",
         [
             "taut_obl_KbcType_tag_ensures_0",
             "taut_obl_KbcDataKind_tag_ensures_0",
             "taut_obl_KbcRelocKind_tag_ensures_0",
+            "taut_obl_KbcMemOrder_tag_ensures_0",
             "taut_obl_KirType_tag_ensures_0",
             "taut_obl_KovaOptLevel_tag_ensures_0",
             "taut_obl_KovaTargetId_tag_ensures_0",
@@ -93,6 +94,8 @@ pub fn main() Int {
             "taut_obl_kbc_pack_u16_pair_ensures_1",
             "taut_obl_kbc_pack_u16_pair_ensures_2",
             "taut_obl_kbc_is_terminator_op_ensures_0",
+            "taut_obl_kbc_is_atomic_ord_ensures_0",
+            "taut_obl_kbc_is_atomic_cas_ty_ensures_0",
             "taut_obl_KbcModuleBuilder_add_func_inv",
             "taut_obl_KbcModuleBuilder_add_func_frame",
             "taut_obl_KbcModuleBuilder_add_rodata_inv",
@@ -167,7 +170,7 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 3
-    cfg.min_exported_obligations = 82
+    cfg.min_exported_obligations = 85
     cfg.min_metatheory_thms = 54
     cfg.require_all_declared_theorems = true
 

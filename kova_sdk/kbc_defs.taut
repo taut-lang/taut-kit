@@ -94,6 +94,35 @@ pub enum KbcRelocKind {
     Rel32 = 1
 }
 
+/// Atomic memory ordering tags matching Kova's `ir.MemOrder` (`0..=4`).
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcMemOrder {
+    Relaxed = 0
+    Acquire = 1
+    Release = 2
+    AcqRel  = 3
+    SeqCst  = 4
+}
+
+impl KbcMemOrder {
+    /// Canonical lowercase KIR mnemonic (`relaxed`/`acquire`/`release`/`acq_rel`/`seq_cst`).
+    pub pure fn label(self) Text {
+        match self {
+            .Relaxed => "relaxed"
+            .Acquire => "acquire"
+            .Release => "release"
+            .AcqRel => "acq_rel"
+            .SeqCst => "seq_cst"
+        }
+    }
+
+    /// Canonical `.kbc` v1 wire integer encoding (`0..=4`) matching `K_ORD_*`.
+    pub pure fn wire_ord(self) Int {
+        self.tag().as(Int)
+    }
+}
+
 impl KbcRelocKind {
     /// Returns the fixed byte width patched by this relocation kind (`8` for `Abs64`, `4` for `Rel32`).
     pub pure fn width_bytes(self) Int {
@@ -388,6 +417,7 @@ pub const MK_JMP        Int = 5
 pub const MK_BR         Int = 6
 pub const MK_CALL_IND   Int = 7
 pub const MK_SWITCH     Int = 8
+pub const MK_ATOMIC_CAS Int = 9
 
 /// Read-only SSA instruction descriptor emitted inside a `KbcBuilder` basic block.
 pub record KbcInst {
@@ -539,6 +569,12 @@ pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
             return Err(f"KBC op {op} requires MK_SWITCH operand mode (got {requested_mk})")
         }
         return Ok(MK_SWITCH)
+    }
+    if op == K_OP_ATOMIC_CAS {
+        if requested_mk != MK_ATOMIC_CAS {
+            return Err(f"KBC op {op} requires MK_ATOMIC_CAS operand mode (got {requested_mk})")
+        }
+        return Ok(MK_ATOMIC_CAS)
     }
     Err(f"unsupported or invalid KBC opcode {op}")
 }
