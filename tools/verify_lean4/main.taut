@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 150 direct-exported obligations and all 59 metatheory theorems.
+// with exact independent inventories for all 152 direct-exported obligations and all 59 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -44,6 +44,8 @@ pub fn main() Int {
             "taut_obl_coro_pack_frame_header_ensures_2",
             "taut_obl_coro_pack_frame_header_ensures_3",
             "taut_obl_coro_pack_frame_header_ensures_4",
+            "taut_obl_coro_state_bit_ensures_0",
+            "taut_obl_coro_frame_savings_pct_ensures_0",
             "taut_obl_coro_resource_release_conservation_ensures_0",
             "taut_obl_coro_mvs_trivially_movable_ensures_0",
             "taut_obl_coro_2d_pair_safe_ensures_0",
@@ -245,7 +247,7 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 150
+    cfg.min_exported_obligations = 152
     cfg.min_metatheory_thms = 59
     cfg.require_all_declared_theorems = true
 

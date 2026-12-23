@@ -1130,8 +1130,16 @@ theorem taut_obl_coro_pack_frame_header_ensures_4 (state_id : Int) (is_mvs_push 
 def coro_state_bit (state_id : Int) : Int :=
   (tautShl 1 state_id)
 
+-- Taut Obligation: coro_state_bit::ensures_0 [ensures] sha256=f32763289389a72b
+theorem taut_obl_coro_state_bit_ensures_0 (state_id : Int) (h_req_0 : ((state_id ≥ 0) ∧ (state_id < 60))) : (let result := (coro_state_bit state_id); (result = (tautShl 1 state_id))) := by
+  first | rfl | (dsimp only [coro_state_bit]; rfl)
+
 def coro_frame_savings_pct (naive_bytes : Int) (packed_bytes : Int) : Int :=
   (((naive_bytes - packed_bytes) * 100) / naive_bytes)
+
+-- Taut Obligation: coro_frame_savings_pct::ensures_0 [ensures] sha256=7549d12b8a94de89
+theorem taut_obl_coro_frame_savings_pct_ensures_0 (naive_bytes : Int) (packed_bytes : Int) (h_req_0 : ((((naive_bytes > 0) ∧ (naive_bytes ≤ 1000000000)) ∧ (packed_bytes ≥ 0)) ∧ (packed_bytes ≤ naive_bytes))) : (let result := (coro_frame_savings_pct naive_bytes packed_bytes); (result = (((naive_bytes - packed_bytes) * 100) / naive_bytes))) := by
+  first | rfl | (dsimp only [coro_frame_savings_pct]; rfl)
 
 def coro_resource_release_conservation (initial_resources : Int) (released_count : Int) (remaining_resources : Int) : Bool :=
   ((((((decide (initial_resources ≥ 0)) && (decide (released_count ≥ 0))) && (decide (remaining_resources ≥ 0))) && (decide (released_count ≤ initial_resources))) && (decide (remaining_resources ≤ initial_resources))) && (released_count == (initial_resources - remaining_resources)))

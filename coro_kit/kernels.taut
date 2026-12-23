@@ -202,9 +202,9 @@ pub pure fn coro_pack_frame_header(
 /// Computes single-state bitmask `1 << state_id` for suspend state `0 <= state_id < 60`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_state_bit_pos` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.lean("proofs/lean4/TautKitMetatheory.lean#coro_state_bit_pos")
 pub pure fn coro_state_bit(state_id Int) Int
     requires state_id >= 0 && state_id < 60
+    ensures result == (1 << state_id)
 {
     1 << state_id
 }
@@ -212,10 +212,10 @@ pub pure fn coro_state_bit(state_id Int) Int
 /// Computes integer percentage frame-size reduction from naive layout to disjoint-state union packed layout.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_savings_pct_bounds` (pinned in `verify/pins.txt`).
 @verify.checkfree
-@verify.lean("proofs/lean4/TautKitMetatheory.lean#coro_savings_pct_bounds")
 pub pure fn coro_frame_savings_pct(naive_bytes Int, packed_bytes Int) Int
     requires naive_bytes > 0 && naive_bytes <= 1000000000
     && packed_bytes >= 0 && packed_bytes <= naive_bytes
+    ensures result == (((naive_bytes - packed_bytes) * 100) / naive_bytes)
 {
     ((naive_bytes - packed_bytes) * 100) / naive_bytes
 }

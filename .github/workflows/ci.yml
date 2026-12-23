@@ -64,6 +64,7 @@ jobs:
           taut check tests/style_s049_s052_test.taut
           taut check tests/style_s053_arch_dag_test.taut
           taut check tests/style_s054_s055_test.taut
+          taut check tests/style_s056_d85_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -175,6 +176,7 @@ jobs:
           taut check tests/style_s049_s052_test.taut
           taut check tests/style_s053_arch_dag_test.taut
           taut check tests/style_s054_s055_test.taut
+          taut check tests/style_s056_d85_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -267,6 +269,7 @@ jobs:
           taut check tests/style_s049_s052_test.taut
           taut check tests/style_s053_arch_dag_test.taut
           taut check tests/style_s054_s055_test.taut
+          taut check tests/style_s056_d85_test.taut
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
@@ -315,6 +318,7 @@ jobs:
           taut check tests/style_s049_s052_test.taut; Check-Exit "check style_s049_s052_test"
           taut check tests/style_s053_arch_dag_test.taut; Check-Exit "check style_s053_arch_dag_test"
           taut check tests/style_s054_s055_test.taut; Check-Exit "check style_s054_s055_test"
+          taut check tests/style_s056_d85_test.taut; Check-Exit "check style_s056_d85_test"
           taut check tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
           taut check tests/kova_kbc_ssa_view_test.taut; Check-Exit "check kova_kbc_ssa_view_test"
           taut check tests/kbc_v1_contract_test.taut; Check-Exit "check kbc_v1_contract_test"
