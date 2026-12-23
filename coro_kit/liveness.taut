@@ -205,13 +205,17 @@ impl CoroMirFn {
         }
     }
 
-    pub fn add_segment(inout self, seg CfgSegment) Int {
+    pub fn add_segment(inout self, seg CfgSegment) Int
+        ensures result >= 0
+    {
         let id = len(self.segments)
         self.segments.push(seg)
         id
     }
 
-    pub fn add_val(inout self, val CoroVal) Int {
+    pub fn add_val(inout self, val CoroVal) Int
+        ensures result >= 0
+    {
         let id = len(self.vals)
         self.vals.push(val)
         id

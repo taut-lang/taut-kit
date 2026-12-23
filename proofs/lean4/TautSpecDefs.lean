@@ -38,6 +38,53 @@ def tautWrapAdd (a b : Int) : Int := (BitVec.ofInt 64 a + BitVec.ofInt 64 b).toI
 def tautWrapSub (a b : Int) : Int := (BitVec.ofInt 64 a - BitVec.ofInt 64 b).toInt
 def tautWrapMul (a b : Int) : Int := (BitVec.ofInt 64 a * BitVec.ofInt 64 b).toInt
 
+-- Taut Sequential Slice Update Prelude (pure Lean 4 kernel, zero Mathlib)
+def tautSet (xs : List α) (i : Int) (v : α) : List α :=
+  if i < 0 then xs else xs.set i.toNat v
+
+theorem tautSet_length (xs : List α) (i : Int) (v : α) :
+    (tautSet xs i v).length = xs.length := by
+  unfold tautSet; split <;> simp
+
+theorem tautIdx_tautSet_eq [Inhabited α] (xs : List α) (i : Int) (v : α)
+    (h0 : 0 ≤ i) (hlt : i < (xs.length : Int)) :
+    tautIdx (tautSet xs i v) i = v := by
+  unfold tautSet tautIdx
+  have hnn : ¬ (i < 0) := by omega
+  have hnat : i.toNat < xs.length := by omega
+  simp [hnn, List.getD_eq_getElem?_getD, List.getElem?_set_self hnat]
+
+theorem tautIdx_tautSet_ne [Inhabited α] (xs : List α) (i j : Int) (v : α)
+    (h0i : 0 ≤ i) (h0j : 0 ≤ j) (hne : j ≠ i) :
+    tautIdx (tautSet xs i v) j = tautIdx xs j := by
+  unfold tautSet tautIdx
+  have hni : ¬ (i < 0) := by omega
+  have hnj : ¬ (j < 0) := by omega
+  have hnat : i.toNat ≠ j.toNat := by omega
+  simp [hni, hnj, List.getD_eq_getElem?_getD, List.getElem?_set_ne hnat]
+
+def tautListView (xs : List α) : List α := xs
+
+theorem tautIdx_append_left [Inhabited α] (xs : List α) (v : α) (k : Int)
+    (h0 : 0 ≤ k) (hlt : k < (xs.length : Int)) :
+    tautIdx (xs ++ [v]) k = tautIdx xs k := by
+  unfold tautIdx
+  have hnn : ¬ (k < 0) := by omega
+  have hnat : k.toNat < xs.length := by omega
+  simp [hnn, List.getD_eq_getElem?_getD, List.getElem?_append_left hnat]
+
+theorem tautIdx_append_self [Inhabited α] (xs : List α) (v : α) :
+    tautIdx (xs ++ [v]) (xs.length : Int) = v := by
+  unfold tautIdx
+  have hnn : ¬ ((xs.length : Int) < 0) := by omega
+  simp [hnn, List.getD_eq_getElem?_getD]
+
+theorem tautIdx_append_eq [Inhabited α] (xs : List α) (v : α) (k : Int)
+    (heq : k = (xs.length : Int)) :
+    tautIdx (xs ++ [v]) k = v := by
+  subst heq
+  exact tautIdx_append_self xs v
+
 -- Taut 64-bit Two's-Complement Bitwise Prelude (0 sorry, 0 Mathlib, pure Lean 4 kernel)
 def tautBand (a b : Int) : Int := (BitVec.ofInt 64 a &&& BitVec.ofInt 64 b).toInt
 def tautBor  (a b : Int) : Int := (BitVec.ofInt 64 a ||| BitVec.ofInt 64 b).toInt
@@ -849,22 +896,108 @@ def SuspendEffect_display (self : SuspendEffect) : String :=
 def EffectAnalysis_needs_frame (self : EffectAnalysis) (fn_id : Int) : Bool :=
   (if ((fn_id ≥ 0) ∧ (fn_id < (Int.ofNat (self.effects).length))) then ((tautIdx self.effects fn_id) == 2) else true)
 
+-- Taut Loop-Invariant VC: EffectAnalysis_plain_count::loop0_init [loop_init] sha256=5fef1fa52e15b0d0
+theorem taut_obl_EffectAnalysis_plain_count_loop0_init (self : EffectAnalysis) : ((0 ≥ 0) ∧ (0 ≥ 0)) := by
+  omega
+
+-- Taut Loop-Invariant VC: EffectAnalysis_plain_count::loop0_pres [loop_pres] sha256=e9749f929eb7e5f4
+theorem taut_obl_EffectAnalysis_plain_count_loop0_pres (self : EffectAnalysis) (c : Int) (i : Int) (h_inv_0 : ((i ≥ 0) ∧ (c ≥ 0))) (h_cond : (i < (Int.ofNat (self.effects).length))) : (((tautIdx self.effects i) = 0) → ((c < 1000000000) → (((i + 1) ≥ 0) ∧ ((c + 1) ≥ 0)))) ∧ (((tautIdx self.effects i) = 0) → ((¬ (c < 1000000000)) → (((i + 1) ≥ 0) ∧ (c ≥ 0)))) ∧ ((¬ ((tautIdx self.effects i) = 0)) → (((i + 1) ≥ 0) ∧ (c ≥ 0))) := by
+  refine ⟨(by
+  intro h_pc_0_0
+  intro h_pc_0_1
+  omega),
+    (by
+  intro h_pc_1_0
+  intro h_pc_1_1
+  omega),
+    (by
+  intro h_pc_2_0
+  omega)⟩
+
+-- Taut Loop-Exit Obligation: EffectAnalysis_plain_count::ensures_0 [loop_exit] sha256=c00e70511c529c86
+theorem taut_obl_EffectAnalysis_plain_count_ensures_0 (self : EffectAnalysis) (c : Int) (i : Int) (h_inv_0 : ((i ≥ 0) ∧ (c ≥ 0))) (h_exit : ¬ (i < (Int.ofNat (self.effects).length))) : (let result := c; (result ≥ 0)) := by
+  dsimp only
+  omega
+
+-- Taut Loop-Invariant VC: EffectAnalysis_suspending_count::loop0_init [loop_init] sha256=de28633c6472a3d4
+theorem taut_obl_EffectAnalysis_suspending_count_loop0_init (self : EffectAnalysis) : ((0 ≥ 0) ∧ (0 ≥ 0)) := by
+  omega
+
+-- Taut Loop-Invariant VC: EffectAnalysis_suspending_count::loop0_pres [loop_pres] sha256=764883469c661e1e
+theorem taut_obl_EffectAnalysis_suspending_count_loop0_pres (self : EffectAnalysis) (c : Int) (i : Int) (h_inv_0 : ((i ≥ 0) ∧ (c ≥ 0))) (h_cond : (i < (Int.ofNat (self.effects).length))) : (((tautIdx self.effects i) = 2) → ((c < 1000000000) → (((i + 1) ≥ 0) ∧ ((c + 1) ≥ 0)))) ∧ (((tautIdx self.effects i) = 2) → ((¬ (c < 1000000000)) → (((i + 1) ≥ 0) ∧ (c ≥ 0)))) ∧ ((¬ ((tautIdx self.effects i) = 2)) → (((i + 1) ≥ 0) ∧ (c ≥ 0))) := by
+  refine ⟨(by
+  intro h_pc_0_0
+  intro h_pc_0_1
+  omega),
+    (by
+  intro h_pc_1_0
+  intro h_pc_1_1
+  omega),
+    (by
+  intro h_pc_2_0
+  omega)⟩
+
+-- Taut Loop-Exit Obligation: EffectAnalysis_suspending_count::ensures_0 [loop_exit] sha256=e6cbc8da2e7c788b
+theorem taut_obl_EffectAnalysis_suspending_count_ensures_0 (self : EffectAnalysis) (c : Int) (i : Int) (h_inv_0 : ((i ≥ 0) ∧ (c ≥ 0))) (h_exit : ¬ (i < (Int.ofNat (self.effects).length))) : (let result := c; (result ≥ 0)) := by
+  dsimp only
+  omega
+
 def CallGraph_new  : CallGraph :=
   ({ fn_names := [], initial_effects := [], edges := [] } : CallGraph)
 
 def CallGraph_default  : CallGraph :=
   CallGraph_new
 
+-- Sequential single-inout state-transition projection (CallGraph × A → CallGraph × Int)
+def CallGraph_add_fn (self : CallGraph) (name : String) (base_effect : SuspendEffect) : CallGraph × Int :=
+  (let id := (Int.ofNat (self.fn_names).length); (let self := { self with fn_names := (self.fn_names ++ [name]) }; (let self := { self with initial_effects := (self.initial_effects ++ [(SuspendEffect_to_int base_effect)]) }; (self, id))))
+
+-- Taut Obligation: CallGraph_add_fn::inout_frame [inout_frame] sha256=255f7f98f8554534
+theorem taut_obl_CallGraph_add_fn_frame (self : CallGraph) (name : String) (base_effect : SuspendEffect) : (((CallGraph_add_fn self name base_effect)).1.edges = self.edges) := by
+  rcases h_call : (CallGraph_add_fn self name base_effect) with ⟨__s_out, __r_out⟩
+  dsimp only [CallGraph_add_fn, SuspendEffect_to_int] at h_call
+  repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
+  all_goals (try dsimp only at h_call)
+  all_goals (try simp only [Prod.mk.injEq] at h_call)
+  all_goals (try rcases h_call with ⟨h_s_eq, h_r_eq⟩)
+  all_goals (try subst h_s_eq)
+  all_goals (try subst h_r_eq)
+  all_goals (try dsimp only at *)
+  all_goals (first | rfl | (repeat constructor) <;> rfl)
+
+-- Taut Obligation: CallGraph_add_fn::ensures_0 [ensures] sha256=10e725b72a09c72c
+theorem taut_obl_CallGraph_add_fn_ensures_0 (self : CallGraph) (name : String) (base_effect : SuspendEffect) : (let result := ((CallGraph_add_fn self name base_effect)).2; (result ≥ 0)) := by
+  rcases h_call : (CallGraph_add_fn self name base_effect) with ⟨__s_out, __r_out⟩
+  dsimp only [CallGraph_add_fn, SuspendEffect_to_int] at h_call
+  repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
+  all_goals (try dsimp only at h_call)
+  all_goals (try simp only [Prod.mk.injEq] at h_call)
+  all_goals (try rcases h_call with ⟨h_s_eq, h_r_eq⟩)
+  all_goals (try subst h_s_eq)
+  all_goals (try subst h_r_eq)
+  all_goals (try dsimp only at *)
+  all_goals (try dsimp only [tautListView] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try repeat (any_goals split))
+  all_goals (try repeat intro _)
+  all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
+  all_goals (try simp (discharger := first | omega | (simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast]; omega)) only [tautIdx_tautSet_eq, tautIdx_tautSet_ne, tautIdx_append_self, tautIdx_append_eq, tautIdx_append_left, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast])
+  all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
+
 def coro_is_pow2_align (align : Int) : Bool :=
   (((((((align == 1) || (align == 2)) || (align == 4)) || (align == 8)) || (align == 16)) || (align == 32)) || (align == 64))
+
+-- Taut Obligation: coro_is_pow2_align::ensures_0 [ensures] sha256=e0e56790805ad9ef
+theorem taut_obl_coro_is_pow2_align_ensures_0 (align : Int) : (let result := (coro_is_pow2_align align); (result = (((((((align == 1) || (align == 2)) || (align == 4)) || (align == 8)) || (align == 16)) || (align == 32)) || (align == 64)))) := by
+  first | rfl | (dsimp only [coro_is_pow2_align]; rfl)
 
 def coro_align_up (off : Int) (align : Int) : Int :=
   (if (align = 1) then off else (if (align = 2) then (let r := (off % 2); (if (r = 0) then off else (off + (2 - r)))) else (if (align = 4) then (let r := (off % 4); (if (r = 0) then off else (off + (4 - r)))) else (if (align = 8) then (let r := (off % 8); (if (r = 0) then off else (off + (8 - r)))) else (if (align = 16) then (let r := (off % 16); (if (r = 0) then off else (off + (16 - r)))) else (if (align = 32) then (let r := (off % 32); (if (r = 0) then off else (off + (32 - r)))) else (let r := (off % 64); (if (r = 0) then off else (off + (64 - r))))))))))
 
--- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=7ef01370296a60ab
-theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); ((((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0)) ∧ (result = (if ((off % align) = 0) then off else (off + (align - (off % align))))))) := by
+-- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=999ac4f0331a807e
+theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : ((((off ≥ 0) ∧ (off ≤ 1000000000)) ∧ (align ≥ 1)) ∧ (align ≤ 64))) (h_req_1 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); ((((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0)) ∧ (result = (if ((off % align) = 0) then off else (off + (align - (off % align))))))) := by
   dsimp only [coro_align_up]
-  rcases h_req_0 with ((((((_heq | _heq) | _heq) | _heq) | _heq) | _heq) | _heq) <;> subst _heq <;> repeat (first | omega | split | decide)
+  rcases h_req_1 with ((((((_heq | _heq) | _heq) | _heq) | _heq) | _heq) | _heq) <;> subst _heq <;> repeat (first | omega | split | decide)
 
 def coro_align8 (off : Int) : Int :=
   (let r := (off % 8); (if (r = 0) then off else (off + (8 - r))))
@@ -893,17 +1026,37 @@ theorem taut_obl_coro_nonptr_offset_ensures_0 (ptrdata_bytes : Int) (rel_off : I
 def coro_slots_disjoint (mask_a : Int) (mask_b : Int) : Bool :=
   ((tautBand mask_a mask_b) == 0)
 
+-- Taut Obligation: coro_slots_disjoint::ensures_0 [ensures] sha256=07f09a798c024e2a
+theorem taut_obl_coro_slots_disjoint_ensures_0 (mask_a : Int) (mask_b : Int) (h_req_0 : ((mask_a ≥ 0) ∧ (mask_b ≥ 0))) : (let result := (coro_slots_disjoint mask_a mask_b); (result = ((tautBand mask_a mask_b) == 0))) := by
+  first | rfl | (dsimp only [coro_slots_disjoint]; rfl)
+
 def coro_ranges_disjoint (off_a : Int) (size_a : Int) (off_b : Int) (size_b : Int) : Bool :=
   ((decide ((off_a + size_a) ≤ off_b)) || (decide ((off_b + size_b) ≤ off_a)))
+
+-- Taut Obligation: coro_ranges_disjoint::ensures_0 [ensures] sha256=742c7b76fb3c0527
+theorem taut_obl_coro_ranges_disjoint_ensures_0 (off_a : Int) (size_a : Int) (off_b : Int) (size_b : Int) (h_req_0 : ((((((((off_a ≥ 0) ∧ (size_a > 0)) ∧ (off_b ≥ 0)) ∧ (size_b > 0)) ∧ (off_a ≤ 1000000000)) ∧ (size_a ≤ 1000000000)) ∧ (off_b ≤ 1000000000)) ∧ (size_b ≤ 1000000000))) : (let result := (coro_ranges_disjoint off_a size_a off_b size_b); (result = ((decide ((off_a + size_a) ≤ off_b)) || (decide ((off_b + size_b) ≤ off_a))))) := by
+  first | rfl | (dsimp only [coro_ranges_disjoint]; rfl)
 
 def coro_ptr_prefix_valid (ptrdata_bytes : Int) (total_bytes : Int) : Bool :=
   ((decide (ptrdata_bytes ≤ total_bytes)) && ((ptrdata_bytes % 8) == 0))
 
+-- Taut Obligation: coro_ptr_prefix_valid::ensures_0 [ensures] sha256=cab2293b993fe9e5
+theorem taut_obl_coro_ptr_prefix_valid_ensures_0 (ptrdata_bytes : Int) (total_bytes : Int) (h_req_0 : ((ptrdata_bytes ≥ 0) ∧ (total_bytes ≥ 0))) : (let result := (coro_ptr_prefix_valid ptrdata_bytes total_bytes); (result = ((decide (ptrdata_bytes ≤ total_bytes)) && ((ptrdata_bytes % 8) == 0)))) := by
+  first | rfl | (dsimp only [coro_ptr_prefix_valid]; rfl)
+
 def coro_ptr_slot_in_prefix (off : Int) (size : Int) (ptrdata_bytes : Int) : Bool :=
   (decide ((off + size) ≤ ptrdata_bytes))
 
+-- Taut Obligation: coro_ptr_slot_in_prefix::ensures_0 [ensures] sha256=d561d8f36af77ae6
+theorem taut_obl_coro_ptr_slot_in_prefix_ensures_0 (off : Int) (size : Int) (ptrdata_bytes : Int) (h_req_0 : (((((off ≥ 0) ∧ (size > 0)) ∧ (ptrdata_bytes ≥ 0)) ∧ (off ≤ 1000000000)) ∧ (size ≤ 1000000000))) : (let result := (coro_ptr_slot_in_prefix off size ptrdata_bytes); (result = (decide ((off + size) ≤ ptrdata_bytes)))) := by
+  first | rfl | (dsimp only [coro_ptr_slot_in_prefix]; rfl)
+
 def coro_nonptr_slot_after_prefix (off : Int) (ptrdata_bytes : Int) : Bool :=
   (decide (off ≥ ptrdata_bytes))
+
+-- Taut Obligation: coro_nonptr_slot_after_prefix::ensures_0 [ensures] sha256=1fbd88a2116f1e3c
+theorem taut_obl_coro_nonptr_slot_after_prefix_ensures_0 (off : Int) (ptrdata_bytes : Int) (h_req_0 : ((off ≥ 0) ∧ (ptrdata_bytes ≥ 0))) : (let result := (coro_nonptr_slot_after_prefix off ptrdata_bytes); (result = (decide (off ≥ ptrdata_bytes)))) := by
+  first | rfl | (dsimp only [coro_nonptr_slot_after_prefix]; rfl)
 
 def coro_suspend_lattice_join (a : Int) (b : Int) : Int :=
   (if (a ≥ b) then a else b)
@@ -980,6 +1133,13 @@ def coro_state_bit (state_id : Int) : Int :=
 def coro_frame_savings_pct (naive_bytes : Int) (packed_bytes : Int) : Int :=
   (((naive_bytes - packed_bytes) * 100) / naive_bytes)
 
+def coro_resource_release_conservation (initial_resources : Int) (released_count : Int) (remaining_resources : Int) : Bool :=
+  ((((((decide (initial_resources ≥ 0)) && (decide (released_count ≥ 0))) && (decide (remaining_resources ≥ 0))) && (decide (released_count ≤ initial_resources))) && (decide (remaining_resources ≤ initial_resources))) && (released_count == (initial_resources - remaining_resources)))
+
+-- Taut Obligation: coro_resource_release_conservation::ensures_0 [ensures] sha256=5ca50f076764dac5
+theorem taut_obl_coro_resource_release_conservation_ensures_0 (initial_resources : Int) (released_count : Int) (remaining_resources : Int) : (let result := (coro_resource_release_conservation initial_resources released_count remaining_resources); (result = ((((((decide (initial_resources ≥ 0)) && (decide (released_count ≥ 0))) && (decide (remaining_resources ≥ 0))) && (decide (released_count ≤ initial_resources))) && (decide (remaining_resources ≤ initial_resources))) && (released_count == (initial_resources - remaining_resources))))) := by
+  first | rfl | (dsimp only [coro_resource_release_conservation]; rfl)
+
 def coro_mvs_trivially_movable (has_self_ref : Bool) (has_pinned_borrow : Bool) : Bool :=
   ((!has_self_ref) && (!has_pinned_borrow))
 
@@ -1039,6 +1199,78 @@ def LivenessResult_is_entry_live (self : LivenessResult) (val_idx : Int) : Bool 
 def CoroMirFn_new (name : String) (is_push_mvs : Bool) : CoroMirFn :=
   ({ name := name, vals := [], segments := [], is_push_mvs := is_push_mvs, has_pinned_borrow := false, entry_state_id := (-1) } : CoroMirFn)
 
+-- Sequential single-inout state-transition projection (CoroMirFn × A → CoroMirFn × Int)
+def CoroMirFn_add_segment (self : CoroMirFn) (seg : CfgSegment) : CoroMirFn × Int :=
+  (let id := (Int.ofNat (self.segments).length); (let self := { self with segments := (self.segments ++ [seg]) }; (self, id)))
+
+-- Taut Obligation: CoroMirFn_add_segment::inout_frame [inout_frame] sha256=5e570ddadb966bc4
+theorem taut_obl_CoroMirFn_add_segment_frame (self : CoroMirFn) (seg : CfgSegment) : ((((CoroMirFn_add_segment self seg)).1.name = self.name) ∧ (((CoroMirFn_add_segment self seg)).1.vals = self.vals) ∧ (((CoroMirFn_add_segment self seg)).1.is_push_mvs = self.is_push_mvs) ∧ (((CoroMirFn_add_segment self seg)).1.has_pinned_borrow = self.has_pinned_borrow) ∧ (((CoroMirFn_add_segment self seg)).1.entry_state_id = self.entry_state_id)) := by
+  rcases h_call : (CoroMirFn_add_segment self seg) with ⟨__s_out, __r_out⟩
+  dsimp only [CoroMirFn_add_segment] at h_call
+  repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
+  all_goals (try dsimp only at h_call)
+  all_goals (try simp only [Prod.mk.injEq] at h_call)
+  all_goals (try rcases h_call with ⟨h_s_eq, h_r_eq⟩)
+  all_goals (try subst h_s_eq)
+  all_goals (try subst h_r_eq)
+  all_goals (try dsimp only at *)
+  all_goals (first | rfl | (repeat constructor) <;> rfl)
+
+-- Taut Obligation: CoroMirFn_add_segment::ensures_0 [ensures] sha256=5bd79a049d91b77b
+theorem taut_obl_CoroMirFn_add_segment_ensures_0 (self : CoroMirFn) (seg : CfgSegment) : (let result := ((CoroMirFn_add_segment self seg)).2; (result ≥ 0)) := by
+  rcases h_call : (CoroMirFn_add_segment self seg) with ⟨__s_out, __r_out⟩
+  dsimp only [CoroMirFn_add_segment] at h_call
+  repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
+  all_goals (try dsimp only at h_call)
+  all_goals (try simp only [Prod.mk.injEq] at h_call)
+  all_goals (try rcases h_call with ⟨h_s_eq, h_r_eq⟩)
+  all_goals (try subst h_s_eq)
+  all_goals (try subst h_r_eq)
+  all_goals (try dsimp only at *)
+  all_goals (try dsimp only [tautListView] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try repeat (any_goals split))
+  all_goals (try repeat intro _)
+  all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
+  all_goals (try simp (discharger := first | omega | (simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast]; omega)) only [tautIdx_tautSet_eq, tautIdx_tautSet_ne, tautIdx_append_self, tautIdx_append_eq, tautIdx_append_left, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast])
+  all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
+
+-- Sequential single-inout state-transition projection (CoroMirFn × A → CoroMirFn × Int)
+def CoroMirFn_add_val (self : CoroMirFn) (val : CoroVal) : CoroMirFn × Int :=
+  (let id := (Int.ofNat (self.vals).length); (let self := { self with vals := (self.vals ++ [val]) }; (self, id)))
+
+-- Taut Obligation: CoroMirFn_add_val::inout_frame [inout_frame] sha256=e7c6a664f29b5f12
+theorem taut_obl_CoroMirFn_add_val_frame (self : CoroMirFn) (val : CoroVal) : ((((CoroMirFn_add_val self val)).1.name = self.name) ∧ (((CoroMirFn_add_val self val)).1.segments = self.segments) ∧ (((CoroMirFn_add_val self val)).1.is_push_mvs = self.is_push_mvs) ∧ (((CoroMirFn_add_val self val)).1.has_pinned_borrow = self.has_pinned_borrow) ∧ (((CoroMirFn_add_val self val)).1.entry_state_id = self.entry_state_id)) := by
+  rcases h_call : (CoroMirFn_add_val self val) with ⟨__s_out, __r_out⟩
+  dsimp only [CoroMirFn_add_val] at h_call
+  repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
+  all_goals (try dsimp only at h_call)
+  all_goals (try simp only [Prod.mk.injEq] at h_call)
+  all_goals (try rcases h_call with ⟨h_s_eq, h_r_eq⟩)
+  all_goals (try subst h_s_eq)
+  all_goals (try subst h_r_eq)
+  all_goals (try dsimp only at *)
+  all_goals (first | rfl | (repeat constructor) <;> rfl)
+
+-- Taut Obligation: CoroMirFn_add_val::ensures_0 [ensures] sha256=11f718a7e3f2c6cf
+theorem taut_obl_CoroMirFn_add_val_ensures_0 (self : CoroMirFn) (val : CoroVal) : (let result := ((CoroMirFn_add_val self val)).2; (result ≥ 0)) := by
+  rcases h_call : (CoroMirFn_add_val self val) with ⟨__s_out, __r_out⟩
+  dsimp only [CoroMirFn_add_val] at h_call
+  repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
+  all_goals (try dsimp only at h_call)
+  all_goals (try simp only [Prod.mk.injEq] at h_call)
+  all_goals (try rcases h_call with ⟨h_s_eq, h_r_eq⟩)
+  all_goals (try subst h_s_eq)
+  all_goals (try subst h_r_eq)
+  all_goals (try dsimp only at *)
+  all_goals (try dsimp only [tautListView] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try repeat (any_goals split))
+  all_goals (try repeat intro _)
+  all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
+  all_goals (try simp (discharger := first | omega | (simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast]; omega)) only [tautIdx_tautSet_eq, tautIdx_tautSet_ne, tautIdx_append_self, tautIdx_append_eq, tautIdx_append_left, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast])
+  all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
+
 def CoroMirFn_with_entry_state (self : CoroMirFn) (state_id : Int) : CoroMirFn :=
   ({ name := self.name, vals := self.vals, segments := self.segments, is_push_mvs := self.is_push_mvs, has_pinned_borrow := self.has_pinned_borrow, entry_state_id := state_id } : CoroMirFn)
 
@@ -1047,9 +1279,6 @@ def CoroTaskEvent_label (self : CoroTaskEvent) : String :=
 
 def CoroTaskEvent_display (self : CoroTaskEvent) : String :=
   (CoroTaskEvent_label self)
-
-def coro_resource_release_conservation (initial_resources : Int) (released_count : Int) (remaining_resources : Int) : Bool :=
-  (((((decide (initial_resources ≥ 0)) && (decide (released_count ≥ 0))) && (decide (remaining_resources ≥ 0))) && (decide (released_count ≤ initial_resources))) && ((released_count + remaining_resources) == initial_resources))
 
 def ObsStateRow_pending (source_state_id : Int) (wake_output : Int) (resources : Int) (closed_state_id : Int) : ObsStateRow :=
   ({ source_state_id := source_state_id, is_closed := false, wake_output := wake_output, wake_releases := resources, cancel_releases := resources, remaining_resources := resources, wake_next_state := closed_state_id, cancel_next_state := closed_state_id } : ObsStateRow)

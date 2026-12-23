@@ -95,22 +95,34 @@ impl EffectAnalysis {
         }
     }
 
-    pub pure fn plain_count(self) Int {
+    pub pure fn plain_count(self) Int
+        ensures result >= 0
+    {
         var c = 0
-        for _, eff in self.effects {
-            if eff == 0 {
+        var i = 0
+        while i < len(self.effects)
+            invariant i >= 0 && c >= 0
+        {
+            if self.effects[i] == 0 {
                 if c < 1000000000 { c += 1 }
             }
+            i += 1
         }
         c
     }
 
-    pub pure fn suspending_count(self) Int {
+    pub pure fn suspending_count(self) Int
+        ensures result >= 0
+    {
         var c = 0
-        for _, eff in self.effects {
-            if eff == 2 {
+        var i = 0
+        while i < len(self.effects)
+            invariant i >= 0 && c >= 0
+        {
+            if self.effects[i] == 2 {
                 if c < 1000000000 { c += 1 }
             }
+            i += 1
         }
         c
     }
@@ -136,7 +148,9 @@ impl CallGraph {
         CallGraph.new()
     }
 
-    pub fn add_fn(inout self, name Text, base_effect SuspendEffect) Int {
+    pub fn add_fn(inout self, name Text, base_effect SuspendEffect) Int
+        ensures result >= 0
+    {
         let id = len(self.fn_names)
         self.fn_names.push(name)
         self.initial_effects.push(base_effect.to_int())

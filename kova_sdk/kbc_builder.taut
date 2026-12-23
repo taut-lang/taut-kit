@@ -353,6 +353,18 @@ impl KbcBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
+        if op == K_OP_STACK_SLOT {
+            if a0 <= 0 {
+                let msg = f"KBC emit failed in `{self.fn_name}`: stack_slot size {a0} must be > 0"
+                self.errors.push(msg)
+                return Err(msg)
+            }
+            if !kbc_is_valid_stack_align(a1) {
+                let msg = f"KBC emit failed in `{self.fn_name}`: invalid stack_slot align {a1} (must be power of two in 1..=4096)"
+                self.errors.push(msg)
+                return Err(msg)
+            }
+        }
         if op == K_OP_CALL && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && a1 < 1 {
             let msg = f"KBC emit failed in `{self.fn_name}`: call.swiftself requires at least 1 argument for ctx(0)"
             self.errors.push(msg)
@@ -486,6 +498,24 @@ impl KbcBuilder {
         requires size > 0 && align > 0
     {
         self.emit(K_OP_STACK_SLOT, K_FLAG_NOESCAPE, K_TY_PTR, 0, size, align, MK_RAW)
+    }
+
+    /// Emits `K_OP_STACK_SLOT` with explicit byte `size`, verified power-of-two `align` (`1..=4096`),
+    /// and 16-bit instruction `flags` (e.g. `K_FLAG_NOESCAPE` or `K_FLAG_NONE`).
+    pub pure fn emit_stack_slot(inout self, size Int, align Int, flags Int) Int
+        requires size > 0 && size <= 2147483647
+        requires kbc_is_valid_stack_align(align)
+        requires flags >= 0 && flags <= 65535
+    {
+        self.emit(K_OP_STACK_SLOT, flags, K_TY_PTR, 0, size, align, MK_RAW)
+    }
+
+    /// Emits a non-escaping `K_OP_STACK_SLOT` (`K_FLAG_NOESCAPE`) with verified size & alignment.
+    pub pure fn emit_stack_slot_noescape(inout self, size Int, align Int) Int
+        requires size > 0 && size <= 2147483647
+        requires kbc_is_valid_stack_align(align)
+    {
+        self.emit_stack_slot(size, align, K_FLAG_NOESCAPE)
     }
 
     pub pure fn stack_slot8(inout self) Int {

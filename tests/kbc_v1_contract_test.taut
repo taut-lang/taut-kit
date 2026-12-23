@@ -522,3 +522,153 @@ fn test_kbc_v1_atomic_cas_wire_contract_and_negative_controls() {
         Err(msg) => { assert msg.contains("KBC virtual register") }
     }
 }
+
+@test
+fn test_kbc_v1_elf32_targets_stack_slot_and_freestanding_zero_runtime() {
+    // 1. Complete `KbcTarget` & ELF32 constants (`riscv32`, `arm32`, `thumbv7m`, `thumbv7em`, `xtensa`)
+    assert kova_sdk.KBC_ELF_CLASS_32 == 1 && kova_sdk.KBC_ELF_CLASS_64 == 2
+    assert kova_sdk.KBC_ELF_EM_ARM == 40 && kova_sdk.KBC_ELF_EM_RISCV == 243
+    assert kova_sdk.KBC_ELF_EF_ARM_EABI_VER5 == 0x05000000
+    assert kova_sdk.KBC_OBJ_FMT_ELF32 == 3
+    assert kova_sdk.KBC_TARGET_ID_RISCV32 == 2 && kova_sdk.KBC_TARGET_ID_ARM32_THUMB == 12
+
+    match kova_sdk.KbcTarget.from_name("riscv32-none-elf") {
+        Ok(t) => {
+            assert t == kova_sdk.KbcTarget.Riscv32
+            assert t.kova_target_id() == 2
+            assert t.pointer_bytes() == 4 && t.stack_align() == 16
+            assert t.is_elf32() && t.is_freestanding() && t.is_32bit()
+            assert t.elf_class() == 1 && t.elf_machine() == 243 && t.elf_flags() == 0
+            assert t.object_format() == kova_sdk.ObjectFormat.Elf32
+            assert t.object_format().label() == "ELF32"
+            assert t.triple_name() == "riscv32-none-elf"
+        }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.KbcTarget.from_name("thumbv7m-none-eabi") {
+        Ok(t) => {
+            assert t == kova_sdk.KbcTarget.Arm32Thumbv7m
+            assert t.kova_target_id() == 12
+            assert t.pointer_bytes() == 4 && t.stack_align() == 8
+            assert t.is_elf32() && t.is_freestanding() && t.is_32bit()
+            assert t.elf_class() == 1 && t.elf_machine() == 40 && t.elf_flags() == 0x05000000
+            assert t.triple_name() == "thumbv7m-none-eabi"
+        }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.KbcTarget.from_name("thumbv7em-none-eabi") {
+        Ok(t) => {
+            assert t == kova_sdk.KbcTarget.Arm32Thumbv7em
+            assert t.kova_target_id() == 12
+            assert t.pointer_bytes() == 4 && t.stack_align() == 8
+            assert t.is_elf32() && t.elf_machine() == 40 && t.elf_flags() == 0x05000000
+            assert t.triple_name() == "thumbv7em-none-eabi"
+        }
+        Err(_) => { assert false }
+    }
+    assert kova_sdk.KbcTarget.from_name("arm32").match(Ok(.Arm32Thumbv7m))
+    assert kova_sdk.KbcTarget.from_name("cortex-m4").match(Ok(.Arm32Thumbv7em))
+    assert kova_sdk.KbcTarget.from_name("rv32").match(Ok(.Riscv32))
+    assert kova_sdk.KbcTarget.from_name("unknown-mcu").is_err()
+
+    // Backwards-compatible `TargetTriple` freestanding ELF32 extensions
+    assert len(kova_sdk.TargetTriple.all_supported()) == 7
+    assert len(kova_sdk.TargetTriple.all_freestanding()) == 2
+    match kova_sdk.TargetTriple.from_name("riscv32") {
+        Ok(tt) => {
+            assert tt.is_elf32() && tt.is_freestanding()
+            assert tt.pointer_bytes() == 4 && tt.stack_align() == 16
+            assert tt.object_format() == kova_sdk.ObjectFormat.Elf32
+            assert tt.name() == "riscv32-none-elf"
+        }
+        Err(_) => { assert false }
+    }
+    match kova_sdk.TargetTriple.from_name("thumbv7em") {
+        Ok(tt) => {
+            assert tt.is_elf32() && tt.is_freestanding()
+            assert tt.pointer_bytes() == 4 && tt.stack_align() == 8
+            assert tt.object_format() == kova_sdk.ObjectFormat.Elf32
+            assert tt.exe_suffix() == ".elf"
+        }
+        Err(_) => { assert false }
+    }
+
+    // Verified ELF32 & stack-slot predicate kernels
+    assert kova_sdk.kbc_is_elf32_target_id(2) && kova_sdk.kbc_is_elf32_target_id(3)
+        && kova_sdk.kbc_is_elf32_target_id(12)
+    assert !kova_sdk.kbc_is_elf32_target_id(1) && !kova_sdk.kbc_is_elf32_target_id(5)
+    assert kova_sdk.kbc_target_ptr_bytes(2) == 4 && kova_sdk.kbc_target_ptr_bytes(12) == 4
+        && kova_sdk.kbc_target_ptr_bytes(1) == 8
+    assert kova_sdk.kbc_target_stack_align(12) == 8 && kova_sdk.kbc_target_stack_align(2) == 16
+        && kova_sdk.kbc_target_stack_align(5) == 16
+    assert kova_sdk.kbc_is_valid_stack_align(1) && kova_sdk.kbc_is_valid_stack_align(16)
+        && kova_sdk.kbc_is_valid_stack_align(4096)
+    assert !kova_sdk.kbc_is_valid_stack_align(0) && !kova_sdk.kbc_is_valid_stack_align(3)
+        && !kova_sdk.kbc_is_valid_stack_align(8192)
+    assert kova_sdk.kbc_stack_slot_valid(64, 16, kova_sdk.K_FLAG_NOESCAPE)
+    assert !kova_sdk.kbc_stack_slot_valid(0, 8, kova_sdk.K_FLAG_NOESCAPE)
+
+    // 2. `KbcStreamBuf.emit_stack_slot` / `emit_stack_slot_noescape` wire parity with `KbcBuilder.emit_stack_slot`
+    var sbuf = KbcStreamBuf.new(64)
+    sbuf.emit_stack_slot_noescape(32, 16)
+    sbuf.emit_stack_slot(16, 8, K_FLAG_NONE)
+    let raw_slots = sbuf.finish()
+    assert len(raw_slots) == 32
+    let w_slot_ne = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_STACK_SLOT, kova_sdk.K_FLAG_NOESCAPE)
+    let w_slot_none = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_STACK_SLOT, K_FLAG_NONE)
+    assert bytes_contains_u32_le(raw_slots, w_slot_ne)
+    assert bytes_contains_u32_le(raw_slots, w_slot_none)
+
+    var fb_fs = KbcBuilder.new("bare_metal_add", [kova_sdk.K_TY_I32], [kova_sdk.K_TY_I32])
+    let slot_v = fb_fs.emit_stack_slot_noescape(16, 8)
+    assert slot_v == 1 && !fb_fs.has_errors()
+    fb_fs.store_ty(slot_v, fb_fs.param_vid(0), 4)
+    let loaded = fb_fs.load_ty(slot_v, kova_sdk.K_TY_I32, 4)
+    fb_fs.emit_ret1(loaded)
+
+    // Negative control: invalid stack_slot size / non-pow2 align rejected fail-closed in `try_emit`
+    var fb_bad = KbcBuilder.new("bad_slot", [], [kova_sdk.K_TY_I32])
+    assert fb_bad.try_emit(
+        kova_sdk.K_OP_STACK_SLOT,
+        kova_sdk.K_FLAG_NOESCAPE,
+        K_TY_PTR,
+        0,
+        0,
+        8,
+        kova_sdk.MK_RAW
+    ).is_err()
+    assert fb_bad.try_emit(
+        kova_sdk.K_OP_STACK_SLOT,
+        kova_sdk.K_FLAG_NOESCAPE,
+        K_TY_PTR,
+        0,
+        16,
+        6,
+        kova_sdk.MK_RAW
+    ).is_err()
+
+    // 3. Demand-driven freestanding zero-runtime module check (`KbcModuleBuilder.encode_freestanding`)
+    var fs_mod = KbcModuleBuilder.new("keel_bare_metal")
+    discard fs_mod.add_func(fb_fs)
+    discard fs_mod.add_extern_func("uart_putc", [kova_sdk.K_TY_I32], [])
+    assert fs_mod.is_zero_runtime_freestanding()
+    assert len(fs_mod.hosted_runtime_deps()) == 0
+    match fs_mod.encode_freestanding() {
+        Ok(kbc_bytes) => {
+            assert kova_sdk.KbcHeaderInfo.validate(kbc_bytes).is_ok()
+            assert bytes_contains_u32_le(kbc_bytes, w_slot_ne)
+        }
+        Err(_) => { assert false }
+    }
+
+    // Negative control: hosted libc / `taut_rt_*` / `kova_taut_*` declarations rejected fail-closed!
+    var hosted_mod = KbcModuleBuilder.new("hosted_leak")
+    discard hosted_mod.add_extern_func("malloc", [K_TY_I64], [K_TY_PTR])
+    discard hosted_mod.add_extern_func("taut_rt_list_push", [K_TY_PTR, K_TY_I64], [])
+    assert !hosted_mod.is_zero_runtime_freestanding()
+    assert len(hosted_mod.hosted_runtime_deps()) == 2
+    match hosted_mod.encode_freestanding() {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("forbids hosted runtime symbol") }
+    }
+}

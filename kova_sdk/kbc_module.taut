@@ -75,6 +75,26 @@ impl KbcStreamBuf {
         self.buf.push_u32_le(a1)
     }
 
+    /// Writes a canonical 16-byte `K_OP_STACK_SLOT` instruction record `(size, align, flags)`
+    /// into the binary `.kbc` v1 stream (`K_TY_PTR`, `extra = 0`, `a0 = size`, `a1 = align`).
+    pub pure fn emit_stack_slot(inout self, size Int, align Int, flags Int)
+        requires size > 0 && size <= 2147483647
+        requires kbc_is_valid_stack_align(align)
+        requires flags >= 0 && flags <= 65535
+    {
+        let w0 = kbc_pack_u16_pair(K_OP_STACK_SLOT, flags)
+        let w1 = kbc_pack_u16_pair(K_TY_PTR, 0)
+        self.push_inst_words(w0, w1, size, align)
+    }
+
+    /// Writes a non-escaping `K_OP_STACK_SLOT` (`K_FLAG_NOESCAPE`) instruction record into the stream.
+    pub pure fn emit_stack_slot_noescape(inout self, size Int, align Int)
+        requires size > 0 && size <= 2147483647
+        requires kbc_is_valid_stack_align(align)
+    {
+        self.emit_stack_slot(size, align, K_FLAG_NOESCAPE)
+    }
+
     /// Writes a canonical 16-byte flat-POD `BlockData` header `(inst_start, inst_count, param_count, flags)`.
     pub pure fn push_block_header(inout self, inst_start Int, inst_count Int, param_count Int, flags Int) {
         self.buf.push_u32_le(inst_start)
@@ -595,6 +615,7 @@ impl KbcModuleBuilder {
 
     pub pure fn with_pinned_regs(self, count Int) KbcModuleBuilder
         requires count >= 0 && count <= 4
+        ensures result.pinned_reg_count == count
     {
         KbcModuleBuilder { ..self, pinned_reg_count = count }
     }
@@ -612,18 +633,23 @@ impl KbcModuleBuilder {
     pub pure fn blobs(self) List[KbcDataBlob] { self.data_blobs }
     pub pure fn pinned_regs(self) Int { self.pinned_reg_count }
 
-    pub pure fn add_func(inout self, fb KbcBuilder) KbcFuncId {
+    pub pure fn add_func(inout self, fb KbcBuilder) KbcFuncId
+        ensures result.raw() >= 0
+    {
         let idx = len(self.funcs)
         self.funcs.push(fb)
         KbcFuncId.from(idx)
     }
 
-    pub pure fn add_extern_func(inout self, name Text, param_tys List[Int], ret_tys List[Int]) KbcFuncId {
+    pub pure fn add_extern_func(inout self, name Text, param_tys List[Int], ret_tys List[Int]) KbcFuncId
+        ensures result.raw() >= 0
+    {
         self.add_func(KbcBuilder.new_extern(name, param_tys, ret_tys))
     }
 
     pub pure fn add_rodata(inout self, name Text, bytes Bytes, align Int) KbcDataId
         requires align >= 1 && align <= 65535
+        ensures result.raw() >= 0
     {
         let idx = len(self.data_blobs)
         self.data_blobs.push(KbcDataBlob { name, kind = KbcDataKind.Rodata, align, bytes, bss_size = 0, relocs = [] })
@@ -632,6 +658,7 @@ impl KbcModuleBuilder {
 
     pub pure fn add_mut_data(inout self, name Text, bytes Bytes, align Int) KbcDataId
         requires align >= 1 && align <= 65535
+        ensures result.raw() >= 0
     {
         let idx = len(self.data_blobs)
         self.data_blobs.push(KbcDataBlob { name, kind = KbcDataKind.Data, align, bytes, bss_size = 0, relocs = [] })
@@ -640,6 +667,7 @@ impl KbcModuleBuilder {
 
     pub pure fn add_bss(inout self, name Text, size_bytes Int, align Int) KbcDataId
         requires size_bytes >= 0 && align >= 1 && align <= 65535
+        ensures result.raw() >= 0
     {
         let idx = len(self.data_blobs)
         self.data_blobs.push(
@@ -667,6 +695,60 @@ impl KbcModuleBuilder {
         db.relocs.push(reloc)
         self.data_blobs[idx] = db
         Ok(true)
+    }
+
+    /// Collects any hosted libc or Taut runtime helper symbols referenced by functions or data relocations.
+    pub pure fn hosted_runtime_deps(self) List[Text] {
+        var deps List[Text] = []
+        for _, fb in self.funcs {
+            if kbc_is_hosted_runtime_sym(fb.fn_name) {
+                deps.push(fb.fn_name)
+            }
+        }
+        for _, db in self.data_blobs {
+            for _, dr in db.relocs {
+                if kbc_is_hosted_runtime_sym(dr.target_sym) {
+                    deps.push(dr.target_sym)
+                }
+            }
+        }
+        deps
+    }
+
+    /// Demand-driven zero-runtime freestanding check: rejects any hosted libc / `taut_rt_*` /
+    /// `kova_taut_*` / `__taut_*` symbol declaration or data relocation and any recorded builder error.
+    pub pure fn verify_freestanding_zero_runtime(self) Result[Bool, Text] {
+        for _, fb in self.funcs {
+            if kbc_is_hosted_runtime_sym(fb.fn_name) {
+                return Err(
+                    f"KBC freestanding module `{self.module_name}` forbids hosted runtime symbol `{fb.fn_name}`"
+                )
+            }
+            if len(fb.errors) > 0 {
+                return Err(fb.errors[0])
+            }
+        }
+        for _, db in self.data_blobs {
+            for _, dr in db.relocs {
+                if kbc_is_hosted_runtime_sym(dr.target_sym) {
+                    return Err(
+                        f"KBC freestanding module `{self.module_name}` blob `{db.name}` forbids hosted runtime reloc `{dr.target_sym}`"
+                    )
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Returns `true` iff this module satisfies the demand-driven freestanding zero-runtime contract.
+    pub pure fn is_zero_runtime_freestanding(self) Bool {
+        self.verify_freestanding_zero_runtime().is_ok()
+    }
+
+    /// Encodes a freestanding `--no-runtime` `.kbc` v1 binary module after enforcing zero hosted runtime deps.
+    pub pure fn encode_freestanding(inout self) Result[Bytes, Text] {
+        discard self.verify_freestanding_zero_runtime()?
+        self.encode()
     }
 
     /// Serializes this complete multi-function module (including data blobs, data relocations,

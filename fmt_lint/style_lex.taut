@@ -660,7 +660,7 @@ pure fn sl_lex(src Text) LexOutput {
         var tok_len = 1
         if i + 2 < n {
             let tri = src[i..(i + 3)]
-            if tri.match("..." | "..=" | "<<=" | ">>=") {
+            if tri.match("..." | "..=" | "<<=" | ">>=" | "==>") {
                 tok_len = 3
             }
         }

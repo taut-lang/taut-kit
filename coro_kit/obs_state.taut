@@ -44,18 +44,7 @@ impl CoroTaskEvent {
 
 impl Display for CoroTaskEvent {}
 
-/// Pure resource conservation predicate: `released_count + remaining_resources == initial_resources`.
-pub pure fn coro_resource_release_conservation(
-    initial_resources Int,
-    released_count Int,
-    remaining_resources Int,
-) Bool {
-    initial_resources >= 0
-        && released_count >= 0
-        && remaining_resources >= 0
-        && released_count <= initial_resources
-        && released_count + remaining_resources == initial_resources
-}
+// `coro_resource_release_conservation` is verified directly in `coro_kit/kernels.taut` (`@verify.checkfree` + Lean 4).
 
 /// One persistent source state of a finite suspendable task and its observable behavior
 /// under `Wake` (resume/complete) and `Cancel` (early drop/close).
@@ -79,7 +68,9 @@ impl ObsStateRow {
         wake_output Int,
         resources Int,
         closed_state_id Int,
-    ) ObsStateRow {
+    ) ObsStateRow
+        requires resources >= 0
+    {
         ObsStateRow {
             source_state_id,
             is_closed = false,

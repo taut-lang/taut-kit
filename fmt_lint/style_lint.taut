@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S055`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S056`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -11,6 +11,7 @@
 //   - `style_loop_concat.taut`: `S053` (`loop_text_concat` O(N^2) runtime `Text` `++` loop detector)
 //   - `style_loop_perf.taut`: `S054` (`loop_linear_scan_or_clone` O(N^2) `List` scan & hot `.clone()` loop detector)
 //   - `style_enum_layout.taut`: `S055` (`large_enum_variant` enum payload size imbalance detector)
+//   - `style_formal_d85.taut`: `S056` (`d85_legacy_formal_syntax` D-85 formal syntax & OOP `std.proof.pcm` guard)
 //   - `style_arch_dag.taut`: `--max-file-loc` modular file-size ratchet & `--dag-config` 1-way module layering DAG guard
 //   - `style_incremental.taut`: unified diff parser & changed-line interval filtering
 //   - `style_autofix.taut`: deterministic ordering, non-overlap & fixed-point `fix_file`
@@ -186,6 +187,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S053" => ["s053", "loop_text_concat", "all", "style"]
         "S054" => ["s054", "loop_linear_scan_or_clone", "all", "style"]
         "S055" => ["s055", "large_enum_variant", "all", "style"]
+        "S056" => ["s056", "d85_legacy_formal_syntax", "d85", "legacy_formal_syntax", "e0459", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -232,7 +234,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI & formal guardrails linter (`S001`–`S055`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI & formal guardrails linter (`S001`–`S056`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -256,6 +258,7 @@ pub record StyleLinter {
     pub check_s053 Bool
     pub check_s054 Bool
     pub check_s055 Bool
+    pub check_s056 Bool
     pub strict     Bool
 }
 
@@ -284,6 +287,7 @@ impl StyleLinter {
             check_s053 = true,
             check_s054 = true,
             check_s055 = true,
+            check_s056 = true,
             strict = false,
         }
     }
@@ -316,6 +320,7 @@ impl StyleLinter {
             check_s053 = false,
             check_s054 = false,
             check_s055 = false,
+            check_s056 = false,
             strict = false,
         }
     }
@@ -379,8 +384,10 @@ impl StyleLinter {
                 linter.check_s054 = false
             } else if norm == "s055" || norm == "large_enum_variant" {
                 linter.check_s055 = false
+            } else if norm.match("s056" | "d85_legacy_formal_syntax" | "d85" | "legacy_formal_syntax" | "e0459") {
+                linter.check_s056 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056)")
             }
         }
         Ok(linter)
@@ -440,14 +447,16 @@ impl StyleLinter {
                 linter.check_s054 = true
             } else if norm == "s055" || norm == "large_enum_variant" {
                 linter.check_s055 = true
+            } else if norm.match("s056" | "d85_legacy_formal_syntax" | "d85" | "legacy_formal_syntax" | "e0459") {
+                linter.check_s056 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056)")
             }
         }
         Ok(linter)
     }
 
-    /// Canonical rule catalog (`S001`–`S055`).
+    /// Canonical rule catalog (`S001`–`S056`).
     pub pure fn rules() List[LintRule] {
         let retired_ovf = f"--strict-{"overflow"}"
         [
@@ -566,6 +575,11 @@ impl StyleLinter {
                 "large-enum-variant: warn when an enum's largest payload variant is >= 256B, >= 4x smallest (or vs unit), and delta >= 192B",
                 diag.Severity.Warning,
             ),
+            LintRule.new(
+                "S056",
+                "d85-legacy-formal-syntax: disallow hard-retired colon quantifiers & standalone `by { ... }` (Error, `E0459`); warn on transitional `forall/exists ... =>`, `assert { ... }`, and deprecated procedural `std.proof.pcm` shims (`D-85`)",
+                diag.Severity.Error,
+            ),
         ]
     }
 
@@ -628,10 +642,13 @@ impl StyleLinter {
         if self.check_s053 {
             sl_check_s053(fid, file_path, toks, self.strict, c_allows, r_allows, findings)
         }
+        if self.check_s056 {
+            sl_check_s056(fid, toks, c_allows, r_allows, findings)
+        }
         findings
     }
 
-    /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S055`.
+    /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S056`.
     pub pure fn lint_file_with_path(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding] {
         var findings = self.lint_syntax_only(file_id, file_path, src)
         if self.check_s020 {
@@ -655,7 +672,7 @@ impl StyleLinter {
         sl_sort_and_disjoint_fixes(findings)
     }
 
-    /// Lints a single `.taut` source file across all enabled `S001`–`S055` rules (including `S020` via `OopStyleLinter`).
+    /// Lints a single `.taut` source file across all enabled `S001`–`S056` rules (including `S020` via `OopStyleLinter`).
     pub pure fn lint_file(self, file_id diag.FileId, src Text) List[LintFinding] {
         self.lint_file_with_path(file_id, "", src)
     }

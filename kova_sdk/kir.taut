@@ -254,7 +254,9 @@ impl KirFuncBuilder {
         kir_frame_total_bytes(cur)
     }
 
-    pub fn new_block(inout self, label Text) Int {
+    pub fn new_block(inout self, label Text) Int
+        ensures result >= 0
+    {
         let idx = len(self.blocks)
         self.blocks.push(KirBlock { label, insts = [], terminated = false })
         idx

@@ -1033,6 +1033,27 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
         Err(msg) => { assert msg.contains("invalid SHA-256") }
     }
 
+    // Direct-production `@verify.checkfree` verifykit kernels (`verifykit/kernels.taut`)
+    assert verifykit.verifykit_sha256_hex_len_valid(64)
+    assert !verifykit.verifykit_sha256_hex_len_valid(63)
+    assert !verifykit.verifykit_sha256_hex_len_valid(65)
+    assert verifykit.verifykit_receipt_layers_nonneg(10, 5, 0, 20, 59, 56, 0)
+    assert !verifykit.verifykit_receipt_layers_nonneg(10, -1, 0, 20, 59, 56, 0)
+    assert verifykit.verifykit_receipt_has_evidence(0, 0, 0, 1, 0, 0)
+    assert !verifykit.verifykit_receipt_has_evidence(0, 0, 0, 0, 0, 0)
+    assert verifykit.verifykit_receipt_is_clean(true, 0, 0)
+    assert !verifykit.verifykit_receipt_is_clean(false, 0, 0)
+    assert !verifykit.verifykit_receipt_is_clean(true, 1, 0)
+    assert !verifykit.verifykit_receipt_is_clean(true, 0, 1)
+    assert verifykit.verifykit_pin_report_ok(56, 56, 0)
+    assert !verifykit.verifykit_pin_report_ok(56, 55, 1)
+    assert !verifykit.verifykit_pin_report_ok(56, 55, 0)
+    assert verifykit.verifykit_cert_counts_consistent(43, 43, 43, 0)
+    assert !verifykit.verifykit_cert_counts_consistent(43, 42, 43, 0)
+    assert !verifykit.verifykit_cert_counts_consistent(43, 43, 43, 1)
+    assert verifykit.verifykit_exact_set_counts_match(59, 59)
+    assert !verifykit.verifykit_exact_set_counts_match(58, 59)
+
     // P1-06 & P2-01: Receipt cleanliness requires execution; Markdown renders commit_sha, status & ALL trust boundaries!
     let empty_rec = verifykit.VerificationReceipt.new("proj", "0.2.0", "deadbeef")
     assert !empty_rec.is_clean()
@@ -1622,10 +1643,10 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let linter = fmt_lint.StyleLinter.default()
     let fid = diag.FileId.from(0)
 
-    // 1. Rule catalog (S001..S055) & fail-closed rule filter
+    // 1. Rule catalog (S001..S056) & fail-closed rule filter
     let catalog = fmt_lint.StyleLinter.rules()
-    assert len(catalog) == 23
-    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040", "S042", "S048", "S049", "S052", "S053", "S054", "S055"]).is_ok()
+    assert len(catalog) == 24
+    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040", "S042", "S048", "S049", "S052", "S053", "S054", "S055", "S056"]).is_ok()
     match fmt_lint.StyleLinter.from_rule_filter(["S999"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("unknown style lint rule") }

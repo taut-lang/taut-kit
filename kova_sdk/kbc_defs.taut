@@ -41,7 +41,9 @@ pub type KbcDataId = Int where self >= 0
 impl KbcVReg {
     pub pure fn zero() KbcVReg { KbcVReg.from(0) }
     pub pure fn id(self) Int { self.raw() }
-    pub pure fn next(self) KbcVReg {
+    pub pure fn next(self) KbcVReg
+        ensures result.raw() >= self.raw()
+    {
         let v = self.raw()
         if v < 1000000000 { KbcVReg.from(v + 1) } else { self }
     }
@@ -118,8 +120,16 @@ impl KbcMemOrder {
     }
 
     /// Canonical `.kbc` v1 wire integer encoding (`0..=4`) matching `K_ORD_*`.
-    pub pure fn wire_ord(self) Int {
-        self.tag().as(Int)
+    pub pure fn wire_ord(self) Int
+        ensures result >= 0 && result <= 4
+    {
+        match self {
+            .Relaxed => 0
+            .Acquire => 1
+            .Release => 2
+            .AcqRel => 3
+            .SeqCst => 4
+        }
     }
 }
 
@@ -432,8 +442,10 @@ pub record KbcInst {
 }
 
 impl KbcInst {
-    /// Returns `true` iff this instruction's opcode is a CFG basic-block terminator (`60..=67`).
-    pub pure fn is_terminator(self) Bool {
+    /// Returns `true` iff this instruction's opcode is a CFG basic-block terminator (`60..=69` or `102`).
+    pub pure fn is_terminator(self) Bool
+        ensures result == kbc_is_terminator_op(self.op.as(Int))
+    {
         kbc_is_terminator_op(self.op.as(Int))
     }
 }
@@ -506,6 +518,29 @@ pub record KbcDataBlob {
     pub bss_size Int
     pub relocs   List[KbcDataReloc]
 } where align >= 1 && align <= 65535 && bss_size >= 0
+
+/// Returns `true` iff `name` is a hosted libc or Taut runtime helper symbol disallowed inside
+/// demand-driven freestanding `--no-runtime` `.kbc` v1 modules.
+pub pure fn kbc_is_hosted_runtime_sym(name Text) Bool {
+    name.match(
+        "malloc"
+        | "calloc"
+        | "realloc"
+        | "free"
+        | "memcpy"
+        | "memmove"
+        | "memset"
+        | "memcmp"
+        | "strlen"
+        | "strcmp"
+        | "puts"
+        | "putchar"
+        | "printf"
+        | "strtod"
+        | "exit"
+        | "abort"
+    ) || name.starts_with("taut_rt_") || name.starts_with("kova_taut_") || name.starts_with("__taut_")
+}
 
 /// Derives and verifies the canonical operand encoding mode for a `.kbc` v1 opcode so callers
 /// cannot pass `MK_RAW` to bypass register or branch target validation.

@@ -1,0 +1,642 @@
+// fmt_lint/style_formal_d85.taut — D-85 Unified Formal Verification Syntax & OOP `std.proof.pcm` Gate (`S056`).
+//
+// Enforces `docs/DECISIONS.md` D-85 across `.taut` source files with zero false positives on
+// `match` arms, `assert P by { ... }`, `where` clauses, ordinary `exists`/`by` identifiers,
+// comments, and string literals:
+//   1. Hard-retired (`Error`, `E0459`):
+//      - Colon quantifier binders (`forall x: Type`, `exists x: Type`) -> `forall x Type { ... }`
+//      - Colon quantifier bodies (`forall ...: expr`, `exists ...: expr`) -> `forall ... { ... }`
+//      - Standalone `by { ... }` statements (not preceded by `assert <expr>`) -> `proof { ... }`
+//   2. Transitional (`Warning`, suppressible for Stage-0 compat until `v0.8.0`):
+//      - Legacy `forall ... =>` / `exists ... =>` quantifier body delimiter -> `forall ... { ... }`
+//      - Legacy `assert { ... }` (`assert_block`) -> `ghost { ... assert ... }`
+//      - Deprecated procedural `std.proof.pcm` helpers (`ghost_cell_*`, `pcm_auth_*`, `pcm_agree_check`,
+//        `open_inv`, `close_inv`, `new_prophecy`, `resolve_prophecy`) -> OOP `GhostCell[T]`, `Prophecy[T]`,
+//        `PcmAuth[T]`, `AtomicInv`.
+
+import diag
+
+pure fn sl_s56_is_quant_var_disallowed(s Text) Bool {
+    s.match(
+        "in"
+        | "if"
+        | "else"
+        | "while"
+        | "for"
+        | "match"
+        | "let"
+        | "var"
+        | "const"
+        | "fn"
+        | "pub"
+        | "return"
+        | "break"
+        | "continue"
+        | "defer"
+        | "assert"
+        | "record"
+        | "enum"
+        | "type"
+        | "alias"
+        | "trait"
+        | "impl"
+        | "import"
+        | "where"
+        | "true"
+        | "false"
+        | "requires"
+        | "ensures"
+        | "invariant"
+        | "decreases"
+    )
+}
+
+pure fn sl_s56_is_builtin_scalar_type(s Text) Bool {
+    s.match(
+        "Int"
+        | "Int8"
+        | "Int16"
+        | "Int32"
+        | "Int64"
+        | "UInt8"
+        | "UInt16"
+        | "UInt32"
+        | "UInt64"
+        | "ISize"
+        | "USize"
+        | "Float"
+        | "Float16"
+        | "BFloat16"
+        | "Float32"
+        | "Float64"
+        | "Bool"
+        | "Text"
+        | "Bytes"
+        | "Unit"
+        | "Byte"
+        | "Char"
+    )
+}
+
+/// Skips a Taut type expression starting at `pos`, returning the token index immediately after it,
+/// or `-1` if `toks[pos]` cannot begin a type expression.
+pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int {
+    let nt = len(toks)
+    if pos < 0 || pos >= nt {
+        return -1
+    }
+    let tk = toks[pos].text
+    if tk == "(" {
+        let rp = sl_find_matching(toks, pos, "(", ")")
+        return if rp > pos { rp + 1 } else { -1 }
+    }
+    if tk == "[" {
+        let rb = sl_find_matching(toks, pos, "[", "]")
+        return if rb > pos { rb + 1 } else { -1 }
+    }
+    if toks[pos].kind != STK_IDENT {
+        return -1
+    }
+    var p = pos
+    if tk == "dyn" {
+        if p + 1 >= nt || toks[p + 1].kind != STK_IDENT {
+            return -1
+        }
+        p += 1
+    }
+    if toks[p].text == "fn" && p + 1 < nt && toks[p + 1].text == "(" {
+        let rp = sl_find_matching(toks, p + 1, "(", ")")
+        if rp <= p + 1 {
+            return -1
+        }
+        p = rp + 1
+        if p < nt && toks[p].line == toks[rp].line {
+            let ret_end = sl_s56_skip_type(toks, p)
+            if ret_end > p {
+                p = ret_end
+            }
+        }
+        return p
+    }
+    p += 1
+    while p + 1 < nt && p < 1000000000 && toks[p].text == "." && toks[p + 1].kind == STK_IDENT {
+        p += 2
+    }
+    if p < nt && toks[p].text == "[" {
+        let rb = sl_find_matching(toks, p, "[", "]")
+        if rb <= p {
+            return -1
+        }
+        p = rb + 1
+    }
+    p
+}
+
+/// Skips a quantifier range expression after `in` (`0..n`, `lo..=hi`, `0..len(xs)`), stopping at
+/// depth-0 `,`, `@`, `:`, `=>`, `{`, `;`, `)`, `]`, `}`, or a contract clause keyword on a new line.
+pure fn sl_s56_skip_range_dom(toks List[StyleToken], start Int) Int {
+    let nt = len(toks)
+    var p = start
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    while p < nt && p < 1000000000 {
+        let tk = toks[p].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 } else { break }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 } else { break }
+        } else if tk == "{" {
+            if pd == 0 && bd == 0 && cd == 0 {
+                break
+            }
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 } else { break }
+        } else if pd == 0 && bd == 0 && cd == 0 {
+            if tk.match("," | "@" | ":" | "=>" | ";") {
+                break
+            }
+            if p > start && toks[p].line > toks[p - 1].line && toks[p].kind == STK_IDENT
+                && tk.match("requires" | "ensures" | "invariant" | "decreases" | "where" | "let" | "var" | "return") {
+                break
+            }
+        }
+        p += 1
+    }
+    if p > start { p } else { -1 }
+}
+
+pure fn sl_s56_skip_quant_triggers(toks List[StyleToken], start Int) Int {
+    let nt = len(toks)
+    var p = start
+    while p < nt && p < 1000000000 && toks[p].text == "@" {
+        p += 1
+        while p < nt && p < 1000000000 && (toks[p].kind == STK_IDENT || toks[p].text == ".") {
+            p += 1
+        }
+        if p < nt && toks[p].text == "(" {
+            let rp = sl_find_matching(toks, p, "(", ")")
+            if rp > p {
+                p = rp + 1
+            } else {
+                break
+            }
+        }
+    }
+    p
+}
+
+/// Checks a quantifier candidate starting at `kw_idx` (`forall` or `exists`).
+/// Returns the next token index past the body delimiter if confirmed as a quantifier, or `-1` otherwise.
+pure fn sl_s56_check_quantifier(
+    fid Int,
+    toks List[StyleToken],
+    kw_idx Int,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) Int {
+    let nt = len(toks)
+    if kw_idx < 0 || kw_idx + 2 >= nt {
+        return -1
+    }
+    if kw_idx > 0
+        && toks[kw_idx - 1].text.match(
+        "." | "fn" | "let" | "var" | "const" | "pub" | "record" | "enum" | "type" | "alias" | "trait" | "inout"
+    ) {
+        return -1
+    }
+    let kw_tok = toks[kw_idx]
+    let kw = kw_tok.text
+
+    var p = kw_idx + 1
+    var binder_count = 0
+    var colon_binder_idxs List[Int] = []
+    var colon_binder_vars List[Text] = []
+
+    while p < nt && p < 1000000000 {
+        let vtok = toks[p]
+        if vtok.kind != STK_IDENT || sl_s56_is_quant_var_disallowed(vtok.text)
+            || sl_s56_is_builtin_scalar_type(vtok.text) {
+            return -1
+        }
+        if binder_count == 0 && vtok.line != kw_tok.line {
+            return -1
+        }
+        if p + 1 >= nt {
+            return -1
+        }
+        let next_tok = toks[p + 1]
+        if next_tok.line != vtok.line {
+            return -1
+        }
+        if next_tok.kind == STK_IDENT && next_tok.text == "in" {
+            let dom_end = sl_s56_skip_range_dom(toks, p + 2)
+            if dom_end <= p + 2 {
+                return -1
+            }
+            p = dom_end
+        } else if next_tok.text == ":" {
+            let ty_end = sl_s56_skip_type(toks, p + 2)
+            if ty_end <= p + 2 {
+                return -1
+            }
+            colon_binder_idxs.push(p)
+            colon_binder_vars.push(vtok.text)
+            p = ty_end
+        } else {
+            let ty_end = sl_s56_skip_type(toks, p + 1)
+            if ty_end <= p + 1 {
+                return -1
+            }
+            p = ty_end
+        }
+        binder_count += 1
+        if p < nt && toks[p].text == "," {
+            p += 1
+            continue
+        }
+        break
+    }
+
+    if binder_count == 0 {
+        return -1
+    }
+    p = sl_s56_skip_quant_triggers(toks, p)
+    if p >= nt {
+        return -1
+    }
+    let delim = toks[p]
+    if !delim.text.match("{" | ":" | "=>") {
+        return -1
+    }
+
+    // Confirmed quantifier! Report hard-retired colon binders (Error, `E0459`).
+    for ci, bidx in colon_binder_idxs {
+        let vtok = toks[bidx]
+        let ctok = toks[bidx + 1]
+        let vname = colon_binder_vars[ci]
+        let st = vtok.start
+        let ed = ctok.end
+        let sup = sl_is_suppressed("S056", st, vtok.line, comment_allows, range_allows)
+            || sl_is_suppressed("S056", kw_tok.start, kw_tok.line, comment_allows, range_allows)
+        if !sup && fid >= 0 && st >= 0 && ed >= st {
+            findings.push(
+                LintFinding.new(
+                    "S056",
+                    diag.Severity.Error,
+                    f"S056: quantifier colon binder `{vname}: Type` is hard-retired (`D-85` / `E0459`); use `{kw} {vname} Type {{ ... }}` instead",
+                    diag.Span.new(fid, st, ed),
+                    f"use `{kw} {vname} Type {{ ... }}`",
+                )
+            )
+        }
+    }
+
+    // Report hard-retired colon body (`: expr`) or transitional `=> expr` body.
+    if delim.text == ":" {
+        let st = delim.start
+        let ed = delim.end
+        let sup = sl_is_suppressed("S056", st, delim.line, comment_allows, range_allows)
+            || sl_is_suppressed("S056", kw_tok.start, kw_tok.line, comment_allows, range_allows)
+        if !sup && fid >= 0 && st >= 0 && ed >= st {
+            findings.push(
+                LintFinding.new(
+                    "S056",
+                    diag.Severity.Error,
+                    f"S056: quantifier colon body `: expr` is hard-retired (`D-85` / `E0459`); use block form `{kw} ... {{ ... }}` instead",
+                    diag.Span.new(fid, st, ed),
+                    f"use `{kw} ... {{ ... }}`",
+                )
+            )
+        }
+    } else if delim.text == "=>" {
+        let st = delim.start
+        let ed = delim.end
+        let sup = sl_is_suppressed("S056", st, delim.line, comment_allows, range_allows)
+            || sl_is_suppressed("S056", kw_tok.start, kw_tok.line, comment_allows, range_allows)
+        if !sup && fid >= 0 && st >= 0 && ed >= st {
+            findings.push(
+                LintFinding.new(
+                    "S056",
+                    diag.Severity.Warning,
+                    f"S056: legacy `{kw} ... =>` quantifier body delimiter is transitional (`D-85`); prefer canonical block form `{kw} ... {{ ... }}`",
+                    diag.Span.new(fid, st, ed),
+                    f"prefer `{kw} ... {{ ... }}`",
+                )
+            )
+        }
+    }
+
+    p + 1
+}
+
+pure fn sl_s56_is_line_cont_before(tk Text) Bool {
+    tk.match(
+        "&&"
+        | "||"
+        | "==>"
+        | "=>"
+        | "=="
+        | "!="
+        | "<"
+        | "<="
+        | ">"
+        | ">="
+        | "+"
+        | "-"
+        | "*"
+        | "/"
+        | "%"
+        | "&"
+        | "|"
+        | "^"
+        | "<<"
+        | ">>"
+        | ".."
+        | "..="
+        | "??"
+        | "."
+        | ","
+        | "!"
+        | "~"
+    )
+}
+
+pure fn sl_s56_is_line_cont_after(tk Text) Bool {
+    tk.match(
+        "&&"
+        | "||"
+        | "==>"
+        | "=>"
+        | "=="
+        | "!="
+        | "<"
+        | "<="
+        | ">"
+        | ">="
+        | "+"
+        | "-"
+        | "*"
+        | "/"
+        | "%"
+        | "&"
+        | "|"
+        | "^"
+        | "<<"
+        | ">>"
+        | "??"
+        | "."
+        | "else"
+        | "by"
+    )
+}
+
+pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx Int, open_ch Text, close_ch Text) Int {
+    if close_idx <= 0 || close_idx >= len(toks) || toks[close_idx].text != close_ch {
+        return -1
+    }
+    var depth = 1
+    var k = close_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == close_ch {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == open_ch {
+            depth -= 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k -= 1
+    }
+    -1
+}
+
+/// Returns `true` iff `toks[by_idx]` (`by` followed by `{`) is a hard-retired standalone `by { ... }`
+/// statement (NOT an `assert <expr> by { ... }` proof-hint clause and NOT a boolean expression `by`).
+pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx Int) Bool {
+    if by_idx < 0 || by_idx + 1 >= len(toks) || toks[by_idx + 1].text != "{" {
+        return false
+    }
+    if by_idx == 0 {
+        return true
+    }
+    let prev = toks[by_idx - 1]
+    // Field/method access `x.by` is never standalone.
+    if prev.text == "." {
+        return false
+    }
+    // Immediate statement boundary before `by { ... }` -> definitely standalone.
+    if prev.text.match("{" | ";" | "=>") {
+        return true
+    }
+    // `by` used as a boolean variable/expression operand in `if by {`, `if !by {`, `if a && by {`,
+    // `while by {`, `match by {`, `for x in by {`, etc. -> NOT standalone!
+    if prev.kind == STK_IDENT
+        && prev.text.match("if" | "while" | "match" | "in" | "return" | "let" | "var" | "const" | "else") {
+        return false
+    }
+    if prev.kind == STK_PUNCT
+        && prev.text.match(
+        "!" | "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "=" | "(" | "," | "??" | "==>" | "+" | "-"
+    ) {
+        return false
+    }
+
+    // Walk backward across a single logical expression looking for `assert <expr>` before `by { ... }`.
+    var k = by_idx - 1
+    var right_tok = toks[by_idx]
+    while k >= 0 {
+        let cur = toks[k]
+        let tk = cur.text
+
+        // Stop on a statement break between two adjacent depth-0 lines (unless `right_tok` is `by`,
+        // since `assert <expr>\n    by { ... }` allows a newline directly before `by`).
+        if right_tok.start != toks[by_idx].start && right_tok.line > cur.line {
+            if !sl_s56_is_line_cont_before(tk) && !sl_s56_is_line_cont_after(right_tok.text) {
+                return true
+            }
+        }
+
+        if tk == ")" {
+            let lp = sl_s56_find_matching_open_back(toks, k, "(", ")")
+            if lp < 0 { return true }
+            right_tok = toks[lp]
+            k = lp - 1
+            continue
+        }
+        if tk == "]" {
+            let lb = sl_s56_find_matching_open_back(toks, k, "[", "]")
+            if lb < 0 { return true }
+            right_tok = toks[lb]
+            k = lb - 1
+            continue
+        }
+        if tk == "}" {
+            let lb = sl_s56_find_matching_open_back(toks, k, "{", "}")
+            if lb < 0 { return true }
+            // Check whether `{ ... }` immediately follows `assert` (i.e. `assert { ... } by { ... }` -> standalone!).
+            if lb > 0 && toks[lb - 1].kind == STK_IDENT && toks[lb - 1].text == "assert"
+                && toks[lb].line == toks[lb - 1].line {
+                return true
+            }
+            // If `{ ... }` is preceded by `forall`/`exists`/`if`/`else`/`match`/`wrapping` inside an
+            // assert expression, keep scanning backward; otherwise a completed block statement ended!
+            if lb > 0 && toks[lb - 1].kind == STK_IDENT && toks[lb - 1].text.match("proof" | "ghost" | "by" | "defer") {
+                return true
+            }
+            right_tok = toks[lb]
+            k = lb - 1
+            continue
+        }
+        if tk.match("{" | ";" | "=>") {
+            return true
+        }
+        if cur.kind == STK_IDENT {
+            if tk == "assert" {
+                return false
+            }
+            if tk.match("let" | "var" | "const" | "fn" | "return" | "break" | "continue" | "defer" | "discard"
+                | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
+                return true
+            }
+            if tk == "if" || tk == "match" {
+                // Only valid inside `assert <expr> by { ... }` if preceded by `assert` (or operator).
+                if k > 0 && toks[k - 1].kind == STK_IDENT && toks[k - 1].text == "assert" {
+                    return false
+                }
+                if k == 0 || !sl_s56_is_line_cont_before(toks[k - 1].text) {
+                    return true
+                }
+            }
+        }
+        right_tok = cur
+        k -= 1
+    }
+    true
+}
+
+/// Returns the canonical OOP replacement suggestion for deprecated procedural `std.proof.pcm` shims,
+/// or `""` if `name` is not a deprecated `std.proof.pcm` helper.
+pure fn sl_s56_deprecated_pcm_replacement(name Text) Text {
+    match name {
+        "ghost_cell_new" => "GhostCell[T].new(init)"
+        "ghost_cell_split" => "cell.split() on `GhostCell[T]`"
+        "ghost_cell_join" => "left.join(right) on `GhostCell[T]`"
+        "ghost_cell_read" => "cell.read() on `GhostCell[T]`"
+        "ghost_cell_write" => "cell.write(value) on `GhostCell[T]`"
+        "pcm_auth_new" => "PcmAuth[T].new(name, init)"
+        "pcm_auth_compose" => "`PcmAuth[T]` OOP handles"
+        "pcm_auth_fpu_add" => "auth.update(next) on `PcmAuth[T]`"
+        "pcm_agree_check" => "auth.agree(val) on `PcmAuth[T]`"
+        "open_inv" => "AtomicInv.open(name)"
+        "close_inv" => "inv.close() on `AtomicInv`"
+        "new_prophecy" => "Prophecy[T].new()"
+        "resolve_prophecy" => "proph.resolve(actual) on `Prophecy[T]`"
+        _ => ""
+    }
+}
+
+/// Checks a single tokenized `.taut` file for `S056` (`d85_legacy_formal_syntax`).
+pure fn sl_check_s056(
+    fid Int,
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let nt = len(toks)
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+        let tk = tok.text
+
+        if tok.kind == STK_IDENT {
+            // 1 & 2a: Quantifiers (`forall` / `exists`): colon binders/bodies (Error) & `=>` bodies (Warning)
+            if tk == "forall" || tk == "exists" {
+                let nxt = sl_s56_check_quantifier(fid, toks, i, comment_allows, range_allows, findings)
+                if nxt > i {
+                    i = nxt
+                    continue
+                }
+            }
+
+            // 1b: Standalone `by { ... }` statement (Error, `E0459`) — allows `assert <expr> by { ... }`
+            if tk == "by" && i + 1 < nt && toks[i + 1].text == "{" {
+                if sl_s56_is_standalone_by_block(toks, i) {
+                    let st = tok.start
+                    let ed = toks[i + 1].end
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S056", st, tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S056",
+                                diag.Severity.Error,
+                                "S056: standalone `by { ... }` statement is hard-retired (`D-85` / `E0459`); use `proof { ... }` or `assert <expr> by { ... }` instead",
+                                diag.Span.new(fid, st, ed),
+                                "use `proof { ... }` or `assert <expr> by { ... }`",
+                            )
+                        )
+                    }
+                    i += 2
+                    continue
+                }
+            }
+
+            // 2b: Transitional `assert { ... }` (`assert_block`, Warning) -> suggest `ghost { ... assert ... }`
+            if tk == "assert" && i + 1 < nt && toks[i + 1].text == "{" && toks[i + 1].line == tok.line {
+                let prev_dot = i > 0 && toks[i - 1].text == "."
+                if !prev_dot {
+                    let st = tok.start
+                    let ed = toks[i + 1].end
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S056", st, tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S056",
+                                diag.Severity.Warning,
+                                "S056: legacy `assert { ... }` block is transitional (`D-85`); prefer `ghost { ... assert ... }` or `assert <expr> by { ... }`",
+                                diag.Span.new(fid, st, ed),
+                                "prefer `ghost { ... assert ... }`",
+                            )
+                        )
+                    }
+                    i += 2
+                    continue
+                }
+            }
+
+            // 2c: Deprecated procedural `std.proof.pcm` shims (Warning) -> suggest OOP `GhostCell[T]`/`Prophecy[T]`/`PcmAuth[T]`/`AtomicInv`
+            let pcm_repl = sl_s56_deprecated_pcm_replacement(tk)
+            if !pcm_repl.is_empty() && i + 1 < nt && toks[i + 1].text == "(" {
+                let is_decl = i > 0 && toks[i - 1].text == "fn"
+                let is_other_method = i > 0 && toks[i - 1].text == "."
+                    && !(i >= 2 && toks[i - 2].kind == STK_IDENT && toks[i - 2].text.match("pcm" | "proof"))
+                if !is_decl && !is_other_method {
+                    let st = tok.start
+                    let ed = tok.end
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S056", st, tok.line, comment_allows, range_allows) {
+                        findings.push(
+                            LintFinding.new(
+                                "S056",
+                                diag.Severity.Warning,
+                                f"S056: deprecated procedural `std.proof.pcm` helper `{tk}(...)` (`D-85`); prefer OOP {pcm_repl}",
+                                diag.Span.new(fid, st, ed),
+                                f"prefer {pcm_repl}",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        i += 1
+    }
+}

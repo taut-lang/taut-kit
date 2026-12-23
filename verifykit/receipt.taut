@@ -9,7 +9,7 @@ import std.text
 
 pure fn receipt_json_str(s Text) Text {
     let esc = json.escape_string(s)
-    f"\"{esc}\""
+    "\"" ++ esc ++ "\""
 }
 
 pub record VerificationReceipt {
@@ -68,13 +68,22 @@ impl VerificationReceipt {
         && l3_lean4_metatheory >= 0
         && pins_verified >= 0
         && unknown_obligations >= 0
+        ensures result.l0_fast == l0_fast
+        && result.l1_z3 == l1_z3
+        && result.l2_modelcheck == l2_modelcheck
+        && result.l3_lean4_direct == l3_lean4_direct
+        && result.l3_lean4_metatheory == l3_lean4_metatheory
+        && result.pins_verified == pins_verified
+        && result.unknown_obligations == unknown_obligations
     {
-        let has_any = l0_fast > 0
-            || l1_z3 > 0
-            || l2_modelcheck > 0
-            || l3_lean4_direct > 0
-            || l3_lean4_metatheory > 0
-            || pins_verified > 0
+        let has_any = verifykit_receipt_has_evidence(
+            l0_fast,
+            l1_z3,
+            l2_modelcheck,
+            l3_lean4_direct,
+            l3_lean4_metatheory,
+            pins_verified,
+        )
         VerificationReceipt {
             project = self.project,
             version = self.version,
@@ -92,7 +101,9 @@ impl VerificationReceipt {
     }
 
     /// Explicitly marks whether verification evidence was executed (required before `is_clean()` can be true).
-    pub pure fn with_executed(self, executed Bool) VerificationReceipt {
+    pub pure fn with_executed(self, executed Bool) VerificationReceipt
+        ensures result.executed == executed
+    {
         VerificationReceipt {
             project = self.project,
             version = self.version,
@@ -109,23 +120,38 @@ impl VerificationReceipt {
         }
     }
 
-    pub fn add_trust_boundary(inout self, boundary Text) {
+    pub fn add_trust_boundary(inout self, boundary Text)
+        ensures len(self.trust_boundaries) > 0
+    {
         self.trust_boundaries.push(boundary)
     }
 
-    pub pure fn has_evidence(self) Bool {
+    pub pure fn has_evidence(self) Bool
+        ensures result == (
         self.l0_fast > 0
-            || self.l1_z3 > 0
-            || self.l2_modelcheck > 0
-            || self.l3_lean4_direct > 0
-            || self.l3_lean4_metatheory > 0
-            || self.pins_verified > 0
+        || self.l1_z3 > 0
+        || self.l2_modelcheck > 0
+        || self.l3_lean4_direct > 0
+        || self.l3_lean4_metatheory > 0
+        || self.pins_verified > 0
+    )
+    {
+        verifykit_receipt_has_evidence(
+            self.l0_fast,
+            self.l1_z3,
+            self.l2_modelcheck,
+            self.l3_lean4_direct,
+            self.l3_lean4_metatheory,
+            self.pins_verified,
+        )
     }
 
     /// Returns `true` iff verification actually executed, zero unknown obligations remain,
     /// and zero trust boundaries were recorded.
-    pub pure fn is_clean(self) Bool {
-        self.executed && self.unknown_obligations == 0 && len(self.trust_boundaries) == 0
+    pub pure fn is_clean(self) Bool
+        ensures result == (self.executed && self.unknown_obligations == 0 && len(self.trust_boundaries) == 0)
+    {
+        verifykit_receipt_is_clean(self.executed, self.unknown_obligations, len(self.trust_boundaries))
     }
 
     /// Emits strict D-53 JSON with every verification layer separated (zero `total_proved` field).
@@ -145,21 +171,23 @@ impl VerificationReceipt {
         tb.push("  \"commit_sha\": ")
         tb.push(receipt_json_str(self.commit_sha))
         tb.push(",\n")
-        tb.push(f"  \"executed\": {exec_str},\n")
-        tb.push(f"  \"clean\": {clean_str},\n")
+        tb.push("  \"executed\": " ++ exec_str ++ ",\n")
+        tb.push("  \"clean\": " ++ clean_str ++ ",\n")
         tb.push("  \"layers\": {\n")
-        tb.push(f"    \"l0_fast\": {self.l0_fast},\n")
-        tb.push(f"    \"l1_z3\": {self.l1_z3},\n")
-        tb.push(f"    \"l2_modelcheck\": {self.l2_modelcheck},\n")
-        tb.push(f"    \"l3_lean4_direct\": {self.l3_lean4_direct},\n")
-        tb.push(f"    \"l3_lean4_metatheory\": {self.l3_lean4_metatheory},\n")
-        tb.push(f"    \"pins_verified\": {self.pins_verified},\n")
-        tb.push(f"    \"unknown_obligations\": {self.unknown_obligations}\n")
+        tb.push("    \"l0_fast\": " ++ text.from_int(self.l0_fast) ++ ",\n")
+        tb.push("    \"l1_z3\": " ++ text.from_int(self.l1_z3) ++ ",\n")
+        tb.push("    \"l2_modelcheck\": " ++ text.from_int(self.l2_modelcheck) ++ ",\n")
+        tb.push("    \"l3_lean4_direct\": " ++ text.from_int(self.l3_lean4_direct) ++ ",\n")
+        tb.push("    \"l3_lean4_metatheory\": " ++ text.from_int(self.l3_lean4_metatheory) ++ ",\n")
+        tb.push("    \"pins_verified\": " ++ text.from_int(self.pins_verified) ++ ",\n")
+        tb.push("    \"unknown_obligations\": " ++ text.from_int(self.unknown_obligations) ++ "\n")
         tb.push("  },\n")
         tb.push("  \"trust_boundaries\": [")
-        for i, boundary in self.trust_boundaries {
+        var i = 0
+        while i < len(self.trust_boundaries) {
             if i > 0 { tb.push(", ") }
-            tb.push(receipt_json_str(boundary))
+            tb.push(receipt_json_str(self.trust_boundaries[i]))
+            i += 1
         }
         tb.push("]\n")
         tb.push("}\n")
@@ -175,25 +203,28 @@ impl VerificationReceipt {
         } else {
             "UNCLEAN"
         }
-        tb.push(f"### Verification Receipt — `{self.project}` (`{self.version}`, commit `{self.commit_sha}`)\n\n")
-        tb.push(f"- **Commit**: `{self.commit_sha}`\n")
-        tb.push(f"- **Status**: `{status}`\n")
-        tb.push(f"- **Executed**: `{self.executed}`\n\n")
+        let exec_str = if self.executed { "true" } else { "false" }
+        tb.push("### Verification Receipt — `" ++ self.project ++ "` (`" ++ self.version ++ "`, commit `" ++ self.commit_sha ++ "`)\n\n")
+        tb.push("- **Commit**: `" ++ self.commit_sha ++ "`\n")
+        tb.push("- **Status**: `" ++ status ++ "`\n")
+        tb.push("- **Executed**: `" ++ exec_str ++ "`\n\n")
         tb.push("> Strictly complies with `D-53`: proof layers are reported orthogonally and never summed.\n\n")
         tb.push("| Layer | Verified Count |\n|---|---:|\n")
-        tb.push(f"| L0Fast (Zero-Dep Kernel) | {self.l0_fast} |\n")
-        tb.push(f"| L1-Z3 (SMT Obligations) | {self.l1_z3} |\n")
-        tb.push(f"| L2 Model Check (Protocols) | {self.l2_modelcheck} |\n")
-        tb.push(f"| L3 Lean 4 Direct Production Export | {self.l3_lean4_direct} |\n")
-        tb.push(f"| L3 Lean 4 Universal Metatheory | {self.l3_lean4_metatheory} |\n")
-        tb.push(f"| Source Token-Hash Pins | {self.pins_verified} |\n")
-        tb.push(f"| Unknown Obligations | {self.unknown_obligations} |\n\n")
+        tb.push("| L0Fast (Zero-Dep Kernel) | " ++ text.from_int(self.l0_fast) ++ " |\n")
+        tb.push("| L1-Z3 (SMT Obligations) | " ++ text.from_int(self.l1_z3) ++ " |\n")
+        tb.push("| L2 Model Check (Protocols) | " ++ text.from_int(self.l2_modelcheck) ++ " |\n")
+        tb.push("| L3 Lean 4 Direct Production Export | " ++ text.from_int(self.l3_lean4_direct) ++ " |\n")
+        tb.push("| L3 Lean 4 Universal Metatheory | " ++ text.from_int(self.l3_lean4_metatheory) ++ " |\n")
+        tb.push("| Source Token-Hash Pins | " ++ text.from_int(self.pins_verified) ++ " |\n")
+        tb.push("| Unknown Obligations | " ++ text.from_int(self.unknown_obligations) ++ " |\n\n")
         if len(self.trust_boundaries) == 0 {
             tb.push("**Trust Boundaries**: none\n")
         } else {
             tb.push("**Trust Boundaries**:\n")
-            for _, boundary in self.trust_boundaries {
-                tb.push(f"- `{boundary}`\n")
+            var i = 0
+            while i < len(self.trust_boundaries) {
+                tb.push("- `" ++ self.trust_boundaries[i] ++ "`\n")
+                i += 1
             }
         }
         tb.finish()

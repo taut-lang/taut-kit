@@ -195,6 +195,68 @@ pub pure fn kbc_is_atomic_cas_ty(ty Int) Bool
     (ty >= 2 && ty <= 5) || (ty >= 10 && ty <= 15)
 }
 
+/// Validates a `.kbc` v1 `OP_STACK_SLOT` power-of-two alignment in `1..=4096` bytes.
+@verify.checkfree
+pub pure fn kbc_is_valid_stack_align(align Int) Bool
+    ensures result == (
+    align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 || align == 128
+    || align == 256 || align == 512 || align == 1024 || align == 2048 || align == 4096
+) // lint:allow(S011)
+{
+    // lint:allow(S011)
+    align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 || align == 128
+        || align == 256 || align == 512 || align == 1024 || align == 2048 || align == 4096
+}
+
+/// Validates `OP_STACK_SLOT` operands (`size` in `1..=2147483647`, power-of-two `align` in
+/// `1..=4096`, and 16-bit `flags` in `0..=65535`).
+@verify.checkfree
+pub pure fn kbc_stack_slot_valid(size Int, align Int, flags Int) Bool
+    ensures result == (
+    size > 0 && size <= 2147483647 && kbc_is_valid_stack_align(align) && flags >= 0 && flags <= 65535
+)
+{
+    size > 0 && size <= 2147483647 && kbc_is_valid_stack_align(align) && flags >= 0 && flags <= 65535
+}
+
+/// Checks whether a Kova C-ABI `target_id` emits 32-bit ELF32 objects (`2 = riscv32`,
+/// `3 = xtensa`, `12 = arm32/thumbv7m/thumbv7em`).
+@verify.checkfree
+pub pure fn kbc_is_elf32_target_id(target_id Int) Bool
+    ensures result == (target_id == 2 || target_id == 3 || target_id == 12) // lint:allow(S011)
+{
+    // lint:allow(S011)
+    target_id == 2 || target_id == 3 || target_id == 12
+}
+
+/// Returns the native pointer byte width (`4` for 32-bit targets `riscv32`/`xtensa`/`wasm32`/`arm32`,
+/// `8` for 64-bit targets) for a valid Kova C-ABI `target_id` (`1..=12`).
+@verify.checkfree
+pub pure fn kbc_target_ptr_bytes(target_id Int) Int
+    requires target_id >= 1 && target_id <= 12
+    ensures result == 4 || result == 8
+    ensures !(target_id == 2 || target_id == 3 || target_id == 4 || target_id == 12) || result == 4 // lint:allow(S011)
+    ensures (target_id == 2 || target_id == 3 || target_id == 4 || target_id == 12) || result == 8 // lint:allow(S011)
+{
+    if target_id == 2 || target_id == 3 || target_id == 4 || target_id == 12 { // lint:allow(S011)
+        4
+    } else {
+        8
+    }
+}
+
+/// Returns the mandatory ABI stack alignment in bytes (`8` for AAPCS32 `arm32/thumbv7m/thumbv7em`
+/// `target_id == 12`, `16` for all other Kova targets including `riscv32` ILP32 and 64-bit ABIs).
+@verify.checkfree
+pub pure fn kbc_target_stack_align(target_id Int) Int
+    requires target_id >= 1 && target_id <= 12
+    ensures result == 8 || result == 16
+    ensures target_id != 12 || result == 8
+    ensures target_id == 12 || result == 16
+{
+    if target_id == 12 { 8 } else { 16 }
+}
+
 /// Computes the minimum valid byte length of a `.kbc` v1 module with `fn_count` functions
 /// (16B header + >=4B module name len + 12B trailer + 16B per-function extended metadata).
 @verify.checkfree

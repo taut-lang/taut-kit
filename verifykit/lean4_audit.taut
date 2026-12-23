@@ -201,7 +201,7 @@ pure fn is_hex_lower_or_digit(b Int) Bool {
 }
 
 pure fn is_valid_sha256_digest(s Text) Bool {
-    if s.len() != 64 {
+    if !verifykit_sha256_hex_len_valid(s.len()) {
         return false
     }
     var i = 0
@@ -253,7 +253,7 @@ pub pure fn verify_exact_theorem_set(
             return Err(f"unexpected surplus theorem `{a}` in {context}")
         }
     }
-    if len(audited) != len(expected) {
+    if !verifykit_exact_set_counts_match(len(audited), len(expected)) {
         return Err(
             f"theorem count mismatch in {context}: audited={len(audited)} != expected={len(expected)}"
         )
@@ -623,7 +623,7 @@ impl VerifyProofsCertReport {
             Some(v) => v.as_int().unwrap_or(-1)
             None => -1
         }
-        if total < 0 || verified < 0 || verified != total || total != expected_manifest_count {
+        if !verifykit_cert_counts_consistent(total, verified, expected_manifest_count, 0) {
             return Err(
                 f"FAIL: verify-proofs report `{label}` count mismatch (verified={verified}, total={total}, manifest={expected_manifest_count})"
             )

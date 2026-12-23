@@ -1,8 +1,39 @@
-// kova_sdk/target.taut — Kova Target Triple Matrix (macOS / Linux / Windows / Wasm & Keel freestanding × ARM64 / x86_64 / RV64 / Wasm32).
+// kova_sdk/target.taut — Kova Target Triple & Complete `KbcTarget` Matrix
+// (macOS / Linux / Windows / Wasm32 / Freestanding ELF32 × ARM64 / x86_64 / RV64 / Wasm32 / RV32 / ARM32 Thumb-2).
 
 import std.core.{Display, TryFrom}
 import std.ffi
 import std.text
+
+// ELF32 & Kova target-pack wire constants aligned with `kova/target/pack.taut` & `backend/obj/elf32.taut`.
+// lint_style:allow(S047)
+pub const KBC_ELF_CLASS_32          Int = 1
+pub const KBC_ELF_CLASS_64          Int = 2
+pub const KBC_ELF_EM_ARM            Int = 40
+pub const KBC_ELF_EM_X86_64         Int = 62
+pub const KBC_ELF_EM_XTENSA         Int = 94
+pub const KBC_ELF_EM_AARCH64        Int = 183
+pub const KBC_ELF_EM_RISCV          Int = 243
+pub const KBC_ELF_EF_ARM_EABI_VER5  Int = 0x05000000
+
+// lint_style:allow(S047)
+pub const KBC_OBJ_FMT_MACHO64 Int = 1
+pub const KBC_OBJ_FMT_ELF64   Int = 2
+pub const KBC_OBJ_FMT_ELF32   Int = 3
+pub const KBC_OBJ_FMT_COFF64  Int = 4
+
+// lint_style:allow(S047)
+pub const KBC_TARGET_ID_DARWIN_ARM64 Int = 1
+pub const KBC_TARGET_ID_RISCV32      Int = 2
+pub const KBC_TARGET_ID_XTENSA       Int = 3
+pub const KBC_TARGET_ID_WASM32       Int = 4
+pub const KBC_TARGET_ID_LINUX_AMD64  Int = 5
+pub const KBC_TARGET_ID_WIN_AMD64    Int = 6
+pub const KBC_TARGET_ID_LINUX_ARM64  Int = 7
+pub const KBC_TARGET_ID_LINUX_RV64   Int = 9
+pub const KBC_TARGET_ID_WIN_ARM64    Int = 10
+pub const KBC_TARGET_ID_DARWIN_AMD64 Int = 11
+pub const KBC_TARGET_ID_ARM32_THUMB  Int = 12
 
 @ffi.repr(UInt8)
 pub enum TargetOs {
@@ -10,6 +41,7 @@ pub enum TargetOs {
     Linux = 1
     Windows = 2
     Wasm = 3
+    Freestanding = 4
 }
 
 @ffi.repr(UInt8)
@@ -18,6 +50,28 @@ pub enum TargetArch {
     X86_64 = 1
     Riscv64 = 2
     Wasm32 = 3
+    Riscv32 = 4
+    Arm32 = 5
+}
+
+impl TargetArch {
+    pub pure fn pointer_bytes(self) Int
+        ensures result == 4 || result == 8
+    {
+        match self {
+            TargetArch.Wasm32 | TargetArch.Riscv32 | TargetArch.Arm32 => 4
+            TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 => 8
+        }
+    }
+
+    pub pure fn stack_align(self) Int
+        ensures result == 8 || result == 16
+    {
+        match self {
+            TargetArch.Arm32 => 8
+            TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 | TargetArch.Wasm32 | TargetArch.Riscv32 => 16
+        }
+    }
 }
 
 @ffi.repr(UInt8)
@@ -26,6 +80,7 @@ pub enum ObjectFormat {
     Elf = 1
     PeCoff = 2
     Wasm = 3
+    Elf32 = 4
 }
 
 impl ObjectFormat {
@@ -35,6 +90,7 @@ impl ObjectFormat {
             ObjectFormat.Elf => "ELF"
             ObjectFormat.PeCoff => "PE-COFF"
             ObjectFormat.Wasm => "Wasm"
+            ObjectFormat.Elf32 => "ELF32"
         }
     }
 
@@ -45,6 +101,232 @@ impl ObjectFormat {
 
 impl Display for ObjectFormat {}
 
+/// Complete Kova `.kbc` v1 target matrix covering hosted 64-bit targets, Wasm32, and freestanding
+/// 32-bit ELF32 targets (`riscv32`, `arm32`/`thumbv7m`/`thumbv7em`, `xtensa`) in lockstep with
+/// `kova/backend/pipeline/driver.taut`.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcTarget {
+    DarwinArm64 = 1
+    Riscv32 = 2
+    Xtensa = 3
+    Wasm32 = 4
+    LinuxAmd64 = 5
+    WindowsAmd64 = 6
+    LinuxArm64 = 7
+    LinuxRiscv64 = 9
+    WindowsArm64 = 10
+    DarwinAmd64 = 11
+    Arm32Thumbv7m = 12
+    Arm32Thumbv7em = 13
+}
+
+impl KbcTarget {
+    pub pure fn from_name(name Text) Result[KbcTarget, Text] {
+        let s = name.trim()
+        if s.match("macos-arm64" | "aarch64-macos" | "arm64-macos" | "arm64-apple-darwin" | "aarch64-apple-darwin") {
+            Ok(KbcTarget.DarwinArm64)
+        } else if s.match("macos-x86_64" | "x86_64-macos" | "x86_64-apple-darwin") {
+            Ok(KbcTarget.DarwinAmd64)
+        } else if s.match("linux-x86_64" | "x86_64-linux" | "x86_64-unknown-linux-gnu" | "x86_64-unknown-linux-musl") {
+            Ok(KbcTarget.LinuxAmd64)
+        } else if s.match("linux-arm64" | "aarch64-linux" | "arm64-linux" | "aarch64-unknown-linux-gnu") {
+            Ok(KbcTarget.LinuxArm64)
+        } else if s.match("linux-riscv64" | "riscv64" | "rv64" | "riscv64-linux" | "riscv64gc" |
+            "riscv64gc-unknown-linux-gnu") {
+            Ok(KbcTarget.LinuxRiscv64)
+        } else if s.match("windows-x86_64" | "windows-amd64" | "x86_64-windows" | "x86_64-pc-windows-msvc") {
+            Ok(KbcTarget.WindowsAmd64)
+        } else if s.match("windows-arm64" | "aarch64-windows" | "aarch64-pc-windows-msvc") {
+            Ok(KbcTarget.WindowsArm64)
+        } else if s.match("wasm32" | "wasm" | "wasm32-unknown-unknown" | "wasm32-wasi") {
+            Ok(KbcTarget.Wasm32)
+        } else if s.match(
+            "riscv32" | "rv32" | "riscv32i" | "riscv32im" | "riscv32imac" | "riscv32-none" | "riscv32-elf"
+            | "riscv32-none-elf" | "riscv32-unknown-none-elf"
+        ) {
+            Ok(KbcTarget.Riscv32)
+        } else if s.match("thumbv7em" | "thumbv7em-none-eabi" | "armv7em" | "cortex-m4" | "cortex-m7") {
+            Ok(KbcTarget.Arm32Thumbv7em)
+        } else if s.match(
+            "arm32" | "arm32-elf" | "arm32-thumb2" | "arm32-thumbv7m" | "thumb2" | "thumbv7m" | "thumbv7m-none-eabi"
+            | "armv7m" | "cortex-m3"
+        ) {
+            Ok(KbcTarget.Arm32Thumbv7m)
+        } else if s.match("xtensa" | "esp32s3" | "xtensa-esp32s3") {
+            Ok(KbcTarget.Xtensa)
+        } else {
+            Err(f"unsupported KBC target `{s}`")
+        }
+    }
+
+    pub pure fn try_from(name Text) Option[KbcTarget] {
+        KbcTarget.from_name(name).ok()
+    }
+
+    /// Returns the exact Kova C-ABI wire `target_id` (`1..=12`, matching `kova/backend/pipeline/driver.taut`).
+    pub pure fn kova_target_id(self) Int
+        ensures result >= 1 && result <= 12
+    {
+        match self {
+            .DarwinArm64 => KBC_TARGET_ID_DARWIN_ARM64
+            .Riscv32 => KBC_TARGET_ID_RISCV32
+            .Xtensa => KBC_TARGET_ID_XTENSA
+            .Wasm32 => KBC_TARGET_ID_WASM32
+            .LinuxAmd64 => KBC_TARGET_ID_LINUX_AMD64
+            .WindowsAmd64 => KBC_TARGET_ID_WIN_AMD64
+            .LinuxArm64 => KBC_TARGET_ID_LINUX_ARM64
+            .LinuxRiscv64 => KBC_TARGET_ID_LINUX_RV64
+            .WindowsArm64 => KBC_TARGET_ID_WIN_ARM64
+            .DarwinAmd64 => KBC_TARGET_ID_DARWIN_AMD64
+            .Arm32Thumbv7m | .Arm32Thumbv7em => KBC_TARGET_ID_ARM32_THUMB
+        }
+    }
+
+    pub pure fn pointer_bytes(self) Int
+        ensures result == 4 || result == 8
+    {
+        match self {
+            .Riscv32 | .Xtensa | .Wasm32 | .Arm32Thumbv7m | .Arm32Thumbv7em => 4
+            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64 => 8
+        }
+    }
+
+    pub pure fn stack_align(self) Int
+        ensures result == 8 || result == 16
+    {
+        match self {
+            .Arm32Thumbv7m | .Arm32Thumbv7em => 8
+            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
+                | .Riscv32 | .Xtensa | .Wasm32 => 16
+        }
+    }
+
+    pub pure fn object_format(self) ObjectFormat {
+        match self {
+            .DarwinArm64 | .DarwinAmd64 => ObjectFormat.MachO
+            .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 => ObjectFormat.Elf
+            .WindowsAmd64 | .WindowsArm64 => ObjectFormat.PeCoff
+            .Wasm32 => ObjectFormat.Wasm
+            .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => ObjectFormat.Elf32
+        }
+    }
+
+    pub pure fn is_elf32(self) Bool {
+        match self {
+            .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => true
+            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
+                | .Wasm32 => false
+        }
+    }
+
+    pub pure fn is_freestanding(self) Bool {
+        match self {
+            .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => true
+            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
+                | .Wasm32 => false
+        }
+    }
+
+    pub pure fn is_32bit(self) Bool {
+        match self {
+            .Riscv32 | .Xtensa | .Wasm32 | .Arm32Thumbv7m | .Arm32Thumbv7em => true
+            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64 => false
+        }
+    }
+
+    /// Returns ELF class (`KBC_ELF_CLASS_32 = 1`, `KBC_ELF_CLASS_64 = 2`), or `0` for non-ELF formats.
+    pub pure fn elf_class(self) Int
+        ensures result == 0 || result == 1 || result == 2
+    {
+        match self {
+            .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => KBC_ELF_CLASS_32
+            .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 => KBC_ELF_CLASS_64
+            .DarwinArm64 | .DarwinAmd64 | .WindowsAmd64 | .WindowsArm64 | .Wasm32 => 0
+        }
+    }
+
+    /// Returns ELF `e_machine` code (`EM_RISCV = 243`, `EM_ARM = 40`, `EM_XTENSA = 94`,
+    /// `EM_X86_64 = 62`, `EM_AARCH64 = 183`), or `0` for non-ELF targets.
+    pub pure fn elf_machine(self) Int
+        ensures result >= 0
+    {
+        match self {
+            .Riscv32 | .LinuxRiscv64 => KBC_ELF_EM_RISCV
+            .Arm32Thumbv7m | .Arm32Thumbv7em => KBC_ELF_EM_ARM
+            .Xtensa => KBC_ELF_EM_XTENSA
+            .LinuxAmd64 => KBC_ELF_EM_X86_64
+            .LinuxArm64 => KBC_ELF_EM_AARCH64
+            .DarwinArm64 | .DarwinAmd64 | .WindowsAmd64 | .WindowsArm64 | .Wasm32 => 0
+        }
+    }
+
+    /// Returns ELF `e_flags` (`EF_ARM_EABI_VER5 = 0x05000000` on ARM32 EABI, `0` otherwise).
+    pub pure fn elf_flags(self) Int
+        ensures result >= 0
+    {
+        match self {
+            .Arm32Thumbv7m | .Arm32Thumbv7em => KBC_ELF_EF_ARM_EABI_VER5
+            .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
+                | .Riscv32 | .Xtensa | .Wasm32 => 0
+        }
+    }
+
+    pub pure fn triple_name(self) Text {
+        match self {
+            .DarwinArm64 => "aarch64-macos"
+            .DarwinAmd64 => "x86_64-macos"
+            .LinuxAmd64 => "x86_64-linux"
+            .LinuxArm64 => "aarch64-linux"
+            .LinuxRiscv64 => "riscv64-linux"
+            .WindowsAmd64 => "x86_64-windows"
+            .WindowsArm64 => "aarch64-windows"
+            .Wasm32 => "wasm32"
+            .Riscv32 => "riscv32-none-elf"
+            .Xtensa => "xtensa-esp32s3"
+            .Arm32Thumbv7m => "thumbv7m-none-eabi"
+            .Arm32Thumbv7em => "thumbv7em-none-eabi"
+        }
+    }
+
+    pub pure fn display(self) Text {
+        self.triple_name()
+    }
+
+    pub pure fn to_kova_target_id(self) Option[KovaTargetId] {
+        match self {
+            .DarwinArm64 => Some(KovaTargetId.DarwinArm64)
+            .DarwinAmd64 => Some(KovaTargetId.DarwinAmd64)
+            .LinuxAmd64 => Some(KovaTargetId.LinuxAmd64)
+            .LinuxArm64 => Some(KovaTargetId.LinuxArm64)
+            .LinuxRiscv64 => Some(KovaTargetId.LinuxRiscv64)
+            .WindowsAmd64 => Some(KovaTargetId.WindowsAmd64)
+            .WindowsArm64 => Some(KovaTargetId.WindowsArm64)
+            .Wasm32 => Some(KovaTargetId.Wasm32Target)
+            .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => None
+        }
+    }
+
+    pub pure fn to_target_triple(self) Option[TargetTriple] {
+        match self {
+            .DarwinArm64 => Some(TargetTriple.macos_arm64())
+            .DarwinAmd64 => Some(TargetTriple.macos_x86_64())
+            .LinuxAmd64 => Some(TargetTriple.linux_x86_64())
+            .LinuxArm64 => Some(TargetTriple.linux_arm64())
+            .LinuxRiscv64 => Some(TargetTriple.linux_riscv64())
+            .WindowsAmd64 => Some(TargetTriple.windows_x86_64())
+            .WindowsArm64 => Some(TargetTriple.windows_arm64())
+            .Wasm32 => Some(TargetTriple.wasm32())
+            .Riscv32 => Some(TargetTriple.freestanding_riscv32())
+            .Arm32Thumbv7m | .Arm32Thumbv7em => Some(TargetTriple.freestanding_arm32())
+            .Xtensa => None
+        }
+    }
+}
+
+impl Display for KbcTarget {}
+impl TryFrom[Text] for KbcTarget {}
+
 pub record TargetTriple {
     pub os   TargetOs
     pub arch TargetArch
@@ -53,6 +335,10 @@ pub record TargetTriple {
 impl TargetTriple {
     pub pure fn macos_arm64() TargetTriple {
         TargetTriple { os = TargetOs.MacOs, arch = TargetArch.Arm64 }
+    }
+
+    pub pure fn macos_x86_64() TargetTriple {
+        TargetTriple { os = TargetOs.MacOs, arch = TargetArch.X86_64 }
     }
 
     pub pure fn linux_x86_64() TargetTriple {
@@ -79,6 +365,22 @@ impl TargetTriple {
         TargetTriple { os = TargetOs.Wasm, arch = TargetArch.Wasm32 }
     }
 
+    pub pure fn freestanding_riscv32() TargetTriple {
+        TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Riscv32 }
+    }
+
+    pub pure fn freestanding_arm32() TargetTriple {
+        TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
+    }
+
+    pub pure fn thumbv7m() TargetTriple {
+        TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
+    }
+
+    pub pure fn thumbv7em() TargetTriple {
+        TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
+    }
+
     pub pure fn all_supported() List[TargetTriple] {
         [
             TargetTriple.macos_arm64(),
@@ -91,10 +393,19 @@ impl TargetTriple {
         ]
     }
 
+    pub pure fn all_freestanding() List[TargetTriple] {
+        [
+            TargetTriple.freestanding_riscv32(),
+            TargetTriple.freestanding_arm32(),
+        ]
+    }
+
     pub pure fn from_name(name Text) Result[TargetTriple, Text] {
         let s = name.trim()
         if s.match("macos-arm64" | "aarch64-macos" | "arm64-apple-darwin") {
             Ok(TargetTriple.macos_arm64())
+        } else if s.match("macos-x86_64" | "x86_64-macos" | "x86_64-apple-darwin") {
+            Ok(TargetTriple.macos_x86_64())
         } else if s.match("linux-x86_64" | "x86_64-linux" | "x86_64-unknown-linux-gnu") {
             Ok(TargetTriple.linux_x86_64())
         } else if s.match("linux-arm64" | "aarch64-linux" | "aarch64-unknown-linux-gnu") {
@@ -107,6 +418,16 @@ impl TargetTriple {
             Ok(TargetTriple.windows_arm64())
         } else if s.match("wasm32" | "wasm32-unknown-unknown" | "wasm32-wasi") {
             Ok(TargetTriple.wasm32())
+        } else if s.match(
+            "riscv32" | "rv32" | "riscv32i" | "riscv32im" | "riscv32imac" | "riscv32-none" | "riscv32-elf"
+            | "riscv32-none-elf" | "riscv32-unknown-none-elf"
+        ) {
+            Ok(TargetTriple.freestanding_riscv32())
+        } else if s.match(
+            "arm32" | "arm32-elf" | "arm32-thumb2" | "arm32-thumbv7m" | "thumb2" | "thumbv7m" | "thumbv7em"
+            | "thumbv7m-none-eabi" | "thumbv7em-none-eabi" | "armv7m" | "armv7em" | "cortex-m4"
+        ) {
+            Ok(TargetTriple.freestanding_arm32())
         } else {
             Err(f"unsupported Kova target triple `{s}`")
         }
@@ -122,6 +443,8 @@ impl TargetTriple {
             TargetArch.X86_64 => "x86_64"
             TargetArch.Riscv64 => "riscv64"
             TargetArch.Wasm32 => "wasm32"
+            TargetArch.Riscv32 => "riscv32"
+            TargetArch.Arm32 => "arm32"
         }
     }
 
@@ -131,31 +454,50 @@ impl TargetTriple {
             TargetOs.Linux => "linux"
             TargetOs.Windows => "windows"
             TargetOs.Wasm => "wasm"
+            TargetOs.Freestanding => "none"
         }
     }
 
     pub pure fn name(self) Text {
         match self.os {
             TargetOs.Wasm => "wasm32"
-            TargetOs.MacOs | TargetOs.Linux | TargetOs.Windows => f"{self.arch_name()}-{self.os_name()}"
+            TargetOs.Freestanding => match self.arch {
+                TargetArch.Riscv32 => "riscv32-none-elf"
+                TargetArch.Arm32 => "thumbv7m-none-eabi"
+                TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 | TargetArch.Wasm32 =>
+                self.arch_name() ++ "-none"
+            }
+            TargetOs.MacOs | TargetOs.Linux | TargetOs.Windows => self.arch_name() ++ "-" ++ self.os_name()
         }
     }
 
     pub pure fn display(self) Text {
-        f"{self.name()}"
+        self.name()
     }
 
     pub pure fn pointer_bytes(self) Int {
-        match self.arch {
-            TargetArch.Wasm32 => 4
-            TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 => 8
+        self.arch.pointer_bytes()
+    }
+
+    pub pure fn stack_align(self) Int {
+        self.arch.stack_align()
+    }
+
+    pub pure fn is_elf32(self) Bool {
+        match self.os {
+            TargetOs.Freestanding => match self.arch {
+                TargetArch.Riscv32 | TargetArch.Arm32 => true
+                TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 | TargetArch.Wasm32 => false
+            }
+            TargetOs.MacOs | TargetOs.Linux | TargetOs.Windows | TargetOs.Wasm => false
         }
     }
 
-    pub pure fn stack_align(self) Int
-        ensures result == 16
-    {
-        16
+    pub pure fn is_freestanding(self) Bool {
+        match self.os {
+            TargetOs.Freestanding => true
+            TargetOs.MacOs | TargetOs.Linux | TargetOs.Windows | TargetOs.Wasm => false
+        }
     }
 
     pub pure fn object_format(self) ObjectFormat {
@@ -164,6 +506,11 @@ impl TargetTriple {
             TargetOs.Linux => ObjectFormat.Elf
             TargetOs.Windows => ObjectFormat.PeCoff
             TargetOs.Wasm => ObjectFormat.Wasm
+            TargetOs.Freestanding => match self.arch {
+                TargetArch.Riscv32 | TargetArch.Arm32 => ObjectFormat.Elf32
+                TargetArch.Wasm32 => ObjectFormat.Wasm
+                TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 => ObjectFormat.Elf
+            }
         }
     }
 
@@ -171,6 +518,7 @@ impl TargetTriple {
         match self.os {
             TargetOs.Windows => ".exe"
             TargetOs.Wasm => ".wasm"
+            TargetOs.Freestanding => ".elf"
             TargetOs.MacOs | TargetOs.Linux => ""
         }
     }
@@ -178,7 +526,7 @@ impl TargetTriple {
     pub pure fn static_lib_suffix(self) Text {
         match self.os {
             TargetOs.Windows => ".lib"
-            TargetOs.MacOs | TargetOs.Linux | TargetOs.Wasm => ".a"
+            TargetOs.MacOs | TargetOs.Linux | TargetOs.Wasm | TargetOs.Freestanding => ".a"
         }
     }
 
@@ -188,6 +536,7 @@ impl TargetTriple {
             TargetOs.Windows => ".dll"
             TargetOs.Wasm => ".wasm"
             TargetOs.Linux => ".so"
+            TargetOs.Freestanding => ""
         }
     }
 }

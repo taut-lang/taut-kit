@@ -1,0 +1,287 @@
+// tests/style_s056_d85_test.taut — FTDD Positive & Negative Unit Tests for `S056` (`d85_legacy_formal_syntax`).
+//
+// Locks down `docs/DECISIONS.md` D-85 enforcement:
+//   1. Hard-retired (`Error`, `E0459`):
+//      - Colon quantifier binders (`forall x: Type`, `exists x: Type`, multi-binder)
+//      - Colon quantifier bodies (`forall ...: expr`, `exists ...: expr`)
+//      - Standalone `by { ... }` statements (not preceded by `assert <expr>`)
+//   2. Transitional (`Warning`, suppressible for Stage-0 compat until `v0.8.0`):
+//      - Legacy `forall ... =>` / `exists ... =>` quantifier body delimiter
+//      - Legacy `assert { ... }` (`assert_block`)
+//      - All 13 deprecated procedural `std.proof.pcm` shims
+//   3. Zero-false-positive negative controls:
+//      - `=>` inside `match` arms (incl. `match` guards with `==>` and canonical `forall ... { ... }`)
+//      - `assert P by { ... }` (single-line, multi-line, nested `forall ... { ... } by { ... }`)
+//      - Canonical `D-85` block quantifiers (`forall x Type { ... }`, `exists i in lo..hi { ... }`)
+//      - Ordinary identifiers `exists` (`var exists = false`, `if !exists { ... }`, `fs.exists(p)`, record fields)
+//        and `by` (`if by { ... }`, `if !by { ... }`, `while by { ... }`, `match by { ... }`)
+//      - Comments, string literals, `where` clauses, `std.proof.pcm` declarations, OOP `GhostCell[T]`/`Prophecy[T]`/`PcmAuth[T]`/`AtomicInv`, and suppressions.
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s056_hard_retired_errors() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: Colon quantifier binders & colon quantifier bodies (`Error`)
+    let colon_q = """pub pure fn q_bad(a List[Int], n Int) Bool
+    requires forall x: Int { x >= 0 }
+    requires exists y: UInt64 { y == 0u64 }
+    requires forall i in 0..n: a[i] >= 0
+    ensures exists k in 0..n: a[k] == 0
+    ensures forall p: Int, q: Int: p + q == q + p
+{
+    true
+}
+"""
+    let fq = linter.lint_file_with_path(fid, "spec/quant.taut", colon_q)
+    // 7 errors:
+    //   1. `x:` colon binder
+    //   2. `y:` colon binder
+    //   3. `: a[i]` colon body
+    //   4. `: a[k]` colon body
+    //   5. `p:` colon binder
+    //   6. `q:` colon binder
+    //   7. `: p + q` colon body
+    assert len(fq) == 7
+    for _, f in fq {
+        assert f.rule_id == "S056" && f.severity == diag.Severity.Error
+    }
+    assert fq[0].message.contains("colon binder `x: Type`")
+    assert fq[2].message.contains("colon body `: expr`")
+
+    // Positive 2: Standalone `by { ... }` statements (`Error`), including after other statements,
+    // after `;`, after `if { ... }`, after `assert x >= 0;`, and after `assert x >= 0\n foo()\n by { ... }`
+    let standalone_by = """proof fn lemma_bad(x Int)
+    ensures x >= 0
+{
+    by {
+        omega()
+    }
+}
+
+pub pure fn stmt_by(x Int) Int {
+    let y = x + 1
+    by {
+        omega()
+    }
+    if x > 0 {
+        discard y
+    }
+    by {
+        refl()
+    }
+    assert x >= 0;
+    by {
+        omega()
+    }
+    assert x >= 0
+    foo(x)
+    by {
+        omega()
+    }
+    x
+}
+"""
+    let fby = linter.lint_file_with_path(fid, "proof/lemma.taut", standalone_by)
+    assert len(fby) == 5
+    for _, f in fby {
+        assert f.rule_id == "S056" && f.severity == diag.Severity.Error
+        assert f.message.contains("standalone `by { ... }`")
+    }
+}
+
+@test
+fn test_style_s056_transitional_warnings() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: Transitional `forall ... =>` / `exists ... =>` quantifier bodies & `assert { ... }`
+    let trans_src = """pub pure fn trans_formal(a List[Int], n Int) Bool
+    requires forall i in 0..n => a[i] >= 0
+    requires forall x Int => x >= 0
+    ensures exists k in 0..n => a[k] == 0
+{
+    assert {
+        let v = n + 1
+        v > n
+    }
+    true
+}
+"""
+    let ft = linter.lint_file_with_path(fid, "spec/trans.taut", trans_src)
+    assert len(ft) == 4
+    for _, f in ft {
+        assert f.rule_id == "S056" && f.severity == diag.Severity.Warning
+    }
+    assert ft[0].message.contains("forall ... =>")
+    assert ft[1].message.contains("forall ... =>")
+    assert ft[2].message.contains("exists ... =>")
+    assert ft[3].message.contains("assert { ... }")
+
+    // Positive 2: All 13 deprecated procedural `std.proof.pcm` shims (bare & `pcm.`/`proof.` qualified)
+    let pcm_src = """import std.proof.pcm
+
+pub ghost fn legacy_pcm_calls(c Int, p Int) {
+    let a = ghost_cell_new(0)
+    ghost_cell_split(a, 1, 2)
+    ghost_cell_join(1, 2, 3)
+    let v = ghost_cell_read(c)
+    ghost_cell_write(c, v)
+    pcm.pcm_auth_new("m", 0)
+    pcm_auth_compose("m", 1, 1)
+    pcm_auth_fpu_add("m", 1)
+    pcm_agree_check("m", 2)
+    proof.open_inv("lock")
+    close_inv("lock")
+    let pr = new_prophecy()
+    resolve_prophecy(pr, p)
+}
+"""
+    let fpcm = linter.lint_file_with_path(fid, "proof/pcm_user.taut", pcm_src)
+    assert len(fpcm) == 13
+    for _, f in fpcm {
+        assert f.rule_id == "S056" && f.severity == diag.Severity.Warning
+        assert f.message.contains("std.proof.pcm")
+    }
+    assert fpcm[0].message.contains("GhostCell[T].new(init)")
+    assert fpcm[5].message.contains("PcmAuth[T].new(name, init)")
+    assert fpcm[9].message.contains("AtomicInv.open(name)")
+    assert fpcm[11].message.contains("Prophecy[T].new()")
+
+    // Negative: Declarations inside `std/proof/pcm.taut` itself & unrelated `.open_inv(...)` methods NOT flagged!
+    let pcm_decl = """pub ghost fn ghost_cell_new(init Int) Int { 0 }
+pub ghost fn open_inv(name Text) {}
+pub ghost fn new_prophecy() Int { 0 }
+pub pure fn unrelated_obj(inv Inventory) {
+    inv.open_inv("warehouse")
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "std/proof/pcm.taut", pcm_decl)) == 0
+}
+
+@test
+fn test_style_s056_zero_false_positives_and_suppressions() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // Comprehensive zero-false-positive fixture:
+    //   - `match` arms with `=>` AND `match` guards with `==>` and canonical `forall ... { ... }`
+    //   - `assert P by { ... }` (inline, multi-line, nested `forall ... { ... } by { ... }`)
+    //   - Canonical D-85 quantifiers, `proof { ... }`, `ghost { ... }`, `where` clauses
+    //   - Ordinary `exists` and `by` variables/fields/methods (`var exists = false`, `if !exists { ... }`,
+    //     `fs.exists(p)`, `if by { ... }`, `if !by { ... }`, `if a && by { ... }`, `while by { ... }`, `match by { ... }`)
+    //   - Comments & string literals containing retired syntax
+    //   - Canonical OOP `GhostCell[T]`, `Prophecy[T]`, `PcmAuth[T]`, `AtomicInv`
+    //   - Explicit `// @allow(d85_legacy_formal_syntax: ...)` and `// lint:allow(S056)` suppressions
+    let clean_d85 = """// forall x: Int: x >= 0
+/* by { omega() } assert { true } ghost_cell_new(0) */
+import std.proof.pcm
+
+pub record FileStat {
+    pub exists Bool
+    pub size   Int
+} where size >= 0
+
+pub pure fn canonical_formal(inout x Int, n Int, a List[Int], b List[Int], by Bool) Bool
+    requires forall k in 0..n { a[k] == b[k] }
+    requires forall v Int { v > 0 ==> v >= 0 }
+    requires forall p Int, q Int { p + q == q + p }
+    ensures exists m Int { m == old(x) }
+{
+    let doc1 = "forall x: Int: x >= 0; by { omega() }; assert { true }; ghost_cell_new(0)"
+    let doc2 = f"exists y: Int => y > 0"
+    discard doc1
+    discard doc2
+
+    proof {
+        reveal(helper)
+        assert x >= 0
+        omega()
+    }
+    assert x >= 0 by {
+        reveal(helper)
+        omega()
+    }
+    assert x >= 0
+        by {
+            omega()
+        }
+    assert forall k in 0..n { a[k] == b[k] } by {
+        omega()
+    }
+
+    ghost {
+        let cell = GhostCell[Int].new(0)
+        let proph = Prophecy[Int].new()
+        let auth = PcmAuth[Int].new("m", 0)
+        let inv = AtomicInv.open("lock")
+        inv.close()
+        auth.close()
+        proph.resolve(0)
+        cell.close()
+    }
+
+    // Ordinary `exists` and `by` identifiers must NEVER false-positive!
+    var exists = false
+    if !exists {
+        exists = true
+    }
+    if exists && by {
+        discard x
+    }
+    if by {
+        discard x
+    }
+    if !by {
+        discard x
+    }
+    while by {
+        break
+    }
+    let m1 = match by {
+        true => 1
+        false => 0
+    }
+    let m2 = match x {
+        v if v > 0 ==> v >= 0 => 1
+        v if forall k in 0..n { a[k] >= 0 } => 2
+        _ => m1
+    }
+    discard m2
+    exists
+}
+
+pub pure fn suppressed_s056(n Int) Bool
+    // @allow(d85_legacy_formal_syntax: Stage-0 bootstrap compatibility until v0.8.0)
+    requires forall i in 0..n => i >= 0
+{
+    // lint:allow(S056)
+    assert {
+        let t = n
+        t >= 0
+    }
+    true
+}
+"""
+    let fc = linter.lint_file_with_path(fid, "verify/canonical.taut", clean_d85)
+    assert len(fc) == 0
+
+    // Rule filter & `--allow` integration for S056
+    let bad_snippet = "pub pure fn f(n Int) Bool requires forall i in 0..n: i >= 0 { true }\n"
+    match fmt_lint.StyleLinter.from_rule_filter(["S056"]) {
+        Ok(only56) => {
+            let f56 = only56.lint_file(fid, bad_snippet)
+            assert len(f56) == 1 && f56[0].rule_id == "S056" && f56[0].severity == diag.Severity.Error
+        }
+        Err(_) => { assert false }
+    }
+    match linter.with_allow(["d85_legacy_formal_syntax"]) {
+        Ok(relaxed) => {
+            assert len(relaxed.lint_file(fid, bad_snippet)) == 0
+        }
+        Err(_) => { assert false }
+    }
+}

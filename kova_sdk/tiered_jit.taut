@@ -107,6 +107,9 @@ impl TieredJitPolicy {
         requires tier1 >= 1 && tier1 <= 1073741824
         requires tier2 >= 1 && tier2 <= 1073741824
         requires osr >= 1 && osr <= 1073741824
+        ensures result.tier1_threshold == tier1
+        && result.tier2_threshold == tier2
+        && result.osr_threshold == osr
     {
         TieredJitPolicy {
             tier1_threshold = tier1,
@@ -119,6 +122,7 @@ impl TieredJitPolicy {
 
     pub pure fn with_max_deopts(self, max_deopts Int) TieredJitPolicy
         requires max_deopts >= 1 && max_deopts <= 1024
+        ensures result.max_deopts == max_deopts
     {
         TieredJitPolicy {
             tier1_threshold = self.tier1_threshold,
@@ -182,7 +186,9 @@ impl TieredJitScheduler {
         }
     }
 
-    pub fn register_fn(inout self, name Text, code_hash Text) Int {
+    pub fn register_fn(inout self, name Text, code_hash Text) Int
+        ensures result >= 0
+    {
         let id = len(self.profiles)
         self.profiles.push(FnProfile {
                 fn_id = id,
@@ -206,14 +212,18 @@ impl TieredJitScheduler {
     }
 
     /// Returns the number of live (still `Tier2Queued`) functions waiting in the Tier-2 worker queue.
-    pub pure fn queue_len(self) Int {
+    pub pure fn queue_len(self) Int
+        ensures result >= 0
+    {
         let n = len(self.tier2_queue)
         if self.queue_head < 0 || self.queue_head >= n {
             return 0
         }
         var live = 0
         var i = self.queue_head
-        while i < n {
+        while i < n
+            invariant i >= 0 && live >= 0
+        {
             let fid = self.tier2_queue[i]
             if fid >= 0 && fid < len(self.profiles) && self.profiles[fid].tier == JitTier.Tier2Queued {
                 if live < 1000000000 { live += 1 }
