@@ -25,7 +25,7 @@ impl PinTarget {
     }
 
     pub pure fn key(self) Text {
-        f"{self.file_path}::{self.fn_name}"
+        self.file_path ++ "::" ++ self.fn_name
     }
 }
 
@@ -45,8 +45,11 @@ pub record PinAuditReport {
 }
 
 impl PinAuditReport {
-    pub pure fn is_ok(self) Bool {
-        self.mismatched == 0 && self.matched == self.total
+    pub pure fn is_ok(self) Bool
+        ensures result == (self.total >= 0 && self.matched >= 0 && self.mismatched >= 0 && (self.mismatched == 0 && self.matched == self.total))
+    {
+        self.total >= 0 && self.matched >= 0 && self.mismatched >= 0
+            && verifykit_pin_report_ok(self.total, self.matched, self.mismatched)
     }
 }
 
@@ -56,7 +59,7 @@ pub record PinManifest {
 }
 
 pure fn is_canonical_sha256_hex(h Text) Bool {
-    if h.len() != 64 {
+    if !verifykit_sha256_hex_len_valid(h.len()) {
         return false
     }
     var i = 0
@@ -213,7 +216,9 @@ impl PinManifest {
         })
     }
 
-    pub fn add(inout self, file_path Text, fn_name Text, proof_ref Text) {
+    pub fn add(inout self, file_path Text, fn_name Text, proof_ref Text)
+        ensures len(self.targets) > 0
+    {
         self.targets.push(PinTarget.new(file_path, fn_name, proof_ref))
     }
 

@@ -27,6 +27,11 @@ pub fn main() Int {
     manifest.add("coro_kit/kernels.taut", "coro_partitioned_lower_bound", "Lean4:DirectExport+LowerBound")
     manifest.add("coro_kit/kernels.taut", "coro_relaxed_lower_bound", "Lean4:DirectExport+LowerBound")
     manifest.add("coro_kit/kernels.taut", "coro_clamping_valid", "Lean4:DirectExport+Clamping")
+    manifest.add(
+        "coro_kit/kernels.taut",
+        "coro_resource_release_conservation",
+        "Lean4:DirectExport+ResourceConservation"
+    )
     // Core diag / verifykit / cli_kit pinned invariants
     manifest.add("diag/source_map.taut", "merge", "Lean4:Metatheory+SpanAlgebra")
     manifest.add("verifykit/pins.taut", "hash_fn_tokens", "SelfTest:TamperControl")
@@ -49,8 +54,23 @@ pub fn main() Int {
     manifest.add("kova_sdk/kernels.taut", "kova_abi_compatible", "Lean4:DirectExport+LibKovaAbi")
     manifest.add("kova_sdk/kernels.taut", "kbc_pack_u16_pair", "Lean4:DirectExport+KbcPack")
     manifest.add("kova_sdk/kernels.taut", "kbc_is_terminator_op", "Lean4:DirectExport+KbcTerm")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_atomic_ord", "Lean4:DirectExport+KbcAtomicCas")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_atomic_cas_ty", "Lean4:DirectExport+KbcAtomicCas")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_valid_stack_align", "Lean4:DirectExport+KbcStackSlot")
+    manifest.add("kova_sdk/kernels.taut", "kbc_stack_slot_valid", "Lean4:DirectExport+KbcStackSlot")
+    manifest.add("kova_sdk/kernels.taut", "kbc_is_elf32_target_id", "Lean4:DirectExport+KbcElf32Target")
+    manifest.add("kova_sdk/kernels.taut", "kbc_target_ptr_bytes", "Lean4:DirectExport+KbcElf32Target")
+    manifest.add("kova_sdk/kernels.taut", "kbc_target_stack_align", "Lean4:DirectExport+KbcElf32Target")
     manifest.add("kova_sdk/kernels.taut", "kbc_module_min_bytes", "Lean4:DirectExport+KbcHeader")
     manifest.add("kova_sdk/kernels.taut", "kjit_meta_header_valid", "Lean4:DirectExport+KjitMeta")
+    // Direct-production `@verify.checkfree` Lean 4 exported kernels (`verifykit/kernels.taut`)
+    manifest.add("verifykit/kernels.taut", "verifykit_sha256_hex_len_valid", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_receipt_layers_nonneg", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_receipt_has_evidence", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_receipt_is_clean", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_pin_report_ok", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_cert_counts_consistent", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_exact_set_counts_match", "Lean4:DirectExport+VerifyKit")
 
     var update_mode = env.Env.get("TAUT_KIT_PINS_UPDATE").unwrap_or("0") == "1"
     var self_test = true

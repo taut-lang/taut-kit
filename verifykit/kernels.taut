@@ -1,0 +1,109 @@
+// verifykit/kernels.taut — Direct-Production `@verify.checkfree` Verification & D-53 Receipt Kernels.
+//
+// Zero external/I/O imports so `taut check verifykit/kernels.taut --export-lean4` exports 100%
+// directly to Lean 4 (`TautSpec.lean`) with ZERO detached proof mirrors and ZERO `sorry`.
+
+import std.verify
+
+/// Validates that a canonical lowercase hex SHA-256 digest has exact byte length `64`.
+@verify.checkfree
+pub pure fn verifykit_sha256_hex_len_valid(byte_len Int) Bool
+    ensures result == (byte_len == 64)
+{
+    byte_len == 64
+}
+
+/// Validates that all 7 orthogonal D-53 `VerificationReceipt` layer counters are non-negative.
+@verify.checkfree
+pub pure fn verifykit_receipt_layers_nonneg(
+    l0_fast Int,
+    l1_z3 Int,
+    l2_modelcheck Int,
+    l3_lean4_direct Int,
+    l3_lean4_metatheory Int,
+    pins_verified Int,
+    unknown_obligations Int,
+) Bool
+    ensures result == (
+    l0_fast >= 0
+    && l1_z3 >= 0
+    && l2_modelcheck >= 0
+    && l3_lean4_direct >= 0
+    && l3_lean4_metatheory >= 0
+    && pins_verified >= 0
+    && unknown_obligations >= 0
+)
+{
+    l0_fast >= 0
+        && l1_z3 >= 0
+        && l2_modelcheck >= 0
+        && l3_lean4_direct >= 0
+        && l3_lean4_metatheory >= 0
+        && pins_verified >= 0
+        && unknown_obligations >= 0
+}
+
+/// Checks whether at least one orthogonal D-53 verification layer recorded positive proof evidence.
+@verify.checkfree
+pub pure fn verifykit_receipt_has_evidence(
+    l0_fast Int,
+    l1_z3 Int,
+    l2_modelcheck Int,
+    l3_lean4_direct Int,
+    l3_lean4_metatheory Int,
+    pins_verified Int,
+) Bool
+    requires l0_fast >= 0 && l1_z3 >= 0 && l2_modelcheck >= 0
+    requires l3_lean4_direct >= 0 && l3_lean4_metatheory >= 0 && pins_verified >= 0
+    ensures result == (
+    l0_fast > 0 || l1_z3 > 0 || l2_modelcheck > 0 || l3_lean4_direct > 0 || l3_lean4_metatheory > 0 || pins_verified > 0
+)
+{
+    l0_fast > 0 || l1_z3 > 0 || l2_modelcheck > 0 || l3_lean4_direct > 0 || l3_lean4_metatheory > 0 || pins_verified > 0
+}
+
+/// Fail-closed D-53 cleanliness predicate: requires execution, zero unknown obligations, and zero trust boundaries.
+@verify.checkfree
+pub pure fn verifykit_receipt_is_clean(
+    executed Bool,
+    unknown_obligations Int,
+    trust_boundary_count Int,
+) Bool
+    requires unknown_obligations >= 0 && trust_boundary_count >= 0
+    ensures result == (executed && unknown_obligations == 0 && trust_boundary_count == 0)
+{
+    executed && unknown_obligations == 0 && trust_boundary_count == 0
+}
+
+/// Fail-closed Marmot token-pin audit verdict: zero drifts (`mismatched == 0`) and full bijection (`matched == total`).
+@verify.checkfree
+pub pure fn verifykit_pin_report_ok(total Int, matched Int, mismatched Int) Bool
+    requires total >= 0 && matched >= 0 && mismatched >= 0
+    ensures result == (mismatched == 0 && matched == total)
+{
+    mismatched == 0 && matched == total
+}
+
+/// Fail-closed `taut verify-proofs --solver lean4` certificate count consistency guard.
+@verify.checkfree
+pub pure fn verifykit_cert_counts_consistent(
+    total Int,
+    verified Int,
+    expected_manifest Int,
+    failed_count Int,
+) Bool
+    ensures result == (
+    total >= 0 && verified >= 0 && verified == total && total == expected_manifest && failed_count == 0
+)
+{
+    total >= 0 && verified >= 0 && verified == total && total == expected_manifest && failed_count == 0
+}
+
+/// Fail-closed cardinality bijection check for exact theorem inventory audits.
+@verify.checkfree
+pub pure fn verifykit_exact_set_counts_match(audited_count Int, expected_count Int) Bool
+    requires audited_count >= 0 && expected_count >= 0
+    ensures result == (audited_count == expected_count)
+{
+    audited_count == expected_count
+}

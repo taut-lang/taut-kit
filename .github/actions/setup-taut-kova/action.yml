@@ -2,16 +2,20 @@ name: Setup Taut & Kova Toolchain
 description: >
   Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
   (1) decoupled, content-addressed restore+immediate-save caches for taut, kova, taut-lean, and version-pinned Windows Z3 so builds persist even if downstream tests fail or time out,
-  (2) ~3s rolling nightly prebuilt fast-paths with dual manifest + SHA256SUMS.txt verification (defaulting to latest verified rolling nightly for kova & taut-lean on main so upstream commits never trigger 25m source rebuilds, plus fail-closed non-toolchain diff reuse for taut),
+  (2) ~3s rolling nightly & versioned release (`v0.7.0+` via `taut-release-tag` or `v*` `taut-ref`) prebuilt fast-paths with SHA256SUMS.txt + manifest verification across Unix & Windows — installing canonical `bin/tautc[.exe]` (with backwards-compat `bin/tautc-pure[.exe]` alias) and `bin/tautc-stage0[.exe]` alongside `bin/taut[.exe]`,
   (3) SHA-256-pinned frozen Stage-0 seed fallback (`taut-lang/taut-stage0` v0.6.1-stage0-frozen) overlaid with exact target `taut_sha` `std/`, `api/`, `targets/`, `skills/`, and `packages/` (zero Cargo/Rust),
   (4) optional cached Lean 4 (elan) & `taut-lean` setup (including `.tolean` prelude cache generation on source fallback), and
-  (5) unified PATH/ENV/output exports including stable content-addressed `taut_cache_key` alongside all legacy SHA/path outputs.
+  (5) unified PATH/ENV/output exports including `tautc_bin` (+ backwards-compat `tautc_pure_bin` & `tautc_stage0_bin`) and stable content-addressed `taut_cache_key` alongside all legacy SHA/path outputs.
 
 inputs:
   taut-ref:
-    description: Git ref or 40-char commit SHA of taut-lang/taut to resolve (default refs/heads/main)
+    description: Git ref or 40-char commit SHA of taut-lang/taut to resolve (default refs/heads/main; v* or refs/tags/v* auto-selects versioned release prebuilt fast-path)
     required: false
     default: 'refs/heads/main'
+  taut-release-tag:
+    description: Optional explicit taut-lang/taut GitHub release tag (e.g. v0.7.0) to download SHA-256-verified prebuilt archives from instead of rolling nightly (default empty; auto-detected when taut-ref is a v* tag)
+    required: false
+    default: ''
   taut-prefer-nightly:
     description: When taut-ref is refs/heads/main, directly reuse latest SHA-256-verified rolling nightly even if std/targets changed (default false; uses exact match or fail-closed non-toolchain diff reuse)
     required: false
@@ -65,7 +69,7 @@ outputs:
     description: Short 12-char commit SHA of taut-lang/taut
     value: ${{ steps.meta.outputs.taut_sha_short }}
   taut_cache_key:
-    description: Deterministic 16-hex SHA-256 of installed bin/taut[.exe] + sorted share/taut/std/**/*.taut + share/taut/targets/**/*
+    description: Deterministic 16-hex SHA-256 of installed bin/taut[.exe] + optional bin/tautc[.exe] + sorted share/taut/std/**/*.taut + share/taut/targets/**/*
     value: ${{ steps.export_unix.outputs.taut_cache_key || steps.export_win.outputs.taut_cache_key }}
   kova_sha:
     description: Full resolved commit SHA of taut-lang/kova
@@ -85,6 +89,15 @@ outputs:
   taut_bin:
     description: Absolute path to installed taut binary
     value: ${{ steps.export_unix.outputs.taut_bin || steps.export_win.outputs.taut_bin }}
+  tautc_bin:
+    description: Absolute path to installed Pure-Taut compiler binary (bin/tautc or bin/tautc.exe) when bundled, empty string otherwise
+    value: ${{ steps.export_unix.outputs.tautc_bin || steps.export_win.outputs.tautc_bin }}
+  tautc_pure_bin:
+    description: Backwards-compatible alias for tautc_bin (absolute path to installed Pure-Taut compiler binary when bundled, empty string otherwise)
+    value: ${{ steps.export_unix.outputs.tautc_pure_bin || steps.export_win.outputs.tautc_pure_bin }}
+  tautc_stage0_bin:
+    description: Absolute path to installed frozen bootstrap seed binary (bin/tautc-stage0 or bin/tautc-stage0.exe) when present, empty string otherwise
+    value: ${{ steps.export_unix.outputs.tautc_stage0_bin || steps.export_win.outputs.tautc_stage0_bin }}
   taut_std_dir:
     description: Absolute path to installed Taut std directory
     value: ${{ steps.export_unix.outputs.taut_std_dir || steps.export_win.outputs.taut_std_dir }}
@@ -115,6 +128,7 @@ runs:
       shell: bash
       env:
         INPUT_TAUT_REF: ${{ inputs.taut-ref }}
+        INPUT_TAUT_RELEASE_TAG: ${{ inputs.taut-release-tag }}
         INPUT_KOVA_REF: ${{ inputs.kova-ref }}
       run: |
         set -euo pipefail
@@ -124,10 +138,26 @@ runs:
           if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
             echo "$ref" | tr '[:upper:]' '[:lower:]'
           else
-            git ls-remote "https://github.com/${repo}.git" "$ref" | awk '{print $1}' | head -n 1 | tr '[:upper:]' '[:lower:]'
+            local query="$ref"
+            if [[ "$ref" =~ ^v[0-9] ]]; then
+              query="refs/tags/${ref}"
+            fi
+            local out
+            out=$(git ls-remote "https://github.com/${repo}.git" "$query" "${query}^{}" 2>/dev/null || true)
+            local peeled
+            peeled=$(printf '%s\n' "$out" | awk '/\^\{\}$/{print $1; exit}')
+            if [ -n "$peeled" ]; then
+              echo "$peeled" | tr '[:upper:]' '[:lower:]'
+            else
+              printf '%s\n' "$out" | awk '{print $1; exit}' | tr '[:upper:]' '[:lower:]'
+            fi
           fi
         }
-        TAUT_SHA=$(resolve_sha "taut-lang/taut" "$INPUT_TAUT_REF")
+        EFFECTIVE_TAUT_REF="$INPUT_TAUT_REF"
+        if [ -n "$INPUT_TAUT_RELEASE_TAG" ] && [ "$INPUT_TAUT_RELEASE_TAG" != "nightly" ] && [ "$INPUT_TAUT_REF" = "refs/heads/main" ]; then
+          EFFECTIVE_TAUT_REF="refs/tags/${INPUT_TAUT_RELEASE_TAG}"
+        fi
+        TAUT_SHA=$(resolve_sha "taut-lang/taut" "$EFFECTIVE_TAUT_REF")
         KOVA_SHA=$(resolve_sha "taut-lang/kova" "$INPUT_KOVA_REF")
         if [ -z "$TAUT_SHA" ] || [ -z "$KOVA_SHA" ]; then
           echo "ERROR: failed to resolve upstream SHAs (taut='${TAUT_SHA}', kova='${KOVA_SHA}')" >&2
@@ -250,14 +280,15 @@ runs:
         key: windows-z3-bin-v2-${{ runner.arch }}-5.5.0
 
     # =========================================================================
-    # 2. Independent Taut Toolchain (Meta -> Nightly Cache/DL -> Stage-0 Overlay)
+    # 2. Independent Taut Toolchain (Meta -> Release/Nightly Cache/DL -> Stage-0 Overlay)
     # =========================================================================
-    - name: Resolve Taut rolling nightly compatibility & pinned digest
+    - name: Resolve Taut prebuilt release or rolling nightly compatibility & pinned digest
       id: taut_meta
       shell: bash
       env:
         TAUT_SHA: ${{ steps.meta.outputs.taut_sha }}
         INPUT_TAUT_REF: ${{ inputs.taut-ref }}
+        INPUT_TAUT_RELEASE_TAG: ${{ inputs.taut-release-tag }}
         TAUT_PREFER_NIGHTLY: ${{ inputs.taut-prefer-nightly }}
         TAUT_TRIPLE: ${{ steps.meta.outputs.taut_triple }}
         EXT: ${{ steps.meta.outputs.ext }}
@@ -274,6 +305,8 @@ runs:
         if [ -z "$PY" ] || [ -z "$TAUT_TRIPLE" ]; then
           {
             echo "use_nightly=false"
+            echo "release_tag="
+            echo "release_base_url="
             echo "nightly_sha="
             echo "nightly_sha_short="
             echo "nightly_archive="
@@ -287,16 +320,19 @@ runs:
 
         taut_sha = os.environ["TAUT_SHA"].strip().lower()
         taut_ref = os.environ["INPUT_TAUT_REF"].strip()
+        raw_release_tag = os.environ.get("INPUT_TAUT_RELEASE_TAG", "").strip()
         prefer_nightly = os.environ.get("TAUT_PREFER_NIGHTLY", "false").strip().lower() == "true"
         triple = os.environ["TAUT_TRIPLE"].strip()
         ext = os.environ["EXT"].strip()
         token = os.environ.get("GITHUB_TOKEN", "").strip()
         gh_out = os.environ["GITHUB_OUTPUT"]
-        base_url = "https://github.com/taut-lang/taut/releases/download/nightly"
+        nightly_base_url = "https://github.com/taut-lang/taut/releases/download/nightly"
 
-        def write_out(use_nightly=False, sha="", archive="", archive_sha=""):
+        def write_out(use_nightly=False, release_tag="", base_url="", sha="", archive="", archive_sha=""):
             with open(gh_out, "a", encoding="utf-8") as f:
                 f.write(f"use_nightly={'true' if use_nightly else 'false'}\n")
+                f.write(f"release_tag={release_tag}\n")
+                f.write(f"release_base_url={base_url}\n")
                 f.write(f"nightly_sha={sha}\n")
                 f.write(f"nightly_sha_short={sha[:12]}\n")
                 f.write(f"nightly_archive={archive}\n")
@@ -391,8 +427,55 @@ runs:
                             return False, f"non-allowlisted file on pinned ref: {p}"
             return True, f"{len(files)}"
 
-        manifest_raw = fetch_text(f"{base_url}/nightly-manifest.json", use_auth=False, timeout=15)
-        sums_raw = fetch_text(f"{base_url}/SHA256SUMS.txt", use_auth=False, timeout=15)
+        # Determine optional versioned release tag (explicit `taut-release-tag` or `v*` / `refs/tags/v*` in `taut-ref`).
+        version_tag = ""
+        if raw_release_tag and raw_release_tag != "nightly":
+            if not re.fullmatch(r"[A-Za-z0-9._+-]+", raw_release_tag):
+                print(f"FAIL-CLOSED: invalid taut-release-tag `{raw_release_tag}`; falling back to Stage-0 + exact taut_sha overlay.")
+                write_out(False)
+                raise SystemExit(0)
+            version_tag = raw_release_tag
+        elif not raw_release_tag:
+            if taut_ref.startswith("refs/tags/v"):
+                cand = taut_ref[len("refs/tags/"):]
+                if re.fullmatch(r"v[0-9][A-Za-z0-9._+-]*", cand):
+                    version_tag = cand
+            elif re.fullmatch(r"v[0-9][A-Za-z0-9._+-]*", taut_ref):
+                version_tag = taut_ref
+
+        if version_tag:
+            rel_base = f"https://github.com/taut-lang/taut/releases/download/{version_tag}"
+            sums_raw = fetch_text(f"{rel_base}/SHA256SUMS.txt", use_auth=False, timeout=15)
+            if not sums_raw:
+                print(f"Taut versioned release `{version_tag}` SHA256SUMS.txt unavailable; falling back to frozen Stage-0 seed + exact taut_sha overlay.")
+                write_out(False)
+                raise SystemExit(0)
+            archive = f"taut-{version_tag}-{triple}.{ext}"
+            sums = parse_sums(sums_raw)
+            expected_sha = sums.get(archive, "")
+            if not expected_sha:
+                print(f"Asset {archive} not found in Taut `{version_tag}` SHA256SUMS.txt; falling back to frozen Stage-0 seed + exact taut_sha overlay.")
+                write_out(False)
+                raise SystemExit(0)
+            rel_manifest_raw = fetch_text(f"{rel_base}/release-manifest.json", use_auth=False, timeout=10)
+            if rel_manifest_raw:
+                try:
+                    rel_manifest = json.loads(rel_manifest_raw)
+                    m_sha = str(((rel_manifest.get("targets") or {}).get(triple) or {}).get("sha256") or "").strip().lower()
+                    if m_sha and m_sha != expected_sha:
+                        print(f"Taut `{version_tag}` release-manifest/SHA256SUMS digest mismatch for {archive}; falling back to frozen Stage-0 seed + exact taut_sha overlay.")
+                        write_out(False)
+                        raise SystemExit(0)
+                except Exception:
+                    print(f"Taut `{version_tag}` release-manifest.json malformed; falling back to frozen Stage-0 seed + exact taut_sha overlay.")
+                    write_out(False)
+                    raise SystemExit(0)
+            print(f"Taut versioned release `{version_tag}` matched (archive={archive}, sha256={expected_sha[:12]}, taut@{taut_sha[:12]}).")
+            write_out(True, version_tag, rel_base, taut_sha, archive, expected_sha)
+            raise SystemExit(0)
+
+        manifest_raw = fetch_text(f"{nightly_base_url}/nightly-manifest.json", use_auth=False, timeout=15)
+        sums_raw = fetch_text(f"{nightly_base_url}/SHA256SUMS.txt", use_auth=False, timeout=15)
         if not manifest_raw or not sums_raw:
             print("Taut nightly manifest or SHA256SUMS.txt unavailable; will use frozen Stage-0 seed + exact taut_sha overlay.")
             write_out(False)
@@ -428,38 +511,39 @@ runs:
         is_main_ref = taut_ref == "refs/heads/main"
         if manifest_sha == taut_sha:
             print(f"Taut rolling nightly matches resolved taut@{taut_sha[:12]} exactly (archive={archive}, sha256={expected_sha[:12]}).")
-            write_out(True, manifest_sha, archive, expected_sha)
+            write_out(True, "nightly", nightly_base_url, manifest_sha, archive, expected_sha)
         elif is_main_ref and prefer_nightly:
             print(f"Taut nightly fast-path selected (taut-prefer-nightly=true): using rolling nightly@{manifest_sha[:12]} (archive={archive}, sha256={expected_sha[:12]}; taut/main={taut_sha[:12]}).")
-            write_out(True, manifest_sha, archive, expected_sha)
+            write_out(True, "nightly", nightly_base_url, manifest_sha, archive, expected_sha)
         else:
             ok, detail = check_safe_taut_diff(manifest_sha, taut_sha, is_main_ref)
             if ok:
                 print(f"All {detail} commit diff file(s) between taut@{manifest_sha[:12]}..{taut_sha[:12]} do not affect bin/taut+std/targets/api; reusing SHA-256-verified rolling nightly ({manifest_sha[:12]}, sha256={expected_sha[:12]})!")
-                write_out(True, manifest_sha, archive, expected_sha)
+                write_out(True, "nightly", nightly_base_url, manifest_sha, archive, expected_sha)
             else:
                 print(f"Taut nightly SHA ({manifest_sha[:12]}) != resolved ({taut_sha[:12]}) [{detail}]; will use frozen Stage-0 seed + exact taut_sha overlay.")
                 write_out(False)
         PY
 
-    - name: Restore cached rolling-nightly Taut toolchain
+    - name: Restore cached prebuilt Taut toolchain
       id: taut_nightly_cache
       if: steps.taut_meta.outputs.use_nightly == 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v6-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v7-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
-    - name: Fast-path download rolling nightly Taut prebuilt (Unix, SHA-256 verified)
+    - name: Fast-path download prebuilt Taut release/nightly (Unix, SHA-256 verified)
       id: taut_nightly_unix
       if: steps.taut_meta.outputs.use_nightly == 'true' && steps.taut_nightly_cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
       shell: bash
       run: |
         set -euo pipefail
+        RELEASE_TAG="${{ steps.taut_meta.outputs.release_tag }}"
         EXPECTED_MANIFEST_SHA="${{ steps.taut_meta.outputs.nightly_sha }}"
         ARCHIVE="${{ steps.taut_meta.outputs.nightly_archive }}"
         EXPECTED_SHA="${{ steps.taut_meta.outputs.nightly_archive_sha256 }}"
-        BASE_URL="https://github.com/taut-lang/taut/releases/download/nightly"
+        BASE_URL="${{ steps.taut_meta.outputs.release_base_url }}"
         PREFIX="${{ runner.temp }}/taut-prefix"
         DL_DIR="${{ runner.temp }}/taut-nightly-dl"
         rm -rf "$DL_DIR" "$PREFIX"
@@ -473,7 +557,7 @@ runs:
         }
 
         if ! curl -fsSL --connect-timeout 5 --max-time 120 "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}" 2>/dev/null; then
-          fail_fallback "Failed to download ${ARCHIVE}"
+          fail_fallback "Failed to download ${ARCHIVE} from ${BASE_URL}"
         fi
         if command -v sha256sum >/dev/null 2>&1; then
           ACTUAL_SHA=$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')
@@ -487,7 +571,15 @@ runs:
         mkdir -p "${DL_DIR}/unpack"
         tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${DL_DIR}/unpack"
         TAUT_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/taut" | head -n 1 || true)
+        TAUTC_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/tautc" | head -n 1 || true)
         TAUTC_PURE_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/tautc-pure" | head -n 1 || true)
+        TAUTC_STAGE0_BIN=$(find "${DL_DIR}/unpack" -type f -path "*/bin/tautc-stage0" | head -n 1 || true)
+        RESOLVED_TAUTC="${TAUTC_BIN:-$TAUTC_PURE_BIN}"
+        if [ -z "$TAUT_BIN" ] && [ -n "$TAUTC_STAGE0_BIN" ]; then
+          TAUT_BIN="$TAUTC_STAGE0_BIN"
+        elif [ -z "$TAUT_BIN" ] && [ -n "$RESOLVED_TAUTC" ]; then
+          TAUT_BIN="$RESOLVED_TAUTC"
+        fi
         STD_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std" | head -n 1 || true)
         STD_META_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/std_meta" | head -n 1 || true)
         API_DIR=$(find "${DL_DIR}/unpack" -type d -path "*/share/taut/api" | head -n 1 || true)
@@ -498,7 +590,7 @@ runs:
         if [ -z "$TAUT_BIN" ] || [ -z "$STD_DIR" ]; then
           fail_fallback "Unexpected archive layout in ${ARCHIVE}"
         fi
-        if [ -n "$COMMIT_FILE" ]; then
+        if [ -n "$COMMIT_FILE" ] && [ -n "$EXPECTED_MANIFEST_SHA" ]; then
           ARCHIVE_COMMIT=$(tr -d '[:space:]' < "$COMMIT_FILE" | tr '[:upper:]' '[:lower:]')
           if [ "$ARCHIVE_COMMIT" != "$EXPECTED_MANIFEST_SHA" ]; then
             fail_fallback "Archive COMMIT_SHA mismatch (${ARCHIVE_COMMIT} != ${EXPECTED_MANIFEST_SHA})"
@@ -508,14 +600,21 @@ runs:
         mkdir -p "$PREFIX/bin" "$PREFIX/share/taut"
         cp "$TAUT_BIN" "$PREFIX/bin/taut"
         chmod +x "$PREFIX/bin/taut"
-        if [ -n "$TAUTC_PURE_BIN" ]; then
-          cp "$TAUTC_PURE_BIN" "$PREFIX/bin/tautc-pure"
-          chmod +x "$PREFIX/bin/tautc-pure"
+        if [ -n "$RESOLVED_TAUTC" ]; then
+          cp "$RESOLVED_TAUTC" "$PREFIX/bin/tautc"
+          chmod +x "$PREFIX/bin/tautc"
+          ln -sf "tautc" "$PREFIX/bin/tautc-pure"
+          echo "Installed Pure-Taut compiler bin/tautc (+ backwards-compat symlink bin/tautc-pure) from $(basename "$RESOLVED_TAUTC")."
+        fi
+        if [ -n "$TAUTC_STAGE0_BIN" ]; then
+          cp "$TAUTC_STAGE0_BIN" "$PREFIX/bin/tautc-stage0"
+          chmod +x "$PREFIX/bin/tautc-stage0"
+          echo "Preserved frozen bootstrap seed bin/tautc-stage0."
         fi
         cp -R "$STD_DIR" "$PREFIX/share/taut/std"
         if [ -n "$STD_META_DIR" ]; then
           cp -R "$STD_META_DIR" "$PREFIX/share/taut/std_meta"
-          echo "Preserved bundled share/taut/std_meta from nightly archive."
+          echo "Preserved bundled share/taut/std_meta from ${RELEASE_TAG} archive."
         fi
         if [ -n "$API_DIR" ]; then
           cp -R "$API_DIR" "$PREFIX/share/taut/api"
@@ -528,25 +627,31 @@ runs:
         fi
         if [ -n "$PACKAGES_DIR" ]; then
           cp -R "$PACKAGES_DIR" "$PREFIX/share/taut/packages"
-          echo "Preserved bundled share/taut/packages from nightly archive."
+          echo "Preserved bundled share/taut/packages from ${RELEASE_TAG} archive."
         fi
         rm -rf "$DL_DIR"
-        if ! "$PREFIX/bin/taut" --version >/dev/null 2>&1; then
+        if ! "$PREFIX/bin/taut" --version >/dev/null 2>&1 && ! "$PREFIX/bin/taut" --help >/dev/null 2>&1; then
           fail_fallback "Downloaded taut binary failed smoke check"
         fi
-        echo "Installed taut@${EXPECTED_MANIFEST_SHA:0:12} from rolling nightly release (SHA-256 verified)!"
+        if [ -x "$PREFIX/bin/tautc" ]; then
+          if ! "$PREFIX/bin/tautc" --help >/dev/null 2>&1; then
+            fail_fallback "Downloaded tautc binary failed smoke check"
+          fi
+        fi
+        echo "Installed taut@${EXPECTED_MANIFEST_SHA:0:12} from ${RELEASE_TAG} release (SHA-256 verified)!"
         echo "hit=true" >> "$GITHUB_OUTPUT"
 
-    - name: Fast-path download rolling nightly Taut prebuilt (Windows, SHA-256 verified)
+    - name: Fast-path download prebuilt Taut release/nightly (Windows, SHA-256 verified)
       id: taut_nightly_win
       if: steps.taut_meta.outputs.use_nightly == 'true' && steps.taut_nightly_cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
       shell: pwsh
       run: |
         $ErrorActionPreference = "Stop"
+        $ReleaseTag = "${{ steps.taut_meta.outputs.release_tag }}"
         $ExpectedManifestSha = "${{ steps.taut_meta.outputs.nightly_sha }}".ToLowerInvariant()
         $Archive = "${{ steps.taut_meta.outputs.nightly_archive }}"
         $ExpectedSha = "${{ steps.taut_meta.outputs.nightly_archive_sha256 }}".ToLowerInvariant()
-        $BaseUrl = "https://github.com/taut-lang/taut/releases/download/nightly"
+        $BaseUrl = "${{ steps.taut_meta.outputs.release_base_url }}"
         $Prefix = "${{ runner.temp }}\taut-prefix"
         $DlDir = "${{ runner.temp }}\taut-nightly-dl"
         if (Test-Path $DlDir) { Remove-Item -Recurse -Force $DlDir }
@@ -569,6 +674,15 @@ runs:
           }
           Expand-Archive -Path "$DlDir\$Archive" -DestinationPath "$DlDir\unpack" -Force
           $tautBin = Get-ChildItem -Path "$DlDir\unpack" -Filter "taut.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+          $tautcBin = Get-ChildItem -Path "$DlDir\unpack" -Filter "tautc.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+          $tautcPureBin = Get-ChildItem -Path "$DlDir\unpack" -Filter "tautc-pure.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+          $tautcStage0Bin = Get-ChildItem -Path "$DlDir\unpack" -Filter "tautc-stage0.exe" -Recurse | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+          $resolvedTautc = if ($tautcBin) { $tautcBin } else { $tautcPureBin }
+          if (-not $tautBin -and $tautcStage0Bin) {
+            $tautBin = $tautcStage0Bin
+          } elseif (-not $tautBin -and $resolvedTautc) {
+            $tautBin = $resolvedTautc
+          }
           $stdDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std$" } | Select-Object -First 1
           $stdMetaDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]std_meta$" } | Select-Object -First 1
           $apiDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]api$" } | Select-Object -First 1
@@ -579,7 +693,7 @@ runs:
           if (-not $tautBin -or -not $stdDir) {
             Fail-Fallback "Unexpected archive layout in $Archive"
           }
-          if ($commitFile) {
+          if ($commitFile -and $ExpectedManifestSha) {
             $archiveCommit = (Get-Content -Raw $commitFile.FullName).Trim().ToLowerInvariant()
             if ($archiveCommit -ne $ExpectedManifestSha) {
               Fail-Fallback "Archive COMMIT_SHA mismatch ($archiveCommit != $ExpectedManifestSha)"
@@ -587,44 +701,62 @@ runs:
           }
           New-Item -ItemType Directory -Force -Path "$Prefix\bin", "$Prefix\share\taut" | Out-Null
           Copy-Item $tautBin.FullName "$Prefix\bin\taut.exe"
+          if ($resolvedTautc) {
+            Copy-Item $resolvedTautc.FullName "$Prefix\bin\tautc.exe"
+            Copy-Item $resolvedTautc.FullName "$Prefix\bin\tautc-pure.exe"
+            Write-Host "Installed Pure-Taut compiler bin/tautc.exe (+ backwards-compat bin/tautc-pure.exe) from $($resolvedTautc.Name)."
+          }
+          if ($tautcStage0Bin) {
+            Copy-Item $tautcStage0Bin.FullName "$Prefix\bin\tautc-stage0.exe"
+            Write-Host "Preserved frozen bootstrap seed bin/tautc-stage0.exe."
+          }
           Copy-Item -Recurse $stdDir.FullName "$Prefix\share\taut\std"
           if ($stdMetaDir) {
             Copy-Item -Recurse $stdMetaDir.FullName "$Prefix\share\taut\std_meta"
-            Write-Host "Preserved bundled share/taut/std_meta from nightly archive."
+            Write-Host "Preserved bundled share/taut/std_meta from $ReleaseTag archive."
           }
           if ($apiDir) { Copy-Item -Recurse $apiDir.FullName "$Prefix\share\taut\api" }
           if ($targetsDir) { Copy-Item -Recurse $targetsDir.FullName "$Prefix\share\taut\targets" }
           if ($skillsDir) { Copy-Item -Recurse $skillsDir.FullName "$Prefix\share\taut\skills" }
           if ($packagesDir) {
             Copy-Item -Recurse $packagesDir.FullName "$Prefix\share\taut\packages"
-            Write-Host "Preserved bundled share/taut/packages from nightly archive."
+            Write-Host "Preserved bundled share/taut/packages from $ReleaseTag archive."
           }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\taut.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            Fail-Fallback "Downloaded taut.exe failed smoke check"
+            & "$Prefix\bin\taut.exe" --help | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              Fail-Fallback "Downloaded taut.exe failed smoke check"
+            }
           }
-          Write-Host "Installed taut@$($ExpectedManifestSha.Substring(0,12)) from rolling nightly release (SHA-256 verified)!"
+          if (Test-Path "$Prefix\bin\tautc.exe") {
+            & "$Prefix\bin\tautc.exe" --help | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              Fail-Fallback "Downloaded tautc.exe failed smoke check"
+            }
+          }
+          Write-Host "Installed taut@$($ExpectedManifestSha.Substring(0,12)) from $ReleaseTag release (SHA-256 verified)!"
           "hit=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         } catch {
-          Fail-Fallback "Taut nightly fast-path unavailable ($($_.Exception.Message))"
+          Fail-Fallback "Taut prebuilt fast-path unavailable ($($_.Exception.Message))"
         }
 
-    - name: Save rolling-nightly Taut toolchain cache immediately
+    - name: Save prebuilt Taut toolchain cache immediately
       if: steps.taut_meta.outputs.use_nightly == 'true' && steps.taut_nightly_cache.outputs.cache-hit != 'true' && (steps.taut_nightly_unix.outputs.hit == 'true' || steps.taut_nightly_win.outputs.hit == 'true')
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v6-nightly-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v7-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
-    - name: Restore cached fallback Taut toolchain (strictly separated from nightly cache)
+    - name: Restore cached fallback Taut toolchain (strictly separated from prebuilt cache)
       id: taut_src_cache
       if: steps.taut_nightly_cache.outputs.cache-hit != 'true' && steps.taut_nightly_unix.outputs.hit != 'true' && steps.taut_nightly_win.outputs.hit != 'true'
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v6-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v7-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     - name: Restore cached frozen Stage-0 archive (on Taut nightly miss)
       id: taut_stage0_cache
@@ -771,8 +903,15 @@ runs:
                 raise RuntimeError(f"Stage-0 archive {archive_name} missing bin/{bin_name}")
             dst_bin = prefix / "bin" / bin_name
             shutil.copy2(found_bin, dst_bin)
+            stage0_name = "tautc-stage0.exe" if is_win else "tautc-stage0"
+            dst_stage0 = prefix / "bin" / stage0_name
             if not is_win:
                 dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                if dst_stage0.exists() or dst_stage0.is_symlink():
+                    dst_stage0.unlink()
+                dst_stage0.symlink_to(bin_name)
+            else:
+                shutil.copy2(found_bin, dst_stage0)
 
         # Fetch exact target taut_sha std/, api/, targets/, skills/, and packages/ (zero Cargo!)
         if taut_src.exists():
@@ -840,7 +979,7 @@ runs:
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v6-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
+        key: taut-v7-src-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.taut_sha }}
 
     # =========================================================================
     # 3. Independent Kova Backend (Meta -> Nightly Cache/DL -> Source Fallback)
@@ -1612,6 +1751,16 @@ runs:
           echo "TAUT_LEAN_BIN=${TAUT_LEAN_BIN}" >> "$GITHUB_ENV"
         fi
         TAUT_BIN="${TAUT_PREFIX}/bin/taut"
+        TAUTC_BIN=""
+        if [ -x "${TAUT_PREFIX}/bin/tautc" ]; then
+          TAUTC_BIN="${TAUT_PREFIX}/bin/tautc"
+        elif [ -x "${TAUT_PREFIX}/bin/tautc-pure" ]; then
+          TAUTC_BIN="${TAUT_PREFIX}/bin/tautc-pure"
+        fi
+        TAUTC_STAGE0_BIN=""
+        if [ -x "${TAUT_PREFIX}/bin/tautc-stage0" ]; then
+          TAUTC_STAGE0_BIN="${TAUT_PREFIX}/bin/tautc-stage0"
+        fi
         TAUT_STD="${TAUT_PREFIX}/share/taut/std"
         TAUT_STD_META=""
         if [ -d "${TAUT_PREFIX}/share/taut/std_meta" ]; then
@@ -1659,6 +1808,12 @@ runs:
             raise SystemExit(f"ERROR: missing taut binary at {taut_bin}")
         feed_file("bin/taut", taut_bin)
 
+        tautc_bin = prefix / "bin" / "tautc"
+        if not tautc_bin.is_file():
+            tautc_bin = prefix / "bin" / "tautc-pure"
+        if tautc_bin.is_file():
+            feed_file("bin/tautc", tautc_bin)
+
         std_dir = prefix / "share" / "taut" / "std"
         if std_dir.is_dir():
             for p in sorted(std_dir.rglob("*.taut"), key=lambda q: q.relative_to(std_dir).as_posix()):
@@ -1682,6 +1837,13 @@ runs:
         echo "${TAUT_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "${KOVA_PREFIX}/bin" >> "$GITHUB_PATH"
         echo "TAUT_STD_DIR=${TAUT_STD}" >> "$GITHUB_ENV"
+        if [ -n "$TAUTC_BIN" ]; then
+          echo "TAUTC_BIN=${TAUTC_BIN}" >> "$GITHUB_ENV"
+          echo "TAUTC_PURE_BIN=${TAUTC_BIN}" >> "$GITHUB_ENV"
+        fi
+        if [ -n "$TAUTC_STAGE0_BIN" ]; then
+          echo "TAUTC_STAGE0_BIN=${TAUTC_STAGE0_BIN}" >> "$GITHUB_ENV"
+        fi
         if [ -n "$TAUT_STD_META" ]; then
           echo "TAUT_STD_META_DIR=${TAUT_STD_META}" >> "$GITHUB_ENV"
         fi
@@ -1715,6 +1877,9 @@ runs:
 
         {
           echo "taut_bin=${TAUT_BIN}"
+          echo "tautc_bin=${TAUTC_BIN}"
+          echo "tautc_pure_bin=${TAUTC_BIN}"
+          echo "tautc_stage0_bin=${TAUTC_STAGE0_BIN}"
           echo "taut_std_dir=${TAUT_STD}"
           echo "taut_std_meta_dir=${TAUT_STD_META}"
           echo "taut_cache_key=${TAUT_CACHE_KEY}"
@@ -1723,9 +1888,14 @@ runs:
           echo "taut_lean_bin=${TAUT_LEAN_BIN}"
         } >> "$GITHUB_OUTPUT"
 
-        "$TAUT_BIN" --version
+        if ! "$TAUT_BIN" --version 2>/dev/null; then
+          "$TAUT_BIN" --help | head -n 1
+        fi
         "$KOVA_BIN" --version
         echo "Content-addressed taut_cache_key=${TAUT_CACHE_KEY}"
+        if [ -n "$TAUTC_BIN" ]; then
+          echo "Pure-Taut compiler ready: ${TAUTC_BIN}"
+        fi
         if [ -n "$TAUT_LEAN_BIN" ]; then
           "$TAUT_LEAN_BIN" --help >/dev/null
           echo "taut-lean ready: ${TAUT_LEAN_BIN}"
@@ -1743,6 +1913,16 @@ runs:
         $TautPrefix = "${{ runner.temp }}\taut-prefix"
         $KovaPrefix = "${{ runner.temp }}\kova-prefix"
         $TautBin = "$TautPrefix\bin\taut.exe"
+        $TautcBin = ""
+        if (Test-Path "$TautPrefix\bin\tautc.exe") {
+          $TautcBin = "$TautPrefix\bin\tautc.exe"
+        } elseif (Test-Path "$TautPrefix\bin\tautc-pure.exe") {
+          $TautcBin = "$TautPrefix\bin\tautc-pure.exe"
+        }
+        $TautcStage0Bin = ""
+        if (Test-Path "$TautPrefix\bin\tautc-stage0.exe") {
+          $TautcStage0Bin = "$TautPrefix\bin\tautc-stage0.exe"
+        }
         $TautStd = "$TautPrefix\share\taut\std"
         $TautStdMeta = ""
         if (Test-Path "$TautPrefix\share\taut\std_meta") {
@@ -1779,6 +1959,14 @@ runs:
               throw "ERROR: missing taut binary at $binPath"
             }
             & $feedFile "bin/taut.exe" $binPath
+
+            $tautcPath = Join-Path $PrefixDir "bin\tautc.exe"
+            if (-not (Test-Path -LiteralPath $tautcPath -PathType Leaf)) {
+              $tautcPath = Join-Path $PrefixDir "bin\tautc-pure.exe"
+            }
+            if (Test-Path -LiteralPath $tautcPath -PathType Leaf) {
+              & $feedFile "bin/tautc.exe" $tautcPath
+            }
 
             $stdRoot = Join-Path $PrefixDir "share\taut\std"
             if (Test-Path -LiteralPath $stdRoot -PathType Container) {
@@ -1823,6 +2011,13 @@ runs:
         "$TautPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         "$KovaPrefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         "TAUT_STD_DIR=$TautStd" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        if ($TautcBin) {
+          "TAUTC_BIN=$TautcBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TAUTC_PURE_BIN=$TautcBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        }
+        if ($TautcStage0Bin) {
+          "TAUTC_STAGE0_BIN=$TautcStage0Bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        }
         if ($TautStdMeta) {
           "TAUT_STD_META_DIR=$TautStdMeta" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         }
@@ -1846,6 +2041,9 @@ runs:
         }
 
         "taut_bin=$TautBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "tautc_bin=$TautcBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "tautc_pure_bin=$TautcBin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "tautc_stage0_bin=$TautcStage0Bin" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "taut_std_dir=$TautStd" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "taut_std_meta_dir=$TautStdMeta" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "taut_cache_key=$TautCacheKey" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -1853,5 +2051,12 @@ runs:
         "libkova_path=$LibKova" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
         & $TautBin --version
+        if ($LASTEXITCODE -ne 0) {
+          (& $TautBin --help | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0) { throw "taut.exe smoke check failed" }
+        }
         & $KovaBin --version
         Write-Host "Content-addressed taut_cache_key=$TautCacheKey"
+        if ($TautcBin) {
+          Write-Host "Pure-Taut compiler ready: $TautcBin"
+        }

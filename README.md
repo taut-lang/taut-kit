@@ -3,7 +3,7 @@
 **100% Pure-Taut, zero-dependency, formally verified foundation libraries** shared across the `taut-lang` compiler, runtime, and microkernel ecosystem (`taut`, `kova`, `p9ir`, `carve`, `gantry`, `pivot`, `wasmvm`, `keel`).
 
 - **0 C / 0 Python / 0 Rust**: all **7 unified foundation libraries** (plus a thin zero-duplication `kova_kbc/` compatibility shim), CLI tools, DocTest runner, and Lean 4 kernel auditor are written in Pure Taut.
-- **Direct-Production Formal Verification**: `coro_kit/kernels.taut`, `fmt_lint/kernels.taut`, and `kova_sdk/kernels.taut` are exported directly to Lean 4 (`82/82` zero-`sorry` certificates), backed by `54/54` universal theorems in `proofs/lean4/TautKitMetatheory.lean` (`136` live Lean 4 theorems total, `0 sorry`, standard Lean axioms only) and `41/41` Marmot-style SHA-256 token pins in `verify/pins.txt` (plus compiler-native `taut verify-proofs` wrapper in `verifykit/`).
+- **Direct-Production Formal Verification**: `coro_kit/kernels.taut`, `fmt_lint/kernels.taut`, `kova_sdk/kernels.taut`, and `verifykit/kernels.taut` are exported directly to Lean 4 (`152/152` zero-`sorry` certificates), backed by `59/59` universal theorems in `proofs/lean4/TautKitMetatheory.lean` (`211` live Lean 4 theorems total, `0 sorry`, standard Lean axioms only) and `56/56` Marmot-style SHA-256 token pins in `verify/pins.txt` (plus compiler-native `taut verify-proofs` wrapper in `verifykit/`).
 - **Strict `D-53` Receipt Transparency**: every verification report keeps `L0Fast`, `L1-Z3`, `L2 ModelCheck`, `L3 Lean 4 Direct`, `L3 Lean 4 Metatheory`, and source pins strictly separated — heterogeneous proof layers are never summed.
 
 ---

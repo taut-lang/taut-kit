@@ -328,23 +328,24 @@ impl KovaTargetId {
             .MacOs => match t.arch {
                 .Arm64 => Some(.DarwinArm64)
                 .X86_64 => Some(.DarwinAmd64)
-                .Riscv64 | .Wasm32 => None
+                .Riscv64 | .Wasm32 | .Riscv32 | .Arm32 => None
             }
             .Linux => match t.arch {
                 .X86_64 => Some(.LinuxAmd64)
                 .Arm64 => Some(.LinuxArm64)
                 .Riscv64 => Some(.LinuxRiscv64)
-                .Wasm32 => None
+                .Wasm32 | .Riscv32 | .Arm32 => None
             }
             .Windows => match t.arch {
                 .X86_64 => Some(.WindowsAmd64)
                 .Arm64 => Some(.WindowsArm64)
-                .Riscv64 | .Wasm32 => None
+                .Riscv64 | .Wasm32 | .Riscv32 | .Arm32 => None
             }
             .Wasm => match t.arch {
                 .Wasm32 => Some(.Wasm32Target)
-                .Arm64 | .X86_64 | .Riscv64 => None
+                .Arm64 | .X86_64 | .Riscv64 | .Riscv32 | .Arm32 => None
             }
+            .Freestanding => None
         }
     }
 

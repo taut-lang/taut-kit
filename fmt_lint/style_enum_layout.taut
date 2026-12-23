@@ -1,0 +1,1037 @@
+// fmt_lint/style_enum_layout.taut — Static Enum Payload Size Imbalance Gate (`S055` / `large_enum_variant`).
+//
+// Estimates Taut 64-bit value-layout sizes across single-file and multi-file packages using Taut's real ABI:
+//   - Unit / CVoid = 0B; Bool / Int8 / UInt8 / Byte = 1B; Int16 / UInt16 / Float16 / BFloat16 = 2B;
+//     Int32 / UInt32 / Float32 / CInt / CUInt = 4B;
+//     Int / Int64 / UInt64 / Float / Float64 / USize / ISize / Ptr[T] / MutPtr[T] / CStr / fn(...) = 8B.
+//   - Perceus RC heap handles (`Text`, `Bytes`, `List[T]`, `TextBuilder`, `Box[T]`, `AtomicInt`, etc.) = 8B.
+//   - Zero-RC borrowed views (`Span[T]`, `MutSpan[T]`, `BytesView`) = 16B; `SpanCursor` = 24B; `dyn Trait` = 16B.
+//   - Stdlib inline value structs: `Map[K, V]` = 64B (8 fields), `Set[T]` = 48B (6 fields).
+//   - Fixed arrays `[T; N]` = `N * align_up(sizeof(T), align(T))` (resolving integer literals & package `const`s).
+//   - User `record`s sum non-`ghost` fields recursively with natural alignment (or packed if `@mem.packed`),
+//     with path-scoped cycle guard (`depth <= 16`) returning 8B on recursive indirection.
+//   - `D-80` refinement wrappers (`NonNegative[T]`, `Positive[T]`, `NonZero[T]`, `Finite[T]`, `UnitInterval[T]`)
+//     and nominal/transparent `type`/`alias` definitions unwrap transparently (0-byte overhead).
+//
+// Triggers `S055` on non-test, non-`@comptime`, non-`ghost` enums with `>= 2` variants when:
+//   `max_variant_bytes >= 256` && (`min_variant_bytes == 0` || `max_variant_bytes >= 4 * min_variant_bytes`)
+//   && `max_variant_bytes - min_variant_bytes >= 192`.
+// Skips unit-only enums and `@ffi.repr(...)` unit enums (`max_variant_bytes == 0`).
+
+import diag
+import std.collections
+import std.text
+
+const S55_MAX_SIZE Int = 1000000000
+
+record S55Layout {
+    size  Int
+    align Int
+}
+
+record S55RecordDecl {
+    name      Text
+    is_ghost  Bool
+    is_packed Bool
+    field_tys List[Text]
+}
+
+record S55VariantDecl {
+    name        Text
+    start       Int
+    end         Int
+    line        Int
+    payload_tys List[Text]
+}
+
+record S55EnumDecl {
+    name         Text
+    file_idx     Int
+    fid          Int
+    start        Int
+    end          Int
+    line         Int
+    decl_line    Int
+    is_ghost     Bool
+    has_ffi_repr Bool
+    ffi_repr_ty  Text
+    variants     List[S55VariantDecl]
+}
+
+record S55Catalog {
+    records    collections.Map[Text, S55RecordDecl]
+    enums      collections.Map[Text, S55EnumDecl]
+    aliases    collections.Map[Text, Text]
+    const_ints collections.Map[Text, Int]
+}
+
+pure fn sl_s55_align_up(val Int, align Int) Int {
+    if val <= 0 {
+        return 0
+    }
+    if align <= 1 {
+        return if val > S55_MAX_SIZE { S55_MAX_SIZE } else { val }
+    }
+    let rem = val % align
+    if rem == 0 {
+        return if val > S55_MAX_SIZE { S55_MAX_SIZE } else { val }
+    }
+    let pad = align - rem
+    if val <= S55_MAX_SIZE - pad { val + pad } else { S55_MAX_SIZE }
+}
+
+pure fn sl_s55_sat_add(a Int, b Int) Int {
+    if a <= 0 {
+        return if b <= 0 { 0 } else if b > S55_MAX_SIZE { S55_MAX_SIZE } else { b }
+    }
+    if b <= 0 {
+        return if a > S55_MAX_SIZE { S55_MAX_SIZE } else { a }
+    }
+    if a <= S55_MAX_SIZE - b { a + b } else { S55_MAX_SIZE }
+}
+
+pure fn sl_s55_sat_mul(a Int, b Int) Int {
+    if a <= 0 || b <= 0 {
+        return 0
+    }
+    if a > S55_MAX_SIZE / b {
+        S55_MAX_SIZE
+    } else {
+        a * b
+    }
+}
+
+pure fn sl_s55_join_type_tokens(toks List[StyleToken], start Int, end Int) Text {
+    let nt = len(toks)
+    if start < 0 || end <= start || end > nt {
+        return ""
+    }
+    let tb = text.TextBuilder.new()
+    var i = start
+    while i < end && i < 1000000 {
+        if i > start {
+            let prev = toks[i - 1]
+            let cur = toks[i]
+            let prev_word = prev.kind.match(STK_IDENT | STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT)
+            let cur_word = cur.kind.match(STK_IDENT | STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT)
+            if (prev_word && cur_word) || prev.text.match("," | ";") || (prev.text == ")" && cur_word) {
+                tb.push(" ")
+            }
+        }
+        tb.push(toks[i].text)
+        i += 1
+    }
+    tb.finish()
+}
+
+pure fn sl_s55_parse_uint_lit(raw Text) Option[Int] {
+    let s = raw.trim()
+    let n = s.len()
+    if n == 0 || n > 64 {
+        return None
+    }
+    // Strip optional integer suffix (`u8`, `i32`, `usize`, etc.)
+    var end = n
+    var si = n - 1
+    while si >= 0 {
+        let b = s.byte_at(si)
+        if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) {
+            end = si
+            si -= 1
+        } else {
+            break
+        }
+    }
+    // Handle `0x...` hex literal (re-include hex digits `a-f`/`A-F`)
+    if n >= 3 && s.byte_at(0) == 48 && (s.byte_at(1) == 120 || s.byte_at(1) == 88) {
+        var acc = 0
+        var i = 2
+        var saw_digit = false
+        while i < n && i < 64 {
+            let b = s.byte_at(i)
+            if b == 95 {
+                i += 1
+                continue
+            }
+            var d = -1
+            if b >= 48 && b <= 57 {
+                d = b - 48
+            } else if b >= 65 && b <= 70 {
+                d = b - 55
+            } else if b >= 97 && b <= 102 {
+                d = b - 87
+            } else {
+                // Suffix start
+                break
+            }
+            saw_digit = true
+            if acc > (S55_MAX_SIZE - d) / 16 {
+                return Some(S55_MAX_SIZE)
+            }
+            acc = acc * 16 + d
+            i += 1
+        }
+        return if saw_digit { Some(acc) } else { None }
+    }
+    if end <= 0 {
+        return None
+    }
+    var acc = 0
+    var saw_digit = false
+    var i = 0
+    while i < end && i < 64 {
+        let b = s.byte_at(i)
+        if b == 95 {
+            i += 1
+            continue
+        }
+        if b < 48 || b > 57 {
+            return None
+        }
+        let d = b - 48
+        saw_digit = true
+        if acc > (S55_MAX_SIZE - d) / 10 {
+            return Some(S55_MAX_SIZE)
+        }
+        acc = acc * 10 + d
+        i += 1
+    }
+    if saw_digit { Some(acc) } else { None }
+}
+
+pure fn sl_s55_eval_array_len(raw Text, const_ints collections.Map[Text, Int]) Option[Int] {
+    let s = raw.trim()
+    if s.is_empty() {
+        return None
+    }
+    match sl_s55_parse_uint_lit(s) {
+        Some(v) => { return Some(v) }
+        None => {}
+    }
+    match const_ints.get(s) {
+        Some(v) => { return Some(v) }
+        None => {}
+    }
+    // Support simple `A * B` constant array dimensions (e.g. `[UInt8; 16 * 32]`).
+    let n = s.len()
+    var star = -1
+    var i = 0
+    while i < n && i < 256 {
+        if s.byte_at(i) == 42 {
+            star = i
+            break
+        }
+        i += 1
+    }
+    if star > 0 && star + 1 < n {
+        let lhs = s[0..star].trim()
+        let rhs = s[(star + 1)..n].trim()
+        let lv = sl_s55_parse_uint_lit(lhs) ?? (const_ints.get(lhs) ?? -1)
+        let rv = sl_s55_parse_uint_lit(rhs) ?? (const_ints.get(rhs) ?? -1)
+        if lv >= 0 && rv >= 0 {
+            return Some(sl_s55_sat_mul(lv, rv))
+        }
+    }
+    None
+}
+
+pure fn sl_s55_split_top_level(s Text, sep_byte Int) List[Text] {
+    var out List[Text] = []
+    let n = s.len()
+    var bd = 0
+    var pd = 0
+    var start = 0
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = s.byte_at(i)
+        if b == 91 {
+            if bd < 1000000 { bd += 1 }
+        } else if b == 93 {
+            if bd > 0 { bd -= 1 }
+        } else if b == 40 {
+            if pd < 1000000 { pd += 1 }
+        } else if b == 41 {
+            if pd > 0 { pd -= 1 }
+        } else if b == sep_byte && bd == 0 && pd == 0 {
+            if start <= i && i <= n {
+                let seg = s[start..i].trim()
+                if !seg.is_empty() {
+                    out.push(seg)
+                }
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    if start <= n {
+        let tail = s[start..n].trim()
+        if !tail.is_empty() {
+            out.push(tail)
+        }
+    }
+    out
+}
+
+pure fn sl_s55_find_top_level_byte(s Text, target_byte Int) Int {
+    let n = s.len()
+    var bd = 0
+    var pd = 0
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = s.byte_at(i)
+        if b == 91 {
+            if bd < 1000000 { bd += 1 }
+        } else if b == 93 {
+            if bd > 0 { bd -= 1 }
+        } else if b == 40 {
+            if pd < 1000000 { pd += 1 }
+        } else if b == 41 {
+            if pd > 0 { pd -= 1 }
+        } else if b == target_byte && bd == 0 && pd == 0 {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+pure fn sl_s55_is_niche_ptr_type(ty Text) Bool {
+    let head = sl_s54_type_head(ty.trim())
+    head.match("Text" | "Bytes" | "List" | "Ptr" | "MutPtr" | "CStr" | "Box")
+}
+
+pure fn sl_s55_sum_fields_layout(
+    field_tys List[Text],
+    packed Bool,
+    cat S55Catalog,
+    visiting collections.Set[Text],
+    depth Int,
+) S55Layout {
+    var off = 0
+    var max_al = 1
+    for _, fty in field_tys {
+        let fl = sl_s55_estimate_type(fty, cat, visiting, depth)
+        let al = if packed || fl.align < 1 { 1 } else { fl.align }
+        off = sl_s55_align_up(off, al)
+        off = sl_s55_sat_add(off, fl.size)
+        if al > max_al {
+            max_al = al
+        }
+    }
+    let final_al = if packed { 1 } else { max_al }
+    S55Layout { size = sl_s55_align_up(off, final_al), align = final_al }
+}
+
+pure fn sl_s55_estimate_type(
+    raw_ty Text,
+    cat S55Catalog,
+    visiting collections.Set[Text],
+    depth Int,
+) S55Layout {
+    let ty = raw_ty.trim()
+    let n = ty.len()
+    if n == 0 || ty.match("Unit" | "()" | "CVoid") {
+        return S55Layout { size = 0, align = 1 }
+    }
+    if depth > 16 {
+        return S55Layout { size = 8, align = 8 }
+    }
+
+    // Function pointer / closure handle (`fn(...) ...`, `Fn(...) ...`, `pure fn(...) ...`)
+    if ty.starts_with("fn(") || ty.starts_with("Fn(") || ty.starts_with("pure fn(") {
+        return S55Layout { size = 8, align = 8 }
+    }
+    // Dynamic trait object fat pointer `{ data_ptr, vtable_ptr }`
+    if ty.starts_with("dyn ") {
+        return S55Layout { size = 16, align = 8 }
+    }
+
+    // Tuple `(T1, T2, ...)`
+    if ty.byte_at(0) == 40 && n >= 2 && ty.byte_at(n - 1) == 41 {
+        let inner = ty[1..(n - 1)].trim()
+        if inner.is_empty() {
+            return S55Layout { size = 0, align = 1 }
+        }
+        let parts = sl_s55_split_top_level(inner, 44)
+        if len(parts) == 1 {
+            return sl_s55_estimate_type(parts[0], cat, visiting, depth + 1)
+        }
+        return sl_s55_sum_fields_layout(parts, false, cat, visiting, depth + 1)
+    }
+
+    // Fixed-size array `[ElemTy; N]`
+    if ty.byte_at(0) == 91 && n >= 4 && ty.byte_at(n - 1) == 93 {
+        let inner = ty[1..(n - 1)].trim()
+        let semi = sl_s55_find_top_level_byte(inner, 59)
+        if semi > 0 && semi + 1 < inner.len() {
+            let elem_ty = inner[0..semi].trim()
+            let len_str = inner[(semi + 1)..inner.len()].trim()
+            match sl_s55_eval_array_len(len_str, cat.const_ints) {
+                Some(cnt) => {
+                    let el = sl_s55_estimate_type(elem_ty, cat, visiting, depth + 1)
+                    let stride = sl_s55_align_up(el.size, el.align)
+                    return S55Layout { size = sl_s55_sat_mul(stride, cnt), align = el.align }
+                }
+                None => {
+                    return S55Layout { size = 8, align = 8 }
+                }
+            }
+        }
+    }
+
+    // Named / Generic type `pkg.Head[Arg1, Arg2]`
+    let stripped = sl_s54_strip_pkg_prefix(ty)
+    let sn = stripped.len()
+    var lb = -1
+    var bi = 0
+    while bi < sn && bi < 1000000 {
+        if stripped.byte_at(bi) == 91 {
+            lb = bi
+            break
+        }
+        bi += 1
+    }
+    let head = if lb >= 0 { stripped[0..lb].trim() } else { stripped }
+    let has_args = lb >= 0 && sn > lb + 1 && stripped.byte_at(sn - 1) == 93
+    let targs = if has_args { sl_s55_split_top_level(stripped[(lb + 1)..(sn - 1)], 44) } else { [] }
+
+    // 1. Primitive scalars & Perceus heap handles (exact Taut 64-bit ABI)
+    if head.match("Unit" | "CVoid") {
+        return S55Layout { size = 0, align = 1 }
+    }
+    if head.match("Bool" | "Int8" | "UInt8" | "Byte") {
+        return S55Layout { size = 1, align = 1 }
+    }
+    if head.match("Int16" | "UInt16" | "Float16" | "BFloat16") {
+        return S55Layout { size = 2, align = 2 }
+    }
+    if head.match("Int32" | "UInt32" | "Float32" | "CInt" | "CUInt") {
+        return S55Layout { size = 4, align = 4 }
+    }
+    if head.match(
+        "Int"
+        | "Int64"
+        | "UInt64"
+        | "Float"
+        | "Float64"
+        | "USize"
+        | "ISize"
+        | "Char"
+        | "CSize"
+        | "CLong"
+        | "CULong"
+        | "Ptr"
+        | "MutPtr"
+        | "CStr"
+        | "Text"
+        | "Bytes"
+        | "List"
+        | "TextBuilder"
+        | "Box"
+        | "AtomicInt"
+        | "AtomicBool"
+        | "Mutex"
+        | "Channel"
+        | "Cell"
+    ) {
+        return S55Layout { size = 8, align = 8 }
+    }
+
+    // 2. D-80 zero-cost generic refinement aliases (`NonNegative[T]`, `Positive[T]`, etc.)
+    if head.match("NonNegative" | "Positive" | "NonZero" | "Finite" | "UnitInterval") && len(targs) == 1 {
+        return sl_s55_estimate_type(targs[0], cat, visiting, depth + 1)
+    }
+
+    // 3. `Option[T]` & `Result[T, E]`
+    if head == "Option" && len(targs) == 1 {
+        if sl_s55_is_niche_ptr_type(targs[0]) {
+            return S55Layout { size = 8, align = 8 }
+        }
+        let inner_l = sl_s55_estimate_type(targs[0], cat, visiting, depth + 1)
+        let al = if inner_l.align < 1 { 1 } else { inner_l.align }
+        let off = sl_s55_align_up(1, al)
+        return S55Layout { size = sl_s55_align_up(sl_s55_sat_add(off, inner_l.size), al), align = al }
+    }
+    if head == "Result" && len(targs) == 2 {
+        let ok_l = sl_s55_estimate_type(targs[0], cat, visiting, depth + 1)
+        let err_l = sl_s55_estimate_type(targs[1], cat, visiting, depth + 1)
+        let max_sz = if ok_l.size > err_l.size { ok_l.size } else { err_l.size }
+        let max_al = if ok_l.align > err_l.align { ok_l.align } else { err_l.align }
+        let al = if max_al < 1 { 1 } else { max_al }
+        let off = sl_s55_align_up(1, al)
+        return S55Layout { size = sl_s55_align_up(sl_s55_sat_add(off, max_sz), al), align = al }
+    }
+
+    // 4. Package-local `type`/`alias` definitions (cycle-guarded)
+    match cat.aliases.get(head) {
+        Some(target_ty) => {
+            if visiting.contains(head) {
+                return S55Layout { size = 8, align = 8 }
+            }
+            var next_vis = visiting
+            next_vis.insert(head)
+            return sl_s55_estimate_type(target_ty, cat, next_vis, depth + 1)
+        }
+        None => {}
+    }
+
+    // 5. Package-local `record` definitions (checked BEFORE stdlib `Span` so e.g. `diag.Span` resolves accurately!)
+    match cat.records.get(head) {
+        Some(rec) => {
+            if rec.is_ghost {
+                return S55Layout { size = 0, align = 1 }
+            }
+            if visiting.contains(head) {
+                return S55Layout { size = 8, align = 8 }
+            }
+            var next_vis = visiting
+            next_vis.insert(head)
+            return sl_s55_sum_fields_layout(rec.field_tys, rec.is_packed, cat, next_vis, depth + 1)
+        }
+        None => {}
+    }
+
+    // 6. Package-local `enum` definitions (recursive enums break at 8B RC pointer)
+    match cat.enums.get(head) {
+        Some(en) => {
+            if en.is_ghost {
+                return S55Layout { size = 0, align = 1 }
+            }
+            if en.has_ffi_repr && !en.ffi_repr_ty.is_empty() && en.ffi_repr_ty != "C" {
+                return sl_s55_estimate_type(en.ffi_repr_ty, cat, visiting, depth + 1)
+            }
+            if visiting.contains(head) {
+                return S55Layout { size = 8, align = 8 }
+            }
+            var next_vis = visiting
+            next_vis.insert(head)
+            var max_sz = 0
+            var max_al = 1
+            for _, v in en.variants {
+                let vl = sl_s55_sum_fields_layout(v.payload_tys, false, cat, next_vis, depth + 1)
+                if vl.size > max_sz { max_sz = vl.size }
+                if vl.align > max_al { max_al = vl.align }
+            }
+            if max_sz == 0 {
+                return S55Layout { size = 1, align = 1 }
+            }
+            let off = sl_s55_align_up(1, max_al)
+            return S55Layout { size = sl_s55_align_up(sl_s55_sat_add(off, max_sz), max_al), align = max_al }
+        }
+        None => {}
+    }
+
+    // 7. Stdlib unboxed value types (`Span[T]`, `MutSpan[T]`, `BytesView`, `SpanCursor`, `Map`, `Set`)
+    if head.match("Span" | "MutSpan" | "BytesView") {
+        return S55Layout { size = 16, align = 8 }
+    }
+    if head == "SpanCursor" {
+        return S55Layout { size = 24, align = 8 }
+    }
+    if head.match("Map" | "HashMap") {
+        return S55Layout { size = 64, align = 8 }
+    }
+    if head.match("Set" | "HashSet") {
+        return S55Layout { size = 48, align = 8 }
+    }
+
+    // Conservative 8B word fallback for unknown external types (zero false positives).
+    S55Layout { size = 8, align = 8 }
+}
+
+pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool, Bool, Text) {
+    var is_ghost = false
+    var is_packed = false
+    var has_ffi_repr = false
+    var ffi_repr_ty = ""
+
+    var k = decl_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == "ghost" {
+            is_ghost = true
+            k -= 1
+            continue
+        }
+        if tk.match("pub" | "proof" | "linear" | "comptime") {
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            k -= 4
+            continue
+        }
+        break
+    }
+
+    while k >= 0 {
+        var name_end = k
+        var arg_lp = -1
+        var arg_rp = -1
+        if toks[k].text == ")" {
+            var d = 1
+            var q = k - 1
+            while q >= 0 && d > 0 {
+                if toks[q].text == ")" {
+                    if d < 1000000 { d += 1 }
+                } else if toks[q].text == "(" {
+                    d -= 1
+                    if d == 0 {
+                        arg_lp = q
+                        arg_rp = k
+                        break
+                    }
+                }
+                q -= 1
+            }
+            if arg_lp <= 0 {
+                break
+            }
+            name_end = arg_lp - 1
+        }
+        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+            break
+        }
+        let leaf = toks[name_end].text
+        var cur = name_end - 1
+        var prefix = ""
+        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            prefix = toks[cur - 1].text
+            cur -= 2
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            break
+        }
+        if leaf == "ghost" {
+            is_ghost = true
+        } else if leaf == "packed" {
+            is_packed = true
+        } else if leaf == "repr" && (prefix == "ffi" || prefix.is_empty()) {
+            has_ffi_repr = true
+            if arg_lp >= 0 && arg_rp > arg_lp + 1 {
+                ffi_repr_ty = sl_s55_join_type_tokens(toks, arg_lp + 1, arg_rp)
+            }
+        }
+        k = cur - 1
+    }
+    (is_ghost, is_packed, has_ffi_repr, ffi_repr_ty)
+}
+
+pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[Text] {
+    var out List[Text] = []
+    var k = lb + 1
+    while k < rb && k < 1000000000 {
+        if toks[k].text == "@" {
+            k += 1
+            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") {
+                k += 1
+            }
+            if k < rb && toks[k].text == "(" {
+                let rp = sl_find_matching(toks, k, "(", ")")
+                if rp > k && rp < rb { k = rp + 1 } else { k += 1 }
+            }
+            continue
+        }
+        if toks[k].text.match("," | ";") {
+            k += 1
+            continue
+        }
+        if toks[k].kind == STK_IDENT && toks[k].text == "where" {
+            break
+        }
+        var is_ghost_field = false
+        while k < rb && k < 1000000000 {
+            if toks[k].kind == STK_IDENT && toks[k].text == "pub" {
+                k += 1
+                if k + 2 < rb && toks[k].text == "(" && toks[k + 2].text == ")" {
+                    k += 3
+                }
+                continue
+            }
+            if toks[k].kind == STK_IDENT && toks[k].text == "ghost" {
+                is_ghost_field = true
+                k += 1
+                continue
+            }
+            break
+        }
+        if k + 1 < rb && toks[k].kind == STK_IDENT {
+            let fline = toks[k].line
+            let ty_s = k + 1
+            var ty_e = ty_s
+            var bd = 0
+            var pd = 0
+            while ty_e < rb && ty_e < 1000000000 {
+                let tt = toks[ty_e].text
+                if bd == 0 && pd == 0 && (toks[ty_e].line != fline || tt.match("," | ";" | "=" | "where" | ":")) {
+                    break
+                }
+                if tt == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if tt == "]" {
+                    if bd > 0 { bd -= 1 }
+                } else if tt == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if tt == ")" {
+                    if pd > 0 { pd -= 1 }
+                }
+                ty_e += 1
+            }
+            if !is_ghost_field && ty_e > ty_s {
+                out.push(sl_s55_join_type_tokens(toks, ty_s, ty_e))
+            }
+            k = ty_e
+            // Skip trailing default `= expr`, bitfield `: N`, or `where ...` on the same field line/entry
+            var skip_bd = 0
+            var skip_pd = 0
+            var skip_cd = 0
+            while k < rb && k < 1000000000 {
+                let st = toks[k].text
+                if skip_bd == 0 && skip_pd == 0 && skip_cd == 0 {
+                    if st.match("," | ";") {
+                        k += 1
+                        break
+                    }
+                    if toks[k].line != fline {
+                        break
+                    }
+                }
+                if st == "[" {
+                    if skip_bd < 1000000 { skip_bd += 1 }
+                } else if st == "]" {
+                    if skip_bd > 0 { skip_bd -= 1 }
+                } else if st == "(" {
+                    if skip_pd < 1000000 { skip_pd += 1 }
+                } else if st == ")" {
+                    if skip_pd > 0 { skip_pd -= 1 }
+                } else if st == "{" {
+                    if skip_cd < 1000000 { skip_cd += 1 }
+                } else if st == "}" {
+                    if skip_cd > 0 { skip_cd -= 1 }
+                }
+                k += 1
+            }
+            continue
+        }
+        k += 1
+    }
+    out
+}
+
+pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb Int, rb Int) List[S55VariantDecl] {
+    var out List[S55VariantDecl] = []
+    var k = lb + 1
+    while k < rb && k < 1000000000 {
+        if toks[k].text == "@" {
+            k += 1
+            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") {
+                k += 1
+            }
+            if k < rb && toks[k].text == "(" {
+                let rp = sl_find_matching(toks, k, "(", ")")
+                if rp > k && rp < rb { k = rp + 1 } else { k += 1 }
+            }
+            continue
+        }
+        if toks[k].text.match("," | ";") {
+            k += 1
+            continue
+        }
+        if toks[k].kind == STK_IDENT && sl_is_ascii_upper(toks[k].text.byte_at(0)) {
+            let vtok = toks[k]
+            var end_off = vtok.end
+            var ptys List[Text] = []
+            k += 1
+            if k < rb && toks[k].text == "(" {
+                let rp = sl_find_matching(toks, k, "(", ")")
+                if rp > k && rp < rb {
+                    end_off = toks[rp].end
+                    let inner = sl_s55_join_type_tokens(toks, k + 1, rp)
+                    ptys = sl_s55_split_top_level(inner, 44)
+                    k = rp + 1
+                }
+            } else if k < rb && toks[k].text == "{" {
+                let crb = sl_find_matching(toks, k, "{", "}")
+                if crb > k && crb < rb {
+                    end_off = toks[crb].end
+                    ptys = sl_s55_parse_record_fields(toks, k, crb)
+                    k = crb + 1
+                }
+            } else if k < rb && toks[k].text == "=" {
+                // Skip discriminant expression until `,`, `;`, or newline.
+                let eq_line = toks[k].line
+                k += 1
+                var pd = 0
+                var bd = 0
+                while k < rb && k < 1000000000 {
+                    let dt = toks[k].text
+                    if pd == 0 && bd == 0 && (dt.match("," | ";") || toks[k].line != eq_line) {
+                        break
+                    }
+                    if dt == "(" {
+                        if pd < 1000000 { pd += 1 }
+                    } else if dt == ")" {
+                        if pd > 0 { pd -= 1 }
+                    } else if dt == "[" {
+                        if bd < 1000000 { bd += 1 }
+                    } else if dt == "]" {
+                        if bd > 0 { bd -= 1 }
+                    }
+                    k += 1
+                }
+            }
+            out.push(
+                S55VariantDecl {
+                    name = vtok.text,
+                    start = vtok.start,
+                    end = end_off,
+                    line = vtok.line,
+                    payload_tys = ptys,
+                }
+            )
+            continue
+        }
+        k += 1
+    }
+    out
+}
+
+pure fn sl_s55_collect_file_decls(
+    fi Int,
+    fid Int,
+    toks List[StyleToken],
+    skip_spans List[SpanPair],
+    is_test_file Bool,
+    inout cat S55Catalog,
+    inout enum_list List[S55EnumDecl],
+) {
+    let nt = len(toks)
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT {
+            // `const NAME [Type] = <int_lit>`
+            if tk == "const" && i + 2 < nt && toks[i + 1].kind == STK_IDENT {
+                let cname = toks[i + 1].text
+                let cline = toks[i + 1].line
+                var eq = i + 2
+                while eq < nt && eq < 1000000000 && toks[eq].line == cline && toks[eq].text != "=" {
+                    eq += 1
+                }
+                if eq + 1 < nt && toks[eq].text == "=" && toks[eq + 1].line == cline {
+                    var val_e = eq + 1
+                    while val_e < nt && val_e < 1000000000 && toks[val_e].line == cline && toks[val_e].text != ";" {
+                        val_e += 1
+                    }
+                    let val_s = sl_s55_join_type_tokens(toks, eq + 1, val_e)
+                    match sl_s55_eval_array_len(val_s, cat.const_ints) {
+                        Some(v) => { cat.const_ints.set(cname, v) }
+                        None => {}
+                    }
+                }
+            }
+
+            // `type Name = Base` / `alias Name = Base`
+            if tk.match("type" | "alias") && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+                let aname = toks[i + 1].text
+                var p = i + 2
+                if p < nt && toks[p].text == "[" {
+                    let rb = sl_find_matching(toks, p, "[", "]")
+                    if rb > p { p = rb + 1 }
+                }
+                if p < nt && toks[p].text == "=" && p + 1 < nt {
+                    let rhs_s = p + 1
+                    let rhs_line = toks[rhs_s].line
+                    var rhs_e = rhs_s
+                    var bd = 0
+                    var pd = 0
+                    while rhs_e < nt && rhs_e < 1000000000 {
+                        let rt = toks[rhs_e].text
+                        if bd == 0 && pd == 0 && (toks[rhs_e].line != rhs_line || rt.match("where" | ";")) {
+                            break
+                        }
+                        if rt == "[" {
+                            if bd < 1000000 { bd += 1 }
+                        } else if rt == "]" {
+                            if bd > 0 { bd -= 1 }
+                        } else if rt == "(" {
+                            if pd < 1000000 { pd += 1 }
+                        } else if rt == ")" {
+                            if pd > 0 { pd -= 1 }
+                        }
+                        rhs_e += 1
+                    }
+                    if rhs_e > rhs_s {
+                        cat.aliases.set(aname, sl_s55_join_type_tokens(toks, rhs_s, rhs_e))
+                    }
+                }
+            }
+
+            // `record Name { ... }`
+            if tk == "record" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+                let rname = toks[i + 1].text
+                let (is_ghost, is_packed, _, _) = sl_s55_decl_attrs_info(toks, i)
+                var lb = i + 2
+                while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" {
+                    lb += 1
+                }
+                if lb < nt && toks[lb].text == "{" {
+                    let rb = sl_find_matching(toks, lb, "{", "}")
+                    if rb > lb {
+                        let ftys = sl_s55_parse_record_fields(toks, lb, rb)
+                        cat.records.set(
+                            rname,
+                            S55RecordDecl { name = rname, is_ghost, is_packed, field_tys = ftys },
+                        )
+                        i = rb + 1
+                        continue
+                    }
+                }
+            }
+
+            // `enum Name { ... }`
+            if tk == "enum" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+                let etok = toks[i + 1]
+                let (is_ghost, _, has_ffi_repr, ffi_repr_ty) = sl_s55_decl_attrs_info(toks, i)
+                var lb = i + 2
+                while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" {
+                    lb += 1
+                }
+                if lb < nt && toks[lb].text == "{" {
+                    let rb = sl_find_matching(toks, lb, "{", "}")
+                    if rb > lb {
+                        let variants = sl_s55_parse_enum_variants(toks, lb, rb)
+                        let decl = S55EnumDecl {
+                            name = etok.text,
+                            file_idx = fi,
+                            fid,
+                            start = etok.start,
+                            end = etok.end,
+                            line = etok.line,
+                            decl_line = sl_record_decl_start_line(toks, i),
+                            is_ghost,
+                            has_ffi_repr,
+                            ffi_repr_ty,
+                            variants,
+                        }
+                        cat.enums.set(etok.text, decl)
+                        if !is_test_file && !is_ghost && !sl_span_in_pairs(toks[i].start, toks[rb].end, skip_spans) {
+                            enum_list.push(decl)
+                        }
+                        i = rb + 1
+                        continue
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_check_s055_package(
+    file_ids List[diag.FileId],
+    file_paths List[Text],
+    sources List[Text],
+    n Int,
+    strict Bool,
+    inout findings List[LintFinding],
+) {
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    var cat = S55Catalog {
+        records = collections.Map[Text, S55RecordDecl].new(),
+        enums = collections.Map[Text, S55EnumDecl].new(),
+        aliases = collections.Map[Text, Text].new(),
+        const_ints = collections.Map[Text, Int].new(),
+    }
+    var enum_list List[S55EnumDecl] = []
+    var all_lex List[LexOutput] = []
+    var all_range_allows List[List[RangeAllow]] = []
+
+    var fi = 0
+    while fi < n && fi < 1000000 {
+        let fpath = if fi < len(file_paths) { file_paths[fi] } else { "" }
+        let src = sources[fi]
+        let lexed = sl_lex(src)
+        let toks = lexed.tokens
+        let r_allows = sl_collect_attr_allows(toks, src.len())
+        all_lex.push(lexed)
+        all_range_allows.push(r_allows)
+
+        var skip_spans = sl_collect_test_fn_spans(toks)
+        for _, sp in sl_collect_non_runtime_spans(toks) {
+            skip_spans.push(sp)
+        }
+        sl_s55_collect_file_decls(
+            fi,
+            file_ids[fi].raw(),
+            toks,
+            skip_spans,
+            sl_is_test_file_path(fpath),
+            cat,
+            enum_list,
+        )
+        fi += 1
+    }
+
+    for _, en in enum_list {
+        if len(en.variants) < 2 {
+            continue
+        }
+        var max_bytes = 0
+        var min_bytes = S55_MAX_SIZE
+        var max_v_idx = 0
+        var vi = 0
+        while vi < len(en.variants) && vi < 1000000 {
+            let v = en.variants[vi]
+            var vbytes = 0
+            if len(v.payload_tys) > 0 {
+                var vis = collections.Set[Text].new()
+                vis.insert(en.name)
+                let vl = sl_s55_sum_fields_layout(v.payload_tys, false, cat, vis, 0)
+                vbytes = vl.size
+            }
+            if vbytes > max_bytes {
+                max_bytes = vbytes
+                max_v_idx = vi
+            }
+            if vbytes < min_bytes {
+                min_bytes = vbytes
+            }
+            vi += 1
+        }
+        // Skip unit-only enums and `@ffi.repr(...)` unit enums.
+        if max_bytes == 0 || min_bytes == S55_MAX_SIZE {
+            continue
+        }
+        let delta = max_bytes - min_bytes
+        let ratio_bad = min_bytes == 0 || (min_bytes <= S55_MAX_SIZE / 4 && max_bytes >= 4 * min_bytes)
+        if max_bytes >= 256 && ratio_bad && delta >= 192 {
+            if en.file_idx >= 0 && en.file_idx < len(all_lex) && en.file_idx < len(all_range_allows)
+                && max_v_idx >= 0 && max_v_idx < len(en.variants) {
+                let max_v = en.variants[max_v_idx]
+                let c_allows = all_lex[en.file_idx].comment_allow
+                let r_allows = all_range_allows[en.file_idx]
+                let sup = sl_is_suppressed("S055", en.start, en.line, c_allows, r_allows)
+                    || sl_is_suppressed("S055", en.start, en.decl_line, c_allows, r_allows)
+                    || sl_is_suppressed("S055", max_v.start, max_v.line, c_allows, r_allows)
+                if !sup && en.fid >= 0 && max_v.start >= 0 && max_v.end >= max_v.start {
+                    findings.push(
+                        LintFinding.new(
+                            "S055",
+                            sev,
+                            f"S055: enum `{en.name}` variant `{max_v.name}` is ~{max_bytes}B vs smallest variant ~{min_bytes}B (delta {delta}B >= 192B); box large payload or store arena ID, or add // @allow(large_enum_variant: <reason>)",
+                            diag.Span.new(en.fid, max_v.start, max_v.end),
+                            f"large enum variant `{max_v.name}` (~{max_bytes}B vs ~{min_bytes}B)",
+                        )
+                    )
+                }
+            }
+        }
+    }
+}

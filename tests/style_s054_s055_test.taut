@@ -1,0 +1,517 @@
+// tests/style_s054_s055_test.taut — FTDD Positive & Negative Unit Tests for Formal Performance Gates:
+//   1. `S054` (`loop_linear_scan_or_clone`) — O(N^2) `List` linear scan (`.contains`/`.index_of`/`.find`)
+//      & hot `.clone()` inside `while`/`for` loops (zero false positives on `Text`/`Map`/`Set`/`@comptime`).
+//   2. `S055` (`large_enum_variant`) — Static Taut ABI enum payload size imbalance detector
+//      (nested `record`s, `[T; N]` fixed arrays, `const` lengths, cycle guard, `ghost` erasure, suppressions).
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s054_loop_linear_scan_and_clone() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: List parameter, typed local, inferred `[...]` literal, `List.new()`, `self.field`, `rec.field`,
+    // `type` alias, `List[List[T]]` indexing & iteration, `while` condition, and hot `.clone()` inside loops.
+    let s054_pos = """type NameList = List[Text]
+
+pub record Tracker {
+    seen List[Int]
+    tags NameList
+}
+
+impl Tracker {
+    pub pure fn check_self(self, items List[Int], matrix List[List[Int]], states List[Tracker]) Int {
+        var hits = 0
+        var local_typed List[Int] = []
+        var local_lit = [1, 2, 3]
+        var local_ctor = List.new()
+        let alias_tags NameList = []
+        var i = 0
+        while i < len(items) && items.contains(i) {
+            if local_typed.index_of(i) >= 0 { hits += 1 }
+            if local_lit.find(i).is_some() { hits += 1 }
+            if local_ctor.contains(i) { hits += 1 }
+            if self.seen.contains(i) { hits += 1 }
+            if self.tags.contains("k") { hits += 1 }
+            if alias_tags.contains("k") { hits += 1 }
+            let cur = states[i].clone()
+            discard cur
+            i += 1
+        }
+        for _, row in matrix {
+            if row.contains(1) { hits += 1 }
+            let copy = local_lit.clone()
+            discard copy
+        }
+        for _, idx in items {
+            if matrix[idx].contains(0) { hits += 1 }
+        }
+        hits
+    }
+}
+
+pub pure fn check_record_param(xs List[Int], tr Tracker) Int {
+    var c = 0
+    for _, x in xs {
+        if tr.seen.contains(x) { c += 1 }
+    }
+    c
+}
+
+pub pure fn generic_scan[T Eq](xs List[T], target T) Bool {
+    var i = 0
+    while i < len(xs) {
+        if xs.contains(target) { return true }
+        i += 1
+    }
+    false
+}
+"""
+    let f54 = linter.lint_file_with_path(fid, "engine/pass.taut", s054_pos)
+    // 13 findings:
+    //   1. `items.contains(i)` in while cond
+    //   2. `local_typed.index_of(i)`
+    //   3. `local_lit.find(i)`
+    //   4. `local_ctor.contains(i)`
+    //   5. `self.seen.contains(i)`
+    //   6. `self.tags.contains("k")`
+    //   7. `alias_tags.contains("k")`
+    //   8. `states[i].clone()`
+    //   9. `row.contains(1)`
+    //  10. `local_lit.clone()`
+    //  11. `matrix[idx].contains(0)`
+    //  12. `tr.seen.contains(x)`
+    //  13. `xs.contains(target)` in generic `fn`
+    assert len(f54) == 13
+    var scan_cnt = 0
+    var clone_cnt = 0
+    for _, f in f54 {
+        assert f.rule_id == "S054" && f.severity == diag.Severity.Warning
+        if f.message.contains("linear O(N) scan on List inside loop") {
+            scan_cnt += 1
+        } else if f.message.contains(".clone() inside loop") {
+            clone_cnt += 1
+        }
+    }
+    assert scan_cnt == 11 && clone_cnt == 2
+
+    let f54_strict = strict_linter.lint_file_with_path(fid, "engine/pass.taut", s054_pos)
+    assert len(f54_strict) == 13 && f54_strict[0].severity == diag.Severity.Error
+
+    // Positive 2: Cross-file `record` definition + `impl` in sibling file
+    let cross_rec = "pub record PkgIndex {\n    keys List[Text]\n}\n"
+    let cross_impl = """impl PkgIndex {
+    pub pure fn has_any(self, qs List[Text]) Bool {
+        for _, q in qs {
+            if self.keys.contains(q) { return true }
+        }
+        false
+    }
+}
+"""
+    let f_cross = linter.lint_package_with_paths(
+        [diag.FileId.from(0), diag.FileId.from(1)],
+        ["pkg/index.taut", "pkg/lookup.taut"],
+        [cross_rec, cross_impl],
+    )
+    assert len(f_cross) == 1 && f_cross[0].rule_id == "S054"
+
+    // Positive 3: Empty/missing reason in `// @allow(loop_linear_scan_or_clone)` & wrong slug MUST fail closed!
+    let bad_allow = """pub pure fn bad_sup(xs List[Int]) Bool {
+    for _, x in xs {
+        // @allow(loop_linear_scan_or_clone:)
+        if xs.contains(x) { return true }
+        // @allow(loop_linear_scan_or_clone)
+        let c = xs.clone()
+        // @allow(loop_text_concat: wrong slug)
+        if xs.contains(x) { return true }
+        discard c
+    }
+    false
+}
+"""
+    let f_bad = linter.lint_file_with_path(fid, "engine/pass.taut", bad_allow)
+    assert len(f_bad) == 3
+    for _, f in f_bad {
+        assert f.rule_id == "S054"
+    }
+
+    // Negative 1: ZERO false positives on `Text.contains`, `Text.find`, `Map.contains`, `Set.contains`,
+    // `HashSet.contains`, untyped/ambiguous receivers, variable shadowing, straight-line calls,
+    // `for` iterable `.clone()` (evaluated once), primitive `.clone()`, `invariant` clauses,
+    // `@comptime` / `comptime fn` / `comptime { ... }` / `proof` / `ghost`, comments, strings, suppressions!
+    let s054_neg = """// while true { xs.contains(1); xs.clone() }
+/* for _, x in xs { xs.find(x) } */
+import std.collections
+
+pub pure fn clean_lookups(
+    lines List[Text],
+    haystack Text,
+    seen_map collections.Map[Text, Int],
+    seen_set collections.Set[Text],
+    hset HashSet[Text],
+    ambig CustomContainer,
+) Int {
+    var hits = 0
+    let local_map = collections.Map[Text, Int].new()
+    let local_set = collections.Set[Text].new()
+    let msg = "xs.contains(1); xs.clone()"
+    let prim Int = 7
+    var i = 0
+    while i < len(lines)
+        invariant lines.contains("sentinel")
+    {
+        let ln = lines[i]
+        if ln.contains("needle") { hits += 1 }
+        if ln.find("needle").is_some() { hits += 1 }
+        if haystack.contains(ln) { hits += 1 }
+        if seen_map.contains(ln) { hits += 1 }
+        if seen_set.contains(ln) { hits += 1 }
+        if hset.contains(ln) { hits += 1 }
+        if local_map.contains(ln) { hits += 1 }
+        if local_set.contains(ln) { hits += 1 }
+        if ambig.contains(ln) { hits += 1 }
+        if ambig.find(ln).is_some() { hits += 1 }
+        if ambig.index_of(ln) >= 0 { hits += 1 }
+        if unknown_var.contains(ln) { hits += 1 }
+        if "literal".contains(ln) { hits += 1 }
+        let pcopy = prim.clone()
+        discard pcopy
+        discard msg
+        i += 1
+    }
+    // Shadowing a `List` with a `Set` inside an inner block must NOT false-positive.
+    var shadowed List[Text] = ["a"]
+    {
+        let shadowed = collections.Set[Text].new()
+        for _, ln in lines {
+            if shadowed.contains(ln) { hits += 1 }
+        }
+    }
+    // Outside loop and `for` iterable expression (evaluated once, not per iteration).
+    if shadowed.contains("a") { hits += 1 }
+    let outer_copy = shadowed.clone()
+    for _, x in outer_copy.clone() {
+        discard x
+    }
+    hits
+}
+
+comptime fn ct_loop_helper(xs List[Text]) Bool {
+    for _, x in xs {
+        if xs.contains(x) {
+            let c = xs.clone()
+            discard c
+            return true
+        }
+    }
+    false
+}
+
+@comptime
+pub fn ct_attr_fn(xs List[Int]) Bool {
+    for _, x in xs {
+        if xs.contains(x) { return true }
+    }
+    false
+}
+
+pub pure fn comptime_block_and_proof(xs List[Int]) Int {
+    let ct = comptime {
+        var ok = 0
+        for _, x in xs {
+            if xs.contains(x) { ok += 1 }
+        }
+        ok
+    }
+    proof {
+        for _, x in xs {
+            discard xs.contains(x)
+        }
+    }
+    ct
+}
+
+pub pure fn suppressed_s054(xs List[Int]) Bool {
+    for _, x in xs {
+        // @allow(loop_linear_scan_or_clone: bounded small constant list <= 4 items)
+        if xs.contains(x) { return true }
+        let c = xs.clone() // @allow(S054: snapshot required for backtracking)
+        discard c
+    }
+    // @allow(loop_linear_scan_or_clone: small fixed register list <= 8)
+    for _, x in xs {
+        if xs.contains(x) { return true }
+    }
+    false
+}
+
+@allow(loop_linear_scan_or_clone)
+pub pure fn attr_suppressed_s054(xs List[Int]) Bool {
+    for _, x in xs {
+        if xs.contains(x) {
+            let c = xs.clone()
+            discard c
+            return true
+        }
+    }
+    false
+}
+
+@test
+fn test_inline_s054_skipped() {
+    let xs List[Int] = [1, 2, 3]
+    for _, x in xs {
+        assert xs.contains(x)
+        let c = xs.clone()
+        discard c
+    }
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "engine/pass.taut", s054_neg)) == 0
+    // Test file path skips S054 entirely.
+    assert len(linter.lint_file_with_path(fid, "tests/pass_test.taut", s054_pos)) == 0
+
+    // Rule filter & `--allow` integration for S054
+    match fmt_lint.StyleLinter.from_rule_filter(["S054"]) {
+        Ok(only54) => {
+            assert len(only54.lint_file_with_path(fid, "engine/pass.taut", s054_pos)) == 13
+        }
+        Err(_) => { assert false }
+    }
+    match linter.with_allow(["loop_linear_scan_or_clone"]) {
+        Ok(relaxed) => {
+            assert len(relaxed.lint_file_with_path(fid, "engine/pass.taut", s054_pos)) == 0
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_style_s055_large_enum_variant() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // Positive 1: Fixed array `[UInt8; 512]`, `const` array length, nested records inside enum,
+    // struct-payload variant, type alias to large array, and 4x Map tuple variant.
+    let s055_pos = """const BUF_LEN Int = 512
+
+type PacketBuf = [UInt8; 320]
+
+pub record InnerBlock {
+    words [Int; 16]
+}
+
+pub record OuterBlock {
+    a InnerBlock
+    b InnerBlock
+    tag Int
+}
+
+pub enum FixedArrayEnum {
+    Empty
+    Raw([UInt8; 512])
+}
+
+pub enum ConstArrayEnum {
+    Small(Int)
+    Blob([UInt8; BUF_LEN])
+}
+
+pub enum NestedRecEnum {
+    Idle
+    Small(Int)
+    Heavy(OuterBlock)
+}
+
+pub enum StructVariantEnum {
+    Ping
+    Frame {
+        seq Int
+        data [UInt8; 300]
+    }
+}
+
+pub enum AliasVariantEnum {
+    None
+    Inline(PacketBuf)
+}
+
+pub enum MultiMapEnum {
+    Unit
+    Quad(Map[Text, Int], Map[Text, Int], Map[Text, Int], Map[Text, Int])
+}
+"""
+    let f55 = linter.lint_file_with_path(fid, "vm/opcode.taut", s055_pos)
+    assert len(f55) == 6
+    for _, f in f55 {
+        assert f.rule_id == "S055" && f.severity == diag.Severity.Warning
+        assert f.message.contains("S055: enum `")
+        assert f.message.contains("box large payload or store arena ID")
+    }
+    assert f55[0].message.contains("`FixedArrayEnum` variant `Raw` is ~512B vs smallest variant ~0B (delta 512B >= 192B)")
+    assert f55[1].message.contains("`ConstArrayEnum` variant `Blob` is ~512B vs smallest variant ~8B (delta 504B >= 192B)")
+    assert f55[2].message.contains("`NestedRecEnum` variant `Heavy` is ~264B vs smallest variant ~0B (delta 264B >= 192B)")
+    assert f55[3].message.contains("`StructVariantEnum` variant `Frame` is ~312B vs smallest variant ~0B (delta 312B >= 192B)")
+    assert f55[4].message.contains("`AliasVariantEnum` variant `Inline` is ~320B vs smallest variant ~0B (delta 320B >= 192B)")
+    assert f55[5].message.contains("`MultiMapEnum` variant `Quad` is ~256B vs smallest variant ~0B (delta 256B >= 192B)")
+
+    let f55_strict = strict_linter.lint_file_with_path(fid, "vm/opcode.taut", s055_pos)
+    assert len(f55_strict) == 6 && f55_strict[0].severity == diag.Severity.Error
+
+    // Positive 2: Cross-file package record inside enum
+    let cross_r = "pub record HugeFrame {\n    buf [UInt8; 400]\n    crc UInt32\n}\n"
+    let cross_e = "pub enum NetMsg {\n    Ack\n    Data(HugeFrame)\n}\n"
+    let f_cross55 = linter.lint_package_with_paths(
+        [diag.FileId.from(0), diag.FileId.from(1)],
+        ["net/frame.taut", "net/msg.taut"],
+        [cross_r, cross_e],
+    )
+    assert len(f_cross55) == 1 && f_cross55[0].rule_id == "S055"
+    assert f_cross55[0].message.contains("`NetMsg` variant `Data` is ~404B vs smallest variant ~0B")
+
+    // Positive 3: Empty/missing reason in `// @allow(large_enum_variant)` MUST fail closed!
+    let bad_allow = """// @allow(large_enum_variant:)
+pub enum BadSup1 {
+    Empty
+    Big([UInt8; 512])
+}
+// @allow(large_enum_variant)
+pub enum BadSup2 {
+    Empty
+    Big([UInt8; 512])
+}
+"""
+    let f_bad55 = linter.lint_file_with_path(fid, "vm/opcode.taut", bad_allow)
+    assert len(f_bad55) == 2 && f_bad55[0].rule_id == "S055" && f_bad55[1].rule_id == "S055"
+
+    // Negative 1: Unit enums, `@ffi.repr` unit enums, single-variant enum, balanced large enum,
+    // below-threshold payloads, Perceus handle payloads (`List`/`Text`/`Bytes`/`Box`/`Ptr`),
+    // `ghost` fields / `ghost enum`, recursive cycles (record/enum/alias cycle guard!), suppressions!
+    let s055_neg = """@ffi.repr(UInt8)
+pub enum FfiTag {
+    Zero = 0
+    One = 1
+    Two = 2
+}
+
+pub enum UnitOnly {
+    Alpha
+    Beta
+    Gamma
+}
+
+pub enum SingleVariant {
+    Only([UInt8; 1024])
+}
+
+pub enum BalancedLarge {
+    Left([UInt8; 300])
+    Right([UInt8; 200])
+}
+
+pub enum BelowThreshold {
+    Empty
+    Medium([UInt8; 200])
+}
+
+pub enum SmallDelta {
+    A([UInt8; 65])
+    B([UInt8; 256])
+}
+
+pub record HugeBoxed {
+    buf [UInt8; 512]
+}
+
+pub enum HandlePayloads {
+    Empty
+    Words(List[Int])
+    Name(Text)
+    Raw(Bytes)
+    Boxed(Box[HugeBoxed])
+    Ref(Ptr[HugeBoxed])
+    MapOnly(Map[Text, Int])
+}
+
+pub record GhostHeavy {
+    id Int
+    ghost spec_model [UInt8; 1024]
+}
+
+pub enum GhostErasedPayload {
+    Empty
+    WithGhost(GhostHeavy)
+}
+
+pub ghost enum PureGhostEnum {
+    Empty
+    Huge([UInt8; 1024])
+}
+
+// Cycle guard tests: direct self-recursion, mutual record recursion, and cyclic type alias!
+type CycA = CycB
+type CycB = CycA
+
+pub record NodeA {
+    b NodeB
+    tag Int
+}
+
+pub record NodeB {
+    a NodeA
+    val Int
+}
+
+pub enum RecExpr {
+    Lit(Int)
+    Add(RecExpr, RecExpr)
+    Cyclic(NodeA, CycA)
+}
+
+// @allow(large_enum_variant: hot-path inline stack buffer avoids malloc)
+pub enum SuppressedAbove {
+    Empty
+    Inline([UInt8; 512])
+}
+
+pub enum SuppressedOnVariant {
+    Empty
+    // @allow(S055: inline packet buffer intentionally unboxed)
+    Inline([UInt8; 512])
+}
+
+@allow(large_enum_variant)
+pub enum AttrSuppressed {
+    Empty
+    Inline([UInt8; 512])
+}
+
+@test
+fn test_inline_s055_skipped() {
+    let x = 1
+    discard x
+}
+"""
+    assert len(linter.lint_file_with_path(fid, "vm/opcode.taut", s055_neg)) == 0
+    // Test file path skips S055 entirely.
+    assert len(linter.lint_file_with_path(fid, "tests/opcode_test.taut", s055_pos)) == 0
+
+    // Rule filter & `--allow` integration for S055
+    match fmt_lint.StyleLinter.from_rule_filter(["S055"]) {
+        Ok(only55) => {
+            assert len(only55.lint_file_with_path(fid, "vm/opcode.taut", s055_pos)) == 6
+        }
+        Err(_) => { assert false }
+    }
+    match linter.with_allow(["large_enum_variant"]) {
+        Ok(relaxed) => {
+            assert len(relaxed.lint_file_with_path(fid, "vm/opcode.taut", s055_pos)) == 0
+        }
+        Err(_) => { assert false }
+    }
+}

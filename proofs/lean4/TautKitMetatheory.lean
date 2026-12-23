@@ -802,6 +802,48 @@ theorem coro_obs_three_states_suffice_and_tight :
   cases f <;> simp
 
 -- =========================================================================
+-- 8. Kova SDK ELF32 / Stack-Slot & VerifyKit D-53 Receipt / Pin Metatheory
+-- =========================================================================
+
+def kbcIsElf32TargetId (tid : Nat) : Bool :=
+  tid == 2 || tid == 3 || tid == 12
+
+def kbcTargetPtrBytes (tid : Nat) : Nat :=
+  if tid == 2 || tid == 3 || tid == 4 || tid == 12 then 4 else 8
+
+def kbcTargetStackAlign (tid : Nat) : Nat :=
+  if tid == 12 then 8 else 16
+
+theorem kbc_elf32_implies_4byte_ptr (tid : Nat) (h : kbcIsElf32TargetId tid = true) :
+    kbcTargetPtrBytes tid = 4 := by
+  unfold kbcIsElf32TargetId at h
+  unfold kbcTargetPtrBytes
+  simp_all
+  omega
+
+theorem kbc_target_stack_align_divides_16 (tid : Nat) :
+    16 % kbcTargetStackAlign tid = 0 := by
+  unfold kbcTargetStackAlign
+  split <;> decide
+
+theorem kbc_pack_u16_roundtrip (lo hi : Nat) (hlo : lo < 65536) (_hhi : hi < 65536) :
+    (hi * 65536 + lo) % 65536 = lo ∧ (hi * 65536 + lo) / 65536 = hi := by
+  omega
+
+def verifykitReceiptIsClean (executed : Bool) (unknowns boundaries : Nat) : Bool :=
+  executed && (unknowns == 0) && (boundaries == 0)
+
+theorem verifykit_receipt_clean_iff (executed : Bool) (unknowns boundaries : Nat) :
+    verifykitReceiptIsClean executed unknowns boundaries = true ↔
+      (executed = true ∧ unknowns = 0 ∧ boundaries = 0) := by
+  unfold verifykitReceiptIsClean
+  cases executed <;> simp
+
+theorem verifykit_receipt_unexecuted_never_clean (unknowns boundaries : Nat) :
+    verifykitReceiptIsClean false unknowns boundaries = false := by
+  rfl
+
+-- =========================================================================
 -- Axiom Audits (Verified by `lean` & `verifykit.audit_lean_axioms_output`)
 -- =========================================================================
 
@@ -859,5 +901,10 @@ theorem coro_obs_three_states_suffice_and_tight :
 #print axioms coro_obs_resource_conservation_naive
 #print axioms coro_obs_min_three_distinguishable_states
 #print axioms coro_obs_three_states_suffice_and_tight
+#print axioms kbc_elf32_implies_4byte_ptr
+#print axioms kbc_target_stack_align_divides_16
+#print axioms kbc_pack_u16_roundtrip
+#print axioms verifykit_receipt_clean_iff
+#print axioms verifykit_receipt_unexecuted_never_clean
 
 end TautKitMetatheory

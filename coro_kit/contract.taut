@@ -214,7 +214,20 @@ impl CoroLayoutContractSpec {
     }
 
     pub pure fn canonical_payload(self) Text {
-        f"coro_layout_contract_v1|abi={self.abi_version}|hdr={self.header_bytes}|falign={self.frame_align}|max_frame={self.max_frame_bytes}|salign={self.slot_align_bytes}|target_abi={self.target_abi}|cost_unit={self.cost_unit}"
+        "coro_layout_contract_v1|abi="
+            ++ text.from_int(self.abi_version)
+            ++ "|hdr="
+            ++ text.from_int(self.header_bytes)
+            ++ "|falign="
+            ++ text.from_int(self.frame_align)
+            ++ "|max_frame="
+            ++ text.from_int(self.max_frame_bytes)
+            ++ "|salign="
+            ++ text.from_int(self.slot_align_bytes)
+            ++ "|target_abi="
+            ++ self.target_abi
+            ++ "|cost_unit="
+            ++ self.cost_unit
     }
 
     /// Canonical SHA-256 over ONLY the stable contract & target ABI (independent of provider impl).
