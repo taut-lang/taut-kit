@@ -1,0 +1,689 @@
+// kova_sdk/kbc_wire_enums.taut — Closed `@ffi.repr(UInt8)` Wire-Tag Enums for `.kbc` v1 Decoding & Disassembly.
+//
+// Layer-0 pure module (zero `std.os.*` imports) providing 100% Maranget-exhaustive, fail-closed
+// (`@derive(FromRepr, Name)`) domain enums for every `.kbc` v1 wire tag aligned with
+// `kova/ir/types.taut`, `kova/ir/intrin.taut`, and `kova/ir/cabi.taut`.
+
+import std.ffi
+
+/// Complete `.kbc` v1 wire type tags (`0..=16`) matching `kova/ir/types.taut`.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcWireType {
+    Void      = 0
+    I1        = 1
+    I8        = 2
+    I16       = 3
+    I32       = 4
+    I64       = 5
+    F16       = 6
+    Bf16      = 7
+    F32       = 8
+    F64       = 9
+    PtrAs0    = 10
+    PtrIram   = 11
+    PtrFlash  = 12
+    PtrMmio   = 13
+    PtrShared = 14
+    PtrLocal  = 15
+    V128      = 16
+}
+
+impl KbcWireType {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .Void => "void"
+            .I1 => "i1"
+            .I8 => "i8"
+            .I16 => "i16"
+            .I32 => "i32"
+            .I64 => "i64"
+            .F16 => "f16"
+            .Bf16 => "bf16"
+            .F32 => "f32"
+            .F64 => "f64"
+            .PtrAs0 => "ptr<as0>"
+            .PtrIram => "ptr<iram>"
+            .PtrFlash => "ptr<flash>"
+            .PtrMmio => "ptr<mmio>"
+            .PtrShared => "ptr<shared>"
+            .PtrLocal => "ptr<local>"
+            .V128 => "v128"
+        }
+    }
+
+    pub pure fn is_void(self) Bool {
+        self == KbcWireType.Void
+    }
+
+    pub pure fn is_atomic_cas_ty(self) Bool {
+        match self {
+            .I8 | .I16 | .I32 | .I64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal => true
+            .Void | .I1 | .F16 | .Bf16 | .F32 | .F64 | .V128 => false
+        }
+    }
+}
+
+/// Complete `.kbc` v1 calling conventions (`0..=6`) matching `kova/ir/types.taut`.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcCallConv {
+    Fast      = 0
+    C         = 1
+    Tailcc    = 2
+    Interrupt = 3
+    Stdcall   = 4
+    Win64     = 5
+    Sysv      = 6
+}
+
+impl KbcCallConv {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .Fast => "fast"
+            .C => "c"
+            .Tailcc => "tailcc"
+            .Interrupt => "interrupt"
+            .Stdcall => "stdcall"
+            .Win64 => "win64"
+            .Sysv => "sysv"
+        }
+    }
+}
+
+/// Complete `.kbc` v1 integer comparison predicates (`0..=9`).
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcIcmpPred {
+    Eq  = 0
+    Ne  = 1
+    Slt = 2
+    Sle = 3
+    Sgt = 4
+    Sge = 5
+    Ult = 6
+    Ule = 7
+    Ugt = 8
+    Uge = 9
+}
+
+impl KbcIcmpPred {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .Eq => "eq"
+            .Ne => "ne"
+            .Slt => "slt"
+            .Sle => "sle"
+            .Sgt => "sgt"
+            .Sge => "sge"
+            .Ult => "ult"
+            .Ule => "ule"
+            .Ugt => "ugt"
+            .Uge => "uge"
+        }
+    }
+}
+
+/// Complete `.kbc` v1 floating-point comparison predicates (`0..=5`).
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcFcmpPred {
+    Oeq = 0
+    One = 1
+    Olt = 2
+    Ole = 3
+    Ogt = 4
+    Oge = 5
+}
+
+impl KbcFcmpPred {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .Oeq => "oeq"
+            .One => "one"
+            .Olt => "olt"
+            .Ole => "ole"
+            .Ogt => "ogt"
+            .Oge => "oge"
+        }
+    }
+}
+
+/// Complete `.kbc` v1 barrier execution scopes (`0..=4`).
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcMemScope {
+    Thread = 0
+    Warp   = 1
+    Block  = 2
+    Device = 3
+    System = 4
+}
+
+impl KbcMemScope {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .Thread => "thread"
+            .Warp => "warp"
+            .Block => "block"
+            .Device => "device"
+            .System => "system"
+        }
+    }
+}
+
+/// Complete `.kbc` v1 declarative C-ABI aggregate field kinds (`0..=8`).
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcCabiFieldKind {
+    I1        = 0
+    I8        = 1
+    I16       = 2
+    I32       = 3
+    I64       = 4
+    F32       = 5
+    F64       = 6
+    Ptr       = 7
+    StructRef = 8
+}
+
+impl KbcCabiFieldKind {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .I1 => "i1"
+            .I8 => "i8"
+            .I16 => "i16"
+            .I32 => "i32"
+            .I64 => "i64"
+            .F32 => "f32"
+            .F64 => "f64"
+            .Ptr => "ptr<as0>"
+            .StructRef => "struct"
+        }
+    }
+}
+
+/// Complete `.kbc` v1 opcode enumeration (`kova/ir/types.taut::KirOp`) for exhaustive dispatch.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcOp {
+    Param            = 1
+    ConstInt         = 2
+    ConstFloat       = 3
+    Poison           = 4
+    Freeze           = 5
+    Add              = 10
+    Sub              = 11
+    Mul              = 12
+    Sdiv             = 13
+    Udiv             = 14
+    Srem             = 15
+    Urem             = 16
+    Neg              = 17
+    And              = 20
+    Or               = 21
+    Xor              = 22
+    Shl              = 23
+    Lshr             = 24
+    Ashr             = 25
+    Icmp             = 30
+    Select           = 31
+    Zext             = 35
+    Sext             = 36
+    Trunc            = 37
+    StackSlot        = 40
+    PtrAdd           = 41
+    Load             = 42
+    Store            = 43
+    Barrier          = 44
+    SymAddr          = 45
+    Call             = 50
+    RetVal           = 51
+    CallIndirect     = 52
+    Jmp              = 60
+    Br               = 61
+    Switch           = 62
+    Tailcall         = 63
+    Ret              = 64
+    Trap             = 65
+    Unreachable      = 66
+    Invoke           = 67
+    TailcallIndirect = 68
+    InvokeIndirect   = 69
+    Fadd             = 70
+    Fsub             = 71
+    Fmul             = 72
+    Fdiv             = 73
+    Fneg             = 74
+    Fcmp             = 75
+    Sitofp           = 76
+    Fptosi           = 77
+    Fext             = 78
+    Ftrunc           = 79
+    V128SplatI32     = 80
+    V128AddI32       = 81
+    V128MulI32       = 82
+    V128AddF32       = 83
+    V128ExtractI32   = 84
+    Uitofp           = 85
+    Fptoui           = 86
+    Bitcast          = 87
+    AtomicLoad       = 90
+    AtomicStore      = 91
+    AtomicAdd        = 92
+    AtomicCas        = 93
+    AtomicXchg       = 94
+    AtomicAnd        = 95
+    Intrin           = 96
+    TargetOp         = 97
+    Assume           = 98
+    Assert           = 99
+    AtomicOr         = 100
+    LandingPad       = 101
+    Resume           = 102
+}
+
+impl KbcOp {
+    pub pure fn is_terminator(self) Bool {
+        match self {
+            .Jmp | .Br | .Switch | .Tailcall | .Ret | .Trap | .Unreachable | .Invoke | .TailcallIndirect
+                | .InvokeIndirect | .Resume => true
+            .Param | .ConstInt | .ConstFloat | .Poison | .Freeze | .Add | .Sub | .Mul | .Sdiv | .Udiv | .Srem | .Urem
+                | .Neg | .And | .Or | .Xor | .Shl | .Lshr | .Ashr | .Icmp | .Select | .Zext | .Sext | .Trunc
+                | .StackSlot | .PtrAdd | .Load | .Store | .Barrier | .SymAddr | .Call | .RetVal | .CallIndirect | .Fadd
+                | .Fsub | .Fmul | .Fdiv | .Fneg | .Fcmp | .Sitofp | .Fptosi | .Fext | .Ftrunc | .V128SplatI32
+                | .V128AddI32 | .V128MulI32 | .V128AddF32 | .V128ExtractI32 | .Uitofp | .Fptoui | .Bitcast | .AtomicLoad
+                | .AtomicStore | .AtomicAdd | .AtomicCas | .AtomicXchg | .AtomicAnd | .Intrin | .TargetOp | .Assume
+                | .Assert | .AtomicOr | .LandingPad => false
+        }
+    }
+
+    pub pure fn binop_mnemonic(self) Option[Text] {
+        match self {
+            .Add => Some("add")
+            .Sub => Some("sub")
+            .Mul => Some("mul")
+            .Sdiv => Some("sdiv")
+            .Udiv => Some("udiv")
+            .Srem => Some("srem")
+            .Urem => Some("urem")
+            .And => Some("and")
+            .Or => Some("or")
+            .Xor => Some("xor")
+            .Shl => Some("shl")
+            .Lshr => Some("lshr")
+            .Ashr => Some("ashr")
+            .Fadd => Some("fadd")
+            .Fsub => Some("fsub")
+            .Fmul => Some("fmul")
+            .Fdiv => Some("fdiv")
+            .Param
+                | .ConstInt
+                | .ConstFloat
+                | .Poison
+                | .Freeze
+                | .Neg
+                | .Icmp
+                | .Select
+                | .Zext
+                | .Sext
+                | .Trunc
+                | .StackSlot
+                | .PtrAdd
+                | .Load
+                | .Store
+                | .Barrier
+                | .SymAddr
+                | .Call
+                | .RetVal
+                | .CallIndirect
+                | .Jmp
+                | .Br
+                | .Switch
+                | .Tailcall
+                | .Ret
+                | .Trap
+                | .Unreachable
+                | .Invoke
+                | .TailcallIndirect
+                | .InvokeIndirect
+                | .Fneg
+                | .Fcmp
+                | .Sitofp
+                | .Fptosi
+                | .Fext
+                | .Ftrunc
+                | .V128SplatI32
+                | .V128AddI32
+                | .V128MulI32
+                | .V128AddF32
+                | .V128ExtractI32
+                | .Uitofp
+                | .Fptoui
+                | .Bitcast
+                | .AtomicLoad
+                | .AtomicStore
+                | .AtomicAdd
+                | .AtomicCas
+                | .AtomicXchg
+                | .AtomicAnd
+                | .Intrin
+                | .TargetOp
+                | .Assume
+                | .Assert
+                | .AtomicOr
+                | .LandingPad
+                | .Resume => None
+        }
+    }
+
+    pub pure fn unary_cast_mnemonic(self) Option[Text] {
+        match self {
+            .Freeze => Some("freeze")
+            .Fneg => Some("fneg")
+            .Zext => Some("zext")
+            .Sext => Some("sext")
+            .Trunc => Some("trunc")
+            .Sitofp => Some("sitofp")
+            .Uitofp => Some("uitofp")
+            .Fptosi => Some("fptosi")
+            .Fptoui => Some("fptoui")
+            .Fext => Some("fext")
+            .Ftrunc => Some("ftrunc")
+            .Bitcast => Some("bitcast")
+            .Param
+                | .ConstInt
+                | .ConstFloat
+                | .Poison
+                | .Add
+                | .Sub
+                | .Mul
+                | .Sdiv
+                | .Udiv
+                | .Srem
+                | .Urem
+                | .Neg
+                | .And
+                | .Or
+                | .Xor
+                | .Shl
+                | .Lshr
+                | .Ashr
+                | .Icmp
+                | .Select
+                | .StackSlot
+                | .PtrAdd
+                | .Load
+                | .Store
+                | .Barrier
+                | .SymAddr
+                | .Call
+                | .RetVal
+                | .CallIndirect
+                | .Jmp
+                | .Br
+                | .Switch
+                | .Tailcall
+                | .Ret
+                | .Trap
+                | .Unreachable
+                | .Invoke
+                | .TailcallIndirect
+                | .InvokeIndirect
+                | .Fadd
+                | .Fsub
+                | .Fmul
+                | .Fdiv
+                | .Fcmp
+                | .V128SplatI32
+                | .V128AddI32
+                | .V128MulI32
+                | .V128AddF32
+                | .V128ExtractI32
+                | .AtomicLoad
+                | .AtomicStore
+                | .AtomicAdd
+                | .AtomicCas
+                | .AtomicXchg
+                | .AtomicAnd
+                | .Intrin
+                | .TargetOp
+                | .Assume
+                | .Assert
+                | .AtomicOr
+                | .LandingPad
+                | .Resume => None
+        }
+    }
+}
+
+/// Complete `.kbc` v1 portable semantic intrinsic registry (`kova/ir/intrin.taut`, IDs `1..=103`).
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcIntrin {
+    Memcpy            = 1
+    Memmove           = 2
+    Memset            = 3
+    Memcmp            = 4
+    Prefetch          = 5
+    Clz               = 10
+    Ctz               = 11
+    Popcnt            = 12
+    Bitrev            = 13
+    Bswap             = 14
+    Rotl              = 15
+    Rotr              = 16
+    Umulh             = 17
+    Smulh             = 18
+    Smin              = 19
+    Smax              = 20
+    Umin              = 21
+    Umax              = 22
+    Abs               = 23
+    SatAddS           = 24
+    SatSubS           = 25
+    SatAddU           = 26
+    SatSubU           = 27
+    Fma               = 30
+    Fsqrt             = 31
+    Fabs              = 32
+    Fcopysign         = 33
+    Ffloor            = 34
+    Fceil             = 35
+    Ftrunc            = 36
+    Frint             = 37
+    Fmin              = 38
+    Fmax              = 39
+    PinnedGet0        = 40
+    PinnedGet1        = 41
+    PinnedGet2        = 42
+    PinnedGet3        = 43
+    PinnedSet0        = 44
+    PinnedSet1        = 45
+    PinnedSet2        = 46
+    PinnedSet3        = 47
+    Pause             = 48
+    CycleCounter      = 49
+    Crc32U8           = 50
+    Crc32U32          = 51
+    Crc32U64          = 52
+    AesEnc            = 53
+    AesEncLast        = 54
+    AesDec            = 55
+    AesDecLast        = 56
+    AesImc            = 57
+    ClmulLo           = 58
+    ClmulHi           = 59
+    Sha256Rnd         = 60
+    Sha256Msg1        = 61
+    Sha256Msg2        = 62
+    V128Load          = 63
+    V128Store         = 64
+    V128SubI32        = 65
+    V128And           = 66
+    V128Or            = 67
+    V128Xor           = 68
+    V128AddI64        = 69
+    V128AddF64        = 70
+    V128MulF32        = 71
+    V128MulF64        = 72
+    V128FmaF32        = 73
+    V128SdotI8        = 74
+    V128Shuffle       = 75
+    V128CmpeqMask16   = 76
+    V128SplatF64      = 77
+    V128SubF64        = 78
+    Bf16ToF32         = 79
+    F32ToBf16         = 80
+    F16ToF32          = 81
+    F32ToF16          = 82
+    Add128Carry       = 83
+    Sub128Borrow      = 84
+    V128ReduceAddI32  = 85
+    V128ReduceAddF64  = 86
+    V128ReduceSminI32 = 87
+    V128ReduceSmaxI32 = 88
+    V128SminI32       = 89
+    V128SmaxI32       = 90
+    V128CmpgtI32      = 91
+    V128CmpeqI32      = 92
+    V128Bitselect     = 93
+    AsmBarrier        = 94
+    AsmNop            = 95
+    AsmWord           = 96
+    V128ReduceAddI64  = 97
+    V128SplatI8       = 98
+    V128SplatI64      = 99
+    V128FmaF64        = 100
+    Fminimum          = 101
+    Fmaximum          = 102
+    V128UsumU8I64     = 103
+}
+
+impl KbcIntrin {
+    pub pure fn pinned_get_slot(self) Option[Int]
+        ensures match result {
+        Some(s) => s >= 0 && s <= 3
+        None => true
+    }
+    {
+        var slot = 0
+        let t = self.tag().as(Int)
+        if t < 40 || t > 43 {
+            return None
+        }
+        slot = t - 40
+        Some(slot)
+    }
+
+    pub pure fn pinned_set_slot(self) Option[Int]
+        ensures match result {
+        Some(s) => s >= 0 && s <= 3
+        None => true
+    }
+    {
+        var slot = 0
+        let t = self.tag().as(Int)
+        if t < 44 || t > 47 {
+            return None
+        }
+        slot = t - 44
+        Some(slot)
+    }
+
+    pub pure fn kir_name(self) Text {
+        match self {
+            .Memcpy => "memcpy"
+            .Memmove => "memmove"
+            .Memset => "memset"
+            .Memcmp => "memcmp"
+            .Prefetch => "prefetch"
+            .Clz => "clz"
+            .Ctz => "ctz"
+            .Popcnt => "popcnt"
+            .Bitrev => "bitrev"
+            .Bswap => "bswap"
+            .Rotl => "rotl"
+            .Rotr => "rotr"
+            .Umulh => "umulh"
+            .Smulh => "smulh"
+            .Smin => "smin"
+            .Smax => "smax"
+            .Umin => "umin"
+            .Umax => "umax"
+            .Abs => "abs"
+            .SatAddS => "sat_add_s"
+            .SatSubS => "sat_sub_s"
+            .SatAddU => "sat_add_u"
+            .SatSubU => "sat_sub_u"
+            .Fma => "fma"
+            .Fsqrt => "fsqrt"
+            .Fabs => "fabs"
+            .Fcopysign => "fcopysign"
+            .Ffloor => "ffloor"
+            .Fceil => "fceil"
+            .Ftrunc => "ftrunc"
+            .Frint => "frint"
+            .Fmin => "fmin"
+            .Fmax => "fmax"
+            .PinnedGet0 | .PinnedGet1 | .PinnedGet2 | .PinnedGet3 => "pinned_get"
+            .PinnedSet0 | .PinnedSet1 | .PinnedSet2 | .PinnedSet3 => "pinned_set"
+            .Pause => "pause"
+            .CycleCounter => "cycle_counter"
+            .Crc32U8 => "crc32_u8"
+            .Crc32U32 => "crc32_u32"
+            .Crc32U64 => "crc32_u64"
+            .AesEnc => "aes_enc"
+            .AesEncLast => "aes_enc_last"
+            .AesDec => "aes_dec"
+            .AesDecLast => "aes_dec_last"
+            .AesImc => "aes_imc"
+            .ClmulLo => "clmul_lo"
+            .ClmulHi => "clmul_hi"
+            .Sha256Rnd => "sha256_rnd"
+            .Sha256Msg1 => "sha256_msg1"
+            .Sha256Msg2 => "sha256_msg2"
+            .V128Load => "v128_load"
+            .V128Store => "v128_store"
+            .V128SubI32 => "v128_sub_i32"
+            .V128And => "v128_and"
+            .V128Or => "v128_or"
+            .V128Xor => "v128_xor"
+            .V128AddI64 => "v128_add_i64"
+            .V128AddF64 => "v128_add_f64"
+            .V128MulF32 => "v128_mul_f32"
+            .V128MulF64 => "v128_mul_f64"
+            .V128FmaF32 => "v128_fma_f32"
+            .V128SdotI8 => "v128_sdot_i8"
+            .V128Shuffle => "v128_shuffle"
+            .V128CmpeqMask16 => "v128_cmpeq_mask16"
+            .V128SplatF64 => "v128_splat_f64"
+            .V128SubF64 => "v128_sub_f64"
+            .Bf16ToF32 => "bf16_to_f32"
+            .F32ToBf16 => "f32_to_bf16"
+            .F16ToF32 => "f16_to_f32"
+            .F32ToF16 => "f32_to_f16"
+            .Add128Carry => "add128_carry"
+            .Sub128Borrow => "sub128_borrow"
+            .V128ReduceAddI32 => "v128_reduce_add_i32"
+            .V128ReduceAddF64 => "v128_reduce_add_f64"
+            .V128ReduceSminI32 => "v128_reduce_smin_i32"
+            .V128ReduceSmaxI32 => "v128_reduce_smax_i32"
+            .V128SminI32 => "v128_smin_i32"
+            .V128SmaxI32 => "v128_smax_i32"
+            .V128CmpgtI32 => "v128_cmpgt_i32"
+            .V128CmpeqI32 => "v128_cmpeq_i32"
+            .V128Bitselect => "v128_bitselect"
+            .AsmBarrier => "asm_barrier"
+            .AsmNop => "asm_nop"
+            .AsmWord => "asm_word"
+            .V128ReduceAddI64 => "v128_reduce_add_i64"
+            .V128SplatI8 => "v128_splat_i8"
+            .V128SplatI64 => "v128_splat_i64"
+            .V128FmaF64 => "v128_fma_f64"
+            .Fminimum => "fminimum"
+            .Fmaximum => "fmaximum"
+            .V128UsumU8I64 => "v128_usum_u8_i64"
+        }
+    }
+}

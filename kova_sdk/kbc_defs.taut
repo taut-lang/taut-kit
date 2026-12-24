@@ -183,6 +183,7 @@ pub const K_CC_SYSV      Int = 6
 // lint_style:allow(S047)
 pub const K_FLAG_NONE            Int = 0
 pub const K_FLAG_WRAP            Int = 1
+pub const K_FLAG_SW_CONST_KEYS   Int = K_FLAG_WRAP
 pub const K_FLAG_NSW             Int = 2
 pub const K_FLAG_NUW             Int = 4
 pub const K_FLAG_OVF             Int = 8
@@ -217,6 +218,30 @@ pub const K_SYM_LINK_COMMON   Int = 256
 pub const K_SYM_RETURNS_TWICE Int = 512
 pub const K_SYM_NAKED         Int = 1024
 pub const K_SYM_USED          Int = 2048
+pub const K_SYM_THUMB_FUNC    Int = 4096
+
+// lint_style:allow(S047)
+pub const K_LPAD_CATCH_ALL Int = 0
+pub const K_LPAD_CLEANUP   Int = 1
+
+// lint_style:allow(S047)
+pub const K_SCOPE_THREAD Int = 0
+pub const K_SCOPE_WARP   Int = 1
+pub const K_SCOPE_BLOCK  Int = 2
+pub const K_SCOPE_DEVICE Int = 3
+pub const K_SCOPE_SYSTEM Int = 4
+
+// lint_style:allow(S047)
+pub const K_PATTR_NONE       Int = 0
+pub const K_PATTR_NOALIAS    Int = 1
+pub const K_PATTR_HAS_CTX    Int = 2
+pub const K_PATTR_CTX_SHIFT  Int = 2
+pub const K_PATTR_BYVAL      Int = 16
+pub const K_PATTR_BYVAL_SHIFT Int = 5
+pub const K_PATTR_SRET       Int = 2097152
+pub const K_PATTR_CABI_VAL   Int = 4194304
+pub const K_PATTR_CABI_RET   Int = 8388608
+pub const K_PATTR_CABI_SHIFT Int = 5
 
 // lint_style:allow(S047)
 pub const K_OP_PARAM             Int = 1

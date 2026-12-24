@@ -1,0 +1,580 @@
+// tests/watchdog_test.taut — Comprehensive FTDD Positive & Negative-Control Tests for
+// `verifykit/watchdog.taut` (ARCH-1A Shared Slow-Verify Watchdog & Diagnostic Advisor).
+
+import verifykit
+
+pure fn diags_contain_cause(diags List[verifykit.SlowDiagnosis], target verifykit.SlowCauseKind) Bool {
+    var i = 0
+    while i < len(diags) {
+        if diags[i].cause == target {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+@test
+fn test_watchdog_nominal_types_and_closed_enums() {
+    // 1. Nominal domain types: positive bounds + negative-control `try_from` rejection
+    assert verifykit.DurationMs.zero().ms() == 0
+    assert verifykit.DurationMs.try_from(250).is_some()
+    assert verifykit.DurationMs.try_from(-1).is_none()
+
+    let d1 = verifykit.DurationMs.from(600)
+    let d2 = verifykit.DurationMs.from(450)
+    assert d1.saturating_add(d2).ms() == 1050
+    let huge = verifykit.DurationMs.from(verifykit.WATCHDOG_MAX_SAT_MS)
+    assert huge.saturating_add(d1).ms() == verifykit.WATCHDOG_MAX_SAT_MS + 600
+    let over = verifykit.DurationMs.from(verifykit.WATCHDOG_MAX_SAT_MS + 5)
+    assert over.saturating_add(d1).ms() == over.ms()
+
+    assert !verifykit.BudgetMs.unlimited().is_limited()
+    assert verifykit.BudgetMs.from(5000).is_limited()
+    assert verifykit.BudgetMs.try_from(-10).is_none()
+
+    assert !verifykit.Rlimit.unlimited().is_bounded()
+    assert verifykit.Rlimit.default_recommended().is_bounded()
+    assert verifykit.Rlimit.default_recommended().value() == 2000000
+    assert verifykit.Rlimit.try_from(-1).is_none()
+
+    assert verifykit.QueryCostScore.zero().score() == 0
+    assert verifykit.QueryCostScore.try_from(-5).is_none()
+
+    // 2. Closed `@ffi.repr(UInt8)` enums & exhaustive metadata
+    assert verifykit.SmtOutcome.COUNT == 6
+    assert verifykit.SmtOutcome.SmtUnsat.is_proved_unsat()
+    assert !verifykit.SmtOutcome.SmtUnsat.is_slow_or_failed()
+    assert !verifykit.SmtOutcome.SmtSat.is_slow_or_failed()
+    assert verifykit.SmtOutcome.SmtUnknown.is_slow_or_failed()
+    assert verifykit.SmtOutcome.SmtTimeout.is_timeout_or_rlimit()
+    assert verifykit.SmtOutcome.SmtRlimit.is_timeout_or_rlimit()
+    assert !verifykit.SmtOutcome.SmtError.is_timeout_or_rlimit()
+    assert verifykit.SmtOutcome.SmtError.is_slow_or_failed()
+    assert verifykit.SmtOutcome.SmtTimeout.label() == "timeout"
+    assert verifykit.SmtOutcome.SmtRlimit.display() == "rlimit"
+
+    assert verifykit.SlowCauseKind.COUNT == 8
+    var idx = 0
+    while idx < 8 {
+        match verifykit.SlowCauseKind.from_index(idx) {
+            Some(c) => {
+                assert c.index() == idx
+                assert c.tag().as(Int) == idx
+                assert verifykit.SlowCauseKind.from_tag(c.tag()).is_some()
+                assert c.code().len() > 0
+                assert c.label().len() > 0
+                assert c.remediation().len() > 0
+                assert c.suggested_flag().len() > 0
+                assert c.severity_weight() >= 50 && c.severity_weight() <= 100
+            }
+            None => { assert false }
+        }
+        idx += 1
+    }
+    assert verifykit.SlowCauseKind.from_index(-1).is_none()
+    assert verifykit.SlowCauseKind.from_index(8).is_none()
+
+    assert verifykit.WatchdogStatus.COUNT == 3
+    assert verifykit.WatchdogStatus.WatchdogOk.is_ok()
+    assert !verifykit.WatchdogStatus.WatchdogWarnSlow.is_ok()
+    assert verifykit.WatchdogStatus.WatchdogBudgetExceeded.is_budget_exceeded()
+    assert verifykit.WatchdogStatus.WatchdogBudgetExceeded.label() == "BUDGET_EXCEEDED"
+}
+
+@test
+fn test_watchdog_z3_version_parse_and_legacy_detection() {
+    // Legacy Ubuntu Z3 4.8.12 -> parsed and flagged as legacy slow
+    match verifykit.Z3Version.parse("Z3 version 4.8.12 - 64 bit") {
+        Some(v) => {
+            assert v.major == 4 && v.minor == 8 && v.patch == 12
+            assert v.is_legacy_slow()
+            assert !v.is_at_least(4, 12, 0)
+            assert v.display() == "4.8.12"
+        }
+        None => { assert false }
+    }
+
+    // Legacy 4.11.2 & 3.9.1 -> legacy slow
+    match verifykit.Z3Version.parse("Z3 version 4.11.2 - 64 bit") {
+        Some(v) => { assert v.is_legacy_slow() }
+        None => { assert false }
+    }
+    match verifykit.Z3Version.parse("z3 version 3.9.1") {
+        Some(v) => { assert v.is_legacy_slow() }
+        None => { assert false }
+    }
+
+    // Boundary 4.12.0 & modern 4.13.0 / 4.13.4 -> NOT legacy slow
+    match verifykit.Z3Version.parse("Z3 version 4.12.0") {
+        Some(v) => {
+            assert v.major == 4 && v.minor == 12 && v.patch == 0
+            assert !v.is_legacy_slow()
+            assert v.is_at_least(4, 12, 0)
+        }
+        None => { assert false }
+    }
+    match verifykit.Z3Version.parse("Z3 version 4.13.0") {
+        Some(v) => {
+            assert v.major == 4 && v.minor == 13 && v.patch == 0
+            assert !v.is_legacy_slow()
+        }
+        None => { assert false }
+    }
+    match verifykit.Z3Version.parse("  Z3 version 4.13.4 - 64 bit\n") {
+        Some(v) => {
+            assert v.major == 4 && v.minor == 13 && v.patch == 4
+            assert !v.is_legacy_slow()
+            assert v.is_at_least(4, 13, 4)
+            assert !v.is_at_least(4, 13, 5)
+        }
+        None => { assert false }
+    }
+    // 4-part Windows/nightly build version still extracts major.minor.patch cleanly
+    match verifykit.Z3Version.parse("Z3 version 4.13.0.0 - 64 bit") {
+        Some(v) => {
+            assert v.major == 4 && v.minor == 13 && v.patch == 0
+            assert !v.is_legacy_slow()
+        }
+        None => { assert false }
+    }
+
+    // Malformed / adversarial banners -> fail closed to `None` with zero panics
+    let bad_banners = [
+        "",
+        "   ",
+        "not a version banner",
+        "clang version 16.0.0",
+        "Z3 version",
+        "Z3 version ",
+        "Z3 version 4.8",
+        "Z3 version 4..12",
+        "Z3 version -4.8.12",
+        "Z3 version 4.8.12abc",
+        "Z3 version 4.8.12.",
+        "Z3 version 999999999999.0.0",
+        "Z3version 4.8.12",
+    ]
+    var i = 0
+    while i < len(bad_banners) {
+        assert verifykit.Z3Version.parse(bad_banners[i]).is_none()
+        i += 1
+    }
+}
+
+@test
+fn test_watchdog_heartbeat_cadence_monotonicity() {
+    // Heartbeat disabled (`heartbeat_ms == 0`) never triggers
+    var disabled = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(10000),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.zero(),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    assert !disabled.should_emit_heartbeat(verifykit.DurationMs.zero())
+    assert !disabled.should_emit_heartbeat(verifykit.DurationMs.from(60000))
+    assert !disabled.poll_heartbeat(verifykit.DurationMs.from(60000))
+    assert disabled.heartbeat_count == 0
+
+    // Deterministic 5000ms cadence
+    var wd = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(30000),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.from(5000),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.zero())
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.from(4999))
+    assert wd.should_emit_heartbeat(verifykit.DurationMs.from(5000))
+
+    assert wd.poll_heartbeat(verifykit.DurationMs.from(5000))
+    assert wd.last_heartbeat_ms.ms() == 5000
+    assert wd.heartbeat_count == 1
+    // Same timestamp does NOT emit a duplicate
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.from(5000))
+    assert !wd.poll_heartbeat(verifykit.DurationMs.from(5000))
+    assert wd.heartbeat_count == 1
+
+    // Backwards clock jitter NEVER triggers heartbeat and NEVER moves watermark backwards
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.from(4000))
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.zero())
+    wd.record_heartbeat(verifykit.DurationMs.from(3000))
+    assert wd.last_heartbeat_ms.ms() == 5000
+
+    // Next interval due strictly at 5000 + 5000 = 10000ms
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.from(9999))
+    assert wd.poll_heartbeat(verifykit.DurationMs.from(10250))
+    assert wd.last_heartbeat_ms.ms() == 10250
+
+    // Next interval due strictly at 10250 + 5000 = 15250ms
+    assert !wd.should_emit_heartbeat(verifykit.DurationMs.from(15249))
+    assert wd.should_emit_heartbeat(verifykit.DurationMs.from(15250))
+
+    let hb = wd.format_heartbeat("verify_block_ssa", verifykit.DurationMs.from(15250))
+    assert hb.contains("[watchdog]")
+    assert hb.contains("elapsed=15250ms")
+    assert hb.contains("current=verify_block_ssa")
+}
+
+@test
+fn test_watchdog_soft_budget_transitions() {
+    // 1. Finite soft budget: Ok -> WarnSlow -> BudgetExceeded (exact >= boundary)
+    var wd = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(1000),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.from(2000),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    assert wd.status() == verifykit.WatchdogStatus.WatchdogOk
+    assert !wd.is_budget_exceeded()
+
+    let s_fast = verifykit.VerifySample.new(
+        "fast_helper",
+        verifykit.DurationMs.from(200),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    assert wd.record_sample(s_fast) == verifykit.WatchdogStatus.WatchdogOk
+    assert wd.total_elapsed_ms.ms() == 200 && wd.slow_sample_count == 0
+
+    let s_slow = verifykit.VerifySample.new(
+        "slow_pass",
+        verifykit.DurationMs.from(600),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    assert wd.record_sample(s_slow) == verifykit.WatchdogStatus.WatchdogWarnSlow
+    assert wd.total_elapsed_ms.ms() == 800 && wd.slow_sample_count == 1
+    assert !wd.is_budget_exceeded()
+
+    let s_border = verifykit.VerifySample.new(
+        "almost_over",
+        verifykit.DurationMs.from(199),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    assert wd.record_sample(s_border) == verifykit.WatchdogStatus.WatchdogWarnSlow
+    assert wd.total_elapsed_ms.ms() == 999 && !wd.is_budget_exceeded()
+
+    let s_trip = verifykit.VerifySample.new(
+        "final_tick",
+        verifykit.DurationMs.from(1),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    assert wd.record_sample(s_trip) == verifykit.WatchdogStatus.WatchdogBudgetExceeded
+    assert wd.total_elapsed_ms.ms() == 1000 && wd.is_budget_exceeded()
+    assert wd.status() == verifykit.WatchdogStatus.WatchdogBudgetExceeded
+
+    // 2. Budget exceeded solely by cumulative fast samples (`slow_sample_count == 0`)
+    var wd_many_fast = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(300),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.zero(),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    assert wd_many_fast.record_sample(
+        verifykit.VerifySample.new("u1", verifykit.DurationMs.from(150), verifykit.SmtOutcome.SmtUnsat)
+    ) == verifykit.WatchdogStatus.WatchdogOk
+    assert wd_many_fast.record_sample(
+        verifykit.VerifySample.new("u2", verifykit.DurationMs.from(150), verifykit.SmtOutcome.SmtUnsat)
+    ) == verifykit.WatchdogStatus.WatchdogBudgetExceeded
+    assert wd_many_fast.slow_sample_count == 0
+
+    // 3. Unlimited budget (`soft_budget_ms == 0`) NEVER reports `WatchdogBudgetExceeded`
+    var wd_unlim = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.unlimited(),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.zero(),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    assert wd_unlim.record_sample(
+        verifykit.VerifySample.new("huge", verifykit.DurationMs.from(50000), verifykit.SmtOutcome.SmtTimeout)
+    ) == verifykit.WatchdogStatus.WatchdogWarnSlow
+    assert !wd_unlim.is_budget_exceeded()
+}
+
+@test
+fn test_watchdog_all_8_causes_and_clean_negative_controls() {
+    let wd_modern = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(10000),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.from(5000),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    assert !wd_modern.has_legacy_z3()
+
+    // Strict negative control: fast, clean function MUST produce 0 diagnoses
+    let clean_fn = verifykit.VerifySample.new(
+        "clean_add",
+        verifykit.DurationMs.from(12),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_stmts(24)
+    .with_loops(1, 0)
+    .with_smt(2, 64, false)
+    .with_wall_timeout_only(false)
+    let d_clean = wd_modern.diagnose_sample(clean_fn)
+    assert len(d_clean) == 0
+
+    // Cause 1: OldZ3Version (4.8.12 on slow sample vs negative control under 4.13.4)
+    let wd_old_z3 = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(10000),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.from(5000),
+        "Z3 version 4.8.12 - 64 bit",
+    )
+    assert wd_old_z3.has_legacy_z3()
+    let s_old = verifykit.VerifySample.new("slow_fn", verifykit.DurationMs.from(700), verifykit.SmtOutcome.SmtUnsat)
+    let d1 = wd_old_z3.diagnose_sample(s_old)
+    assert len(d1) == 1 && d1[0].cause == verifykit.SlowCauseKind.OldZ3Version
+    assert d1[0].recommendation.contains("4.12") && d1[0].recommendation.contains("--solver taut-lean")
+    assert d1[0].format_line().contains("[old_z3_version]")
+    // Negative control: same sample under modern Z3 4.13.4 does NOT trigger OldZ3Version
+    assert !diags_contain_cause(wd_modern.diagnose_sample(s_old), verifykit.SlowCauseKind.OldZ3Version)
+
+    // Cause 2: LoopPathExplosion (nested/multiple loops on slow sample, all annotated)
+    let s_loop_exp = verifykit.VerifySample.new(
+        "nested_loops",
+        verifykit.DurationMs.from(800),
+        verifykit.SmtOutcome.SmtUnknown,
+    )
+    .with_loops(3, 0)
+    .with_smt(2, 64, false)
+    let d2 = wd_modern.diagnose_sample(s_loop_exp)
+    assert len(d2) == 1 && d2[0].cause == verifykit.SlowCauseKind.LoopPathExplosion
+    // Negative control: fast multi-loop fn does NOT trigger LoopPathExplosion
+    let s_loop_fast = verifykit.VerifySample.new(
+        "fast_loops",
+        verifykit.DurationMs.from(15),
+        verifykit.SmtOutcome.SmtUnsat
+    )
+    .with_loops(3, 0)
+    assert len(wd_modern.diagnose_sample(s_loop_fast)) == 0
+
+    // Cause 3: MissingLoopInvariant (slow single unannotated loop -> MissingLoopInvariant only)
+    let s_miss_inv = verifykit.VerifySample.new(
+        "unannotated_scan",
+        verifykit.DurationMs.from(900),
+        verifykit.SmtOutcome.SmtTimeout,
+    )
+    .with_loops(1, 1)
+    .with_smt(1, 64, false)
+    let d3 = wd_modern.diagnose_sample(s_miss_inv)
+    assert len(d3) == 1 && d3[0].cause == verifykit.SlowCauseKind.MissingLoopInvariant
+    assert d3[0].recommendation.contains("invariant")
+
+    // Cause 4: WideBitvecNonlinear (128-bit bvmul/bvudiv/bvurem vs linear 128-bit negative control)
+    let s_bv_nl = verifykit.VerifySample.new(
+        "mul128_stride",
+        verifykit.DurationMs.from(120),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_smt(1, 128, true)
+    let d4 = wd_modern.diagnose_sample(s_bv_nl)
+    assert len(d4) == 1 && d4[0].cause == verifykit.SlowCauseKind.WideBitvecNonlinear
+    assert d4[0].recommendation.contains("shift-add") && d4[0].recommendation.contains("high-half")
+    let s_bv_lin = verifykit.VerifySample.new(
+        "add128_linear",
+        verifykit.DurationMs.from(120),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_smt(1, 128, false)
+    assert len(wd_modern.diagnose_sample(s_bv_lin)) == 0
+
+    // Cause 5: UnbatchedPerAssertSmt (>= 8 individual queries on slow fn vs 7 queries negative control)
+    let s_unbatched = verifykit.VerifySample.new(
+        "many_asserts",
+        verifykit.DurationMs.from(650),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_smt(12, 64, false)
+    let d5 = wd_modern.diagnose_sample(s_unbatched)
+    assert len(d5) == 1 && d5[0].cause == verifykit.SlowCauseKind.UnbatchedPerAssertSmt
+    assert d5[0].recommendation.contains("disjunctive SMT")
+    let s_batched = verifykit.VerifySample.new(
+        "few_asserts",
+        verifykit.DurationMs.from(650),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_smt(7, 64, false)
+    assert !diags_contain_cause(wd_modern.diagnose_sample(s_batched), verifykit.SlowCauseKind.UnbatchedPerAssertSmt)
+
+    // Cause 6: MonolithicFunctionBody (> 200 stmts vs exact boundary == 200 negative control)
+    let s_mono = verifykit.VerifySample.new(
+        "giant_lower",
+        verifykit.DurationMs.from(750),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_stmts(201)
+    let d6 = wd_modern.diagnose_sample(s_mono)
+    assert len(d6) == 1 && d6[0].cause == verifykit.SlowCauseKind.MonolithicFunctionBody
+    assert d6[0].recommendation.contains(">200")
+    let s_200 = verifykit.VerifySample.new(
+        "exact_200",
+        verifykit.DurationMs.from(750),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    .with_stmts(200)
+    assert !diags_contain_cause(wd_modern.diagnose_sample(s_200), verifykit.SlowCauseKind.MonolithicFunctionBody)
+
+    // Cause 7: BudgetExhausted (sample reaches/exceeds soft budget)
+    let s_budget = verifykit.VerifySample.new(
+        "budget_hog",
+        verifykit.DurationMs.from(10000),
+        verifykit.SmtOutcome.SmtUnsat,
+    )
+    let d7 = wd_modern.diagnose_sample(s_budget)
+    assert len(d7) == 1 && d7[0].cause == verifykit.SlowCauseKind.BudgetExhausted
+
+    // Cause 8: WallClockNonDeterministic (`used_wall_timeout_only = true` with SMT timeout)
+    let s_wall = verifykit.VerifySample.new(
+        "flaky_timeout",
+        verifykit.DurationMs.from(600),
+        verifykit.SmtOutcome.SmtTimeout,
+    )
+    .with_smt(1, 64, false)
+    .with_wall_timeout_only(true)
+    let d8 = wd_modern.diagnose_sample(s_wall)
+    assert len(d8) == 1 && d8[0].cause == verifykit.SlowCauseKind.WallClockNonDeterministic
+    assert d8[0].recommendation.contains("--rlimit")
+    assert d8[0].suggested_flag == "--rlimit 2000000"
+
+    // Combined kitchen-sink sample triggers ALL 8 causes simultaneously
+    let s_all8 = verifykit.VerifySample.new(
+        "worst_case_unit",
+        verifykit.DurationMs.from(12000),
+        verifykit.SmtOutcome.SmtTimeout,
+    )
+    .with_stmts(320)
+    .with_loops(3, 2)
+    .with_smt(16, 128, true)
+    .with_wall_timeout_only(true)
+    let d_all = wd_old_z3.diagnose_sample(s_all8)
+    assert len(d_all) == 8
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.OldZ3Version)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.LoopPathExplosion)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.MissingLoopInvariant)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.WideBitvecNonlinear)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.UnbatchedPerAssertSmt)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.MonolithicFunctionBody)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.BudgetExhausted)
+    assert diags_contain_cause(d_all, verifykit.SlowCauseKind.WallClockNonDeterministic)
+}
+
+@test
+fn test_watchdog_top_n_sorting_determinism_and_format_report() {
+    let s_a = verifykit.VerifySample.new("alpha_tie", verifykit.DurationMs.from(500), verifykit.SmtOutcome.SmtUnsat)
+    let s_z = verifykit.VerifySample.new("zeta_tie", verifykit.DurationMs.from(500), verifykit.SmtOutcome.SmtUnsat)
+    let s_cost = verifykit.VerifySample.new(
+        "mid_timeout",
+        verifykit.DurationMs.from(500),
+        verifykit.SmtOutcome.SmtTimeout
+    )
+    .with_smt(10, 128, true)
+    .with_wall_timeout_only(true)
+    let s_slowest = verifykit.VerifySample.new(
+        "slowest_monolith",
+        verifykit.DurationMs.from(2400),
+        verifykit.SmtOutcome.SmtRlimit
+    )
+    .with_stmts(280)
+    .with_loops(3, 2)
+    .with_smt(12, 64, false)
+    let s_fast = verifykit.VerifySample.new("fast_leaf", verifykit.DurationMs.from(8), verifykit.SmtOutcome.SmtUnsat)
+
+    // Permutation 1: ascending / arbitrary order
+    var wd1 = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(3000),
+        verifykit.DurationMs.from(400),
+        verifykit.DurationMs.from(1000),
+        "Z3 version 4.8.12 - 64 bit",
+    )
+    .with_recommended_rlimit(verifykit.Rlimit.from(1500000))
+    discard wd1.record_sample(s_fast)
+    discard wd1.record_sample(s_z)
+    discard wd1.record_sample(s_a)
+    discard wd1.record_sample(s_cost)
+    discard wd1.record_sample(s_slowest)
+
+    // Permutation 2: reversed / shuffled order
+    var wd2 = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.from(3000),
+        verifykit.DurationMs.from(400),
+        verifykit.DurationMs.from(1000),
+        "Z3 version 4.8.12 - 64 bit",
+    )
+    .with_recommended_rlimit(verifykit.Rlimit.from(1500000))
+    discard wd2.record_sample(s_slowest)
+    discard wd2.record_sample(s_a)
+    discard wd2.record_sample(s_fast)
+    discard wd2.record_sample(s_cost)
+    discard wd2.record_sample(s_z)
+
+    // Both permutations MUST yield identical deterministic order:
+    //   1. slowest_monolith (2400ms)
+    //   2. mid_timeout      (500ms, higher cost_score due to timeout + 128-bit nonlinear BV)
+    //   3. alpha_tie        (500ms, same cost as zeta_tie -> lexicographically earlier)
+    //   4. zeta_tie         (500ms)
+    //   5. fast_leaf        (8ms)
+    let top1 = wd1.top_slow_samples(10)
+    let top2 = wd2.top_slow_samples(10)
+    assert len(top1) == 5 && len(top2) == 5
+    var i = 0
+    while i < 5 {
+        assert top1[i].unit_name == top2[i].unit_name
+        i += 1
+    }
+    assert top1[0].unit_name == "slowest_monolith"
+    assert top1[1].unit_name == "mid_timeout"
+    assert top1[2].unit_name == "alpha_tie"
+    assert top1[3].unit_name == "zeta_tie"
+    assert top1[4].unit_name == "fast_leaf"
+
+    // Limit truncation bounds (`limit = 0`, `limit = 2`)
+    assert len(wd1.top_slow_samples(0)) == 0
+    let top_two = wd1.top_slow_samples(2)
+    assert len(top_two) == 2
+    assert top_two[0].unit_name == "slowest_monolith"
+    assert top_two[1].unit_name == "mid_timeout"
+
+    // Aggregated causes determinism & exact report formatting
+    let causes1 = wd1.aggregate_causes()
+    let causes2 = wd2.aggregate_causes()
+    assert len(causes1) == len(causes2) && len(causes1) >= 6
+    var ci = 0
+    while ci < len(causes1) {
+        assert causes1[ci].cause == causes2[ci].cause
+        assert causes1[ci].count == causes2[ci].count
+        ci += 1
+    }
+
+    let rep = wd1.format_report()
+    assert rep == wd2.format_report()
+    assert rep.contains("=== Slow-Verify Watchdog Report ===")
+    assert rep.contains("Status: BUDGET_EXCEEDED")
+    assert rep.contains("Total: 3908ms / Budget: 3000ms")
+    assert rep.contains("Z3: 4.8.12 (LEGACY < 4.12")
+    assert rep.contains("1. slowest_monolith")
+    assert rep.contains("2. mid_timeout")
+    assert rep.contains("Root-Cause Recommendations:")
+    assert rep.contains("[old_z3_version]")
+    assert rep.contains("[wide_bitvec_nonlinear]")
+    assert rep.contains("[budget_exhausted]")
+    assert rep.contains("Suggested CLI Flags to Try Next:")
+    assert rep.contains("--solver taut-lean")
+    assert rep.contains("--rlimit 1500000")
+    assert rep.contains("--smt-batch-ub")
+    assert rep.contains("--profile-proofs")
+    assert rep.contains("--verify-budget-ms")
+
+    // Empty/clean watchdog report
+    let wd_empty = verifykit.SlowVerifyWatchdog.new(
+        verifykit.BudgetMs.unlimited(),
+        verifykit.DurationMs.from(500),
+        verifykit.DurationMs.from(5000),
+        "Z3 version 4.13.4 - 64 bit",
+    )
+    let empty_rep = wd_empty.format_report()
+    assert empty_rep.contains("Status: OK")
+    assert empty_rep.contains("Budget: unlimited")
+    assert empty_rep.contains("Z3: 4.13.4 (modern)")
+    assert empty_rep.contains("Top Slow Functions: (none)")
+    assert empty_rep.contains("Root-Cause Recommendations: none")
+}

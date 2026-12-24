@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 203 direct-exported obligations and all 59 metatheory theorems.
+// with exact independent inventories for all 260 direct-exported obligations and all 59 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -99,7 +99,7 @@ pub fn main() Int {
             "taut_obl_FixEngine_add_edit_for_file_frame",
         ],
     )
-    // `kova_sdk/tiered_jit.taut` exports all 91 `kova_sdk` obligations (including KBC v1 + atomic_cas + ELF32/stack_slot, nominal refinements, KIR, LibKovaLoadOptions, TargetArch, KbcTarget, and Tiered JIT kernels).
+    // `kova_sdk/tiered_jit.taut` exports all 102 `kova_sdk` obligations (including KBC v1 + atomic_cas + ELF32/stack_slot, KBC v1 decoder/disassembler wire enums & readers, nominal refinements, KIR, LibKovaLoadOptions, TargetArch, KbcTarget, and Tiered JIT kernels).
     cfg.add_prod_target_with_inventory(
         "kova_sdk/tiered_jit.taut",
         [
@@ -107,6 +107,14 @@ pub fn main() Int {
             "taut_obl_KbcDataKind_tag_ensures_0",
             "taut_obl_KbcRelocKind_tag_ensures_0",
             "taut_obl_KbcMemOrder_tag_ensures_0",
+            "taut_obl_KbcWireType_tag_ensures_0",
+            "taut_obl_KbcCallConv_tag_ensures_0",
+            "taut_obl_KbcIcmpPred_tag_ensures_0",
+            "taut_obl_KbcFcmpPred_tag_ensures_0",
+            "taut_obl_KbcMemScope_tag_ensures_0",
+            "taut_obl_KbcCabiFieldKind_tag_ensures_0",
+            "taut_obl_KbcOp_tag_ensures_0",
+            "taut_obl_KbcIntrin_tag_ensures_0",
             "taut_obl_KirType_tag_ensures_0",
             "taut_obl_KovaOptLevel_tag_ensures_0",
             "taut_obl_KovaTargetId_tag_ensures_0",
@@ -129,6 +137,9 @@ pub fn main() Int {
             "taut_obl_kbc_is_terminator_op_ensures_0",
             "taut_obl_kbc_is_valid_stack_align_ensures_0",
             "taut_obl_KbcMemOrder_wire_ord_ensures_0",
+            "taut_obl_KbcDecodedBlock_body_count_ensures_0",
+            "taut_obl_KbcReader_new_ensures_0",
+            "taut_obl_KbcReader_position_ensures_0",
             "taut_obl_KbcInst_is_terminator_ensures_0",
             "taut_obl_KbcStreamBuf_len_ensures_0",
             "taut_obl_kbc_pack_u16_pair_ensures_0",
@@ -200,6 +211,9 @@ pub fn main() Int {
         "verifykit/kernels.taut",
         [
             "taut_obl_LakeCheckStatus_tag_ensures_0",
+            "taut_obl_SmtOutcome_tag_ensures_0",
+            "taut_obl_SlowCauseKind_tag_ensures_0",
+            "taut_obl_WatchdogStatus_tag_ensures_0",
             "taut_obl_verifykit_sha256_hex_len_valid_ensures_0",
             "taut_obl_verifykit_receipt_layers_nonneg_ensures_0",
             "taut_obl_verifykit_receipt_has_evidence_ensures_0",
@@ -230,6 +244,49 @@ pub fn main() Int {
             "taut_obl_VerificationReceipt_add_trust_boundary_ensures_0",
             "taut_obl_VerificationReceipt_has_evidence_ensures_0",
             "taut_obl_VerificationReceipt_is_clean_ensures_0",
+            "taut_obl_DurationMs_zero_ensures_0",
+            "taut_obl_DurationMs_zero_ret_refinement",
+            "taut_obl_DurationMs_ms_ensures_0",
+            "taut_obl_DurationMs_saturating_add_ensures_0",
+            "taut_obl_DurationMs_saturating_add_ret_refinement",
+            "taut_obl_BudgetMs_unlimited_ensures_0",
+            "taut_obl_BudgetMs_unlimited_ret_refinement",
+            "taut_obl_BudgetMs_ms_ensures_0",
+            "taut_obl_BudgetMs_is_limited_ensures_0",
+            "taut_obl_Rlimit_unlimited_ensures_0",
+            "taut_obl_Rlimit_unlimited_ret_refinement",
+            "taut_obl_Rlimit_default_recommended_ensures_0",
+            "taut_obl_Rlimit_default_recommended_ret_refinement",
+            "taut_obl_Rlimit_value_ensures_0",
+            "taut_obl_Rlimit_is_bounded_ensures_0",
+            "taut_obl_QueryCostScore_zero_ensures_0",
+            "taut_obl_QueryCostScore_zero_ret_refinement",
+            "taut_obl_QueryCostScore_score_ensures_0",
+            "taut_obl_SmtOutcome_cost_penalty_ensures_0",
+            "taut_obl_SlowCauseKind_index_ensures_0",
+            "taut_obl_SlowCauseKind_severity_weight_ensures_0",
+            "taut_obl_ascii_lower_byte_ensures_0",
+            "taut_obl_Z3Version_is_legacy_slow_ensures_0",
+            "taut_obl_Z3Version_is_at_least_ensures_0",
+            "taut_obl_clamp_nonneg_ensures_0",
+            "taut_obl_VerifySample_new_ensures_0",
+            "taut_obl_VerifySample_with_stmts_ensures_0",
+            "taut_obl_VerifySample_with_loops_ensures_0",
+            "taut_obl_VerifySample_with_smt_ensures_0",
+            "taut_obl_VerifySample_with_wall_timeout_only_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_with_recommended_rlimit_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_is_budget_exceeded_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_should_emit_heartbeat_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_record_heartbeat_inv",
+            "taut_obl_SlowVerifyWatchdog_record_heartbeat_frame",
+            "taut_obl_SlowVerifyWatchdog_record_heartbeat_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_poll_heartbeat_inv",
+            "taut_obl_SlowVerifyWatchdog_poll_heartbeat_frame",
+            "taut_obl_SlowVerifyWatchdog_poll_heartbeat_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_record_sample_inv",
+            "taut_obl_SlowVerifyWatchdog_record_sample_frame",
+            "taut_obl_SlowVerifyWatchdog_record_sample_ensures_0",
+            "taut_obl_SlowVerifyWatchdog_clamp_top_limit_ensures_0",
         ],
     )
     cfg.add_metatheory_file("proofs/lean4/TautKitMetatheory.lean")
@@ -298,7 +355,7 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 203
+    cfg.min_exported_obligations = 260
     cfg.min_metatheory_thms = 59
     cfg.require_all_declared_theorems = true
 

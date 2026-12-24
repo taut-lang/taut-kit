@@ -1,0 +1,1362 @@
+// kova_sdk/kbc_disasm.taut — Canonical Pure-Taut `.kbc` v1 -> Kova KIR v0.1 Text Disassembler.
+//
+// Layer-0 pure module (zero `std.os.*` imports) re-exported identically by `kova_sdk` and
+// `kova_kbc` (`pub import kova_sdk.*`). Eliminates duplicate text KIR emitters across `carve`,
+// `gantry`, `pivot`, and `wasmvm` by serving `--emit-kir` directly from canonical binary `.kbc` v1
+// bytes:
+//   - Decodes and validates the full `.kbc` v1 wire stream via `KbcDecodedModule.decode`.
+//   - Fails closed (`Err(...)`) on bad magic/version/flags, truncated buffers, unknown opcodes or
+//     types, invalid predicates/orderings/intrinsics, out-of-bounds value/block/const/pool/symbol
+//     indices, edge-argument arity mismatches, or trailing garbage (zero panics).
+//   - Produces deterministic Kova KIR v0.1 text verified directly against `kova check` / `LibKova.verify_kir`.
+
+import std.text
+
+/// Pure, fail-closed `.kbc` v1 binary-to-KIR v0.1 text disassembler.
+pub record KbcDisasm {
+    pub deterministic_vregs Bool
+}
+
+pure fn disasm_hex_nibble(n Int) Text {
+    let d = n & 15
+    match d {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3", 4 => "4", 5 => "5", 6 => "6", 7 => "7"
+        8 => "8", 9 => "9", 10 => "a", 11 => "b", 12 => "c", 13 => "d", 14 => "e", _ => "f"
+    }
+}
+
+pure fn disasm_push_escaped_bytes(tb text.TextBuilder, raw Bytes) {
+    tb.push("\"")
+    let n = len(raw)
+    var i = 0
+    while i < n
+        invariant i >= 0 && i <= n
+    {
+        let b = raw[i].as(Int)
+        if b == 10 {
+            tb.push("\\n")
+        } else if b == 13 {
+            tb.push("\\r")
+        } else if b == 9 {
+            tb.push("\\t")
+        } else if b == 34 {
+            tb.push("\\\"")
+        } else if b == 92 {
+            tb.push("\\\\")
+        } else if b >= 32 && b <= 126 {
+            tb.push_byte(b)
+        } else {
+            tb.push("\\x")
+            tb.push(disasm_hex_nibble(b >> 4))
+            tb.push(disasm_hex_nibble(b))
+        }
+        i += 1
+    }
+    tb.push("\"")
+}
+
+pure fn disasm_push_flags(tb text.TextBuilder, flags Int) {
+    if (flags & K_FLAG_WRAP) != 0 { tb.push(".wrap") }
+    if (flags & K_FLAG_NSW) != 0 { tb.push(".nsw") }
+    if (flags & K_FLAG_NUW) != 0 { tb.push(".nuw") }
+    if (flags & K_FLAG_OVF) != 0 { tb.push(".ovf") }
+    if (flags & K_FLAG_HOT) != 0 { tb.push(".hot") }
+    if (flags & K_FLAG_COLD) != 0 { tb.push(".cold") }
+    if (flags & K_FLAG_NOESCAPE) != 0 { tb.push(".noescape") }
+    if (flags & K_FLAG_VOLATILE) != 0 { tb.push(".volatile") }
+    if (flags & K_FLAG_NOALIAS) != 0 { tb.push(".noalias") }
+    if (flags & K_FLAG_READONLY) != 0 { tb.push(".readonly") }
+    if (flags & K_FLAG_INVARIANT) != 0 { tb.push(".invariant") }
+    if (flags & K_FLAG_FAST_FP) != 0 { tb.push(".fast") }
+    if (flags & K_FLAG_CONTRACT) != 0 { tb.push(".contract") }
+    if (flags & K_FLAG_PRECOND) != 0 { tb.push(".precond") }
+}
+
+pure fn disasm_check_val_ref(f KbcDecodedFunc, cur_idx Int, vid Int, ctx Text) Result[KbcWireType, Text] {
+    if vid == cur_idx {
+        return Err(f"self-referential SSA register %v{vid} in {ctx}")
+    }
+    if vid < 0 || vid >= len(f.insts) {
+        return Err(f"out-of-bounds SSA register %v{vid} (insts={len(f.insts)}) in {ctx}")
+    }
+    let def_ty = f.insts[vid].ty
+    if def_ty.is_void() {
+        return Err(f"void SSA register %v{vid} referenced as value in {ctx}")
+    }
+    Ok(def_ty)
+}
+
+pure fn disasm_pool_at(f KbcDecodedFunc, idx Int, ctx Text) Result[Int, Text] {
+    if idx < 0 || idx >= len(f.arg_pool) {
+        return Err(f"arg_pool index {idx} out of bounds (len={len(f.arg_pool)}) in {ctx}")
+    }
+    Ok(f.arg_pool[idx])
+}
+
+pure fn disasm_push_arg_list(
+    tb text.TextBuilder,
+    f KbcDecodedFunc,
+    cur_idx Int,
+    start Int,
+    count Int,
+    ctx Text,
+) Result[Bool, Text]
+    ensures match result {
+    Ok(_) => start >= 0 && count >= 0
+    Err(_) => true
+}
+{
+    if start < 0 || start > 1000000000 || count < 0 || count > 1000000 || start + count > len(f.arg_pool) {
+        return Err(f"arg_pool slice [{start}..+{count}] out of bounds (len={len(f.arg_pool)}) in {ctx}")
+    }
+    var i = 0
+    while i < count
+        invariant i >= 0 && i <= count
+    {
+        if i > 0 { tb.push(", ") }
+        let v = disasm_pool_at(f, start + i, ctx)?
+        discard disasm_check_val_ref(f, cur_idx, v, ctx)?
+        tb.push("%v")
+        tb.push(Text.from_int(v))
+        i += 1
+    }
+    Ok(true)
+}
+
+pure fn disasm_check_block_target(
+    f KbcDecodedFunc,
+    target_bb Int,
+    arg_count Int,
+    ctx Text,
+) Result[Bool, Text]
+    ensures match result {
+    Ok(_) => target_bb >= 0 && target_bb < len(f.blocks)
+    Err(_) => true
+}
+{
+    if target_bb < 0 || target_bb >= len(f.blocks) {
+        return Err(f"out-of-bounds target block bb{target_bb} (blocks={len(f.blocks)}) in {ctx}")
+    }
+    let expected = f.blocks[target_bb].param_count
+    if arg_count != expected {
+        return Err(f"target block bb{target_bb} expects {expected} block arg(s), got {arg_count} in {ctx}")
+    }
+    Ok(true)
+}
+
+pure fn disasm_push_param_attr(tb text.TextBuilder, m KbcDecodedModule, pa Int, ctx Text) Result[Bool, Text] {
+    if (pa & K_PATTR_NOALIAS) != 0 { tb.push("noalias ") }
+    if (pa & K_PATTR_HAS_CTX) != 0 {
+        let slot = (pa >> K_PATTR_CTX_SHIFT) & 3
+        tb.push("ctx(")
+        tb.push(Text.from_int(slot))
+        tb.push(") ")
+    }
+    if (pa & K_PATTR_BYVAL) != 0 {
+        let sz = (pa >> K_PATTR_BYVAL_SHIFT) & 65535
+        if sz < 1 { return Err(f"invalid byval(0) parameter attribute in {ctx}") }
+        tb.push("byval(")
+        tb.push(Text.from_int(sz))
+        tb.push(") ")
+    }
+    if (pa & K_PATTR_SRET) != 0 { tb.push("sret ") }
+    if (pa & K_PATTR_CABI_VAL) != 0 {
+        let sid = (pa >> K_PATTR_CABI_SHIFT) & 65535
+        if sid < 0 || sid >= len(m.cabi_structs) {
+            return Err(f"cabi(@{sid}) struct index out of bounds in {ctx}")
+        }
+        tb.push("cabi(@")
+        tb.push(m.cabi_structs[sid].name)
+        tb.push(") ")
+    }
+    if (pa & K_PATTR_CABI_RET) != 0 {
+        let sid = (pa >> K_PATTR_CABI_SHIFT) & 65535
+        if sid < 0 || sid >= len(m.cabi_structs) {
+            return Err(f"cabi_ret(@{sid}) struct index out of bounds in {ctx}")
+        }
+        tb.push("cabi_ret(@")
+        tb.push(m.cabi_structs[sid].name)
+        tb.push(") ")
+    }
+    Ok(true)
+}
+
+pure fn disasm_push_dbg_vars(tb text.TextBuilder, f KbcDecodedFunc, val_id Int) {
+    var i = 0
+    while i < len(f.dbg_vars)
+        invariant i >= 0 && i <= len(f.dbg_vars)
+    {
+        let dv = f.dbg_vars[i]
+        if dv.val_id == val_id {
+            tb.push("    dbg.var ")
+            disasm_push_escaped_bytes(tb, dv.name.to_bytes())
+            tb.push(" ")
+            tb.push(dv.ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(val_id))
+            if dv.is_param { tb.push(" param") }
+            if dv.line > 0 {
+                tb.push(" line ")
+                tb.push(Text.from_int(dv.line))
+            }
+            tb.push("\n")
+        }
+        i += 1
+    }
+}
+
+pure fn disasm_push_relocs(tb text.TextBuilder, db KbcDecodedDataBlob) Result[Bool, Text]
+    ensures match result {
+    Ok(_) => len(db.relocs) >= 0
+    Err(_) => true
+}
+{
+    let n = len(db.relocs)
+    let blen = len(db.bytes)
+    var ri = 0
+    while ri < n
+        invariant ri >= 0 && ri <= n
+    {
+        let dr = db.relocs[ri]
+        let rw = dr.kind.width_bytes()
+        if db.kind == KbcDataKind.Bss {
+            return Err(f"BSS data blob `@{db.name}` cannot carry relocations")
+        }
+        if dr.offset < 0 || rw > blen || dr.offset > blen - rw {
+            return Err(
+                f"data relocation #{ri} offset {dr.offset} (width {rw}) exceeds blob `@{db.name}` length {blen}"
+            )
+        }
+        match dr.kind {
+            .Rel32 => {
+                tb.push(", reloc.rel32 ")
+                tb.push(Text.from_int(dr.offset))
+                tb.push(" @")
+                tb.push(dr.target_sym)
+                let bsym = if dr.base_sym.len() > 0 { dr.base_sym } else { db.name }
+                tb.push(" @")
+                tb.push(bsym)
+                if dr.addend != 0 {
+                    tb.push(" ")
+                    tb.push(Text.from_int(dr.addend))
+                }
+            }
+            .Abs64 => {
+                tb.push(", reloc ")
+                tb.push(Text.from_int(dr.offset))
+                tb.push(" @")
+                tb.push(dr.target_sym)
+                if dr.addend != 0 {
+                    tb.push(" ")
+                    tb.push(Text.from_int(dr.addend))
+                }
+            }
+        }
+        ri += 1
+    }
+    Ok(true)
+}
+
+pure fn disasm_binop_inst(
+    tb text.TextBuilder,
+    mnemonic Text,
+    f KbcDecodedFunc,
+    idx Int,
+    flags Int,
+    ty KbcWireType,
+    a0 Int,
+    a1 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    if ty.is_void() { return Err(f"binary op `{mnemonic}` cannot have void result type in {ctx}") }
+    discard disasm_check_val_ref(f, idx, a0, ctx)?
+    discard disasm_check_val_ref(f, idx, a1, ctx)?
+    tb.push(mnemonic)
+    disasm_push_flags(tb, flags)
+    tb.push(".")
+    tb.push(ty.kir_name())
+    tb.push(" %v")
+    tb.push(Text.from_int(a0))
+    tb.push(", %v")
+    tb.push(Text.from_int(a1))
+    Ok(true)
+}
+
+pure fn disasm_unary_cast_inst(
+    tb text.TextBuilder,
+    mnemonic Text,
+    f KbcDecodedFunc,
+    idx Int,
+    ty KbcWireType,
+    a0 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    if ty.is_void() { return Err(f"unary op `{mnemonic}` cannot have void result type in {ctx}") }
+    discard disasm_check_val_ref(f, idx, a0, ctx)?
+    tb.push(mnemonic)
+    tb.push(".")
+    tb.push(ty.kir_name())
+    tb.push(" %v")
+    tb.push(Text.from_int(a0))
+    Ok(true)
+}
+
+pure fn disasm_atomic_rmw_inst(
+    tb text.TextBuilder,
+    mnemonic Text,
+    f KbcDecodedFunc,
+    idx Int,
+    ty KbcWireType,
+    extra Int,
+    a0 Int,
+    a1 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    let ord = match KbcMemOrder.from_int(extra) {
+        Some(o) => o
+        None => { return Err(f"invalid atomic memory order {extra} in {ctx}") }
+    }
+    if !ty.is_atomic_cas_ty() { return Err(f"invalid atomic type `{ty.kir_name()}` in {ctx}") }
+    discard disasm_check_val_ref(f, idx, a0, ctx)?
+    discard disasm_check_val_ref(f, idx, a1, ctx)?
+    tb.push(mnemonic)
+    tb.push(".")
+    tb.push(ord.label())
+    tb.push(".")
+    tb.push(ty.kir_name())
+    tb.push(" %v")
+    tb.push(Text.from_int(a0))
+    tb.push(", %v")
+    tb.push(Text.from_int(a1))
+    Ok(true)
+}
+
+pure fn disasm_invoke_edges(
+    tb text.TextBuilder,
+    f KbcDecodedFunc,
+    idx Int,
+    dp Int,
+    ctx Text,
+) Result[Bool, Text] {
+    if dp < 0 || dp > 1000000000 {
+        return Err(f"invoke edge descriptor offset {dp} out of range in {ctx}")
+    }
+    let nbb = disasm_pool_at(f, dp, ctx)?
+    let nst = disasm_pool_at(f, dp + 1, ctx)?
+    let ncn = disasm_pool_at(f, dp + 2, ctx)?
+    let ubb = disasm_pool_at(f, dp + 3, ctx)?
+    let ust = disasm_pool_at(f, dp + 4, ctx)?
+    let ucn = disasm_pool_at(f, dp + 5, ctx)?
+    discard disasm_check_block_target(f, nbb, ncn, ctx)?
+    discard disasm_check_block_target(f, ubb, ucn, ctx)?
+    tb.push(" to bb")
+    tb.push(Text.from_int(nbb))
+    tb.push("(")
+    discard disasm_push_arg_list(tb, f, idx, nst, ncn, ctx)?
+    tb.push(") unwind bb")
+    tb.push(Text.from_int(ubb))
+    tb.push("(")
+    discard disasm_push_arg_list(tb, f, idx, ust, ucn, ctx)?
+    tb.push(")")
+    Ok(true)
+}
+
+pure fn disasm_switch_inst(
+    tb text.TextBuilder,
+    f KbcDecodedFunc,
+    idx Int,
+    flags Int,
+    extra Int,
+    a0 Int,
+    a1 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    if extra < 0 || extra > 65535 || a1 < 0 || a1 > 1000000000 {
+        return Err(f"switch table bounds invalid (cases={extra}, pool={a1}) in {ctx}")
+    }
+    discard disasm_check_val_ref(f, idx, a0, ctx)?
+    let def_bb = disasm_pool_at(f, a1, ctx)?
+    discard disasm_check_block_target(f, def_bb, 0, ctx)?
+    tb.push("switch %v")
+    tb.push(Text.from_int(a0))
+    tb.push(", bb")
+    tb.push(Text.from_int(def_bb))
+    tb.push("(), [")
+    let use_const = (flags & K_FLAG_SW_CONST_KEYS) != 0
+    var si = 0
+    while si < extra
+        invariant si >= 0 && si <= extra
+    {
+        if si > 0 { tb.push(", ") }
+        let raw_k = disasm_pool_at(f, a1 + 1 + si * 2, ctx)?
+        let key_val = if use_const {
+            if raw_k < 0 || raw_k >= len(f.consts) {
+                return Err(f"switch const key index {raw_k} out of bounds in {ctx}")
+            }
+            f.consts[raw_k]
+        } else {
+            raw_k
+        }
+        let cbb = disasm_pool_at(f, a1 + 2 + si * 2, ctx)?
+        discard disasm_check_block_target(f, cbb, 0, ctx)?
+        tb.push(Text.from_int(key_val))
+        tb.push(" => bb")
+        tb.push(Text.from_int(cbb))
+        tb.push("()")
+        si += 1
+    }
+    tb.push("]")
+    Ok(true)
+}
+
+pure fn disasm_intrin_inst(
+    tb text.TextBuilder,
+    f KbcDecodedFunc,
+    idx Int,
+    flags Int,
+    ty KbcWireType,
+    extra Int,
+    a0 Int,
+    a1 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    let intr = match KbcIntrin.from_int(extra) {
+        Some(k) => k
+        None => { return Err(f"unknown .kbc intrinsic id {extra} in {ctx}") }
+    }
+    tb.push("intrin.")
+    tb.push(intr.kir_name())
+    disasm_push_flags(tb, flags)
+    if !ty.is_void() {
+        tb.push(".")
+        tb.push(ty.kir_name())
+    }
+    match intr.pinned_get_slot() {
+        Some(slot) => {
+            if a1 != 0 { return Err(f"intrin.pinned_get expects 0 pool args, got {a1} in {ctx}") }
+            tb.push(" ")
+            tb.push(Text.from_int(slot))
+            return Ok(true)
+        }
+        None => {}
+    }
+    match intr.pinned_set_slot() {
+        Some(slot) => {
+            if a1 != 1 { return Err(f"intrin.pinned_set expects 1 pool arg, got {a1} in {ctx}") }
+            let v = disasm_pool_at(f, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, v, ctx)?
+            tb.push(" ")
+            tb.push(Text.from_int(slot))
+            tb.push(", %v")
+            tb.push(Text.from_int(v))
+            return Ok(true)
+        }
+        None => {}
+    }
+    if a1 > 0 {
+        tb.push(" ")
+        discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+    }
+    Ok(true)
+}
+
+pure fn disasm_target_op_inst(
+    tb text.TextBuilder,
+    m KbcDecodedModule,
+    f KbcDecodedFunc,
+    idx Int,
+    flags Int,
+    ty KbcWireType,
+    extra Int,
+    a0 Int,
+    a1 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    if extra < 0 || extra >= len(m.target_op_names) {
+        return Err(f"out-of-bounds target_op index {extra} (table={len(m.target_op_names)}) in {ctx}")
+    }
+    let tnm = m.target_op_names[extra]
+    if tnm.starts_with("asm:") {
+        tb.push("inline_asm")
+        if !ty.is_void() {
+            tb.push(".")
+            tb.push(ty.kir_name())
+        }
+        tb.push(" \"")
+        tb.push(tnm[4..len(tnm)])
+        tb.push("\"(")
+        discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+        tb.push(")")
+        let cm = (flags & K_FLAG_ASM_CLOBBER_MEM) != 0
+        let cc = (flags & K_FLAG_ASM_CLOBBER_CC) != 0
+        if cm || cc {
+            tb.push(" clobbers(")
+            if cm { tb.push("mem") }
+            if cm && cc { tb.push(", ") }
+            if cc { tb.push("cc") }
+            tb.push(")")
+        }
+    } else {
+        tb.push("target_op")
+        disasm_push_flags(tb, flags)
+        if !ty.is_void() {
+            tb.push(".")
+            tb.push(ty.kir_name())
+        }
+        tb.push(" \"")
+        tb.push(tnm)
+        tb.push("\"(")
+        discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+        tb.push(")")
+    }
+    Ok(true)
+}
+
+pure fn disasm_landingpad_inst(
+    tb text.TextBuilder,
+    f KbcDecodedFunc,
+    flags Int,
+    ty KbcWireType,
+    extra Int,
+    a0 Int,
+    a1 Int,
+    ctx Text,
+) Result[Bool, Text] {
+    if ty.is_void() { return Err(f"landingpad cannot have void type in {ctx}") }
+    if extra == 1 {
+        tb.push("landingpad_sel.")
+    } else if extra == 0 {
+        tb.push(if (flags & K_LPAD_CLEANUP) != 0 { "landingpad.cleanup." } else { "landingpad." })
+    } else {
+        return Err(f"invalid landingpad extra selector {extra} in {ctx}")
+    }
+    tb.push(ty.kir_name())
+    if extra == 0 && a1 > 0 {
+        if a0 < 0 || a0 > 1000000000 || a1 > 1000000 || a0 + a1 > len(f.eh_clause_pool) {
+            return Err(f"landingpad eh_clause_pool slice [{a0}..+{a1}] out of bounds in {ctx}")
+        }
+        var ci = 0
+        while ci < a1
+            invariant ci >= 0 && ci <= a1
+        {
+            tb.push(if ci == 0 { " catch " } else { ", catch " })
+            let cidx = a0 + ci
+            if cidx < 0 || cidx >= len(f.eh_clause_pool) {
+                return Err(f"landingpad clause index {cidx} out of bounds in {ctx}")
+            }
+            let tid = f.eh_clause_pool[cidx]
+            if tid == 0 {
+                tb.push("null")
+            } else if tid > 0 && tid <= len(f.eh_type_syms) {
+                tb.push("@")
+                tb.push(f.eh_type_syms[tid - 1])
+            } else {
+                return Err(f"landingpad eh_type_syms index {tid} out of bounds in {ctx}")
+            }
+            ci += 1
+        }
+    }
+    Ok(true)
+}
+
+pure fn disasm_instruction(
+    tb text.TextBuilder,
+    m KbcDecodedModule,
+    f KbcDecodedFunc,
+    idx Int,
+    inst KbcDecodedInst,
+) Result[Bool, Text] {
+    let flags = inst.flags
+    let ty = inst.ty
+    let extra = inst.extra
+    let a0 = inst.arg0
+    let a1 = inst.arg1
+    let ctx = f"`@{f.name}`:%v{idx}"
+
+    tb.push("    ")
+    if !ty.is_void() {
+        tb.push("%v")
+        tb.push(Text.from_int(idx))
+        tb.push(" = ")
+    }
+
+    match inst.op.binop_mnemonic() {
+        Some(mn) => {
+            discard disasm_binop_inst(tb, mn, f, idx, flags, ty, a0, a1, ctx)?
+            tb.push("\n")
+            return Ok(true)
+        }
+        None => {}
+    }
+    match inst.op.unary_cast_mnemonic() {
+        Some(mn) => {
+            discard disasm_unary_cast_inst(tb, mn, f, idx, ty, a0, ctx)?
+            tb.push("\n")
+            return Ok(true)
+        }
+        None => {}
+    }
+
+    match inst.op {
+        .Add | .Sub | .Mul | .Sdiv | .Udiv | .Srem | .Urem | .And | .Or | .Xor | .Shl | .Lshr | .Ashr
+            | .Fadd | .Fsub | .Fmul | .Fdiv | .Freeze | .Fneg | .Zext | .Sext | .Trunc
+            | .Sitofp | .Uitofp | .Fptosi | .Fptoui | .Fext | .Ftrunc | .Bitcast => {}
+        .Param => { return Err(f"unexpected OP_PARAM in block body at {ctx}") }
+        .ConstInt | .ConstFloat => {
+            if ty.is_void() { return Err(f"const instruction cannot have void type in {ctx}") }
+            if a0 < 0 || a0 >= len(f.consts) {
+                return Err(f"out-of-bounds const pool index {a0} (consts={len(f.consts)}) in {ctx}")
+            }
+            tb.push("const.")
+            tb.push(ty.kir_name())
+            tb.push(" ")
+            tb.push(Text.from_int(f.consts[a0]))
+        }
+        .Poison => {
+            if ty.is_void() { return Err(f"poison cannot have void type in {ctx}") }
+            tb.push("poison.")
+            tb.push(ty.kir_name())
+        }
+        .Neg => {
+            if ty.is_void() { return Err(f"neg cannot have void type in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("neg")
+            disasm_push_flags(tb, flags)
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+        }
+        .Icmp => {
+            let pred = match KbcIcmpPred.from_int(extra) {
+                Some(p) => p
+                None => { return Err(f"unknown icmp predicate {extra} in {ctx}") }
+            }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("icmp.")
+            tb.push(pred.kir_name())
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .Fcmp => {
+            let pred = match KbcFcmpPred.from_int(extra) {
+                Some(p) => p
+                None => { return Err(f"unknown fcmp predicate {extra} in {ctx}") }
+            }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("fcmp.")
+            tb.push(pred.kir_name())
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .Select => {
+            if ty.is_void() || a1 != 3 {
+                return Err(f"select requires non-void type and 3 operands (got {a1}) in {ctx}")
+            }
+            tb.push("select.")
+            tb.push(ty.kir_name())
+            tb.push(" ")
+            discard disasm_push_arg_list(tb, f, idx, a0, 3, ctx)?
+        }
+        .StackSlot => {
+            if a0 <= 0 || a1 <= 0 { return Err(f"invalid stack_slot size={a0}, align={a1} in {ctx}") }
+            tb.push("stack_slot")
+            disasm_push_flags(tb, flags)
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" ")
+            tb.push(Text.from_int(a0))
+            tb.push(", align ")
+            tb.push(Text.from_int(a1))
+        }
+        .PtrAdd => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("ptr_add.")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .Load => {
+            if ty.is_void() { return Err(f"load cannot have void result type in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("load")
+            disasm_push_flags(tb, flags)
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", align ")
+            tb.push(Text.from_int(extra))
+        }
+        .Store => {
+            if !ty.is_void() { return Err(f"store must have void type in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("store")
+            disasm_push_flags(tb, flags)
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+            tb.push(", align ")
+            tb.push(Text.from_int(extra))
+        }
+        .Barrier => {
+            let sc = match KbcMemScope.from_int(extra) {
+                Some(s) => s
+                None => { return Err(f"unknown barrier scope {extra} in {ctx}") }
+            }
+            tb.push("barrier.")
+            tb.push(sc.kir_name())
+        }
+        .SymAddr => {
+            tb.push("sym_addr.")
+            tb.push(ty.kir_name())
+            tb.push(" @")
+            if a0 == 1 {
+                if extra < 0 || extra >= len(m.funcs) {
+                    return Err(f"sym_addr function index {extra} out of bounds in {ctx}")
+                }
+                tb.push(m.funcs[extra].name)
+            } else if a0 == 0 {
+                if extra < 0 || extra >= len(m.data_blobs) {
+                    return Err(f"sym_addr data blob index {extra} out of bounds in {ctx}")
+                }
+                tb.push(m.data_blobs[extra].name)
+            } else {
+                return Err(f"invalid sym_addr kind {a0} in {ctx}")
+            }
+        }
+        .Call => {
+            if extra < 0 || extra >= len(m.funcs) {
+                return Err(f"call callee index {extra} out of bounds (funcs={len(m.funcs)}) in {ctx}")
+            }
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 && a1 < 1 {
+                return Err(f"call.swiftself requires at least 1 argument in {ctx}")
+            }
+            tb.push("call")
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 { tb.push(".swiftself") }
+            disasm_push_flags(tb, flags & (~K_FLAG_CALL_SWIFTSELF))
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" @")
+            tb.push(m.funcs[extra].name)
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+            tb.push(")")
+        }
+        .RetVal => {
+            if ty.is_void() { return Err(f"ret_val cannot have void type in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("ret_val.")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", ")
+            tb.push(Text.from_int(extra))
+        }
+        .CallIndirect => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 && extra < 1 {
+                return Err(f"call_indirect.swiftself requires at least 1 argument in {ctx}")
+            }
+            tb.push("call_indirect")
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 { tb.push(".swiftself") }
+            if (flags & K_FLAG_CALL_CABI) != 0 { tb.push(".cabi") }
+            if (flags & K_FLAG_CALL_SRET) != 0 { tb.push(".sret") }
+            if (flags & K_FLAG_READONLY) != 0 { tb.push(".readonly") }
+            tb.push(".")
+            tb.push(ty.kir_name())
+            if (flags & K_FLAG_CALL_CABI) != 0 {
+                if a1 < 0 || a1 > 1000000000 {
+                    return Err(f"call_indirect.cabi pool start {a1} out of range in {ctx}")
+                }
+                let sig_id = disasm_pool_at(f, a1 + extra, ctx)?
+                if sig_id < 0 || sig_id >= len(m.cabi_sigs) {
+                    return Err(f"call_indirect.cabi sig index {sig_id} out of bounds in {ctx}")
+                }
+                tb.push(" @")
+                tb.push(m.cabi_sigs[sig_id].name)
+            }
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a1, extra, ctx)?
+            tb.push(")")
+        }
+        .Jmp => {
+            discard disasm_check_block_target(f, extra, a1, ctx)?
+            tb.push("jmp bb")
+            tb.push(Text.from_int(extra))
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+            tb.push(")")
+        }
+        .Br => {
+            if a1 < 0 || a1 > 1000000000 {
+                return Err(f"branch descriptor offset {a1} out of range in {ctx}")
+            }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            let tbb = disasm_pool_at(f, a1, ctx)?
+            let tst = disasm_pool_at(f, a1 + 1, ctx)?
+            let tcn = disasm_pool_at(f, a1 + 2, ctx)?
+            let fbb = disasm_pool_at(f, a1 + 3, ctx)?
+            let fst = disasm_pool_at(f, a1 + 4, ctx)?
+            let fcn = disasm_pool_at(f, a1 + 5, ctx)?
+            discard disasm_check_block_target(f, tbb, tcn, ctx)?
+            discard disasm_check_block_target(f, fbb, fcn, ctx)?
+            tb.push("br")
+            disasm_push_flags(tb, flags)
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", bb")
+            tb.push(Text.from_int(tbb))
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, tst, tcn, ctx)?
+            tb.push("), bb")
+            tb.push(Text.from_int(fbb))
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, fst, fcn, ctx)?
+            tb.push(")")
+        }
+        .Switch => { discard disasm_switch_inst(tb, f, idx, flags, extra, a0, a1, ctx)? }
+        .Tailcall => {
+            if extra < 0 || extra >= len(m.funcs) {
+                return Err(f"tailcall callee index {extra} out of bounds in {ctx}")
+            }
+            tb.push("tailcall @")
+            tb.push(m.funcs[extra].name)
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+            tb.push(")")
+        }
+        .TailcallIndirect => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("tailcall_indirect %v")
+            tb.push(Text.from_int(a0))
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a1, extra, ctx)?
+            tb.push(")")
+        }
+        .Ret => {
+            tb.push("ret")
+            if a1 > 0 {
+                tb.push(" ")
+                discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+            } else if a1 < 0 {
+                return Err(f"negative ret value count {a1} in {ctx}")
+            }
+        }
+        .Trap => {
+            tb.push("trap ")
+            tb.push(Text.from_int(a0))
+        }
+        .Unreachable => { tb.push("unreachable") }
+        .Invoke => {
+            if extra < 0 || extra >= len(m.funcs) {
+                return Err(f"invoke callee index {extra} out of bounds in {ctx}")
+            }
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 && a1 < 1 {
+                return Err(f"invoke.swiftself requires at least 1 argument in {ctx}")
+            }
+            if a0 < 0 || a0 > 1000000000 || a1 < 0 || a1 > 1000000 {
+                return Err(f"invoke arg slice [{a0}..+{a1}] out of range in {ctx}")
+            }
+            tb.push("invoke")
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 { tb.push(".swiftself") }
+            disasm_push_flags(tb, flags & (~K_FLAG_CALL_SWIFTSELF))
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" @")
+            tb.push(m.funcs[extra].name)
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a0, a1, ctx)?
+            tb.push(")")
+            discard disasm_invoke_edges(tb, f, idx, a0 + a1, ctx)?
+        }
+        .InvokeIndirect => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 && extra < 1 {
+                return Err(f"invoke_indirect.swiftself requires at least 1 argument in {ctx}")
+            }
+            if a1 < 0 || a1 > 1000000000 {
+                return Err(f"invoke_indirect arg pool start {a1} out of range in {ctx}")
+            }
+            tb.push("invoke_indirect")
+            if (flags & K_FLAG_CALL_SWIFTSELF) != 0 { tb.push(".swiftself") }
+            if (flags & K_FLAG_READONLY) != 0 { tb.push(".readonly") }
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push("(")
+            discard disasm_push_arg_list(tb, f, idx, a1, extra, ctx)?
+            tb.push(")")
+            discard disasm_invoke_edges(tb, f, idx, a1 + extra, ctx)?
+        }
+        .V128SplatI32 => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("v128.splat.i32 %v")
+            tb.push(Text.from_int(a0))
+        }
+        .V128AddI32 => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("v128.add.i32 %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .V128MulI32 => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("v128.mul.i32 %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .V128AddF32 => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            discard disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("v128.add.f32 %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .V128ExtractI32 => {
+            if extra < 0 || extra > 3 { return Err(f"v128.extract.i32 lane {extra} outside 0..=3 in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("v128.extract.i32 %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", ")
+            tb.push(Text.from_int(extra))
+        }
+        .AtomicLoad => {
+            let ord = match KbcMemOrder.from_int(extra) {
+                Some(o) => o
+                None => { return Err(f"invalid atomic_load memory order {extra} in {ctx}") }
+            }
+            if !ty.is_atomic_cas_ty() { return Err(f"invalid atomic_load type `{ty.kir_name()}` in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("atomic_load.")
+            tb.push(ord.label())
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+        }
+        .AtomicStore => {
+            let ord = match KbcMemOrder.from_int(extra) {
+                Some(o) => o
+                None => { return Err(f"invalid atomic_store memory order {extra} in {ctx}") }
+            }
+            if !ty.is_void() { return Err(f"atomic_store must have void type in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            let vty = disasm_check_val_ref(f, idx, a1, ctx)?
+            tb.push("atomic_store.")
+            tb.push(ord.label())
+            tb.push(".")
+            tb.push(vty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(a1))
+        }
+        .AtomicAdd => { discard disasm_atomic_rmw_inst(tb, "atomic_add", f, idx, ty, extra, a0, a1, ctx)? }
+        .AtomicXchg => { discard disasm_atomic_rmw_inst(tb, "atomic_xchg", f, idx, ty, extra, a0, a1, ctx)? }
+        .AtomicAnd => { discard disasm_atomic_rmw_inst(tb, "atomic_and", f, idx, ty, extra, a0, a1, ctx)? }
+        .AtomicOr => { discard disasm_atomic_rmw_inst(tb, "atomic_or", f, idx, ty, extra, a0, a1, ctx)? }
+        .AtomicCas => {
+            if a1 < 0 || a1 > 1000000000 {
+                return Err(f"atomic_cas arg_pool offset {a1} out of range in {ctx}")
+            }
+            let ord = match KbcMemOrder.from_int(extra) {
+                Some(o) => o
+                None => { return Err(f"invalid atomic_cas memory order {extra} in {ctx}") }
+            }
+            if !ty.is_atomic_cas_ty() { return Err(f"invalid atomic_cas type `{ty.kir_name()}` in {ctx}") }
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            let exp_v = disasm_pool_at(f, a1, ctx)?
+            let des_v = disasm_pool_at(f, a1 + 1, ctx)?
+            discard disasm_check_val_ref(f, idx, exp_v, ctx)?
+            discard disasm_check_val_ref(f, idx, des_v, ctx)?
+            tb.push("atomic_cas.")
+            tb.push(ord.label())
+            tb.push(".")
+            tb.push(ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+            tb.push(", %v")
+            tb.push(Text.from_int(exp_v))
+            tb.push(", %v")
+            tb.push(Text.from_int(des_v))
+        }
+        .Intrin => { discard disasm_intrin_inst(tb, f, idx, flags, ty, extra, a0, a1, ctx)? }
+        .TargetOp => { discard disasm_target_op_inst(tb, m, f, idx, flags, ty, extra, a0, a1, ctx)? }
+        .Assume => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("assume")
+            disasm_push_flags(tb, flags)
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+        }
+        .Assert => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("assert")
+            disasm_push_flags(tb, flags)
+            tb.push(" %v")
+            tb.push(Text.from_int(a0))
+        }
+        .LandingPad => { discard disasm_landingpad_inst(tb, f, flags, ty, extra, a0, a1, ctx)? }
+        .Resume => {
+            discard disasm_check_val_ref(f, idx, a0, ctx)?
+            tb.push("resume %v")
+            tb.push(Text.from_int(a0))
+        }
+    }
+    tb.push("\n")
+    Ok(true)
+}
+
+pure fn disasm_format_func(m KbcDecodedModule, f KbcDecodedFunc) Result[Text, Text]
+    ensures match result {
+    Ok(t) => t.len() >= 0
+    Err(_) => true
+}
+{
+    let tb = text.TextBuilder.new()
+    if (f.sym_flags & K_SYM_LINK_LOCAL) != 0 { tb.push("local ") }
+    if (f.sym_flags & K_SYM_LINK_WEAK) != 0 { tb.push("weak ") }
+    if (f.sym_flags & K_SYM_VIS_HIDDEN) != 0 { tb.push("hidden ") }
+    if (f.sym_flags & K_SYM_INIT_CTOR) != 0 { tb.push("ctor ") }
+    if (f.sym_flags & K_SYM_RETURNS_TWICE) != 0 { tb.push("returns_twice ") }
+    if (f.sym_flags & K_SYM_NAKED) != 0 { tb.push("naked ") }
+    if (f.sym_flags & K_SYM_USED) != 0 { tb.push("used ") }
+    if f.is_extern { tb.push("extern ") }
+    tb.push("fn @")
+    tb.push(f.name)
+    tb.push("(")
+    var pi = 0
+    while pi < len(f.param_tys)
+        invariant pi >= 0 && pi <= len(f.param_tys)
+    {
+        if pi > 0 { tb.push(", ") }
+        discard disasm_push_param_attr(tb, m, f.param_attr_at(pi), f"fn `@{f.name}` param[{pi}]")?
+        tb.push(f.param_tys[pi].kir_name())
+        pi += 1
+    }
+    if f.is_variadic() {
+        if len(f.param_tys) > 0 { tb.push(", ") }
+        tb.push("...")
+    }
+    tb.push(") -> (")
+    var ri = 0
+    while ri < len(f.ret_tys)
+        invariant ri >= 0 && ri <= len(f.ret_tys)
+    {
+        if ri > 0 { tb.push(", ") }
+        let ra = f.ret_attr_at(ri)
+        if (ra & K_PATTR_HAS_CTX) != 0 {
+            let slot = (ra >> K_PATTR_CTX_SHIFT) & 3
+            tb.push("ctx(")
+            tb.push(Text.from_int(slot))
+            tb.push(") ")
+        }
+        tb.push(f.ret_tys[ri].kir_name())
+        ri += 1
+    }
+    tb.push(") cc(")
+    tb.push(f.cc.kir_name())
+    tb.push(")")
+    if (f.sym_flags & K_SYM_PRESERVE_ALL) != 0 {
+        tb.push(" preserve(all)")
+    } else if (f.sym_flags & K_SYM_PRESERVE_MOST) != 0 {
+        tb.push(" preserve(most)")
+    }
+    if f.personality_sym.len() > 0 {
+        tb.push(" personality @")
+        tb.push(f.personality_sym)
+    }
+    if f.section_name.len() > 0 {
+        tb.push(" section ")
+        disasm_push_escaped_bytes(tb, f.section_name.to_bytes())
+    }
+    if f.is_extern {
+        tb.push("\n")
+        return Ok(tb.finish())
+    }
+    tb.push(" {\n")
+
+    var b = 0
+    let nb = len(f.blocks)
+    let ni = len(f.insts)
+    while b < nb
+        invariant b >= 0 && b <= nb
+    {
+        let blk = f.blocks[b]
+        let st = blk.inst_start
+        let ic = blk.inst_count
+        let pc = blk.param_count
+        if st < 0 || st > 4194304 || ic <= 0 || ic > 4194304 || pc < 0 || pc > ic || st + ic > ni {
+            return Err(f"invalid block slice bb{b} in `@{f.name}`")
+        }
+        tb.push("bb")
+        tb.push(Text.from_int(b))
+        tb.push("(")
+        var p = 0
+        while p < pc
+            invariant p >= 0 && p <= pc
+        {
+            if p > 0 { tb.push(", ") }
+            let pidx = st + p
+            if pidx < 0 || pidx >= len(f.insts) {
+                return Err(f"param slot {pidx} out of bounds in `@{f.name}`")
+            }
+            let pins = f.insts[pidx]
+            if (pins.flags & K_FLAG_NOALIAS) != 0 { tb.push("noalias ") }
+            tb.push(pins.ty.kir_name())
+            tb.push(" %v")
+            tb.push(Text.from_int(pidx))
+            p += 1
+        }
+        tb.push("):\n")
+        if len(f.dbg_vars) > 0 {
+            var pdv = 0
+            while pdv < pc
+                invariant pdv >= 0 && pdv <= pc
+            {
+                disasm_push_dbg_vars(tb, f, st + pdv)
+                pdv += 1
+            }
+        }
+        var k = pc
+        while k < ic
+            invariant k >= pc && k <= ic
+        {
+            let idx = st + k
+            if idx < 0 || idx >= len(f.insts) {
+                return Err(f"inst slot {idx} out of bounds in `@{f.name}`")
+            }
+            discard disasm_instruction(tb, m, f, idx, f.insts[idx])?
+            if len(f.dbg_vars) > 0 { disasm_push_dbg_vars(tb, f, idx) }
+            k += 1
+        }
+        b += 1
+    }
+    tb.push("}\n")
+    Ok(tb.finish())
+}
+
+impl KbcDisasm {
+    pub pure fn new() KbcDisasm {
+        KbcDisasm { deterministic_vregs = true }
+    }
+
+    /// Disassembles a complete `.kbc` v1 binary module buffer into deterministic Kova KIR v0.1 text.
+    /// Fails closed on any header/wire corruption, unknown opcode/type, out-of-bounds reference, or
+    /// trailing garbage.
+    pub pure fn disassemble_module(kbc Bytes) Result[Text, Text]
+        ensures match result {
+        Ok(t) => t.len() >= 0
+        Err(_) => true
+    }
+    {
+        let decoded = KbcDecodedModule.decode(kbc)?
+        let out = KbcDisasm.format_module(decoded)?
+        Ok(out)
+    }
+
+    /// Instance wrapper around `KbcDisasm.disassemble_module`.
+    pub pure fn disassemble(self, kbc Bytes) Result[Text, Text]
+        ensures match result {
+        Ok(t) => t.len() >= 0
+        Err(_) => true
+    }
+    {
+        let _det = self.deterministic_vregs
+        let out = KbcDisasm.disassemble_module(kbc)?
+        Ok(out)
+    }
+
+    /// Formats a single function from a decoded `KbcDecodedModule` into KIR v0.1 text fail-closed.
+    pub pure fn disassemble_func(m KbcDecodedModule, fn_idx Int) Result[Text, Text]
+        ensures match result {
+        Ok(t) => t.len() >= 0
+        Err(_) => true
+    }
+    {
+        if fn_idx < 0 || fn_idx >= len(m.funcs) {
+            return Err(f"function index {fn_idx} out of bounds (funcs={len(m.funcs)})")
+        }
+        let out = disasm_format_func(m, m.funcs[fn_idx])?
+        Ok(out)
+    }
+
+    /// Formats an already-decoded `KbcDecodedModule` into deterministic Kova KIR v0.1 text.
+    pub pure fn format_module(m KbcDecodedModule) Result[Text, Text]
+        ensures match result {
+        Ok(t) => t.len() >= 0
+        Err(_) => true
+    }
+    {
+        let tb = text.TextBuilder.new()
+        tb.push("module ")
+        disasm_push_escaped_bytes(tb, m.name.to_bytes())
+        tb.push("\n")
+        if m.pinned_reg_count > 0 {
+            tb.push("pinned_regs ")
+            tb.push(Text.from_int(m.pinned_reg_count))
+            tb.push("\n")
+        }
+        var csi = 0
+        while csi < len(m.cabi_structs)
+            invariant csi >= 0 && csi <= len(m.cabi_structs)
+        {
+            let cs = m.cabi_structs[csi]
+            tb.push("cabi_struct @")
+            tb.push(cs.name)
+            tb.push(" = { ")
+            var fli = 0
+            while fli < len(cs.fields)
+                invariant fli >= 0 && fli <= len(cs.fields)
+            {
+                if fli > 0 { tb.push(", ") }
+                let fl = cs.fields[fli]
+                match fl.kind {
+                    .StructRef => {
+                        if fl.struct_id < 0 || fl.struct_id >= len(m.cabi_structs) {
+                            return Err(f"cabi_struct `@{cs.name}` nested struct_id {fl.struct_id} out of bounds")
+                        }
+                        tb.push("@")
+                        tb.push(m.cabi_structs[fl.struct_id].name)
+                    }
+                    .I1 | .I8 | .I16 | .I32 | .I64 | .F32 | .F64 | .Ptr => {
+                        tb.push(fl.kind.kir_name())
+                    }
+                }
+                fli += 1
+            }
+            tb.push(" }\n")
+            csi += 1
+        }
+        var csg = 0
+        while csg < len(m.cabi_sigs)
+            invariant csg >= 0 && csg <= len(m.cabi_sigs)
+        {
+            let sig = m.cabi_sigs[csg]
+            tb.push("cabi_sig @")
+            tb.push(sig.name)
+            tb.push(" = (")
+            var pi = 0
+            while pi < len(sig.param_tys)
+                invariant pi >= 0 && pi <= len(sig.param_tys)
+            {
+                if pi > 0 { tb.push(", ") }
+                let pa = if pi < len(sig.param_attrs) { sig.param_attrs[pi] } else { K_PATTR_NONE }
+                discard disasm_push_param_attr(tb, m, pa, f"cabi_sig `@{sig.name}` param[{pi}]")?
+                tb.push(sig.param_tys[pi].kir_name())
+                pi += 1
+            }
+            if sig.is_variadic() {
+                if len(sig.param_tys) > 0 { tb.push(", ") }
+                tb.push("...")
+            }
+            tb.push(") -> (")
+            var ri = 0
+            while ri < len(sig.ret_tys)
+                invariant ri >= 0 && ri <= len(sig.ret_tys)
+            {
+                if ri > 0 { tb.push(", ") }
+                tb.push(sig.ret_tys[ri].kir_name())
+                ri += 1
+            }
+            tb.push(") cc(")
+            tb.push(sig.cc.kir_name())
+            tb.push(")\n")
+            csg += 1
+        }
+        var di = 0
+        while di < len(m.data_blobs)
+            invariant di >= 0 && di <= len(m.data_blobs)
+        {
+            let db = m.data_blobs[di]
+            if (db.sym_flags & K_SYM_LINK_LOCAL) != 0 { tb.push("local ") }
+            if (db.sym_flags & K_SYM_LINK_WEAK) != 0 { tb.push("weak ") }
+            if (db.sym_flags & K_SYM_VIS_HIDDEN) != 0 { tb.push("hidden ") }
+            if (db.sym_flags & K_SYM_LINK_COMMON) != 0 { tb.push("common ") }
+            if (db.sym_flags & K_SYM_USED) != 0 { tb.push("used ") }
+            if db.section_name.len() > 0 {
+                tb.push("section ")
+                disasm_push_escaped_bytes(tb, db.section_name.to_bytes())
+                tb.push(" ")
+            }
+            match db.kind {
+                .Rodata => {
+                    tb.push("data @")
+                    tb.push(db.name)
+                    tb.push(" = ")
+                    disasm_push_escaped_bytes(tb, db.bytes)
+                    tb.push(", align ")
+                    tb.push(Text.from_int(db.align))
+                    discard disasm_push_relocs(tb, db)?
+                    tb.push("\n")
+                }
+                .Data => {
+                    tb.push("data.mut @")
+                    tb.push(db.name)
+                    tb.push(" = ")
+                    disasm_push_escaped_bytes(tb, db.bytes)
+                    tb.push(", align ")
+                    tb.push(Text.from_int(db.align))
+                    discard disasm_push_relocs(tb, db)?
+                    tb.push("\n")
+                }
+                .Bss => {
+                    if len(db.relocs) > 0 {
+                        return Err(f"BSS data blob `@{db.name}` cannot carry relocations")
+                    }
+                    tb.push("bss @")
+                    tb.push(db.name)
+                    tb.push(" = ")
+                    tb.push(Text.from_int(db.bss_size))
+                    tb.push(", align ")
+                    tb.push(Text.from_int(db.align))
+                    tb.push("\n")
+                }
+                .Tls => {
+                    tb.push("tls @")
+                    tb.push(db.name)
+                    tb.push(" = ")
+                    disasm_push_escaped_bytes(tb, db.bytes)
+                    tb.push(", align ")
+                    tb.push(Text.from_int(db.align))
+                    discard disasm_push_relocs(tb, db)?
+                    tb.push("\n")
+                }
+            }
+            di += 1
+        }
+        var fi = 0
+        while fi < len(m.funcs)
+            invariant fi >= 0 && fi <= len(m.funcs)
+        {
+            tb.push("\n")
+            tb.push(disasm_format_func(m, m.funcs[fi])?)
+            fi += 1
+        }
+        Ok(tb.finish())
+    }
+}

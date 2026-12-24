@@ -54,9 +54,11 @@ pub fn main() Int {
         "verifykit",
         [
             "verifykit/lean4_audit.taut",
+            "verifykit/lean4_parse.taut",
             "verifykit/pin_attrs.taut",
             "verifykit/pins.taut",
             "verifykit/receipt.taut",
+            "verifykit/watchdog.taut",
         ],
         total_files,
         total_findings,
@@ -66,7 +68,22 @@ pub fn main() Int {
     if !lint_pkg_files(linter, sm, "testkit", ["testkit/doctest.taut", "testkit/runner.taut"], total_files, total_findings) {
         all_ok = false
     }
-    if !lint_pkg_files(linter, sm, "coro_kit", ["coro_kit/contract.taut", "coro_kit/effects.taut", "coro_kit/kernels.taut", "coro_kit/liveness.taut", "coro_kit/obs_state.taut", "coro_kit/packer.taut"], total_files, total_findings) {
+    if !lint_pkg_files(
+        linter,
+        sm,
+        "coro_kit",
+        [
+            "coro_kit/contract.taut",
+            "coro_kit/effects.taut",
+            "coro_kit/kernels.taut",
+            "coro_kit/liveness.taut",
+            "coro_kit/obs_state.taut",
+            "coro_kit/packer.taut",
+            "coro_kit/packer_helpers.taut",
+        ],
+        total_files,
+        total_findings,
+    ) {
         all_ok = false
     }
     if !lint_pkg_files(linter, sm, "cli_kit", ["cli_kit/parser.taut", "cli_kit/table.taut"], total_files, total_findings) {
@@ -101,8 +118,11 @@ pub fn main() Int {
         "kova_sdk",
         [
             "kova_sdk/kbc_builder.taut",
+            "kova_sdk/kbc_decode.taut",
             "kova_sdk/kbc_defs.taut",
+            "kova_sdk/kbc_disasm.taut",
             "kova_sdk/kbc_module.taut",
+            "kova_sdk/kbc_wire_enums.taut",
             "kova_sdk/kernels.taut",
             "kova_sdk/kir.taut",
             "kova_sdk/kjit_meta.taut",
