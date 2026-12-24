@@ -54,9 +54,11 @@ pub fn main() Int {
         "verifykit",
         [
             "verifykit/lean4_audit.taut",
+            "verifykit/lean4_parse.taut",
             "verifykit/pin_attrs.taut",
             "verifykit/pins.taut",
             "verifykit/receipt.taut",
+            "verifykit/watchdog.taut",
         ],
         total_files,
         total_findings,
