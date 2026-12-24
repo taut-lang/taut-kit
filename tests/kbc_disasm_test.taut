@@ -1,0 +1,704 @@
+// tests/kbc_disasm_test.taut — End-to-End Verification for ARCH-2F Shared Binary-KBC Foundation:
+//   1. `coro_kit` / `kova_sdk` / `verifykit` cross-package Stage-0 contract literal invariance
+//   2. `K_OP_ATOMIC_CAS` (opcode 93, `try_emit_atomic_cas`) & `TargetTriple.arm32()` / ELF32 parity
+//   3. Canonical `.kbc` v1 -> Kova KIR v0.1 text disassembler (`KbcDisasm`) round-trip verified
+//      against BOTH live `/Users/lijie/.local/bin/kova check` AND in-process `LibKova.verify_kir`
+//   4. Adversarial negative controls (truncated streams, bad magic/version/flags, trailing garbage,
+//      unknown opcode/type/cc/pred/intrin, OOB block/value/const/callee refs, arity mismatch, OOM forge).
+
+import coro_kit
+import kova_kbc.{
+    K_CC_C, K_CC_TAILCC, K_FLAG_NONE, K_FLAG_NOESCAPE, K_FLAG_WRAP, K_ICMP_SLE, K_ICMP_SLT, K_FCMP_OLT,
+    K_OP_ADD, K_OP_AND, K_OP_ATOMIC_ADD, K_OP_ATOMIC_AND, K_OP_ATOMIC_CAS, K_OP_ATOMIC_OR, K_OP_ATOMIC_XCHG,
+    K_OP_FADD, K_OP_FDIV, K_OP_FMUL, K_OP_FNEG, K_OP_FPTOSI, K_OP_FSUB, K_OP_MUL, K_OP_NEG, K_OP_OR, K_OP_SDIV,
+    K_OP_SEXT, K_OP_SHL, K_OP_SITOFP, K_OP_SREM, K_OP_SUB, K_OP_TRUNC, K_OP_UDIV, K_OP_XOR, K_OP_ZEXT,
+    K_ORD_ACQUIRE, K_ORD_ACQ_REL, K_ORD_RELEASE, K_ORD_SEQ_CST, K_SYM_LINK_LOCAL, K_SYM_PRESERVE_ALL, K_TY_F32,
+    K_TY_F64, K_TY_I1, K_TY_I32, K_TY_I64, K_TY_I8, K_TY_PTR, K_TY_V128, K_TY_VOID, KbcBuilder, KbcDataReloc,
+    KbcDecodedModule, KbcDisasm, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf, KbcTarget, ObjectFormat, TargetArch,
+    TargetOs, TargetTriple,
+}
+import kova_sdk
+import std.os.env
+import std.os.fs
+import std.os.process
+import verifykit
+
+fn find_live_kova_bin() Option[Text] {
+    let from_env = env.Env.get("KOVA_BIN").unwrap_or("")
+    if !from_env.is_empty() && fs.exists(from_env) {
+        return Some(from_env)
+    }
+    let home = env.Env.get("HOME").unwrap_or(env.Env.get("USERPROFILE").unwrap_or(""))
+    if !home.is_empty() {
+        let local_bin = f"{home}/.local/bin/kova"
+        if fs.exists(local_bin) {
+            return Some(local_bin)
+        }
+        let local_exe = f"{home}/.local/bin/kova.exe"
+        if fs.exists(local_exe) {
+            return Some(local_exe)
+        }
+    }
+    None
+}
+
+fn assert_kir_passes_live_kova_check(tag Text, kir_text Text) {
+    // 1. Live in-process `LibKova.verify_kir` when installed
+    match kova_sdk.LibKova.try_load() {
+        Some(lib) => {
+            match lib.verify_kir(kir_text) {
+                Ok(n_fns) => { assert n_fns >= 1 }
+                Err(_) => { assert false }
+            }
+            lib.close()
+        }
+        None => {}
+    }
+
+    // 2. Live host `kova check <file.kir>` CLI when installed
+    match find_live_kova_bin() {
+        Some(kova_bin) => {
+            let cwd = env.Env.cwd()
+            let tmp_dir = f"{cwd}/build/unit_kbc_disasm_tmp"
+            assert fs.mkdir_all(tmp_dir)
+            let kir_path = f"{tmp_dir}/{tag}.kir"
+            assert fs.write(kir_path, kir_text).is_ok()
+            let chk = process.Process.spawn_capture(kova_bin, ["check", kir_path])
+            discard fs.remove_file(kir_path)
+            discard fs.remove_dir_all(tmp_dir)
+            assert chk.exit_code == 0
+        }
+        None => {}
+    }
+}
+
+/// Builds a rich multi-function `.kbc` v1 module exercising every major instruction family:
+/// globals (rodata, mut data, bss, abs64 reloc), extern decl, pinned_regs, int/float arithmetic,
+/// icmp/fcmp, select, casts, SSA block params (`phi`), br/jmp with block args, stack_slot/ptr_add/
+/// load/store, sym_addr, call/call.swiftself/call_indirect, atomic_load/store/rmw/cas, tailcall,
+/// switch, v128 SIMD, and intrinsics (`smulh`, `pinned_get`, `pinned_set`, `v128_usum_u8_i64`).
+pure fn build_comprehensive_disasm_kbc() Result[Bytes, Text] {
+    var modb = KbcModuleBuilder.new("arch2f_full_disasm").with_pinned_regs(2)
+
+    let ro_id = modb.add_rodata("msg_banner", Bytes.from_text("hello\n\"kbc\"\x01"), 8)
+    let mut_id = modb.add_mut_data("fn_table", Bytes.zeroed(8), 8)
+    discard modb.add_bss("scratch_bss", 64, 16)
+    discard modb.add_data_reloc(mut_id, KbcDataReloc.abs64(0, "leaf_tail_target", 0))?
+
+    let ext_id = modb.add_extern_func("ext_sink", [K_TY_I64], [K_TY_I64])
+
+    // fn 1: leaf_tail_target(x i64) -> (i64) cc(tailcc)
+    var f_leaf = KbcBuilder.new("leaf_tail_target", [K_TY_I64], [K_TY_I64]).with_calling_conv(K_CC_TAILCC)
+    let c7 = f_leaf.const_i64(7)
+    let r_leaf = f_leaf.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, f_leaf.param_vid(0), c7)
+    f_leaf.emit_ret1(r_leaf)
+    let leaf_id = modb.add_func(f_leaf)
+
+    // fn 2: swift_helper(ctx ptr, v i64) -> (i64) cc(c) with `local` linkage
+    var f_swift = KbcBuilder.new("swift_helper", [K_TY_PTR, K_TY_I64], [K_TY_I64]).with_sym_flags(K_SYM_LINK_LOCAL)
+    let neg_v = f_swift.emit(K_OP_NEG, K_FLAG_WRAP, K_TY_I64, 0, f_swift.param_vid(1), 0, kova_sdk.MK_A0_VID)
+    f_swift.emit_ret1(neg_v)
+    let swift_id = modb.add_func(f_swift)
+
+    // fn 3: loop_phi_and_arith(n i64, x f64) -> (i64)
+    var f_loop = KbcBuilder.new("loop_phi_and_arith", [K_TY_I64, K_TY_F64], [K_TY_I64])
+    let n_v = f_loop.param_vid(0)
+    let x_f = f_loop.param_vid(1)
+    let c0 = f_loop.const_i64(0)
+    let c1 = f_loop.const_i64(1)
+    let f2 = f_loop.const_f64(2.5)
+    let fsum = f_loop.emit_binop(K_OP_FADD, K_TY_F64, x_f, f2)
+    let fsub = f_loop.emit_binop(K_OP_FSUB, K_TY_F64, fsum, f2)
+    let fmul = f_loop.emit_binop(K_OP_FMUL, K_TY_F64, fsub, f2)
+    let fdiv = f_loop.emit_binop(K_OP_FDIV, K_TY_F64, fmul, f2)
+    let fneg = f_loop.emit_unop(K_OP_FNEG, K_TY_F64, fdiv)
+    let fcmp = f_loop.emit_fcmp(K_FCMP_OLT, fneg, x_f)
+    let f_as_i = f_loop.emit_unop(K_OP_FPTOSI, K_TY_I64, fdiv)
+    let i_back = f_loop.emit_unop(K_OP_SITOFP, K_TY_F64, f_as_i)
+    let f32_v = f_loop.emit_unop(kova_sdk.K_OP_FTRUNC, K_TY_F32, i_back)
+    let f64_v = f_loop.emit_unop(kova_sdk.K_OP_FEXT, K_TY_F64, f32_v)
+    let fi_final = f_loop.emit_unop(K_OP_FPTOSI, K_TY_I64, f64_v)
+    let init_acc = f_loop.emit_select(K_TY_I64, fcmp, fi_final, c0)
+
+    let hdr_bb = f_loop.new_block()
+    let i_phi = f_loop.add_block_param(hdr_bb, K_TY_I64)
+    let acc_phi = f_loop.add_block_param(hdr_bb, K_TY_I64)
+    let body_bb = f_loop.new_block()
+    let done_bb = f_loop.new_block()
+    let done_val = f_loop.add_block_param(done_bb, K_TY_I64)
+    f_loop.emit_jmp_args(hdr_bb, [c1, init_acc])
+
+    f_loop.switch_to(hdr_bb)
+    let cond = f_loop.emit_icmp(K_ICMP_SLE, i_phi, n_v)
+    f_loop.emit_br_args(cond, K_FLAG_NONE, body_bb, [], done_bb, [acc_phi])
+
+    f_loop.switch_to(body_bb)
+    let t1 = f_loop.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, acc_phi, i_phi)
+    let t2 = f_loop.emit_binop(K_OP_XOR, K_TY_I64, t1, c1)
+    let t3 = f_loop.emit_binop(K_OP_OR, K_TY_I64, t2, c0)
+    let t4 = f_loop.emit_binop(K_OP_AND, K_TY_I64, t3, t1)
+    let sh1 = f_loop.emit_binop(K_OP_SHL, K_TY_I64, t4, c1)
+    let shr1 = f_loop.emit_binop(kova_sdk.K_OP_LSHR, K_TY_I64, sh1, c1)
+    let hi_m = f_loop.emit_smulh(K_TY_I64, shr1, i_phi)
+    let next_acc = f_loop.emit_binop_flags(K_OP_SUB, K_FLAG_WRAP, K_TY_I64, shr1, hi_m)
+    let next_i = f_loop.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, i_phi, c1)
+    f_loop.emit_jmp_args(hdr_bb, [next_i, next_acc])
+
+    f_loop.switch_to(done_bb)
+    let ext_r = f_loop.emit_call(ext_id.index(), K_TY_I64, [done_val])
+    f_loop.emit_ret1(ext_r)
+    discard modb.add_func(f_loop)
+
+    // fn 4: mem_atomics_and_calls(init i64, exp i64, des i64) -> (i64)
+    var f_mem = KbcBuilder.new("mem_atomics_and_calls", [K_TY_I64, K_TY_I64, K_TY_I64], [K_TY_I64])
+    let slot = f_mem.emit_stack_slot_noescape(32, 8)
+    let slot_off = f_mem.ptr_add_off(slot, 8)
+    f_mem.store_ty(slot, f_mem.param_vid(0), 8)
+    let ld0 = f_mem.load_ty(slot, K_TY_I64, 8)
+    f_mem.emit_atomic_store(K_ORD_RELEASE, slot_off, ld0)
+    let old_add = f_mem.emit_atomic_rmw(K_OP_ATOMIC_ADD, K_ORD_ACQ_REL, K_TY_I64, slot_off, f_mem.param_vid(1))
+    let old_xchg = f_mem.emit_atomic_rmw(K_OP_ATOMIC_XCHG, K_ORD_SEQ_CST, K_TY_I64, slot_off, old_add)
+    let old_and = f_mem.emit_atomic_rmw(K_OP_ATOMIC_AND, K_ORD_ACQUIRE, K_TY_I64, slot_off, old_xchg)
+    let old_or = f_mem.emit_atomic_rmw(K_OP_ATOMIC_OR, K_ORD_ACQ_REL, K_TY_I64, slot_off, old_and)
+    let old_cas = f_mem.try_emit_atomic_cas(
+        KbcMemOrder.SeqCst,
+        K_TY_I64,
+        slot_off,
+        f_mem.param_vid(1),
+        f_mem.param_vid(2),
+    )?
+    let loaded_a = f_mem.emit_atomic_load(K_ORD_ACQUIRE, K_TY_I64, slot_off)
+    let ctx_p = f_mem.emit_pinned_get(0, K_TY_PTR)
+    f_mem.emit_pinned_set(1, ctx_p)
+    let sw_r = f_mem.emit_call_swiftself(swift_id.index(), K_TY_I64, ctx_p, [old_cas])
+    let tbl_p = f_mem.emit_sym_addr_data(ro_id.index())
+    let fn_p = f_mem.emit_sym_addr_fn(leaf_id.index())
+    let ind_r = f_mem.emit_call_ind(fn_p, K_TY_I64, [sw_r])
+    let tp_i = f_mem.emit_ptr_to_int(tbl_p)
+    let comb1 = f_mem.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, old_or, loaded_a)
+    let comb2 = f_mem.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, comb1, ind_r)
+    let comb3 = f_mem.emit_binop(K_OP_XOR, K_TY_I64, comb2, tp_i)
+    f_mem.emit_ret1(comb3)
+    discard modb.add_func(f_mem)
+
+    // fn 5: switch_and_tailcall(k i64) -> (i64) cc(tailcc)
+    var f_sw = KbcBuilder.new("switch_and_tailcall", [K_TY_I64], [K_TY_I64]).with_calling_conv(K_CC_TAILCC)
+    let bb_a = f_sw.new_block()
+    let bb_b = f_sw.new_block()
+    let bb_def = f_sw.new_block()
+    f_sw.emit_switch(f_sw.param_vid(0), bb_def, [0, 1], [bb_a, bb_b])
+    f_sw.switch_to(bb_a)
+    f_sw.emit_tailcall(leaf_id.index(), [f_sw.param_vid(0)])
+    f_sw.switch_to(bb_b)
+    let fp_b = f_sw.emit_sym_addr_fn(leaf_id.index())
+    f_sw.emit_tailcall_ind(fp_b, [f_sw.param_vid(0)])
+    f_sw.switch_to(bb_def)
+    let k99 = f_sw.const_i64(99)
+    f_sw.emit_ret1(k99)
+    discard modb.add_func(f_sw)
+
+    // fn 6: simd_and_casts(a i64, b i64, v0 v128, v1 v128) -> (i64)
+    var f_simd = KbcBuilder.new("simd_and_casts", [K_TY_I64, K_TY_I64, K_TY_V128, K_TY_V128], [K_TY_I64])
+    let a32 = f_simd.emit_unop(K_OP_TRUNC, K_TY_I32, f_simd.param_vid(0))
+    let b32 = f_simd.emit_unop(K_OP_TRUNC, K_TY_I32, f_simd.param_vid(1))
+    let va = f_simd.emit_v128_splat_i32(a32)
+    let vb = f_simd.emit_v128_splat_i32(b32)
+    let vsum = f_simd.emit_v128_add_i32(va, vb)
+    let vmul = f_simd.emit_v128_mul_i32(vsum, va)
+    let lane = f_simd.emit_v128_extract_i32(vmul, 1)
+    let lane64 = f_simd.emit_unop(K_OP_SEXT, K_TY_I64, lane)
+    let low8 = f_simd.emit_unop(K_OP_TRUNC, K_TY_I8, lane64)
+    let z64 = f_simd.emit_unop(K_OP_ZEXT, K_TY_I64, low8)
+    let usum = f_simd.emit_v128_usum_u8_i64(f_simd.param_vid(2), f_simd.param_vid(3))
+    let red = f_simd.emit_intrin(kova_sdk.K_INTRIN_V128_REDUCE_ADD_I64, K_TY_I64, [usum])
+    let res = f_simd.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I64, z64, red)
+    f_simd.emit_ret1(res)
+    discard modb.add_func(f_simd)
+
+    modb.encode()
+}
+
+@test
+fn test_coro_kit_and_sdk_contract_constants_inlined_exact() {
+    // Lockstep assertion guaranteeing inlined contract numeric bounds stay bit-identical to named `pub const`s
+    assert coro_kit.CORO_MAX_FRAME_BYTES == 1000000000
+    assert coro_kit.CORO_MAX_HEADER_BYTES == 1000000
+    assert coro_kit.CORO_MAX_SEGMENTS == 2000000
+    assert kova_sdk.K_CC_C == 1
+    assert kova_sdk.KBC_VER_VAL == 1
+    assert kova_sdk.MAX_KIR_STACK_BYTES == 1073741808
+    assert verifykit.WATCHDOG_DEFAULT_RLIMIT == 2000000
+
+    // Exercise `coro_kit` contracts (`CoroMirFn.validate_cfg`, `CoroLayoutContractSpec.validate`, `compile_frame`)
+    var cf = coro_kit.CoroMirFn.new("stage0_cross_pkg_probe", false)
+    let s0 = cf.add_segment(coro_kit.CfgSegment.new(0, true, 0).with_succ(1))
+    let s1 = cf.add_segment(coro_kit.CfgSegment.new(1, false, -1))
+    assert s0 == 0 && s1 == 1
+    discard cf.add_val(coro_kit.CoroVal.new(0, "p", 8, 8, true, 0).with_use(1))
+    assert cf.validate_cfg().is_ok()
+    match cf.compile_frame(16) {
+        Ok(lay) => {
+            assert lay.total_bytes >= 16 && (lay.total_bytes % 8) == 0
+            assert lay.verify_packed_layout()
+        }
+        Err(_) => { assert false }
+    }
+    let spec = coro_kit.CoroLayoutContractSpec.new(1, 16, 16, 4096, 8, "aarch64-macos")
+    assert spec.validate().is_ok()
+}
+
+@test
+fn test_target_triple_arm32_and_atomic_cas_parity() {
+    // 1. `TargetTriple.arm32()` constructor & extended Arm32 triple parsing parity
+    let arm = TargetTriple.arm32()
+    assert arm.os == TargetOs.Freestanding && arm.arch == TargetArch.Arm32
+    assert arm.name() == "thumbv7m-none-eabi"
+    assert arm.pointer_bytes() == 4 && arm.stack_align() == 8
+    assert arm.is_elf32() && arm.is_freestanding()
+    assert arm.object_format() == ObjectFormat.Elf32
+    assert arm.to_kbc_target().match(Some(.Arm32Thumbv7m))
+
+    let arm_names = [
+        "arm32",
+        "arm32-unknown-none-eabi",
+        "arm32-none-eabi",
+        "thumbv7m-none-eabi",
+        "thumbv7m-unknown-none-eabi",
+        "thumbv7em-none-eabi",
+        "thumbv7em-unknown-none-eabi",
+        "armv7-unknown-none-eabihf",
+        "cortex-m3",
+        "cortex-m4",
+        "cortex-m7",
+    ]
+    for _, nm in arm_names {
+        match TargetTriple.from_name(nm) {
+            Ok(tt) => { assert tt.os == TargetOs.Freestanding && tt.arch == TargetArch.Arm32 }
+            Err(_) => { assert false }
+        }
+        match KbcTarget.from_name(nm) {
+            Ok(kt) => {
+                assert kt.kova_target_id() == 12
+                assert kt.pointer_bytes() == 4 && kt.stack_align() == 8
+                assert kt.elf_class() == 1 && kt.elf_machine() == 40 && kt.elf_flags() == 0x05000000
+            }
+            Err(_) => { assert false }
+        }
+    }
+
+    // 2. `KbcBuilder.try_emit_atomic_cas` + live ARM32 ELF32 compilation via Kova
+    var fb = KbcBuilder.new("arm32_cas", [K_TY_PTR, K_TY_I32, K_TY_I32], [K_TY_I32])
+    match fb.try_emit_atomic_cas(KbcMemOrder.SeqCst, K_TY_I32, fb.param_vid(0), fb.param_vid(1), fb.param_vid(2)) {
+        Ok(old_v) => {
+            assert old_v == 3
+            fb.emit_ret1(old_v)
+        }
+        Err(_) => { assert false }
+    }
+    // Negative control: invalid float type fails closed
+    var fb_bad = KbcBuilder.new("bad_cas", [K_TY_PTR, K_TY_F64, K_TY_F64], [K_TY_F64])
+    assert fb_bad.try_emit_atomic_cas(KbcMemOrder.SeqCst, K_TY_F64, 0, 1, 2).is_err()
+
+    let arm_kbc = match fb.encode_single_fn("arm32_mod") {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let arm_kir = match KbcDisasm.disassemble_module(arm_kbc) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert arm_kir.contains("atomic_cas.seq_cst.i32 %v0, %v1, %v2")
+    assert_kir_passes_live_kova_check("arm32_cas", arm_kir)
+
+    // Live ARM32 ELF32 object compilation via host `kova` CLI when installed
+    match find_live_kova_bin() {
+        Some(kova_bin) => {
+            let cwd = env.Env.cwd()
+            let tmp_dir = f"{cwd}/build/unit_arm32_elf_tmp"
+            assert fs.mkdir_all(tmp_dir)
+            let kbc_path = f"{tmp_dir}/arm32_add.kbc"
+            let obj_path = f"{tmp_dir}/arm32_add.o"
+            var f_add = KbcBuilder.new("arm32_add", [K_TY_I32, K_TY_I32], [K_TY_I32])
+            let s = f_add.emit_binop_flags(K_OP_ADD, K_FLAG_WRAP, K_TY_I32, f_add.param_vid(0), f_add.param_vid(1))
+            f_add.emit_ret1(s)
+            match f_add.encode_single_fn("arm32_add_mod") {
+                Ok(bs) => { assert fs.write_bytes(kbc_path, bs).is_ok() }
+                Err(_) => { assert false }
+            }
+            let cmp = process.Process.spawn_capture(kova_bin, ["compile", kbc_path, arm.name(), obj_path, "-O2"])
+            assert cmp.exit_code == 0
+            match fs.read_bytes(obj_path) {
+                Ok(elf) => {
+                    // Verify ELF32 magic `\x7fELF`, EI_CLASS=1 (ELF32), e_machine=40 (EM_ARM)
+                    assert len(elf) >= 52
+                    assert elf[0] == 0x7Fu8 && elf[1] == 69u8 && elf[2] == 76u8 && elf[3] == 70u8
+                    assert elf[4] == 1u8
+                    assert elf[18] == 40u8 && elf[19] == 0u8
+                }
+                Err(_) => { assert false }
+            }
+            discard fs.remove_file(kbc_path)
+            discard fs.remove_file(obj_path)
+            discard fs.remove_dir_all(tmp_dir)
+        }
+        None => {}
+    }
+}
+
+@test
+fn test_kbc_disasm_complex_module_roundtrip_and_kova_check() {
+    let kbc = match build_comprehensive_disasm_kbc() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    // 1. Disassemble via BOTH `kova_kbc` shim AND `kova_sdk` OOP instance -> byte-for-byte deterministic!
+    let kir1 = match KbcDisasm.disassemble_module(kbc) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let kir2 = match kova_sdk.KbcDisasm.new().disassemble(kbc) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert kir1 == kir2
+
+    // 2. Verify all expected KIR v0.1 constructs appear deterministically
+    assert kir1.contains("module \"arch2f_full_disasm\"")
+    assert kir1.contains("pinned_regs 2")
+    assert kir1.contains("data @msg_banner = \"hello\\n\\\"kbc\\\"\\x01\", align 8")
+    assert kir1.contains("data.mut @fn_table = \"\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\", align 8, reloc 0 @leaf_tail_target")
+    assert kir1.contains("bss @scratch_bss = 64, align 16")
+    assert kir1.contains("extern fn @ext_sink(i64) -> (i64) cc(c)")
+    assert kir1.contains("fn @leaf_tail_target(i64) -> (i64) cc(tailcc)")
+    assert kir1.contains("local fn @swift_helper(ptr<as0>, i64) -> (i64) cc(c)")
+    assert kir1.contains("fadd.f64") && kir1.contains("fcmp.olt.i1") && kir1.contains("select.i64")
+    assert kir1.contains("icmp.sle.i1") && kir1.contains("jmp bb1(") && kir1.contains("br %v")
+    assert kir1.contains("stack_slot.noescape.ptr<as0> 32, align 8")
+    assert kir1.contains("ptr_add.ptr<as0>") && kir1.contains("load.i64") && kir1.contains("store ")
+    assert kir1.contains("atomic_store.release.i64") && kir1.contains("atomic_load.acquire.i64")
+    assert kir1.contains("atomic_add.acq_rel.i64") && kir1.contains("atomic_xchg.seq_cst.i64")
+    assert kir1.contains("atomic_and.acquire.i64") && kir1.contains("atomic_or.acq_rel.i64")
+    assert kir1.contains("atomic_cas.seq_cst.i64")
+    assert kir1.contains("intrin.pinned_get.ptr<as0> 0") && kir1.contains("intrin.pinned_set 1, ")
+    assert kir1.contains("call.swiftself.i64 @swift_helper(")
+    assert kir1.contains("call_indirect.i64 ")
+    assert kir1.contains("sym_addr.ptr<as0> @msg_banner")
+    assert kir1.contains("sym_addr.ptr<as0> @leaf_tail_target")
+    assert kir1.contains("switch %v0, bb1(), [0 => bb2(), 1 => bb3()]")
+    assert kir1.contains("tailcall @leaf_tail_target(")
+    assert kir1.contains("tailcall_indirect ")
+    assert kir1.contains("v128.splat.i32") && kir1.contains("v128.add.i32") && kir1.contains("v128.extract.i32")
+    assert kir1.contains("intrin.v128_usum_u8_i64.v128")
+
+    // 3. Structural `KbcDecodedModule` & single-function `disassemble_func` inspection
+    match KbcDecodedModule.decode(kbc) {
+        Ok(dec) => {
+            assert dec.name == "arch2f_full_disasm"
+            assert dec.func_count() == 7
+            assert dec.data_blob_count() == 3
+            assert dec.pinned_reg_count == 2
+            match KbcDisasm.disassemble_func(dec, 1) {
+                Ok(f1_kir) => { assert f1_kir.contains("fn @leaf_tail_target(i64) -> (i64) cc(tailcc)") }
+                Err(_) => { assert false }
+            }
+            assert KbcDisasm.disassemble_func(dec, 99).is_err()
+        }
+        Err(_) => { assert false }
+    }
+
+    // 4. Live Kova KIR v0.1 verification (`LibKova.verify_kir` + `kova check`)!
+    assert_kir_passes_live_kova_check("arch2f_full_disasm", kir1)
+}
+
+@test
+fn test_kbc_disasm_rel32_ext_and_sym_flags() {
+    var modb = KbcModuleBuilder.new("rel32_disasm_mod")
+    let ro0 = modb.add_rodata("rel_tbl", Bytes.zeroed(8), 4)
+    discard modb.add_data_reloc(ro0, KbcDataReloc.rel32(0, "target_fn", 0))
+    discard modb.add_data_reloc(ro0, KbcDataReloc.rel32_from(4, "target_fn", "rel_tbl", -4))
+
+    var f = KbcBuilder.new("target_fn", [K_TY_I64], [K_TY_I64]).with_sym_flags(K_SYM_PRESERVE_ALL)
+    f.emit_ret1(f.param_vid(0))
+    discard modb.add_func(f)
+
+    let kbc = match modb.encode() {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let kir = match KbcDisasm.disassemble_module(kbc) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert kir.contains("reloc.rel32 0 @target_fn @rel_tbl")
+    assert kir.contains("reloc.rel32 4 @target_fn @rel_tbl -4")
+    assert kir.contains("preserve(all)")
+    assert_kir_passes_live_kova_check("rel32_disasm_mod", kir)
+}
+
+/// Builds a minimal valid 1-function KBC stream with custom single-instruction words for negative testing.
+pure fn build_raw_1inst_kbc(
+    magic_bad Bool,
+    ver Int,
+    flags Int,
+    cc_word Int,
+    param_ty Int,
+    inst_op Int,
+    inst_flags Int,
+    inst_ty Int,
+    inst_extra Int,
+    inst_a0 Int,
+    inst_a1 Int,
+    trailing_byte Bool,
+) Bytes
+    requires inst_op >= 0
+    && inst_op <= 65535
+    && inst_flags >= 0
+    && inst_flags <= 65535
+    && inst_ty >= 0
+    && inst_ty <= 65535
+    && inst_extra >= 0
+    && inst_extra <= 65535
+{
+    var s = KbcStreamBuf.new(256)
+    if magic_bad {
+        s.push_u32_le(0x00444142) // "BAD\0"
+    } else {
+        s.push_u32_le(kova_sdk.KBC_MAGIC_VAL)
+    }
+    s.push_u32_le(ver)
+    s.push_u32_le(flags)
+    s.push_u32_le(1) // fn_count
+    s.push_text_lp("neg_mod")
+
+    s.push_text_lp("f")
+    s.push_u32_le(cc_word)
+    s.push_u32_le(1)
+    s.push_u16_le(param_ty)
+    s.push_u32_le(1)
+    s.push_u16_le(K_TY_I64)
+    s.push_u32_le(0) // consts
+    s.push_u32_le(1) // arg_pool = [1]
+    s.push_u32_le(1)
+    s.push_u32_le(1) // 1 block: start=0, count=3, params=1
+    s.push_block_header(0, 3, 1, 0)
+    s.push_u32_le(3) // 3 insts: v0=param, v1=custom, v2=ret
+    s.push_inst_words(kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0), kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0), 0, 0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(inst_op, inst_flags),
+        kova_sdk.kbc_pack_u16_pair(inst_ty, inst_extra),
+        inst_a0,
+        inst_a1,
+    )
+    s.push_inst_words(kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_RET, 0), kova_sdk.kbc_pack_u16_pair(K_TY_VOID, 0), 0, 1)
+    if trailing_byte {
+        s.push_u8(0xAAu8)
+    }
+    s.finish()
+}
+
+@test
+fn test_kbc_disasm_adversarial_negative_controls() {
+    // 1. Empty & truncated headers
+    assert KbcDisasm.disassemble_module(Bytes.new(0)).is_err()
+    assert KbcDisasm.disassemble_module(Bytes.zeroed(4)).is_err()
+    assert KbcDisasm.disassemble_module(Bytes.zeroed(15)).is_err()
+
+    // 2. Bad magic, unsupported version, unknown flags, DATA_RELOC_EXT without EXT_META
+    let bad_magic = build_raw_1inst_kbc(true, 1, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_magic) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("magic") }
+    }
+    let bad_ver = build_raw_1inst_kbc(false, 2, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_ver) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("version") }
+    }
+    let bad_flags = build_raw_1inst_kbc(false, 1, 128, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_flags) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("flags") }
+    }
+    let bad_reloc_flag = build_raw_1inst_kbc(false, 1, 32, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_reloc_flag) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("flags") }
+    }
+
+    // 3. Valid baseline with flags=0 succeeds, while appending trailing garbage MUST fail closed!
+    let ok_min = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    assert KbcDisasm.disassemble_module(ok_min).is_ok()
+
+    var with_trailing = ok_min
+    // Append 5 bytes (1 extra byte after 0 blobs, or non-zero garbage) -> fails closed
+    with_trailing.push(0xDEu8)
+    with_trailing.push(0xADu8)
+    assert KbcDisasm.disassemble_module(with_trailing).is_err()
+
+    // Also test trailing garbage on a full EXT_META encoded module
+    var fb_ok = KbcBuilder.new("id", [K_TY_I64], [K_TY_I64])
+    fb_ok.emit_ret1(fb_ok.param_vid(0))
+    let enc_ok = match fb_ok.encode_single_fn("m") {
+        Ok(b) => b
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert KbcDisasm.disassemble_module(enc_ok).is_ok()
+    var enc_garbage = enc_ok
+    enc_garbage.push(0xFFu8)
+    match KbcDisasm.disassemble_module(enc_garbage) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("trailing") }
+    }
+
+    // 4. Every prefix truncation of a valid `.kbc` buffer MUST fail closed cleanly (zero panics!)
+    var cut = 0
+    while cut < len(enc_ok) {
+        let prefix = enc_ok[0..cut]
+        assert KbcDisasm.disassemble_module(prefix).is_err()
+        cut += 7
+    }
+
+    // 5. Unknown opcode (250), invalid type tag (99), invalid calling conv (99)
+    let bad_op = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_I64, 250, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_op) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("opcode") }
+    }
+    let bad_ty = build_raw_1inst_kbc(false, 1, 0, K_CC_C, 99, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_ty) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("type tag") }
+    }
+    let bad_cc = build_raw_1inst_kbc(false, 1, 0, 99, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_cc) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("calling convention") }
+    }
+
+    // 6. Out-of-bounds value ref (%v99), self-referential value ref (%v1 at %v1), OOB const index, OOB callee
+    let bad_vref = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 99, false)
+    match KbcDisasm.disassemble_module(bad_vref) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("SSA register") }
+    }
+    let self_vref = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 1, 0, false)
+    match KbcDisasm.disassemble_module(self_vref) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("self-referential") }
+    }
+    let bad_const = build_raw_1inst_kbc(
+        false,
+        1,
+        0,
+        K_CC_C,
+        K_TY_I64,
+        kova_sdk.K_OP_CONST_INT,
+        0,
+        K_TY_I64,
+        0,
+        5,
+        0,
+        false
+    )
+    match KbcDisasm.disassemble_module(bad_const) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("const pool") }
+    }
+    let bad_callee = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_I64, kova_sdk.K_OP_CALL, 0, K_TY_I64, 9, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_callee) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("callee index") }
+    }
+
+    // 7. Invalid icmp pred (99), unknown intrinsic (200), invalid atomic_cas order (9) & type (f64)
+    let bad_icmp = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_I64, kova_sdk.K_OP_ICMP, 0, K_TY_I1, 99, 0, 0, false)
+    assert KbcDisasm.disassemble_module(bad_icmp).is_err()
+    let bad_intrin = build_raw_1inst_kbc(
+        false,
+        1,
+        0,
+        K_CC_C,
+        K_TY_I64,
+        kova_sdk.K_OP_INTRIN,
+        0,
+        K_TY_I64,
+        200,
+        0,
+        0,
+        false
+    )
+    assert KbcDisasm.disassemble_module(bad_intrin).is_err()
+    let bad_cas_ord = build_raw_1inst_kbc(false, 1, 0, K_CC_C, K_TY_PTR, K_OP_ATOMIC_CAS, 0, K_TY_I64, 9, 0, 0, false)
+    assert KbcDisasm.disassemble_module(bad_cas_ord).is_err()
+    let bad_cas_ty = build_raw_1inst_kbc(
+        false,
+        1,
+        0,
+        K_CC_C,
+        K_TY_PTR,
+        K_OP_ATOMIC_CAS,
+        0,
+        K_TY_F64,
+        K_ORD_SEQ_CST,
+        0,
+        0,
+        false
+    )
+    assert KbcDisasm.disassemble_module(bad_cas_ty).is_err()
+
+    // 8. Out-of-bounds jump target block (`jmp bb99()`) & forged gigantic fn_count
+    var s_jmp = KbcStreamBuf.new(128)
+    s_jmp.push_header(0, 1, "bad_jmp")
+    s_jmp.push_text_lp("f")
+    s_jmp.push_u32_le(K_CC_C)
+    s_jmp.push_u32_le(0)
+    s_jmp.push_u32_le(0)
+    s_jmp.push_u32_le(0)
+    s_jmp.push_u32_le(0)
+    s_jmp.push_u32_le(1)
+    s_jmp.push_block_header(0, 1, 0, 0)
+    s_jmp.push_u32_le(1)
+    s_jmp.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_JMP, 0),
+        kova_sdk.kbc_pack_u16_pair(K_TY_VOID, 99),
+        0,
+        0
+    )
+    match KbcDisasm.disassemble_module(s_jmp.finish()) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("target block") }
+    }
+
+    var s_oom = KbcStreamBuf.new(32)
+    s_oom.push_u32_le(kova_sdk.KBC_MAGIC_VAL)
+    s_oom.push_u32_le(1)
+    s_oom.push_u32_le(0)
+    s_oom.push_u32_le(1000000) // forged fn_count > 65535
+    s_oom.push_text_lp("oom")
+    assert KbcDisasm.disassemble_module(s_oom.finish()).is_err()
+}

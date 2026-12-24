@@ -277,9 +277,9 @@ impl CoroMirFn {
     /// suspend state domain `[0, CORO_MAX_SEGMENTS)`, and value size/alignment domains fail-closed.
     pub pure fn validate_cfg(self) Result[Bool, Text]
         ensures match result {
-        Ok(_) => len(self.segments) <= CORO_MAX_SEGMENTS
+        Ok(_) => len(self.segments) <= 2000000
             && self.entry_state_id >= -1
-            && self.entry_state_id < CORO_MAX_SEGMENTS
+            && self.entry_state_id < 2000000
         Err(_) => true
     }
     {

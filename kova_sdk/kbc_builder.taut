@@ -40,7 +40,7 @@ pub record KbcBuilder {
 
 impl KbcBuilder {
     pub pure fn new(name Text, param_tys List[Int], ret_tys List[Int]) KbcBuilder
-        ensures len(result.blk_insts) == 1 && result.cc == K_CC_C
+        ensures len(result.blk_insts) == 1 && result.cc == 1
     {
         var b = KbcBuilder {
             fn_name = name,
@@ -65,7 +65,7 @@ impl KbcBuilder {
         }
         var pi = 0
         while pi < len(param_tys)
-            invariant pi >= 0 && len(b.blk_insts) == 1 && b.cc == K_CC_C
+            invariant pi >= 0 && len(b.blk_insts) == 1 && b.cc == 1
         {
             let vid = b.next_vid.id()
             b.next_vid = b.next_vid.next()
@@ -823,6 +823,34 @@ impl KbcBuilder {
         ensures result >= -1
     {
         self.emit_atomic_cas(ord.wire_ord(), ty, ptr_vid, expected_vid, desired_vid)
+    }
+
+    /// Fail-closed typed `OP_ATOMIC_CAS` emitter returning `Result[Int, Text]` with validated
+    /// ordering, integer/pointer type, and non-negative SSA result ID.
+    pub pure fn try_emit_atomic_cas(
+        inout self,
+        ord KbcMemOrder,
+        ty Int,
+        ptr_vid Int,
+        expected_vid Int,
+        desired_vid Int,
+    ) Result[Int, Text]
+        ensures match result {
+        Ok(vid) => vid >= 0
+        Err(_) => true
+    }
+    {
+        if !kbc_is_atomic_cas_ty(ty) {
+            let msg = f"KBC try_emit_atomic_cas failed in `{self.fn_name}`: invalid type {ty} (requires i8/i16/i32/i64 or ptr)"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        let st = self.push_pool([expected_vid, desired_vid])
+        let vid = self.try_emit(K_OP_ATOMIC_CAS, K_FLAG_NONE, ty, ord.wire_ord(), ptr_vid, st, MK_ATOMIC_CAS)?
+        if vid < 0 {
+            return Err(f"KBC try_emit_atomic_cas failed in `{self.fn_name}`: negative vreg")
+        }
+        Ok(vid)
     }
 
     // --- Intrinsics (`SMULH`, `FMA`, `v128` SIMD, Pinned Context Registers) ---

@@ -3,8 +3,11 @@
 // Dispatches dynamic `align` (`1|2|4|8|16|32|64`) and `frame_align` (`8|16|32|64`) onto constant
 // invocations of the Lean 4-verified `@verify.checkfree` kernels in `coro_kit/kernels.taut`.
 
+// Numeric literal bounds are inlined in `requires` (matching `CORO_MAX_FRAME_BYTES = 1000000000`
+// and `CORO_MAX_HEADER_BYTES = 1000000`) so frozen Stage-0 cross-package SMT verification never
+// emits unresolvable `__pNN__CORO_MAX_*` constants for downstream `taut_kit` consumers.
 pure fn coro_align_up_checked(off Int, align Int) Int
-    requires off >= 0 && off <= CORO_MAX_FRAME_BYTES
+    requires off >= 0 && off <= 1000000000
     ensures result >= off
 {
     let r = if align == 1 {
@@ -26,7 +29,7 @@ pure fn coro_align_up_checked(off Int, align Int) Int
 }
 
 pure fn coro_part_lb_checked(hdr Int, ptr_b Int, np_b Int, fa Int) Int
-    requires hdr >= 0 && hdr <= CORO_MAX_HEADER_BYTES
+    requires hdr >= 0 && hdr <= 1000000
     requires ptr_b >= 0 && ptr_b <= 400000000 && np_b >= 0 && np_b <= 400000000
     ensures result >= 0
 {
@@ -43,7 +46,7 @@ pure fn coro_part_lb_checked(hdr Int, ptr_b Int, np_b Int, fa Int) Int
 }
 
 pure fn coro_rel_lb_checked(hdr Int, tot_b Int, fa Int) Int
-    requires hdr >= 0 && hdr <= CORO_MAX_HEADER_BYTES && tot_b >= 0 && tot_b <= 800000000
+    requires hdr >= 0 && hdr <= 1000000 && tot_b >= 0 && tot_b <= 800000000
     ensures result >= 0
 {
     let r = if fa == 8 {

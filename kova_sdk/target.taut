@@ -154,11 +154,15 @@ impl KbcTarget {
             | "riscv32-none-elf" | "riscv32-unknown-none-elf"
         ) {
             Ok(KbcTarget.Riscv32)
-        } else if s.match("thumbv7em" | "thumbv7em-none-eabi" | "armv7em" | "cortex-m4" | "cortex-m7") {
+        } else if s.match(
+            "thumbv7em" | "thumbv7em-none-eabi" | "thumbv7em-unknown-none-eabi" | "armv7em" | "armv7em-none-eabi"
+            | "armv7em-none-eabihf" | "armv7-unknown-none-eabihf" | "cortex-m4" | "cortex-m7"
+        ) {
             Ok(KbcTarget.Arm32Thumbv7em)
         } else if s.match(
-            "arm32" | "arm32-elf" | "arm32-thumb2" | "arm32-thumbv7m" | "thumb2" | "thumbv7m" | "thumbv7m-none-eabi"
-            | "armv7m" | "cortex-m3"
+            "arm32" | "arm32-elf" | "arm32-none-eabi" | "arm32-unknown-none-eabi" | "arm32-thumb2" | "arm32-thumbv7m"
+            | "thumb2" | "thumbv7m" | "thumbv7m-none-eabi" | "thumbv7m-unknown-none-eabi" | "armv7m"
+            | "armv7m-none-eabi" | "cortex-m3"
         ) {
             Ok(KbcTarget.Arm32Thumbv7m)
         } else if s.match("xtensa" | "esp32s3" | "xtensa-esp32s3") {
@@ -410,6 +414,11 @@ impl TargetTriple {
         TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
     }
 
+    /// Canonical ARM32 Thumb-2 (`thumbv7m-none-eabi`, ELF32) freestanding target triple (`Kova target_id = 12`).
+    pub pure fn arm32() TargetTriple {
+        TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
+    }
+
     pub pure fn thumbv7m() TargetTriple {
         TargetTriple { os = TargetOs.Freestanding, arch = TargetArch.Arm32 }
     }
@@ -473,8 +482,11 @@ impl TargetTriple {
         ) {
             Ok(TargetTriple.freestanding_riscv32())
         } else if s.match(
-            "arm32" | "arm32-elf" | "arm32-thumb2" | "arm32-thumbv7m" | "thumb2" | "thumbv7m" | "thumbv7em"
-            | "thumbv7m-none-eabi" | "thumbv7em-none-eabi" | "armv7m" | "armv7em" | "cortex-m4"
+            "arm32" | "arm32-elf" | "arm32-none-eabi" | "arm32-unknown-none-eabi" | "arm32-thumb2" | "arm32-thumbv7m"
+            | "thumb2" | "thumbv7m" | "thumbv7em" | "thumbv7m-none-eabi" | "thumbv7em-none-eabi"
+            | "thumbv7m-unknown-none-eabi" | "thumbv7em-unknown-none-eabi" | "armv7m" | "armv7em"
+            | "armv7m-none-eabi" | "armv7em-none-eabi" | "armv7em-none-eabihf" | "armv7-unknown-none-eabihf"
+            | "cortex-m3" | "cortex-m4" | "cortex-m7"
         ) {
             Ok(TargetTriple.freestanding_arm32())
         } else {
@@ -597,6 +609,38 @@ impl TargetTriple {
             TargetOs.Wasm => ".wasm"
             TargetOs.Linux => ".so"
             TargetOs.Freestanding => ""
+        }
+    }
+
+    /// Maps this `TargetTriple` onto its canonical Kova `.kbc` v1 `KbcTarget` (including `Riscv32` and `Arm32Thumbv7m`).
+    pub pure fn to_kbc_target(self) Option[KbcTarget] {
+        match self.os {
+            TargetOs.MacOs => match self.arch {
+                TargetArch.Arm64 => Some(KbcTarget.DarwinArm64)
+                TargetArch.X86_64 => Some(KbcTarget.DarwinAmd64)
+                TargetArch.Riscv64 | TargetArch.Wasm32 | TargetArch.Riscv32 | TargetArch.Arm32 => None
+            }
+            TargetOs.Linux => match self.arch {
+                TargetArch.X86_64 => Some(KbcTarget.LinuxAmd64)
+                TargetArch.Arm64 => Some(KbcTarget.LinuxArm64)
+                TargetArch.Riscv64 => Some(KbcTarget.LinuxRiscv64)
+                TargetArch.Wasm32 | TargetArch.Riscv32 | TargetArch.Arm32 => None
+            }
+            TargetOs.Windows => match self.arch {
+                TargetArch.X86_64 => Some(KbcTarget.WindowsAmd64)
+                TargetArch.Arm64 => Some(KbcTarget.WindowsArm64)
+                TargetArch.Riscv64 | TargetArch.Wasm32 | TargetArch.Riscv32 | TargetArch.Arm32 => None
+            }
+            TargetOs.Wasm => match self.arch {
+                TargetArch.Wasm32 => Some(KbcTarget.Wasm32)
+                TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 | TargetArch.Riscv32 | TargetArch.Arm32 =>
+                None
+            }
+            TargetOs.Freestanding => match self.arch {
+                TargetArch.Riscv32 => Some(KbcTarget.Riscv32)
+                TargetArch.Arm32 => Some(KbcTarget.Arm32Thumbv7m)
+                TargetArch.Arm64 | TargetArch.X86_64 | TargetArch.Riscv64 | TargetArch.Wasm32 => None
+            }
         }
     }
 }

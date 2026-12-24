@@ -90,7 +90,7 @@ impl Rlimit {
     }
 
     pub pure fn default_recommended() Rlimit
-        ensures result.raw() == WATCHDOG_DEFAULT_RLIMIT
+        ensures result.raw() == 2000000
     {
         Rlimit.from(WATCHDOG_DEFAULT_RLIMIT)
     }

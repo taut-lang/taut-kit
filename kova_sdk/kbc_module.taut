@@ -1062,7 +1062,7 @@ impl KbcHeaderInfo {
     /// and minimum size envelope fail-closed.
     pub pure fn validate(buf Bytes) Result[KbcHeaderInfo, Text]
         ensures match result {
-        Ok(h) => h.version == KBC_VER_VAL && h.fn_count >= 0
+        Ok(h) => h.version == 1 && h.fn_count >= 0
         Err(_) => true
     }
     {

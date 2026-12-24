@@ -192,10 +192,10 @@ impl CoroLayoutContractSpec {
         ensures match result {
         Ok(_) => self.abi_version >= 1
             && self.header_bytes >= 0
-            && self.header_bytes <= CORO_MAX_HEADER_BYTES
+            && self.header_bytes <= 1000000
             && self.frame_align > 0
             && self.max_frame_bytes >= self.header_bytes
-            && self.max_frame_bytes <= CORO_MAX_FRAME_BYTES
+            && self.max_frame_bytes <= 1000000000
         Err(_) => true
     }
     {

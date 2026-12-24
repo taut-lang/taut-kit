@@ -469,7 +469,7 @@ impl KirFuncBuilder {
     /// Validates that zero builder errors occurred, stack frame is within bounds, and every block is terminated.
     pub pure fn validate(self) Result[Bool, Text]
         ensures match result {
-        Ok(_) => self.stack_cursor >= 0 && self.stack_cursor <= MAX_KIR_STACK_BYTES
+        Ok(_) => self.stack_cursor >= 0 && self.stack_cursor <= 1073741808
         Err(_) => true
     }
     {
