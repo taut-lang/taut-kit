@@ -67,7 +67,8 @@ impl KovaAbiVer {
 
 impl NativeCodeAddr {
     pub pure fn null() NativeCodeAddr { NativeCodeAddr.from(0usize) }
-    pub pure fn from_int(addr Int) NativeCodeAddr { NativeCodeAddr.from(addr.wrapping_as(USize)) }
+    pub pure fn from_ptr(ptr Ptr[CVoid]) NativeCodeAddr { NativeCodeAddr.from(ptr.as(USize)) }
+    pub pure fn from_usize(raw USize) NativeCodeAddr { NativeCodeAddr.from(raw) }
     pub pure fn is_null(self) Bool { self.raw() == 0usize }
     pub pure fn as_int(self) Int { self.raw().wrapping_as(Int) }
 }
@@ -436,29 +437,31 @@ pure fn read_i64_le_bytes(buf Bytes, off Int) Int {
     buf.read_u64_le(off).wrapping_as(Int)
 }
 
-fn copy_raw_ptr_to_bytes(raw_addr Int, count Int) Bytes {
-    if raw_addr == 0 || count <= 0 || count > 268435456 {
+pure fn read_ptr_le_bytes(buf Bytes, off Int) Ptr[UInt8] {
+    read_i64_le_bytes(buf, off).as(Ptr[UInt8])
+}
+
+fn copy_raw_ptr_to_bytes(src Ptr[UInt8], count Int) Bytes {
+    if src.is_null() || count <= 0 || count > 268435456 {
         return Bytes.new(0)
     }
-    let ptr = raw_addr.as(Ptr[UInt8])
     var out = Bytes.with_capacity(count)
     var i = 0
     while i < count && i < 268435456 {
-        out.push(unsafe { ptr.add(i).read() })
+        out.push(unsafe { src.add(i).read() })
         i += 1
     }
     out
 }
 
-fn copy_cstr_ptr_to_text(raw_addr Int, max_len Int) Text {
-    if raw_addr == 0 || max_len <= 0 {
+fn copy_cstr_ptr_to_text(src Ptr[UInt8], max_len Int) Text {
+    if src.is_null() || max_len <= 0 {
         return ""
     }
-    let ptr = raw_addr.as(Ptr[UInt8])
     var buf = Bytes.with_capacity(if max_len < 4096 { max_len } else { 4096 })
     var i = 0
     while i < max_len && i < 65536 {
-        let b = unsafe { ptr.add(i).read() }
+        let b = unsafe { src.add(i).read() }
         if b == 0u8 { break }
         buf.push(b)
         i += 1
@@ -705,18 +708,18 @@ impl LibKova {
                         }
                 })
         })
-        let out_ptr = read_i64_le_bytes(slots, 0)
+        let out_ptr = read_ptr_le_bytes(slots, 0)
         let out_len = read_i64_le_bytes(slots, 8)
-        let err_ptr = read_i64_le_bytes(slots, 16)
+        let err_ptr = read_ptr_le_bytes(slots, 16)
         let err_len = read_i64_le_bytes(slots, 24)
         if rc != 0 {
-            let detail = if err_ptr != 0 && err_len > 0 && err_len <= 65536 {
+            let detail = if !err_ptr.is_null() && err_len > 0 && err_len <= 65536 {
                 copy_raw_ptr_to_bytes(err_ptr, err_len).to_text()
             } else {
                 ""
             }
-            if err_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, err_ptr, err_len) } }
-            if out_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) } }
+            if !err_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, err_ptr.as(Int), err_len) } }
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
             let msg = if !detail.is_empty() {
                 detail
             } else {
@@ -724,9 +727,9 @@ impl LibKova {
             }
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, msg))
         }
-        if err_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, err_ptr, err_len) } }
-        if out_ptr == 0 || out_len <= 0 || out_len > 268435456 {
-            if out_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) } }
+        if !err_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, err_ptr.as(Int), err_len) } }
+        if out_ptr.is_null() || out_len <= 0 || out_len > 268435456 {
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
             return Err(
                 LibKovaError.new(
                     LibKovaStatus.CompileFailed,
@@ -735,7 +738,7 @@ impl LibKova {
             )
         }
         let copied = copy_raw_ptr_to_bytes(out_ptr, out_len)
-        unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) }
+        unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) }
         Ok(copied)
     }
 
@@ -784,24 +787,24 @@ impl LibKova {
                         }
                 })
         })
-        let out_ptr = read_i64_le_bytes(slots, 0)
+        let out_ptr = read_ptr_le_bytes(slots, 0)
         let out_len = read_i64_le_bytes(slots, 8)
         if rc != 0 {
-            if out_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) } }
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
             let detail = if !self.fn_last_error.is_null() {
-                copy_cstr_ptr_to_text(unsafe { c_call_ptr(self.fn_last_error.addr()) }, 4096)
+                copy_cstr_ptr_to_text(unsafe { c_call_ptr(self.fn_last_error.addr()) }.as(Ptr[UInt8]), 4096)
             } else {
                 ""
             }
             let msg = if !detail.is_empty() { detail } else { f"kova_compile_kbc_mem failed (rc={rc})" }
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, msg))
         }
-        if out_ptr == 0 || out_len <= 0 || out_len > 268435456 {
-            if out_ptr != 0 { unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) } }
+        if out_ptr.is_null() || out_len <= 0 || out_len > 268435456 {
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_compile_kbc_mem returned invalid len={out_len}"))
         }
         let copied = copy_raw_ptr_to_bytes(out_ptr, out_len)
-        unsafe { discard c_call_ptr(free_ptr, out_ptr, out_len) }
+        unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) }
         Ok(copied)
     }
 
