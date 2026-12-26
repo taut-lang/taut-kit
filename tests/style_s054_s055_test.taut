@@ -30,7 +30,7 @@ impl Tracker {
         var local_ctor = List.new()
         let alias_tags NameList = []
         var i = 0
-        while i < len(items) && items.contains(i) {
+        while i < items.len() && items.contains(i) {
             if local_typed.index_of(i) >= 0 { hits += 1 }
             if local_lit.find(i).is_some() { hits += 1 }
             if local_ctor.contains(i) { hits += 1 }
@@ -63,7 +63,7 @@ pub pure fn check_record_param(xs List[Int], tr Tracker) Int {
 
 pub pure fn generic_scan[T Eq](xs List[T], target T) Bool {
     var i = 0
-    while i < len(xs) {
+    while i < xs.len() {
         if xs.contains(target) { return true }
         i += 1
     }
@@ -161,7 +161,7 @@ pub pure fn clean_lookups(
     let msg = "xs.contains(1); xs.clone()"
     let prim Int = 7
     var i = 0
-    while i < len(lines)
+    while i < lines.len()
         invariant lines.contains("sentinel")
     {
         let ln = lines[i]

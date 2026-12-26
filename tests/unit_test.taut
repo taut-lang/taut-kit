@@ -1643,10 +1643,12 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let linter = fmt_lint.StyleLinter.default()
     let fid = diag.FileId.from(0)
 
-    // 1. Rule catalog (S001..S056) & fail-closed rule filter
+    // 1. Rule catalog (S001..S059) & fail-closed rule filter
     let catalog = fmt_lint.StyleLinter.rules()
-    assert len(catalog) == 24
-    assert fmt_lint.StyleLinter.from_rule_filter(["S001", "S003", "S040", "S042", "S048", "S049", "S052", "S053", "S054", "S055", "S056"]).is_ok()
+    assert catalog.len() == 27
+    assert fmt_lint.StyleLinter.from_rule_filter([
+            "S001", "S003", "S040", "S042", "S048", "S049", "S052", "S053", "S054", "S055", "S056", "S057", "S058", "S059"
+    ]).is_ok()
     match fmt_lint.StyleLinter.from_rule_filter(["S999"]) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("unknown style lint rule") }
@@ -1670,7 +1672,7 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let f_s004 = linter.lint_file(fid, s004_pos)
     assert len(f_s004) == 5
     assert f_s004[0].rule_id == "S004" && f_s004[4].rule_id == "S004"
-    let s004_neg = "import std.core as types\npub type CleanId = Int\nlet a = x.as(Int32)\nlet b = fut.await\nlet c = Int.type.size\nlet d = doc.offset_of(pos)\n"
+    let s004_neg = "import std.core as types\npub type CleanId = Int\nlet a = x.as(Int32)\nlet b = fut.await\nlet c = Int.type.size\nlet d = doc.offset_of(pos)\nlet e = types.ok\n"
     assert len(linter.lint_file(fid, s004_neg)) == 0
 
     // 5. S010 (prefer-coalesce): positive + negatives (non-identity body, block return)

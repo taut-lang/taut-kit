@@ -168,12 +168,12 @@ impl Float { pub pure fn is_pos(self) Bool { self > 0.0 } }
 impl Text { pub pure fn is_blank(self) Bool { self.len() == 0 } }
 impl Bytes { pub pure fn is_empty_b(self) Bool { self.len() == 0 } }
 impl Bool { pub pure fn to_bit(self) Int { if self { 1 } else { 0 } } }
-impl List { pub pure fn head_len(self) Int { len(self) } }
+impl List { pub pure fn head_len(self) Int { self.len() } }
 pub pure fn is_space_byte(b Int) Bool { b == 32 }
 pub pure fn utf8_encode_char(cp Int) Text { discard cp; "" }
 pub pure fn trim_ascii(s Text) Text { s }
-pub pure fn hash_bytes(buf Bytes) Int { len(buf) }
-pub pure fn list_iter(xs List[Int]) Int { len(xs) }
+pub pure fn hash_bytes(buf Bytes) Int { buf.len() }
+pub pure fn list_iter(xs List[Int]) Int { xs.len() }
 """
     assert len(linter.lint_file(fid, prim_impl_src)) == 0
     assert len(oop_linter.lint_file(fid, prim_impl_src)) == 0
