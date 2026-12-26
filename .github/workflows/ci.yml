@@ -68,13 +68,14 @@ jobs:
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
+          taut check tests/style_s057_s059_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP, Idiomatic Style (S001–S055), Modular LOC & Arch DAG Gate
+      - name: OOP, Idiomatic Style (S001–S059), Modular LOC & Arch DAG Gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -86,9 +87,9 @@ jobs:
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt
+            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt
           fi
-          ./build/lint_style --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt .
+          ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
       - name: Marmot Source Token-Hash Pins (41/41 + --self-test)
         run: |
@@ -197,9 +198,9 @@ jobs:
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt
+            ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt
           fi
-          ./build/lint_style --strict --deny-warnings --max-file-loc 1450 --dag-config arch_dag.txt .
+          ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
       - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
         run: |

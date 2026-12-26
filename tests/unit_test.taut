@@ -191,7 +191,7 @@ fn test_testkit_diff_doctest_extractor_and_readme_dogfood() {
     assert testkit.format_diff_summary("same", "same") == "identical"
     assert testkit.TestOutcome.Pass.is_pass()
     assert testkit.TestOutcome.Fail("boom").is_fail()
-    let taut_bin = env.Env.get("TAUT_BIN").unwrap_or("taut")
+    let taut_bin = env.Env.get("TAUT_BIN") ?? "taut"
     var tr = testkit.TestRunner.new("taut-kit-self")
     tr.add_case(
         testkit.TestCase.new("taut_version", taut_bin, ["--version"])
@@ -349,17 +349,17 @@ fn test_cli_kit_parser_subcommands_table_and_progress() {
         Ok(pa) => {
             assert pa.command == "build"
             assert pa.has_flag("verbose")
-            assert pa.get_value("opt").unwrap_or("") == "O3"
+            assert (pa.get_value("opt") ?? "") == "O3"
             let incs = pa.get_values("include")
             assert len(incs) == 2 && incs[0] == "inc1" && incs[1] == "inc2"
-            assert pa.positional(0).unwrap_or("") == "--literal-file"
+            assert (pa.positional(0) ?? "") == "--literal-file"
         }
         Err(_) => { assert false }
     }
 
     // Default flag propagation & --help / --version flags
     match app.parse(["build", "app.taut"]) {
-        Ok(pa) => { assert pa.get_value("opt").unwrap_or("") == "O2" }
+        Ok(pa) => { assert (pa.get_value("opt") ?? "") == "O2" }
         Err(_) => { assert false }
     }
     match app.parse(["--version"]) {
@@ -524,7 +524,7 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
         Ok(slot0) => { assert slot0.offset == 0 && fb.frame_size_bytes() == 16 }
         Err(_) => { assert false }
     }
-    let p0 = fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.I64))
+    let p0 = fb.param(0) ?? kova_sdk.KirVal.new(0, kova_sdk.KirType.I64)
     assert p0.vreg_id() == kova_sdk.VRegId.from(0)
     let entry_bid = fb.current_block_id()
     assert entry_bid == kova_sdk.BlockId.from(0) && fb.select_block_id(entry_bid)
@@ -545,9 +545,9 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
         [kova_sdk.KirType.Ptr, kova_sdk.KirType.I64, kova_sdk.KirType.I64],
         kova_sdk.KirType.I64,
     )
-    let cas_ptr = cas_fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.Ptr))
-    let cas_exp = cas_fb.param(1).unwrap_or(kova_sdk.KirVal.new(1, kova_sdk.KirType.I64))
-    let cas_des = cas_fb.param(2).unwrap_or(kova_sdk.KirVal.new(2, kova_sdk.KirType.I64))
+    let cas_ptr = cas_fb.param(0) ?? kova_sdk.KirVal.new(0, kova_sdk.KirType.Ptr)
+    let cas_exp = cas_fb.param(1) ?? kova_sdk.KirVal.new(1, kova_sdk.KirType.I64)
+    let cas_des = cas_fb.param(2) ?? kova_sdk.KirVal.new(2, kova_sdk.KirType.I64)
     match cas_fb.emit_atomic_cas(kova_sdk.KbcMemOrder.SeqCst, kova_sdk.KirType.I64, cas_ptr, cas_exp, cas_des) {
         Ok(old_val) => {
             cas_fb.emit_ret(Some(old_val))
@@ -566,8 +566,8 @@ fn test_kova_sdk_target_kir_builder_and_tiered_jit_osr() {
         [kova_sdk.KirType.I64, kova_sdk.KirType.F64],
         kova_sdk.KirType.Void,
     )
-    let bad_i = bad_cas_fb.param(0).unwrap_or(kova_sdk.KirVal.new(0, kova_sdk.KirType.I64))
-    let bad_f = bad_cas_fb.param(1).unwrap_or(kova_sdk.KirVal.new(1, kova_sdk.KirType.F64))
+    let bad_i = bad_cas_fb.param(0) ?? kova_sdk.KirVal.new(0, kova_sdk.KirType.I64)
+    let bad_f = bad_cas_fb.param(1) ?? kova_sdk.KirVal.new(1, kova_sdk.KirType.F64)
     assert bad_cas_fb.emit_atomic_cas(kova_sdk.KbcMemOrder.AcqRel, kova_sdk.KirType.F64, cas_ptr, bad_f, bad_f).is_err()
     assert bad_cas_fb.emit_atomic_cas(kova_sdk.KbcMemOrder.SeqCst, kova_sdk.KirType.I64, bad_i, bad_i, bad_i).is_err()
     assert bad_cas_fb.emit_atomic_cas(
@@ -760,7 +760,7 @@ fn test_kova_sdk_kbc_builder_and_libkova_ffi_live_jit() {
         }
         Err(err) => {
             // P2-14: Only skip when libkova is genuinely absent/disabled; fail loudly on ABI or symbol regressions!
-            let require_lib = env.Env.get("TAUT_KIT_REQUIRE_LIBKOVA").unwrap_or("0") == "1"
+            let require_lib = (env.Env.get("TAUT_KIT_REQUIRE_LIBKOVA") ?? "0") == "1"
             let allow_skip = !require_lib
                 && (err.status == kova_sdk.LibKovaStatus.NotFound || err.status == kova_sdk.LibKovaStatus.Disabled)
             assert allow_skip
@@ -880,7 +880,7 @@ fn test_vf09_verifykit_adversarial_fail_closed_regressions() {
     let orig_cwd = env.Env.cwd()
     let sub_cwd_dir = f"{orig_cwd}/build/unit_spawn_cwd_tmp"
     assert fs.mkdir_all(sub_cwd_dir)
-    let taut_bin_cwd = env.Env.get("TAUT_BIN").unwrap_or("taut")
+    let taut_bin_cwd = env.Env.get("TAUT_BIN") ?? "taut"
     match verifykit.spawn_capture_in_dir(sub_cwd_dir, taut_bin_cwd, ["--version"]) {
         Ok(ver_out) => { assert ver_out.exit_code == 0 && ver_out.stdout.contains("taut") }
         Err(_) => { assert false }

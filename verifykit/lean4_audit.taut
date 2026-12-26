@@ -613,7 +613,7 @@ impl VerifyProofsCertReport {
             Ok(v) => v
         }
         let top_ok = match doc.get("ok") {
-            Some(v) => v.as_bool().unwrap_or(false)
+            Some(v) => v.as_bool() ?? false
             None => false
         }
         if !top_ok {
@@ -632,7 +632,7 @@ impl VerifyProofsCertReport {
             }
         }
         let cert_ok = match certs.get("ok") {
-            Some(v) => v.as_bool().unwrap_or(false)
+            Some(v) => v.as_bool() ?? false
             None => false
         }
         if !cert_ok {
@@ -667,11 +667,11 @@ impl VerifyProofsCertReport {
             }
         }
         let total = match certs.get("total") {
-            Some(v) => v.as_int().unwrap_or(-1)
+            Some(v) => v.as_int() ?? -1
             None => -1
         }
         let verified = match certs.get("verified") {
-            Some(v) => v.as_int().unwrap_or(-1)
+            Some(v) => v.as_int() ?? -1
             None => -1
         }
         if total < 0 || verified < 0 || verified != total || total != expected_manifest_count
@@ -777,22 +777,22 @@ pub fn discover_tool_bin(name Text) Text
     ensures result.len() >= 0
 {
     if name == "taut" {
-        let env_taut = env.Env.get("TAUT_BIN").unwrap_or("")
+        let env_taut = env.Env.get("TAUT_BIN") ?? ""
         if !env_taut.is_empty() && fs.is_file(env_taut) {
             return env_taut
         }
     } else if name == "lean" {
-        let env_lean = env.Env.get("LEAN_BIN").unwrap_or("")
+        let env_lean = env.Env.get("LEAN_BIN") ?? ""
         if !env_lean.is_empty() && fs.is_file(env_lean) {
             return env_lean
         }
     } else if name == "lake" {
-        let env_lake = env.Env.get("LAKE_BIN").unwrap_or("")
+        let env_lake = env.Env.get("LAKE_BIN") ?? ""
         if !env_lake.is_empty() && fs.is_file(env_lake) {
             return env_lake
         }
     }
-    let home = env.Env.get("HOME").unwrap_or("")
+    let home = env.Env.get("HOME") ?? ""
     var cands List[Text] = []
     if name == "taut" {
         if !home.is_empty() {
@@ -813,7 +813,7 @@ pub fn discover_tool_bin(name Text) Text
         cands.push("/opt/homebrew/bin/lake")
         cands.push("/usr/local/bin/lake")
     }
-    let path_env = env.Env.get("PATH").unwrap_or("")
+    let path_env = env.Env.get("PATH") ?? ""
     for _, d in path_env.split(":") {
         if !d.is_empty() {
             cands.push(f"{d}/{name}")

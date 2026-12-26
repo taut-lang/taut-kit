@@ -6,7 +6,7 @@ import testkit
 
 pub fn main() Int {
     let cwd = env.Env.cwd()
-    let backend = env.Env.get("TAUT_DOCTEST_BACKEND").unwrap_or("kova")
+    let backend = env.Env.get("TAUT_DOCTEST_BACKEND") ?? "kova"
     let runner = testkit.DocTestRunner.new(f"{cwd}/build/doctest_tmp").with_backend(backend)
     let summary = runner.run_files([f"{cwd}/README.md"])
     io.println(summary.render())
