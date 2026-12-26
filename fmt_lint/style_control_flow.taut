@@ -1,12 +1,14 @@
 // fmt_lint/style_control_flow.taut — Control-Flow & Pattern Ergonomics Rules (`S010`, `S011`, `S012`).
 //
 // - `S010`: Prefer `<e> ?? <default>` over simple 2-arm `match <e> { Some(v) => v, None => <default> }`
-//           (excludes diverging `panic`/`unreachable` default arms and preserves grouping & comments).
+//           and over `Option` `<e>.unwrap_or(<default>)` (skips `Result` receivers, excludes diverging
+//           `panic`/`unreachable` default arms, and preserves operator precedence & comments).
 // - `S011`: Prefer `x.match(A | B | C)` over >= 3 chained `==` comparisons on the same receiver
 //           (automatically exempts formal contract clauses `requires`/`ensures`/`invariant`/`where`).
 // - `S012`: Prefer `<e>?` over simple 2-arm `match <e> { Ok(v) => v, Err(e) => return Err(e) }`.
 
 import diag
+import std.collections
 import std.text
 
 record ParsePatResult {
@@ -197,8 +199,39 @@ pure fn sl_has_top_level_coalesce(toks List[StyleToken], start Int, end Int) Boo
     false
 }
 
+pure fn sl_has_top_level_low_prec_for_coalesce(toks List[StyleToken], start Int, end Int) Bool {
+    let nt = toks.len()
+    if start < 0 || end <= start || end > nt {
+        return false
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var k = start
+    while k < end && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 }
+        } else if pd == 0 && bd == 0 && cd == 0 && tk.match("??" | "==>" | ".." | "..=") {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
 pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx Int, close_idx Int) Bool {
-    let nt = len(toks)
+    let nt = toks.len()
     if match_idx > 0 {
         let prev = toks[match_idx - 1].text
         if prev.match("+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" | "!=" | "<" | "<=" | ">" |
@@ -209,15 +242,365 @@ pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx Int, clo
     if close_idx + 1 < nt {
         let nxt_tok = toks[close_idx + 1]
         let next = nxt_tok.text
-        if next.match("?" | "." | "[" | "as" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" |
+        let same_line = nxt_tok.line == toks[close_idx].line
+        if next.match("?" | "." | "[" | "as" | "+" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" |
             "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "++" | "??") {
             return true
         }
-        if next == "(" && nxt_tok.line == toks[close_idx].line {
+        if next == "-" && same_line {
+            return true
+        }
+        if next == "(" && same_line {
             return true
         }
     }
     false
+}
+
+record S010TypeContext {
+    result_vars collections.Set[Text]
+    option_vars collections.Set[Text]
+    result_fns  collections.Set[Text]
+    option_fns  collections.Set[Text]
+}
+
+pure fn sl_s010_is_known_result_call(qualifier Text, callee Text) Bool {
+    if qualifier == "fs"
+        && callee.match(
+        "read" | "read_bytes" | "write" | "write_bytes" | "lstat" | "open" | "openat" | "write_fd" | "read_fd"
+        | "close_fd" | "metadata" | "canonicalize" | "read_link" | "create_dir" | "remove_file" | "rename"
+    ) {
+        return true
+    }
+    if qualifier == "http" && callee.match("get" | "post" | "put" | "delete" | "request" | "send") {
+        return true
+    }
+    if qualifier.match("json" | "toml" | "wire" | "serde")
+        && callee.match("parse" | "decode" | "encode" | "from_json_string" | "to_json_string") {
+        return true
+    }
+    callee.match(
+        "apply" | "apply_for_file" | "apply_to_file_id" | "apply_edit_batch" | "fix_file" | "hash_fn_tokens"
+        | "from_rule_filter" | "with_allow" | "verify_text" | "verify_file" | "verify_pinned_lean_theorems"
+        | "from_hex" | "from_utf8" | "parse_int" | "parse_u64" | "parse_float" | "try_parse"
+    )
+}
+
+pure fn sl_s010_collect_type_ctx(toks List[StyleToken]) S010TypeContext {
+    var result_vars = collections.Set[Text].new()
+    var option_vars = collections.Set[Text].new()
+    var result_fns = collections.Set[Text].new()
+    var option_fns = collections.Set[Text].new()
+    let nt = toks.len()
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tok = toks[i]
+        // 1. Function return types: `fn <name>[...](...) Result[...]` / `Option[...]`
+        if tok.kind == STK_IDENT && tok.text == "fn" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+            let fname = toks[i + 1].text
+            var p = i + 2
+            if p < nt && toks[p].text == "[" {
+                let rb = sl_find_matching(toks, p, "[", "]")
+                if rb > p { p = rb + 1 }
+            }
+            if p < nt && toks[p].text == "(" {
+                let rp = sl_find_matching(toks, p, "(", ")")
+                if rp > p && rp + 2 < nt && toks[rp + 1].kind == STK_IDENT && toks[rp + 2].text == "[" {
+                    if toks[rp + 1].text == "Result" {
+                        result_fns.insert(fname)
+                    } else if toks[rp + 1].text == "Option" {
+                        option_fns.insert(fname)
+                    }
+                }
+            }
+        }
+        // 2. Typed variables / parameters / fields: `<ident> Result[...]` or `<ident> Option[...]`
+        if tok.kind == STK_IDENT && i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == "["
+            && toks[i + 1].line == tok.line {
+            if !tok.text.match("fn" | "record" | "enum" | "type" | "alias" | "trait" | "impl" | "return") {
+                if toks[i + 1].text == "Result" {
+                    result_vars.insert(tok.text)
+                } else if toks[i + 1].text == "Option" {
+                    option_vars.insert(tok.text)
+                }
+            }
+        }
+        // 3. Initializer inference: `let/var x = Ok(...)` / `Err(...)` / `Some(...)` / `None` / `fs.read(...)`
+        if tok.kind == STK_IDENT && tok.text.match("let" | "var") && i + 3 < nt
+            && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == "=" {
+            let vname = toks[i + 1].text
+            let rhs = toks[i + 3]
+            if rhs.kind == STK_IDENT {
+                if rhs.text.match("Ok" | "Err") {
+                    result_vars.insert(vname)
+                } else if rhs.text.match("Some" | "None") {
+                    option_vars.insert(vname)
+                } else if i + 5 < nt && toks[i + 4].text == "." && toks[i + 5].kind == STK_IDENT
+                    && sl_s010_is_known_result_call(rhs.text, toks[i + 5].text) {
+                    result_vars.insert(vname)
+                } else if i + 4 < nt && toks[i + 4].text == "(" && sl_s010_is_known_result_call("", rhs.text) {
+                    result_vars.insert(vname)
+                }
+            }
+        }
+        i += 1
+    }
+    S010TypeContext { result_vars, option_vars, result_fns, option_fns }
+}
+
+pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int {
+    if dot_idx <= 0 || dot_idx >= toks.len() {
+        return -1
+    }
+    var p = dot_idx - 1
+    var steps = 0
+    while p >= 0 && steps < 1000000 {
+        steps += 1
+        let tk = toks[p].text
+        if tk == ")" {
+            let lp = sl_s56_find_matching_open_back(toks, p, "(", ")")
+            if lp < 0 {
+                return -1
+            }
+            if lp > 0 {
+                let before = toks[lp - 1]
+                let can_callee = (before.kind == STK_IDENT
+                    && !before.text.match(
+                        "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "in" | "assert"
+                        | "discard" | "pub" | "fn"
+                )) || before.text.match("]" | "?" | "!")
+                if can_callee {
+                    p = lp - 1
+                    continue
+                }
+            }
+            return lp
+        }
+        if tk == "]" {
+            let lb = sl_s56_find_matching_open_back(toks, p, "[", "]")
+            if lb < 0 {
+                return -1
+            }
+            if lb > 0 {
+                let before = toks[lb - 1]
+                let can_base = (before.kind == STK_IDENT
+                    && !before.text.match(
+                        "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "in" | "assert"
+                        | "discard"
+                )) || before.text.match(")" | "]")
+                if can_base {
+                    p = lb - 1
+                    continue
+                }
+            }
+            return lb
+        }
+        if tk == "?" || tk == "!" {
+            if p > 0 {
+                p -= 1
+                continue
+            }
+            return -1
+        }
+        if toks[p].kind == STK_IDENT {
+            if tk.match(
+                "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "fn" | "in" | "pub"
+                | "assert" | "discard"
+            ) {
+                return -1
+            }
+            if p >= 2 && toks[p - 1].text == "." {
+                p -= 2
+                continue
+            }
+            if p >= 1 && toks[p - 1].text == "." {
+                return p - 1
+            }
+            return p
+        }
+        if toks[p].kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_FLOAT | STK_STR |
+            STK_BYTE_LIT) {
+            if p >= 2 && toks[p - 1].text == "." {
+                p -= 2
+                continue
+            }
+            return p
+        }
+        return -1
+    }
+    -1
+}
+
+pure fn sl_s010_recv_is_result(
+    toks List[StyleToken],
+    recv_start Int,
+    dot_idx Int,
+    ctx S010TypeContext,
+) Bool {
+    if recv_start < 0 || dot_idx <= recv_start || dot_idx > toks.len() {
+        return true
+    }
+    let last = dot_idx - 1
+    // Single identifier receiver: `res.unwrap_or(...)`
+    if recv_start == last && toks[last].kind == STK_IDENT {
+        let nm = toks[last].text
+        if nm == "None" {
+            return false
+        }
+        return ctx.result_vars.contains(nm) && !ctx.option_vars.contains(nm)
+    }
+    // Field receiver: `obj.res.unwrap_or(...)`
+    if toks[last].kind == STK_IDENT && last >= recv_start + 2 && toks[last - 1].text == "." {
+        let fname = toks[last].text
+        if ctx.result_vars.contains(fname) && !ctx.option_vars.contains(fname) {
+            return true
+        }
+        return false
+    }
+    // Call expression receiver: `foo(...).unwrap_or(...)` or `a.b(...).unwrap_or(...)`
+    if toks[last].text == ")" {
+        let lp = sl_s56_find_matching_open_back(toks, last, "(", ")")
+        if lp <= recv_start {
+            return false
+        }
+        var cidx = lp - 1
+        if toks[cidx].text == "]" {
+            let lb = sl_s56_find_matching_open_back(toks, cidx, "[", "]")
+            if lb <= recv_start {
+                return false
+            }
+            cidx = lb - 1
+        }
+        // `.as?(T)` always returns `Option[T]`
+        if toks[cidx].text == "?" && cidx >= recv_start + 2 && toks[cidx - 1].text == "as"
+            && toks[cidx - 2].text == "." {
+            return false
+        }
+        if toks[cidx].kind == STK_IDENT {
+            let callee = toks[cidx].text
+            let is_method = cidx > recv_start && toks[cidx - 1].text == "."
+            let qual = if is_method && cidx >= recv_start + 2 && toks[cidx - 2].kind == STK_IDENT {
+                toks[cidx - 2].text
+            } else {
+                ""
+            }
+            if !is_method && callee == "Some" {
+                return false
+            }
+            if !is_method && callee.match("Ok" | "Err") {
+                return true
+            }
+            if is_method && callee.match("ok" | "err") {
+                return false
+            }
+            if ctx.option_fns.contains(callee) {
+                return false
+            }
+            if ctx.result_fns.contains(callee) {
+                return true
+            }
+            if sl_s010_is_known_result_call(qual, callee) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pure fn sl_check_s010_unwrap_or(
+    fid Int,
+    src Text,
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    let slen = src.len()
+    let ctx = sl_s010_collect_type_ctx(toks)
+    var i = 1
+    while i + 2 < nt && i < 1000000000 {
+        if toks[i].text == "." && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "unwrap_or"
+            && toks[i + 2].text == "(" && toks[i].line == toks[i + 1].line {
+            let rp = sl_find_matching(toks, i + 2, "(", ")")
+            if rp > i + 3 && rp < nt {
+                let arg_start = i + 3
+                let arg_end = rp
+                // Require strictly 1 argument (zero depth-0 commas).
+                var has_comma = false
+                var pd = 0
+                var bd = 0
+                var cd = 0
+                var k = arg_start
+                while k < arg_end && k < 1000000000 {
+                    let tk = toks[k].text
+                    if tk == "(" {
+                        if pd < 1000000 { pd += 1 }
+                    } else if tk == ")" {
+                        if pd > 0 { pd -= 1 }
+                    } else if tk == "[" {
+                        if bd < 1000000 { bd += 1 }
+                    } else if tk == "]" {
+                        if bd > 0 { bd -= 1 }
+                    } else if tk == "{" {
+                        if cd < 1000000 { cd += 1 }
+                    } else if tk == "}" {
+                        if cd > 0 { cd -= 1 }
+                    } else if tk == "," && pd == 0 && bd == 0 && cd == 0 {
+                        has_comma = true
+                        break
+                    }
+                    k += 1
+                }
+                if !has_comma && sl_body_is_simple_default_expr(toks, arg_start, arg_end) {
+                    let recv_start = sl_s010_find_recv_start(toks, i)
+                    if recv_start >= 0 && recv_start < i && toks[recv_start].line == toks[i].line
+                        && !sl_s010_recv_is_result(toks, recv_start, i, ctx) {
+                        let st = toks[recv_start].start
+                        let ed = toks[rp].end
+                        let recv_src = sl_slice_tokens_text(src, toks, recv_start, i)
+                        let def_src = sl_slice_tokens_text(src, toks, arg_start, arg_end)
+                        if fid >= 0 && st >= 0 && ed >= st && ed <= slen
+                            && !recv_src.is_empty() && !def_src.is_empty()
+                            && !sl_is_suppressed("S010", st, toks[recv_start].line, comment_allows, range_allows)
+                            && !sl_is_suppressed(
+                            "S010",
+                            toks[i + 1].start,
+                            toks[i + 1].line,
+                            comment_allows,
+                            range_allows
+                        ) {
+                            let rhs_src = if sl_has_top_level_low_prec_for_coalesce(toks, arg_start, arg_end) {
+                                f"({def_src})"
+                            } else {
+                                def_src
+                            }
+                            let raw_repl = f"{recv_src} ?? {rhs_src}"
+                            let repl = if sl_match_needs_coalesce_parens(toks, recv_start, rp) {
+                                f"({raw_repl})"
+                            } else {
+                                raw_repl
+                            }
+                            let base_finding = LintFinding.new(
+                                "S010",
+                                diag.Severity.Warning,
+                                f"prefer null-coalescing `{repl}` over `.unwrap_or(...)` on `Option`",
+                                diag.Span.new(fid, st, ed),
+                                f"replace with `{repl}`",
+                            )
+                            if sl_span_in_pairs(st, ed, comment_spans) {
+                                findings.push(base_finding)
+                            } else {
+                                findings.push(base_finding.with_fix(TextEdit.new(st, ed, repl)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
 }
 
 pure fn sl_check_s010_s012(
@@ -423,6 +806,9 @@ pure fn sl_check_s010_s012(
             }
         }
         i += 1
+    }
+    if check_s010 {
+        sl_check_s010_unwrap_or(fid, src, toks, comment_allows, range_allows, comment_spans, findings)
     }
 }
 

@@ -1,4 +1,4 @@
-// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Modular LOC & Arch DAG Gate CLI (`S001`–`S056`).
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Modular LOC & Arch DAG Gate CLI (`S001`–`S059`).
 //
 // Usage:
 //   lint_style [--fix] [--sarif] [--deny-warnings] [--strict] [--rules S001,S042,...] [--allow S042,...]
@@ -411,14 +411,14 @@ fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text] {
 pub fn main() Int {
     let app = cli_kit.CliApp.new(
         "lint_style",
-        "0.7.0",
-        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails & Perf Gates (S001-S056), Modular LOC & Arch DAG Linter",
+        "0.8.0",
+        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails & Modernization Gates (S001-S059), Modular LOC & Arch DAG Linter",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046 and S049-S055 warnings to errors and S047 notes to warnings"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S042,S054,S056)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S057,S058,S059)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("changed-files", "", "LIST", "Incremental gate: check listed .taut files (CSV or @list_file)"))
@@ -834,7 +834,7 @@ pub fn main() Int {
     let failed = total_errors > 0 || (deny_warnings && total_warnings > 0)
 
     if sarif_mode {
-        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.7.0", "https://github.com/taut-lang/taut-kit")
+        let sarif = sarif_eng.to_sarif("taut-lint-style", "0.8.0", "https://github.com/taut-lang/taut-kit")
         io.println(sarif.to_json(sm))
         return if failed { 1 } else { 0 }
     }

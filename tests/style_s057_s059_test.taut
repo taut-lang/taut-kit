@@ -1,0 +1,587 @@
+// tests/style_s057_s059_test.taut — FTDD Positive, Negative-Control & `--fix` Roundtrip Unit Tests
+// for Style Modernization Rules (`S057` import-hygiene, `S058` prefer-method-push, `S010` `.unwrap_or`,
+// and `S059` prefer-method-len Scheme A).
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s057_import_hygiene_and_fix() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // 1. Positive: redundant_import_alias (plain, trailing `;`, & selective) + safe `--fix` roundtrip
+    let red_src = """import std.text as text
+import std.os.fs as fs;
+import my.pkg.{Foo as Foo, Bar}
+
+pub fn use_all(f Foo, b Bar) Bool {
+    discard f
+    discard b
+    fs.exists("a") && text.TextBuilder.new().finish().is_empty()
+}
+"""
+    let f_red = linter.lint_file(fid, red_src)
+    assert f_red.len() == 3
+    for _, f in f_red {
+        assert f.rule_id == "S057" && f.severity == diag.Severity.Warning
+        assert f.message.contains("redundant_import_alias")
+    }
+    let red_exp = """import std.text
+import std.os.fs;
+import my.pkg.{Foo, Bar}
+
+pub fn use_all(f Foo, b Bar) Bool {
+    discard f
+    discard b
+    fs.exists("a") && text.TextBuilder.new().finish().is_empty()
+}
+"""
+    match linter.fix_file(fid, red_src) {
+        Ok(res1) => {
+            assert res1.patched_src == red_exp
+            assert res1.applied_fixes == 3
+            assert res1.findings.len() == 0
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == red_exp && res2.applied_fixes == 0 && res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 2. Positive: dup_same_mod_import (exact dup, alias+plain preserving used alias, plain+alias preserving used alias,
+    //    and selective duplicate)
+    let dup_src = """import std.os.fs
+import std.os.fs
+import std.os.env
+import std.os.env as e
+import std.os.io as my_io
+import std.os.io
+import std.core.{Default}
+import std.core.{Default}
+
+pub fn f() Bool {
+    discard e.Env.get("X")
+    my_io.println("hi")
+    fs.exists("a") && Default.ok
+}
+"""
+    let dup_exp = """import std.os.fs
+import std.os.env as e
+import std.os.io as my_io
+import std.core.{Default}
+
+pub fn f() Bool {
+    discard e.Env.get("X")
+    my_io.println("hi")
+    fs.exists("a") && Default.ok
+}
+"""
+    let f_dup = linter.lint_file(fid, dup_src)
+    assert f_dup.len() == 4
+    for _, f in f_dup {
+        assert f.rule_id == "S057" && f.message.contains("dup_same_mod_import")
+    }
+    match linter.fix_file(fid, dup_src) {
+        Ok(res1) => {
+            assert res1.patched_src == dup_exp
+            assert res1.applied_fixes == 4
+            assert res1.findings.len() == 0
+        }
+        Err(_) => { assert false }
+    }
+
+    // 2b. Safety guard: two distinct aliases of the same module BOTH actively used -> warn WITHOUT destructive delete!
+    let both_used_src = """import std.core as types
+import std.core as ops
+
+pub pure fn f() Bool {
+    types.ok && ops.ok
+}
+"""
+    let f_both = linter.lint_file(fid, both_used_src)
+    assert f_both.len() == 1 && f_both[0].rule_id == "S057" && f_both[0].message.contains("dup_same_mod_import")
+    assert f_both[0].fix.match(None)
+    match linter.fix_file(fid, both_used_src) {
+        Ok(res_b) => {
+            assert res_b.patched_src == both_used_src && res_b.applied_fixes == 0
+        }
+        Err(_) => { assert false }
+    }
+
+    // 3. Positive: unused_import (plain unused, aliased unused, partial selective unused, full selective unused)
+    let unused_src = """import diag
+import std.os.process
+import std.os.time as tm
+import my.mod.{UsedA, DeadB, UsedC}
+import other.mod.{DeadX, DeadY}
+
+pub pure fn f(a UsedA, c UsedC) Int {
+    discard a
+    discard c
+    diag.FileId.from(0).raw()
+}
+"""
+    let unused_exp = """import diag
+import my.mod.{UsedA, UsedC}
+
+pub pure fn f(a UsedA, c UsedC) Int {
+    discard a
+    discard c
+    diag.FileId.from(0).raw()
+}
+"""
+    let f_un = linter.lint_file(fid, unused_src)
+    assert f_un.len() == 4
+    for _, f in f_un {
+        assert f.rule_id == "S057" && f.message.contains("unused_import")
+    }
+    match linter.fix_file(fid, unused_src) {
+        Ok(res1) => {
+            assert res1.patched_src == unused_exp
+            assert res1.applied_fixes == 4
+            assert res1.findings.len() == 0
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == unused_exp && res2.applied_fixes == 0 && res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 4. Negative controls (ZERO false positives!):
+    //    - `pub import` / `pub(pkg) import` re-exports
+    //    - wildcard `.*` imports
+    //    - `std.proof`, `std.proof.pcm`, `std.verify`, `std.testing`, `std.ffi`, `std.mem`, `std.layout`, `std.comptime`
+    //    - extension-impl modules `std.text`, `std.collections`, `std.simd`, `std.core`
+    //    - `import std.core as ops` + `import std.core.{Default, TryFrom}` (different kinds, NOT duplicates!)
+    //    - `@derive(...)` backing `std.encoding.json`
+    //    - identifier referenced ONLY inside an f-string interpolation `f"{env.Env.get(\"HOME\") ?? \"\"}"`
+    //    - comments & strings containing fake imports, and explicit `// lint:allow(S057)`
+    let clean_imports = """// import fake.unused
+/* import another.unused as unused */
+pub import kova_sdk.*
+pub(pkg) import diag
+import std.proof
+import std.proof.pcm
+import std.verify
+import std.testing
+import std.ffi
+import std.mem
+import std.layout
+import std.comptime
+import std.text
+import std.collections
+import std.simd
+import std.core as ops
+import std.core.{Default, TryFrom}
+import std.encoding.json
+import std.os.env
+import std.os.net // lint:allow(S057)
+
+@derive(ToJson, FromJson)
+pub record Cfg {
+    pub x Int
+}
+
+impl ops.Drop for Cfg {
+    pub fn drop(inout self) {}
+}
+
+impl Default for Cfg {}
+
+pub fn show_env() Text {
+    let s = "import fake.in.str"
+    discard s
+    discard TryFrom.ok
+    f"home={env.Env.get("HOME") ?? ""}"
+}
+"""
+    assert linter.lint_file(fid, clean_imports).len() == 0
+}
+
+@test
+fn test_style_s058_prefer_method_push_and_fix() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // 1. Positive: simple ident, dotted field chain, multiline arg2 with inner comment preserved,
+    //    trailing comma in 2-arg call, and inside a function returning a PascalCase record type
+    let pos_src = """pub fn build_items(inout st State, v Int) MyRec {
+    var xs List[Int] = []
+    xs = push(xs, v)
+    st.items = push(st.items, v + 1)
+    xs = push(
+        xs,
+        // keep inner comment
+        v + 2,
+    )
+    MyRec { items = xs }
+}
+"""
+    let exp_src = """pub fn build_items(inout st State, v Int) MyRec {
+    var xs List[Int] = []
+    xs.push(v)
+    st.items.push(v + 1)
+    xs.push(
+        // keep inner comment
+        v + 2,
+    )
+    MyRec { items = xs }
+}
+"""
+    let f58 = linter.lint_file(fid, pos_src)
+    assert f58.len() == 3
+    for _, f in f58 {
+        assert f.rule_id == "S058" && f.severity == diag.Severity.Warning
+        assert f.message.contains("prefer_method_push")
+    }
+    match linter.fix_file(fid, pos_src) {
+        Ok(res1) => {
+            assert res1.patched_src == exp_src
+            assert res1.applied_fixes == 3
+            assert res1.findings.len() == 0
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 2. Negative controls (ZERO false positives!):
+    //    - `let xs = push(xs, v)` / `var xs = push(xs, v)` (declarations!)
+    //    - `ys = push(xs, v)` (LHS != arg 1)
+    //    - `xs = push(pop(xs), v)` (arg 1 is call, not LHS)
+    //    - `xs = push(xs)` (1 arg) and `xs = push(xs, v, extra)` (3 args)
+    //    - `xs = obj.push(xs, v)` (method call, not free `push`)
+    //    - `Foo { xs = push(xs, v) }` (record literal field initializer)
+    //    - `bar(xs = push(xs, v))` (named call argument)
+    //    - `xs = push(xs, v) ++ ys` (chained trailing expression)
+    //    - comments, strings, suppressions
+    let neg_src = """// xs = push(xs, v)
+pub fn neg_cases(xs List[Int], ys List[Int], v Int) {
+    let a = push(xs, v)
+    var b = push(b, v)
+    var dst = ys
+    dst = push(xs, v)
+    var st = xs
+    st = push(pop(st), v)
+    st = push(st)
+    st = push(st, v, 99)
+    st = obj.push(st, v)
+    let r = Box { st = push(st, v) }
+    discard helper(st = push(st, v))
+    st = push(st, v) ++ ys
+    let doc = "xs = push(xs, v)"
+    // lint:allow(S058)
+    st = push(st, v)
+    discard a
+    discard b
+    discard dst
+    discard r
+    discard doc
+}
+"""
+    assert linter.lint_file(fid, neg_src).len() == 0
+}
+
+@test
+fn test_style_s010_unwrap_or_precedence_and_result_safety() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // 1. Positive: simple `Option` `.unwrap_or(...)`, operator precedence parenthesization,
+    //    nested `.unwrap_or(.unwrap_or(...))`, already-parenthesized no double parens, RHS with `??`
+    let pos_src = """import std.os.env
+
+pub fn parse_opts(opt Option[Int], flag Option[Bool], name Option[Text], b Option[Int]) Int {
+    let a = opt.unwrap_or(0)
+    let is_one = env.Env.get("FLAG").unwrap_or("0") == "1"
+    let not_f = !flag.unwrap_or(true)
+    let sum = opt.unwrap_or(0) + 1
+    let neg = -opt.unwrap_or(0)
+    let trimmed = name.unwrap_or("x").trim()
+    let grouped = (opt.unwrap_or(0)) + 2
+    let nested = env.Env.get("HOME").unwrap_or(env.Env.get("USERPROFILE").unwrap_or(""))
+    let rhs_coal = opt.unwrap_or(b ?? 7)
+    let both = flag.unwrap_or(false) && is_one
+    let cast_opt = a.as?(Int).unwrap_or(9)
+    discard not_f
+    discard trimmed
+    discard nested
+    discard rhs_coal
+    discard both
+    a + sum + neg + grouped + cast_opt
+}
+"""
+    let exp_src = """import std.os.env
+
+pub fn parse_opts(opt Option[Int], flag Option[Bool], name Option[Text], b Option[Int]) Int {
+    let a = opt ?? 0
+    let is_one = (env.Env.get("FLAG") ?? "0") == "1"
+    let not_f = !(flag ?? true)
+    let sum = (opt ?? 0) + 1
+    let neg = -(opt ?? 0)
+    let trimmed = (name ?? "x").trim()
+    let grouped = (opt ?? 0) + 2
+    let nested = env.Env.get("HOME") ?? (env.Env.get("USERPROFILE") ?? "")
+    let rhs_coal = opt ?? (b ?? 7)
+    let both = (flag ?? false) && is_one
+    let cast_opt = a.as?(Int) ?? 9
+    discard not_f
+    discard trimmed
+    discard nested
+    discard rhs_coal
+    discard both
+    a + sum + neg + grouped + cast_opt
+}
+"""
+    match linter.fix_file(fid, pos_src) {
+        Ok(res1) => {
+            assert res1.patched_src == exp_src
+            assert res1.applied_fixes == 12
+            assert res1.findings.len() == 0
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 2. Negative controls (CRITICAL `Result[T, E]` safety — `??` only works on `Option[T]`!):
+    //    - `Result`-typed params / locals / functions
+    //    - `Ok(...)` / `Err(...)`
+    //    - `fs.read(...)`, `http.get(...)`, `json.parse(...)`, `apply_for_file(...)`, `hash_fn_tokens(...)`
+    //    - 2-arg custom `.unwrap_or(a, b)`
+    //    - block / diverging default, comments, strings, suppressions
+    let neg_src = """import std.os.fs
+
+pub pure fn make_res(x Int) Result[Int, Text] { Ok(x) }
+
+pub fn keep_result_unwrap_or(r Result[Int, Text], p Text, opt Option[Int]) Int {
+    let a = r.unwrap_or(0)
+    let b = make_res(1).unwrap_or(0)
+    let c = Ok(2).unwrap_or(0)
+    let r2 = fs.read(p)
+    let s1 = r2.unwrap_or("")
+    let s2 = fs.read(p).unwrap_or("")
+    let s3 = mfe.apply_for_file(0, "abc").unwrap_or("")
+    let s4 = verifykit.hash_fn_tokens(p, "f").unwrap_or("")
+    let s5 = http.get(p).unwrap_or("")
+    let two_arg = custom.unwrap_or(1, 2)
+    let blk = opt.unwrap_or({ 0 })
+    // lint:allow(S010)
+    let sup = opt.unwrap_or(9)
+    let txt = "opt.unwrap_or(0)"
+    discard s1
+    discard s2
+    discard s3
+    discard s4
+    discard s5
+    discard two_arg
+    discard blk
+    discard sup
+    discard txt
+    a + b + c
+}
+"""
+    assert linter.lint_file(fid, neg_src).len() == 0
+
+    // 3. Comment inside `.unwrap_or(...)` still warns, WITHOUT destructive fix that would drop the comment!
+    let cmt_src = "pub pure fn f(opt Option[Int]) Int { opt.unwrap_or(/* keep */ 0) }\n"
+    let f_cmt = linter.lint_file(fid, cmt_src)
+    assert f_cmt.len() == 1 && f_cmt[0].rule_id == "S010" && f_cmt[0].fix.match(None)
+}
+
+@test
+fn test_style_s059_prefer_method_len_and_fix() {
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    let fid = diag.FileId.from(0)
+
+    // 1. Positive: simple receivers (`ident`, `a.b`, `a[i]`, calls, literals, `old(...)`),
+    //    complex receivers parenthesized (`a ++ b`, `opt ?? empty`), and nested `len(a[len(b)])`
+    let pos_src = """pub pure fn measure(
+    xs List[Int],
+    st State,
+    rows List[List[Int]],
+    a Text,
+    b Text,
+    opt Option[Text],
+) Int
+    requires len(xs) >= 0
+{
+    let n1 = len(xs)
+    let n2 = len(st.items)
+    let n3 = len(rows[0])
+    let n4 = len(st.rows[0].items)
+    let n5 = len(get_list())
+    let n6 = len("hello")
+    let n7 = len(a ++ b)
+    let n8 = len(opt ?? "")
+    let n9 = len(rows[len(xs)])
+    let n10 = len(xs[0..1])
+    let n11 = len(mk_vec[Int]())
+    n1 + n2 + n3 + n4 + n5 + n6 + n7 + n8 + n9 + n10 + n11
+}
+"""
+    let exp_src = """pub pure fn measure(
+    xs List[Int],
+    st State,
+    rows List[List[Int]],
+    a Text,
+    b Text,
+    opt Option[Text],
+) Int
+    requires xs.len() >= 0
+{
+    let n1 = xs.len()
+    let n2 = st.items.len()
+    let n3 = rows[0].len()
+    let n4 = st.rows[0].items.len()
+    let n5 = get_list().len()
+    let n6 = "hello".len()
+    let n7 = (a ++ b).len()
+    let n8 = (opt ?? "").len()
+    let n9 = rows[xs.len()].len()
+    let n10 = xs[0..1].len()
+    let n11 = mk_vec[Int]().len()
+    n1 + n2 + n3 + n4 + n5 + n6 + n7 + n8 + n9 + n10 + n11
+}
+"""
+    let f59 = linter.lint_file(fid, pos_src)
+    assert f59.len() == 13
+    for _, f in f59 {
+        assert f.rule_id == "S059" && f.severity == diag.Severity.Warning
+    }
+    // Scheme A: S059 MUST remain Warning even under `--strict`!
+    let f59_strict = strict_linter.lint_file(fid, pos_src)
+    assert f59_strict.len() == 13
+    for _, f in f59_strict {
+        assert f.rule_id == "S059" && f.severity == diag.Severity.Warning
+    }
+
+    match linter.fix_file(fid, pos_src) {
+        Ok(res1) => {
+            assert res1.patched_src == exp_src
+            assert res1.applied_fixes == 13
+            assert res1.findings.len() == 0
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 2. Negative controls (ZERO false positives!):
+    //    - already OOP `.len()`
+    //    - self-recursion inside `impl ... { fn len(self) Int { len(self) } }`
+    //    - 0-arg `len()` / 2-arg `len(a, b)`
+    //    - comments, strings, suppressions
+    let neg_src = """// len(xs)
+pub record Bag { items List[Int] }
+impl Bag {
+    pub pure fn len(self) Int { len(self) }
+}
+pub pure fn clean_len(xs List[Int]) Int {
+    let a = xs.len()
+    let b = len()
+    let c = len(xs, 1)
+    let s = "len(xs)"
+    // lint:allow(S059)
+    let d = len(xs)
+    discard s
+    a + b + c + d
+}
+"""
+    assert linter.lint_file(fid, neg_src).len() == 0
+
+    // 2b. Free `fn len(x Custom) Int` and callable closure `let len = |x| ...` shadowing guards
+    let shadow_src = """pub pure fn len(x Custom) Int { x.n }
+pub pure fn caller(c Custom) Int { len(c) }
+"""
+    assert linter.lint_file(fid, shadow_src).len() == 0
+    let closure_shadow = """pub pure fn closure_caller(x Int) Int {
+    let len = |v Int| v + 1
+    len(x)
+}
+"""
+    assert linter.lint_file(fid, closure_shadow).len() == 0
+}
+
+@test
+fn test_style_s057_to_s059_combined_roundtrip_and_filters() {
+    let linter = fmt_lint.StyleLinter.default()
+    let fid = diag.FileId.from(0)
+
+    // Combined multi-rule auto-fix roundtrip (`S057` + `S058` + `S010` + `S059` + `S001`) + idempotence
+    let combined_dirty = """import std.os.env as env
+import std.os.fs
+import std.os.env
+
+pub fn combo(xs_in List[UInt64], opt Option[UInt64]) UInt64 {
+    var xs = xs_in
+    xs = push(xs, 1.as(UInt64))
+    let tag = env.Env.get("TAG").unwrap_or("0") == "1"
+    let base = opt.unwrap_or(0.as(UInt64)) + 1u64
+    let n = len(xs).as(UInt64)
+    if tag { base + n } else { n }
+}
+"""
+    let combined_clean = """import std.os.env
+
+pub fn combo(xs_in List[UInt64], opt Option[UInt64]) UInt64 {
+    var xs = xs_in
+    xs.push(1u64)
+    let tag = (env.Env.get("TAG") ?? "0") == "1"
+    let base = (opt ?? 0u64) + 1u64
+    let n = xs.len().as(UInt64)
+    if tag { base + n } else { n }
+}
+"""
+    match linter.fix_file(fid, combined_dirty) {
+        Ok(res1) => {
+            assert res1.patched_src == combined_clean
+            assert res1.applied_fixes >= 7
+            assert res1.findings.len() == 0
+            match linter.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.patched_src == combined_clean
+                    assert res2.applied_fixes == 0
+                    assert res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // Rule filter & `--allow` integration for S057, S058, S059
+    match fmt_lint.StyleLinter.from_rule_filter(["S057", "S058", "S059"]) {
+        Ok(only_mod) => {
+            let fm = only_mod.lint_file(fid, combined_dirty)
+            assert fm.len() == 4
+        }
+        Err(_) => { assert false }
+    }
+    match linter.with_allow(["import_hygiene", "prefer_method_push", "prefer_method_len", "prefer_coalesce", "S001"]) {
+        Ok(relaxed) => {
+            assert relaxed.lint_file(fid, combined_dirty).len() == 0
+        }
+        Err(_) => { assert false }
+    }
+}

@@ -16,7 +16,7 @@ fn test_style_s053_loop_text_concat() {
     let s053_pos = """pub pure fn json_list(items List[Text]) Text {
     var out = "["
     var i = 0
-    while i < len(items) {
+    while i < items.len() {
         if i > 0 { out = out ++ ", " }
         out = out ++ items[i]
         i += 1
@@ -84,7 +84,7 @@ pub pure fn multiline_and_field(items List[Text], inout st State) {
 comptime fn gen_a64_encoders(specs List[(Text, Int)]) QuoteItems {
     var out = quote items {}
     var i = 0
-    while i < len(specs) {
+    while i < specs.len() {
         let (nm, base) = specs[i]
         out = out ++ quote items {
             pub pure fn unquote_ident(nm)() Int { unquote(base) }
@@ -97,7 +97,7 @@ comptime fn gen_a64_encoders(specs List[(Text, Int)]) QuoteItems {
 comptime fn gen_indirect_quote(ops List[Int]) QuoteMatchArms {
     var out = quote match_arms {}
     var i = 0
-    while i < len(ops) {
+    while i < ops.len() {
         let arm = quote match_arms { 1 => true }
         out = out ++ arm
         i += 1
@@ -149,7 +149,7 @@ pub pure fn suppressed_loops(xs List[Text]) Text {
         s = s ++ "," // @allow(loop_text_concat: inline justification)
     }
     // @allow(S053: fixed 3-item loop)
-    while len(s) < 3 {
+    while s.len() < 3 {
         s = s ++ "a"
     }
     s

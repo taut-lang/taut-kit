@@ -1,0 +1,536 @@
+// fmt_lint/style_modern.taut — Method-Call Modernization Rules (`S058`, `S059`) with Safe Deterministic `--fix`.
+//
+// - `S058` (`prefer_method_push`):
+//     Retires legacy functional `xs = push(xs, v)` (and dotted `a.xs = push(a.xs, v)`) -> `xs.push(v)` strictly
+//     when statement-level LHS equals arg 1 and `push` has exactly 2 arguments (skips `let`/`var`/`const`,
+//     record literal initializers, named call arguments, method `.push`, and chained trailing expressions).
+// - `S059` (`prefer_method_len`, Scheme A — Warning by default, never promoted to Error under `--strict`):
+//     Flags procedural `len(xs)` -> `xs.len()` for simple receiver expressions (`ident`, `a.b`, `a[i]`, calls,
+//     literals) and parenthesizes complex single-line receivers `(a ++ b).len()`, while guarding against
+//     `fn len(self) { len(self) }` self-recursion and local free `fn len(...)` / callable `len` shadowing.
+
+import diag
+
+/// Returns `true` iff `toks[brace_idx]` (`{`) opens a record literal (`Foo { ... }` / `pkg.Foo[T] { ... }`),
+/// accurately excluding `fn ... RetType {`, `if x == Enum.V {`, `requires ... {`, and `impl/record/enum` headers.
+pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx Int) Bool {
+    if !sl_is_record_literal_open(toks, brace_idx) {
+        return false
+    }
+    var p = brace_idx - 1
+    if toks[p].text == "]" {
+        let lb = sl_s56_find_matching_open_back(toks, p, "[", "]")
+        if lb <= 0 {
+            return false
+        }
+        p = lb - 1
+    }
+    if p < 0 || toks[p].kind != STK_IDENT {
+        return false
+    }
+    if toks[p].text.match(
+        "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "ISize" | "USize"
+        | "Float" | "Float16" | "BFloat16" | "Float32" | "Float64" | "Bool" | "Text" | "Bytes" | "Unit" | "Option"
+        | "Result" | "List"
+    ) {
+        return false
+    }
+    var head = p
+    while head >= 2 && toks[head - 1].text == "." && toks[head - 2].kind == STK_IDENT {
+        head -= 2
+    }
+    if head <= 0 {
+        return false
+    }
+    let prev = toks[head - 1]
+    if prev.text.match(")" | "/" | "record" | "enum" | "trait" | "impl" | "union" | "for" | "match" | "while" | "if"
+        | "fn" | "where" | "requires" | "ensures" | "invariant" | "decreases") {
+        return false
+    }
+    if prev.text.match("=" | "(" | "[" | "{" | "," | ";" | "=>" | "return" | "??" | "else") {
+        return true
+    }
+    var k = head - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == ")" {
+            let lp = sl_s56_find_matching_open_back(toks, k, "(", ")")
+            if lp < 0 { return false }
+            k = lp - 1
+            continue
+        }
+        if tk == "]" {
+            let lb = sl_s56_find_matching_open_back(toks, k, "[", "]")
+            if lb < 0 { return false }
+            k = lb - 1
+            continue
+        }
+        if tk.match("{" | "}" | ";" | "=" | "=>" | "," | "(" | "[") {
+            return true
+        }
+        if toks[k].kind == STK_IDENT {
+            if tk.match("fn" | "impl" | "trait" | "record" | "enum" | "union" | "if" | "while" | "for" | "match"
+                | "requires" | "ensures" | "invariant" | "where" | "decreases") {
+                return false
+            }
+            if tk.match("return" | "let" | "var" | "else") {
+                return true
+            }
+        }
+        k -= 1
+    }
+    true
+}
+
+/// Returns `true` when `idx` sits directly inside call/paren/bracket arguments (`(...)` or `[...]`)
+/// or directly inside a record literal (`Foo { ... }`). Returns `false` for normal statement blocks
+/// or top-level code.
+pure fn sl_is_inside_call_or_record_lit(toks List[StyleToken], idx Int) Bool {
+    var cd = 0
+    var pd = 0
+    var bd = 0
+    var k = idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk == ")" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == "(" {
+            if pd > 0 { pd -= 1 } else { return true }
+        } else if tk == "]" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "[" {
+            if bd > 0 { bd -= 1 } else { return true }
+        } else if tk == "}" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "{" {
+            if cd > 0 {
+                cd -= 1
+            } else if pd == 0 && bd == 0 {
+                return sl_s58_is_record_lit_brace(toks, k)
+            } else {
+                return true
+            }
+        }
+        k -= 1
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// S058: `prefer-method-push` (`xs = push(xs, v)` -> `xs.push(v)`)
+// ---------------------------------------------------------------------------
+
+pure fn sl_s58_is_disallowed_lhs_ident(s Text) Bool {
+    s.match(
+        "let" | "var" | "const" | "fn" | "pub" | "if" | "else" | "while" | "for" | "in" | "match" | "return"
+        | "break" | "continue" | "assert" | "discard" | "record" | "enum" | "trait" | "impl" | "type" | "alias"
+        | "import" | "true" | "false" | "where" | "requires" | "ensures" | "invariant"
+    )
+}
+
+pure fn sl_s58_tokens_equal(toks List[StyleToken], a_start Int, a_end Int, b_start Int, b_end Int) Bool {
+    let nt = toks.len()
+    let alen = a_end - a_start
+    if alen <= 0 || alen != b_end - b_start || a_start < 0 || a_end > nt || b_start < 0 || b_end > nt {
+        return false
+    }
+    var k = 0
+    while k < alen && k < 1000 {
+        let ta = toks[a_start + k]
+        let tb = toks[b_start + k]
+        if ta.kind != tb.kind || ta.text != tb.text {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+pure fn sl_check_s058(
+    fid Int,
+    src Text,
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    let slen = src.len()
+    var i = 1
+    while i + 3 < nt && i < 1000000000 {
+        if toks[i].kind == STK_PUNCT && toks[i].text == "="
+            && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "push"
+            && toks[i + 2].text == "(" {
+            let rp = sl_find_matching(toks, i + 2, "(", ")")
+            if rp > i + 3 && rp < nt {
+                if toks[i - 1].kind == STK_IDENT && !sl_s58_is_disallowed_lhs_ident(toks[i - 1].text) {
+                    var lhs_start = i - 1
+                    var lhs_valid = true
+                    while lhs_start >= 2 && toks[lhs_start - 1].text == "." {
+                        if toks[lhs_start - 2].kind == STK_IDENT
+                            && !sl_s58_is_disallowed_lhs_ident(toks[lhs_start - 2].text) {
+                            lhs_start -= 2
+                        } else {
+                            lhs_valid = false
+                            break
+                        }
+                    }
+                    if lhs_valid && lhs_start >= 1 && toks[lhs_start - 1].text == "." {
+                        lhs_valid = false
+                    }
+
+                    if lhs_valid && lhs_start > 0 {
+                        let ptok = toks[lhs_start - 1]
+                        if ptok.kind == STK_IDENT
+                            && ptok.text.match("let" | "var" | "const" | "pub" | "inout" | "mut" | "return" | "type" |
+                            "alias") {
+                            lhs_valid = false
+                        } else if ptok.line == toks[lhs_start].line && !ptok.text.match("{" | ";" | "=>" | "}") {
+                            lhs_valid = false
+                        } else if ptok.text.match("=" | "+" | "-" | "*" | "/" | "%" | "&&" | "||" | "==" | "!=" | "<" |
+                            "<=" | ">" | ">=" | "??" | "++" | "(" | "[" | "," | ":") {
+                            lhs_valid = false
+                        }
+                    }
+                    if lhs_valid && sl_is_inside_call_or_record_lit(toks, lhs_start) {
+                        lhs_valid = false
+                    }
+                    if lhs_valid && rp + 1 < nt && toks[rp + 1].line == toks[rp].line
+                        && !toks[rp + 1].text.match(";" | "}") {
+                        lhs_valid = false
+                    }
+
+                    if lhs_valid {
+                        var commas List[Int] = []
+                        var pd = 0
+                        var bd = 0
+                        var cd = 0
+                        var k = i + 3
+                        while k < rp && k < 1000000000 {
+                            let tk = toks[k].text
+                            if tk == "(" {
+                                if pd < 1000000 { pd += 1 }
+                            } else if tk == ")" {
+                                if pd > 0 { pd -= 1 }
+                            } else if tk == "[" {
+                                if bd < 1000000 { bd += 1 }
+                            } else if tk == "]" {
+                                if bd > 0 { bd -= 1 }
+                            } else if tk == "{" {
+                                if cd < 1000000 { cd += 1 }
+                            } else if tk == "}" {
+                                if cd > 0 { cd -= 1 }
+                            } else if tk == "," && pd == 0 && bd == 0 && cd == 0 {
+                                commas.push(k)
+                            }
+                            k += 1
+                        }
+
+                        let arg1_start = i + 3
+                        var arg1_end = -1
+                        var arg2_start = -1
+                        var arg2_end = -1
+                        var comma_idx = -1
+                        if commas.len() == 1 {
+                            comma_idx = commas[0]
+                            arg1_end = comma_idx
+                            arg2_start = comma_idx + 1
+                            arg2_end = rp
+                        } else if commas.len() == 2 && commas[1] == rp - 1 {
+                            comma_idx = commas[0]
+                            arg1_end = comma_idx
+                            arg2_start = comma_idx + 1
+                            arg2_end = commas[1]
+                        }
+
+                        if comma_idx > arg1_start && arg2_start > comma_idx && arg2_end > arg2_start
+                            && sl_s58_tokens_equal(toks, lhs_start, i, arg1_start, arg1_end) {
+                            let st = toks[lhs_start].start
+                            let ed = toks[rp].end
+                            let lhs_src = sl_slice_tokens_text(src, toks, lhs_start, i)
+                            let prefix_end = if toks[arg2_start].line == toks[i + 1].line {
+                                toks[arg2_start].start
+                            } else {
+                                toks[comma_idx].end
+                            }
+                            if fid >= 0 && st >= 0 && ed >= st && ed <= slen && prefix_end >= st && prefix_end <= ed
+                                && !lhs_src.is_empty()
+                                && !sl_is_suppressed("S058", st, toks[lhs_start].line, comment_allows, range_allows) {
+                                let repl_prefix = f"{lhs_src}.push("
+                                let base = LintFinding.new(
+                                    "S058",
+                                    diag.Severity.Warning,
+                                    f"S058 (prefer_method_push): prefer in-place `{lhs_src}.push(...)` over legacy functional `{lhs_src} = push({lhs_src}, ...)`",
+                                    diag.Span.new(fid, st, ed),
+                                    f"replace with `{lhs_src}.push(...)`",
+                                )
+                                if sl_span_in_pairs(st, prefix_end, comment_spans) {
+                                    findings.push(base)
+                                } else {
+                                    findings.push(base.with_fix(TextEdit.new(st, prefix_end, repl_prefix)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S059: `prefer-method-len` (`len(xs)` -> `xs.len()`, Scheme A Warning)
+// ---------------------------------------------------------------------------
+
+pure fn sl_s59_has_shadowed_len(toks List[StyleToken]) Bool {
+    let nt = toks.len()
+    var depth = 0
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        } else if depth == 0 && toks[i].kind == STK_IDENT && tk == "fn"
+            && i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "len"
+            && toks[i + 2].text == "(" {
+            return true
+        } else if toks[i].kind == STK_IDENT && tk == "len" {
+            // Callable parameter `len fn(...)` or closure binding `let/var len = |...|`
+            if i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "fn" && toks[i + 2].text == "(" {
+                return true
+            }
+            if i > 0 && toks[i - 1].kind == STK_IDENT && toks[i - 1].text.match("let" | "var")
+                && i + 2 < nt && toks[i + 1].text == "=" && toks[i + 2].text == "|" {
+                return true
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+pure fn sl_s59_collect_len_method_spans(toks List[StyleToken]) List[SpanPair] {
+    var spans List[SpanPair] = []
+    let nt = toks.len()
+    var i = 0
+    while i < nt && i < 1000000000 {
+        if toks[i].kind == STK_IDENT && toks[i].text == "fn"
+            && i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "len"
+            && toks[i + 2].text == "(" {
+            let rp = sl_find_matching(toks, i + 2, "(", ")")
+            if rp > i + 2 {
+                var p = rp + 1
+                var pd = 0
+                var bd = 0
+                while p < nt && p < 1000000000 {
+                    let tk = toks[p].text
+                    if tk == "(" {
+                        if pd < 1000000 { pd += 1 }
+                    } else if tk == ")" {
+                        if pd > 0 { pd -= 1 }
+                    } else if tk == "[" {
+                        if bd < 1000000 { bd += 1 }
+                    } else if tk == "]" {
+                        if bd > 0 { bd -= 1 }
+                    } else if pd == 0 && bd == 0 && tk == "{" {
+                        let rb = sl_find_matching(toks, p, "{", "}")
+                        if rb > p && toks[p].start >= 0 && toks[rb].end >= toks[p].start {
+                            spans.push(SpanPair { start = toks[p].start, end = toks[rb].end })
+                        }
+                        break
+                    } else if pd == 0 && bd == 0 && tk == ";" {
+                        break
+                    }
+                    p += 1
+                }
+            }
+        }
+        i += 1
+    }
+    spans
+}
+
+/// Classifies `len(<arg>)` argument `[arg_start, arg_end)`:
+///   - `0`: skip (empty, multi-arg, statement/block/multi-line)
+///   - `1`: simple postfix receiver (`xs`, `a.b`, `a[i]`, `foo()`, `(e)`, `"s"`, `[1]`) -> `<arg>.len()`
+///   - `2`: complex single-line expression (`a ++ b`, `opt ?? d`) -> `(<arg>).len()`
+pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start Int, arg_end Int) Int {
+    let nt = toks.len()
+    if arg_start < 0 || arg_end <= arg_start || arg_end > nt {
+        return 0
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var k = arg_start
+    while k < arg_end && k < 1000000000 {
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            pd -= 1
+            if pd < 0 { return 0 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            bd -= 1
+            if bd < 0 { return 0 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            cd -= 1
+            if cd < 0 { return 0 }
+        } else if pd == 0 && bd == 0 && cd == 0 {
+            if tk.match("," | ";" | "=" | "+=" | "-=" | "*=" | "/=") {
+                return 0
+            }
+            if toks[k].kind == STK_IDENT
+                && tk.match("let" | "var" | "const" | "return" | "while" | "for" | "break" | "continue" | "defer" |
+                "discard" | "assert") {
+                return 0
+            }
+        }
+        k += 1
+    }
+    if pd != 0 || bd != 0 || cd != 0 {
+        return 0
+    }
+
+    var p = arg_start
+    let first = toks[p]
+    var is_postfix = false
+    if first.text == "(" {
+        let rp = sl_find_matching(toks, p, "(", ")")
+        if rp > p && rp < arg_end {
+            p = rp + 1
+            is_postfix = true
+        }
+    } else if first.text == "[" {
+        let rb = sl_find_matching(toks, p, "[", "]")
+        if rb > p && rb < arg_end {
+            p = rb + 1
+            is_postfix = true
+        }
+    } else if first.kind == STK_STR {
+        p += 1
+        is_postfix = true
+    } else if first.kind == STK_IDENT
+        && !first.text.match(
+        "if" | "else" | "match" | "while" | "for" | "let" | "var" | "const" | "fn" | "return" | "unsafe" | "wrapping"
+        | "comptime" | "ghost" | "proof"
+    ) {
+        p += 1
+        is_postfix = true
+    }
+
+    if is_postfix {
+        while p < arg_end && p < 1000000000 {
+            let tk = toks[p].text
+            if tk == "." {
+                if p + 1 < arg_end && (toks[p + 1].kind == STK_IDENT || toks[p + 1].kind == STK_DEC_INT) {
+                    p += 2
+                    continue
+                }
+                is_postfix = false
+                break
+            } else if tk == "(" {
+                let rp = sl_find_matching(toks, p, "(", ")")
+                if rp > p && rp < arg_end {
+                    p = rp + 1
+                    continue
+                }
+                is_postfix = false
+                break
+            } else if tk == "[" {
+                let rb = sl_find_matching(toks, p, "[", "]")
+                if rb > p && rb < arg_end {
+                    p = rb + 1
+                    continue
+                }
+                is_postfix = false
+                break
+            } else if tk == "?" || tk == "!" {
+                p += 1
+                continue
+            } else {
+                is_postfix = false
+                break
+            }
+        }
+        if is_postfix && p == arg_end {
+            return 1
+        }
+    }
+
+    if toks[arg_start].line == toks[arg_end - 1].line {
+        return 2
+    }
+    0
+}
+
+pure fn sl_check_s059(
+    fid Int,
+    src Text,
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    if sl_s59_has_shadowed_len(toks) {
+        return
+    }
+    let len_method_spans = sl_s59_collect_len_method_spans(toks)
+    let nt = toks.len()
+    let slen = src.len()
+    var i = 0
+    while i + 2 < nt && i < 1000000000 {
+        if toks[i].kind == STK_IDENT && toks[i].text == "len" && toks[i + 1].text == "(" {
+            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const")
+            if !prev_blocks {
+                let rp = sl_find_matching(toks, i + 1, "(", ")")
+                if rp > i + 2 && rp < nt {
+                    let arg_start = i + 2
+                    let arg_end = rp
+                    let is_self_rec = arg_start + 1 == arg_end
+                        && toks[arg_start].kind == STK_IDENT
+                        && toks[arg_start].text == "self"
+                        && sl_span_in_pairs(toks[i].start, toks[rp].end, len_method_spans)
+                    if !is_self_rec {
+                        let cls = sl_s59_classify_arg(toks, arg_start, arg_end)
+                        if cls > 0 {
+                            let st = toks[i].start
+                            let ed = toks[rp].end
+                            let arg_src = sl_slice_tokens_text(src, toks, arg_start, arg_end)
+                            if fid >= 0 && st >= 0 && ed >= st && ed <= slen && !arg_src.is_empty()
+                                && !sl_is_suppressed("S059", st, toks[i].line, comment_allows, range_allows) {
+                                let repl = if cls == 1 {
+                                    f"{arg_src}.len()"
+                                } else {
+                                    f"({arg_src}).len()"
+                                }
+                                let base = LintFinding.new(
+                                    "S059",
+                                    diag.Severity.Warning,
+                                    f"S059 (prefer_method_len): prefer OOP `{repl}` over procedural `len(...)`",
+                                    diag.Span.new(fid, st, ed),
+                                    f"replace with `{repl}`",
+                                )
+                                if sl_span_in_pairs(st, ed, comment_spans) {
+                                    findings.push(base)
+                                } else {
+                                    findings.push(base.with_fix(TextEdit.new(st, ed, repl)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+}

@@ -397,12 +397,12 @@ impl TryFrom[TargetTriple] for KovaTargetId {}
 
 fn env_flag_enabled(prefix Text, suffix Text) Bool {
     if prefix.is_empty() { return false }
-    env.Env.get(f"{prefix}_{suffix}").unwrap_or("") == "1"
+    (env.Env.get(f"{prefix}_{suffix}") ?? "") == "1"
 }
 
 fn env_path_for(prefix Text, suffix Text) Text {
     if prefix.is_empty() { return "" }
-    env.Env.get(f"{prefix}_{suffix}").unwrap_or("")
+    env.Env.get(f"{prefix}_{suffix}") ?? ""
 }
 
 pure fn copy_bytes_prefix(src Bytes, count Int) Bytes
@@ -482,7 +482,7 @@ impl LibKova {
     pub fn try_load_with(opts LibKovaLoadOptions) Result[LibKova, LibKovaError] {
         if env_flag_enabled(opts.env_prefix, "NO_LIBKOVA")
             || env_flag_enabled(opts.legacy_env_prefix, "NO_LIBKOVA")
-            || env.Env.get("TAUT_NO_LIBKOVA").unwrap_or("") == "1"
+            || (env.Env.get("TAUT_NO_LIBKOVA") ?? "") == "1"
         {
             return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova disabled by environment variable"))
         }
@@ -490,22 +490,22 @@ impl LibKova {
             && !opts.allow_linux_arm64
             && !env_flag_enabled(opts.env_prefix, "USE_LIBKOVA")
             && !env_flag_enabled(opts.legacy_env_prefix, "USE_LIBKOVA")
-            && env.Env.get("TAUT_USE_LIBKOVA").unwrap_or("") != "1"
+            && (env.Env.get("TAUT_USE_LIBKOVA") ?? "") != "1"
         {
             return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova disabled by default on Linux ARM64"))
         }
 
         let ext = host_libkova_ext()
-        let home = env.Env.get("HOME").unwrap_or("")
+        let home = env.Env.get("HOME") ?? ""
         var candidates List[Text] = []
         if !opts.explicit_path.is_empty() { candidates.push(opts.explicit_path) }
         let p_env = env_path_for(opts.env_prefix, "LIBKOVA")
         if !p_env.is_empty() { candidates.push(p_env) }
         let p_leg = env_path_for(opts.legacy_env_prefix, "LIBKOVA")
         if !p_leg.is_empty() { candidates.push(p_leg) }
-        let p_global = env.Env.get("KOVA_LIBKOVA").unwrap_or("")
+        let p_global = env.Env.get("KOVA_LIBKOVA") ?? ""
         if !p_global.is_empty() { candidates.push(p_global) }
-        let p_taut = env.Env.get("TAUT_LIBKOVA").unwrap_or("")
+        let p_taut = env.Env.get("TAUT_LIBKOVA") ?? ""
         if !p_taut.is_empty() { candidates.push(p_taut) }
         if !home.is_empty() {
             candidates.push(f"{home}/.local/lib/libkova.{ext}")

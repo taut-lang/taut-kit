@@ -72,7 +72,7 @@ pub fn main() Int {
     manifest.add("verifykit/kernels.taut", "verifykit_cert_counts_consistent", "Lean4:DirectExport+VerifyKit")
     manifest.add("verifykit/kernels.taut", "verifykit_exact_set_counts_match", "Lean4:DirectExport+VerifyKit")
 
-    var update_mode = env.Env.get("TAUT_KIT_PINS_UPDATE").unwrap_or("0") == "1"
+    var update_mode = (env.Env.get("TAUT_KIT_PINS_UPDATE") ?? "0") == "1"
     var self_test = true
     for _, a in args.program_args() {
         if a == "--update" { update_mode = true }

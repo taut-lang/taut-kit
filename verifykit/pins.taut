@@ -162,7 +162,7 @@ impl PinManifest {
             let key = pt.key()
             match expected_hash.get(key) {
                 Some(exp_h) => {
-                    let exp_ref = expected_ref.get(key).unwrap_or("")
+                    let exp_ref = expected_ref.get(key) ?? ""
                     if exp_h != actual_h {
                         if mismatched < 1000000000 { mismatched += 1 }
                         drifts.push(PinDrift {
@@ -200,8 +200,8 @@ impl PinManifest {
 
         for _, mk in manifest_keys {
             if !reg_keys.contains(mk) {
-                let mh = expected_hash.get(mk).unwrap_or("")
-                let mref = expected_ref.get(mk).unwrap_or("")
+                let mh = expected_hash.get(mk) ?? ""
+                let mref = expected_ref.get(mk) ?? ""
                 if mismatched < 1000000000 { mismatched += 1 }
                 drifts.push(PinDrift {
                         key = mk,

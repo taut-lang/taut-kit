@@ -80,6 +80,7 @@ pub fn main() Int {
         [
             "taut_obl_Severity_tag_ensures_0",
             "taut_obl_DocKind_tag_ensures_0",
+            "taut_obl_ImportKind_tag_ensures_0",
             "taut_obl_Severity_lsp_code_ensures_0",
             "taut_obl_SarifReport_push_frame",
             "taut_obl_SarifReport_push_ensures_0",

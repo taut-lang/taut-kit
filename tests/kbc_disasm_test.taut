@@ -7,16 +7,7 @@
 //      unknown opcode/type/cc/pred/intrin, OOB block/value/const/callee refs, arity mismatch, OOM forge).
 
 import coro_kit
-import kova_kbc.{
-    K_CC_C, K_CC_TAILCC, K_FLAG_NONE, K_FLAG_NOESCAPE, K_FLAG_WRAP, K_ICMP_SLE, K_ICMP_SLT, K_FCMP_OLT,
-    K_OP_ADD, K_OP_AND, K_OP_ATOMIC_ADD, K_OP_ATOMIC_AND, K_OP_ATOMIC_CAS, K_OP_ATOMIC_OR, K_OP_ATOMIC_XCHG,
-    K_OP_FADD, K_OP_FDIV, K_OP_FMUL, K_OP_FNEG, K_OP_FPTOSI, K_OP_FSUB, K_OP_MUL, K_OP_NEG, K_OP_OR, K_OP_SDIV,
-    K_OP_SEXT, K_OP_SHL, K_OP_SITOFP, K_OP_SREM, K_OP_SUB, K_OP_TRUNC, K_OP_UDIV, K_OP_XOR, K_OP_ZEXT,
-    K_ORD_ACQUIRE, K_ORD_ACQ_REL, K_ORD_RELEASE, K_ORD_SEQ_CST, K_SYM_LINK_LOCAL, K_SYM_PRESERVE_ALL, K_TY_F32,
-    K_TY_F64, K_TY_I1, K_TY_I32, K_TY_I64, K_TY_I8, K_TY_PTR, K_TY_V128, K_TY_VOID, KbcBuilder, KbcDataReloc,
-    KbcDecodedModule, KbcDisasm, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf, KbcTarget, ObjectFormat, TargetArch,
-    TargetOs, TargetTriple,
-}
+import kova_kbc.{K_CC_C, K_CC_TAILCC, K_FLAG_NONE, K_FLAG_WRAP, K_ICMP_SLE, K_FCMP_OLT, K_OP_ADD, K_OP_AND, K_OP_ATOMIC_ADD, K_OP_ATOMIC_AND, K_OP_ATOMIC_CAS, K_OP_ATOMIC_OR, K_OP_ATOMIC_XCHG, K_OP_FADD, K_OP_FDIV, K_OP_FMUL, K_OP_FNEG, K_OP_FPTOSI, K_OP_FSUB, K_OP_NEG, K_OP_OR, K_OP_SEXT, K_OP_SHL, K_OP_SITOFP, K_OP_SUB, K_OP_TRUNC, K_OP_XOR, K_OP_ZEXT, K_ORD_ACQUIRE, K_ORD_ACQ_REL, K_ORD_RELEASE, K_ORD_SEQ_CST, K_SYM_LINK_LOCAL, K_SYM_PRESERVE_ALL, K_TY_F32, K_TY_F64, K_TY_I1, K_TY_I32, K_TY_I64, K_TY_I8, K_TY_PTR, K_TY_V128, K_TY_VOID, KbcBuilder, KbcDataReloc, KbcDecodedModule, KbcDisasm, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf, KbcTarget, ObjectFormat, TargetArch, TargetOs, TargetTriple}
 import kova_sdk
 import std.os.env
 import std.os.fs
@@ -24,11 +15,11 @@ import std.os.process
 import verifykit
 
 fn find_live_kova_bin() Option[Text] {
-    let from_env = env.Env.get("KOVA_BIN").unwrap_or("")
+    let from_env = env.Env.get("KOVA_BIN") ?? ""
     if !from_env.is_empty() && fs.exists(from_env) {
         return Some(from_env)
     }
-    let home = env.Env.get("HOME").unwrap_or(env.Env.get("USERPROFILE").unwrap_or(""))
+    let home = env.Env.get("HOME") ?? (env.Env.get("USERPROFILE") ?? "")
     if !home.is_empty() {
         let local_bin = f"{home}/.local/bin/kova"
         if fs.exists(local_bin) {

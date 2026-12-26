@@ -17,11 +17,11 @@ import std.os.fs
 import std.os.process
 
 fn resolve_kova_cli() Option[Text] {
-    let from_env = env.Env.get("KOVA_BIN").unwrap_or("")
+    let from_env = env.Env.get("KOVA_BIN") ?? ""
     if !from_env.is_empty() && fs.exists(from_env) {
         return Some(from_env)
     }
-    let home = env.Env.get("HOME").unwrap_or(env.Env.get("USERPROFILE").unwrap_or(""))
+    let home = env.Env.get("HOME") ?? (env.Env.get("USERPROFILE") ?? "")
     if !home.is_empty() {
         let local_bin = f"{home}/.local/bin/kova"
         if fs.exists(local_bin) {
@@ -754,7 +754,7 @@ pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
             lib.close()
         }
         Err(err) => {
-            let require_lib = env.Env.get("TAUT_KIT_REQUIRE_LIBKOVA").unwrap_or("0") == "1"
+            let require_lib = (env.Env.get("TAUT_KIT_REQUIRE_LIBKOVA") ?? "0") == "1"
             let allow_skip = !require_lib
                 && (err.status == kova_sdk.LibKovaStatus.NotFound || err.status == kova_sdk.LibKovaStatus.Disabled)
             assert allow_skip
