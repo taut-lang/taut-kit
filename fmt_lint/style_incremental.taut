@@ -273,6 +273,29 @@ impl IncrementalFilter {
         }
     }
 
+    /// Returns `true` iff `raw_path` is a full-file change OR any diff hunk interval overlaps
+    /// the inclusive 1-based line range `[start_line, end_line]` (used by `S060` function-level gating).
+    pub pure fn intersects_range(self, raw_path Text, start_line Int, end_line Int) Bool {
+        if start_line < 1 || end_line < start_line {
+            return false
+        }
+        let norm = inc_normalize_path(raw_path)
+        if self.full_files.contains(norm) {
+            return true
+        }
+        match self.file_ranges.get(norm) {
+            Some(ranges) => {
+                for _, r in ranges {
+                    if r.start <= end_line && r.end >= start_line {
+                        return true
+                    }
+                }
+                false
+            }
+            None => false
+        }
+    }
+
     /// Returns sorted unique `.taut` paths tracked by this incremental filter.
     pub pure fn changed_taut_files(self) List[Text] {
         var tauts List[Text] = []

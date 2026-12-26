@@ -448,8 +448,78 @@ impl KbcBuilder {
         st
     }
 
+    pure fn validate_emit_op_invariants(
+        self,
+        op Int,
+        flags Int,
+        ty Int,
+        extra Int,
+        a0 Int,
+        a1 Int,
+    ) Result[Bool, Text] {
+        if op == K_OP_STACK_SLOT {
+            if a0 <= 0 {
+                return Err(f"KBC emit failed in `{self.fn_name}`: stack_slot size {a0} must be > 0")
+            }
+            if !kbc_is_valid_stack_align(a1) {
+                return Err(
+                    f"KBC emit failed in `{self.fn_name}`: invalid stack_slot align {a1} (must be power of two in 1..=4096)"
+                )
+            }
+        }
+        if op == K_OP_CALL && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && a1 < 1 {
+            return Err(f"KBC emit failed in `{self.fn_name}`: call.swiftself requires at least 1 argument for ctx(0)")
+        }
+        if op == K_OP_CALL_INDIRECT && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && extra < 1 {
+            return Err(
+                f"KBC emit failed in `{self.fn_name}`: call_indirect.swiftself requires at least 1 argument for ctx(0)"
+            )
+        }
+        if op == K_OP_ATOMIC_CAS {
+            if !kbc_is_atomic_ord(extra) {
+                return Err(
+                    f"KBC emit failed in `{self.fn_name}`: invalid atomic_cas memory order {extra} (expected 0..=4)"
+                )
+            }
+            if !kbc_is_atomic_cas_ty(ty) {
+                return Err(
+                    f"KBC emit failed in `{self.fn_name}`: invalid atomic_cas type {ty} (requires i8/i16/i32/i64 or ptr)"
+                )
+            }
+            if a1 < 0 || a1 > self.pool_vids.len() || 2 > self.pool_vids.len() - a1 {
+                return Err(
+                    f"KBC emit failed in `{self.fn_name}`: atomic_cas arg_pool slice [{a1}..+2] out of bounds"
+                )
+            }
+        }
+        if op == K_OP_INTRIN {
+            discard validate_kbc_intrin_emit(self.fn_name, extra, ty, a1)?
+            if a0 < 0 || a0 > self.pool_vids.len() || a1 > self.pool_vids.len() - a0 {
+                return Err(
+                    f"KBC emit failed in `{self.fn_name}`: intrin arg_pool slice [{a0}..+{a1}] out of bounds"
+                )
+            }
+        }
+        if op.match(K_OP_V128_SPLAT_I32 | K_OP_V128_ADD_I32 | K_OP_V128_MUL_I32 | K_OP_V128_ADD_F32)
+            && ty != K_TY_V128
+        {
+            return Err(f"KBC emit failed in `{self.fn_name}`: v128 opcode {op} requires result type v128 (got {ty})")
+        }
+        if op == K_OP_V128_EXTRACT_I32 {
+            if ty != K_TY_I32 {
+                return Err(
+                    f"KBC emit failed in `{self.fn_name}`: v128_extract_i32 requires result type i32 (got {ty})"
+                )
+            }
+            if extra < 0 || extra > 3 {
+                return Err(f"KBC emit failed in `{self.fn_name}`: v128_extract_i32 lane {extra} outside 0..=3")
+            }
+        }
+        Ok(true)
+    }
+
     /// Fail-closed instruction emitter validating opcode-derived operand modes, u16/Int32 field widths,
-    /// non-self register references, and rejecting emission into already-sealed blocks.
+    /// non-self register references, V128/intrinsic invariants, and rejecting emission into already-sealed blocks.
     pub pure fn try_emit(inout self, op Int, flags Int, ty Int, extra Int, a0 Int, a1 Int, mk Int) Result[Int, Text]
         ensures match result {
         Ok(vid) => vid >= 0
@@ -462,7 +532,7 @@ impl KbcBuilder {
             return Err(msg)
         }
         let bb = self.cur_bb.index()
-        if bb < 0 || bb >= len(self.blk_insts) || bb >= len(self.blk_sealed) {
+        if bb < 0 || bb >= self.blk_insts.len() || bb >= self.blk_sealed.len() {
             let msg = f"KBC emit failed in `{self.fn_name}`: invalid current block {bb}"
             self.errors.push(msg)
             return Err(msg)
@@ -500,41 +570,9 @@ impl KbcBuilder {
             self.errors.push(msg)
             return Err(msg)
         }
-        if op == K_OP_STACK_SLOT {
-            if a0 <= 0 {
-                let msg = f"KBC emit failed in `{self.fn_name}`: stack_slot size {a0} must be > 0"
-                self.errors.push(msg)
-                return Err(msg)
-            }
-            if !kbc_is_valid_stack_align(a1) {
-                let msg = f"KBC emit failed in `{self.fn_name}`: invalid stack_slot align {a1} (must be power of two in 1..=4096)"
-                self.errors.push(msg)
-                return Err(msg)
-            }
-        }
-        if op == K_OP_CALL && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && a1 < 1 {
-            let msg = f"KBC emit failed in `{self.fn_name}`: call.swiftself requires at least 1 argument for ctx(0)"
-            self.errors.push(msg)
-            return Err(msg)
-        }
-        if op == K_OP_CALL_INDIRECT && (flags & K_FLAG_CALL_SWIFTSELF) != 0 && extra < 1 {
-            let msg = f"KBC emit failed in `{self.fn_name}`: call_indirect.swiftself requires at least 1 argument for ctx(0)"
-            self.errors.push(msg)
-            return Err(msg)
-        }
-        if op == K_OP_ATOMIC_CAS {
-            if !kbc_is_atomic_ord(extra) {
-                let msg = f"KBC emit failed in `{self.fn_name}`: invalid atomic_cas memory order {extra} (expected 0..=4)"
-                self.errors.push(msg)
-                return Err(msg)
-            }
-            if !kbc_is_atomic_cas_ty(ty) {
-                let msg = f"KBC emit failed in `{self.fn_name}`: invalid atomic_cas type {ty} (requires i8/i16/i32/i64 or ptr)"
-                self.errors.push(msg)
-                return Err(msg)
-            }
-            if a1 < 0 || a1 > len(self.pool_vids) || 2 > len(self.pool_vids) - a1 {
-                let msg = f"KBC emit failed in `{self.fn_name}`: atomic_cas arg_pool slice [{a1}..+2] out of bounds"
+        match self.validate_emit_op_invariants(op, flags, ty, extra, a0, a1) {
+            Ok(_) => {}
+            Err(msg) => {
                 self.errors.push(msg)
                 return Err(msg)
             }
@@ -551,8 +589,8 @@ impl KbcBuilder {
             return Err(msg)
         }
         if canonical_mk == MK_ATOMIC_CAS {
-            let a1_next = if a1 < 2147483647 { a1 + 1 } else { len(self.pool_vids) }
-            if a1 < 0 || a1 >= len(self.pool_vids) || a1_next < 0 || a1_next >= len(self.pool_vids) {
+            let a1_next = if a1 < 2147483647 { a1 + 1 } else { self.pool_vids.len() }
+            if a1 < 0 || a1 >= self.pool_vids.len() || a1_next < 0 || a1_next >= self.pool_vids.len() {
                 let msg = f"KBC emit failed in `{self.fn_name}`: atomic_cas arg_pool slice [{a1}..+2] out of bounds"
                 self.errors.push(msg)
                 return Err(msg)
