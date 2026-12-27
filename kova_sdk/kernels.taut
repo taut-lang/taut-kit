@@ -284,3 +284,138 @@ pub pure fn kjit_meta_header_valid(
 {
     magic == 1414089291 && ver == 1 && n_fn >= 1 && n_rel == 0 && fn0_off >= 0 && fn0_off < code_len
 }
+
+/// Validates versioned `.kbc` v1/v2 header negotiation fail-closed (`kova/ir/binary.taut`):
+///   - v1 (`ver == 1`): allows `flags` in `0..=127` (`HAS_FACTS = 128` rejected on v1)
+///   - v2 (`ver == 2`): allows `flags` in `0..=255` (incl. `HAS_FACTS = 128`)
+///   - Both reject orphan `DATA_RELOC_EXT` (`bit 5 = 32`) without `EXT_META` (`bit 0 = 1`)
+///   - Any other version (`ver < 1 || ver > 2`) fails closed.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_kbc_v2_versioned_header_sound` (pinned in `verify/pins.txt`).
+@verify.checkfree
+pub pure fn kbc_header_valid_versioned(ver Int, flags Int) Bool
+    ensures result == (
+    (ver == 1 && flags >= 0 && flags <= 127 && (((flags / 32) % 2) == 0 || (flags % 2) == 1))
+    || (ver == 2 && flags >= 0 && flags <= 255 && (((flags / 32) % 2) == 0 || (flags % 2) == 1))
+)
+{
+    if ver == 1 {
+        flags >= 0 && flags <= 127 && (((flags / 32) % 2) == 0 || (flags % 2) == 1)
+    } else if ver == 2 {
+        flags >= 0 && flags <= 255 && (((flags / 32) % 2) == 0 || (flags % 2) == 1)
+    } else {
+        false
+    }
+}
+
+/// Validates structural payload bounds of a `.kbc` v2 `ProofFactKind` (`0..=5`) fail-closed
+/// matching `kova/ir/facts.taut::kir_fact_bounds_valid` verbatim.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_kbc_fact_bounds_and_mem_invalidation_sound`.
+@verify.checkfree
+pub pure fn kbc_fact_bounds_valid(kind_tag Int, bw Int, val0 Int, val1 Int, mem_region Int) Bool
+    ensures result == (
+    if kind_tag == 0 || kind_tag == 5 {
+        if bw == 1 {
+            val0 <= val1 && val0 >= 0 && val1 <= 1
+        } else if bw == 8 {
+            val0 <= val1 && val0 >= -128 && val1 <= 127
+        } else if bw == 16 {
+            val0 <= val1 && val0 >= -32768 && val1 <= 32767
+        } else if bw == 32 {
+            val0 <= val1 && val0 >= -2147483648 && val1 <= 2147483647
+        } else if bw == 64 {
+            val0 <= val1
+        } else {
+            false
+        }
+    } else if kind_tag == 1 || kind_tag == 2 {
+        val0 == 0 && val1 == 0
+    } else if kind_tag == 3 {
+        mem_region >= 0 && val0 >= 0 && val0 != mem_region && val1 == 0
+    } else if kind_tag == 4 {
+        val0 >= 0 && val0 <= 1000000 && val1 == 0
+    } else {
+        false
+    }
+)
+{
+    if kind_tag == 0 || kind_tag == 5 {
+        if bw == 1 {
+            val0 <= val1 && val0 >= 0 && val1 <= 1
+        } else if bw == 8 {
+            val0 <= val1 && val0 >= -128 && val1 <= 127
+        } else if bw == 16 {
+            val0 <= val1 && val0 >= -32768 && val1 <= 32767
+        } else if bw == 32 {
+            val0 <= val1 && val0 >= -2147483648 && val1 <= 2147483647
+        } else if bw == 64 {
+            val0 <= val1
+        } else {
+            false
+        }
+    } else if kind_tag == 1 || kind_tag == 2 {
+        val0 == 0 && val1 == 0
+    } else if kind_tag == 3 {
+        mem_region >= 0 && val0 >= 0 && val0 != mem_region && val1 == 0
+    } else if kind_tag == 4 {
+        val0 >= 0 && val0 <= 1000000 && val1 == 0
+    } else {
+        false
+    }
+}
+
+/// Fail-closed memory-fact write invalidation predicate matching `kova/ir/facts.taut::mem_fact_invalidated_by_write`.
+/// Returns `true` iff a fact MUST be dropped on a potentially memory-writing instruction.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_kbc_fact_bounds_and_mem_invalidation_sound`.
+@verify.checkfree
+pub pure fn kbc_mem_fact_invalidated_by_write(
+    fact_is_mem_region Bool,
+    fact_mem_region Int,
+    may_write Bool,
+    written_region Int,
+    disjoint_from_written Bool,
+) Bool
+    ensures result == (
+    may_write
+    && fact_is_mem_region
+    && (written_region < 0 || fact_mem_region < 0 || written_region == fact_mem_region || !disjoint_from_written)
+)
+{
+    may_write
+        && fact_is_mem_region
+        && (written_region < 0 || fact_mem_region < 0 || written_region == fact_mem_region || !disjoint_from_written)
+}
+
+/// Strict IEEE-754 FMA contraction dual-gate (`kova/target/caps.taut::target_caps_fma_contract_allowed`):
+/// permits contraction iff target has hardware single-rounding FMA AND `inst_flags` sets
+/// `K_FLAG_FAST_FP` (`2048`) or `K_FLAG_CONTRACT` (`4096`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_target_caps_fma_dual_gate_and_lowering_sound`.
+@verify.checkfree
+pub pure fn target_caps_fma_contract_allowed(has_hw_fma Bool, inst_flags Int) Bool
+    requires inst_flags >= 0 && inst_flags <= 65535
+    ensures result == (has_hw_fma && ((((inst_flags / 2048) % 2) == 1) || (((inst_flags / 4096) % 2) == 1)))
+{
+    has_hw_fma && ((((inst_flags / 2048) % 2) == 1) || (((inst_flags / 4096) % 2) == 1))
+}
+
+/// 3-axis capability-implies-lowering selector (`kova/target/caps.taut::target_caps_select_intrin_plan`):
+/// `0 = Native` iff `has_isa_feat && has_backend_path`; else `1 = LegalizeKir` iff `kir_legalizable`;
+/// else `2 = RejectUnsupported` fail-closed.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_target_caps_fma_dual_gate_and_lowering_sound`.
+@verify.checkfree
+pub pure fn target_caps_select_lowering_path(
+    has_isa_feat Bool,
+    has_backend_path Bool,
+    kir_legalizable Bool,
+) Int
+    ensures result >= 0 && result <= 2
+    ensures (result == 0) == (has_isa_feat && has_backend_path)
+    ensures result == (if has_isa_feat && has_backend_path { 0 } else if kir_legalizable { 1 } else { 2 })
+{
+    if has_isa_feat && has_backend_path {
+        0
+    } else if kir_legalizable {
+        1
+    } else {
+        2
+    }
+}

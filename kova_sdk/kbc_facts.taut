@@ -1,0 +1,990 @@
+// kova_sdk/kbc_facts.taut — `.kbc` v2 Proof-Carrying `FACT` Section Schema, Codec, Verifier & Disassembler (`OPT-10`).
+//
+// Byte-for-byte wire-parity mirror of `kova/ir/facts.taut` and `kova/ir/binary.taut` (`ceebc90`):
+//   - Nominal handles (`KbcMemRegionId`, `KbcMemVersionId`) & closed wire enums
+//     (`KbcFactTargetKind`, `ProofFactKind`, `KbcFactEvidenceKind`).
+//   - Canonical `.kbc` v2 `FACT` binary trailer codec (`0x54434146` / `"FACT"` LE, fn_count,
+//     per-fn fact count, 4B header `[target_kind, kind, evidence_kind, 0]`, 4×i32 `[ssa_val,
+//     mem_region, mem_version, valid_bb]`, 2×i64 `[val0, val1]`, length-prefixed `evidence_tag`).
+//   - Self-sealing SHA-256 certificate digest (`kbc-cert-sha256:<64-hex>:<origin>`) embedded
+//     cleanly inside `evidence_tag` for zero wire-format divergence from Kova `ceebc90`, with
+//     fail-closed tamper detection on decode.
+//   - Deterministic `KbcBuilder` SSA/block remapping & `KbcDisasm` `FACT` pretty-printing.
+
+import std.crypto
+import std.ffi
+import std.text
+
+/// Zero-cost nominal memory-region handle (`-1` = `KBC_NO_MEM_REGION`, `>= 0` = valid region).
+@derive(Eq, Ord, Hash, Display)
+pub type KbcMemRegionId = Int where self >= -1
+
+/// Zero-cost nominal memory-version counter (`>= 0`).
+@derive(Eq, Ord, Hash, Display)
+pub type KbcMemVersionId = Int where self >= 0
+
+pub const KBC_NO_MEM_REGION KbcMemRegionId  = KbcMemRegionId.from(-1)
+pub const KBC_MEM_VER_ZERO  KbcMemVersionId = KbcMemVersionId.from(0)
+
+pub const KBC_CERT_DIGEST_PREFIX Text = "kbc-cert-sha256:"
+pub const KBC_CERT_AUTO_PREFIX   Text = "kbc-cert-sha256:auto:"
+
+impl KbcMemRegionId {
+    pub pure fn from_int(i Int) KbcMemRegionId {
+        if i >= -1 && i <= 2147483647 { KbcMemRegionId.from(i) } else { KBC_NO_MEM_REGION }
+    }
+
+    pub pure fn is_valid(self) Bool {
+        self.raw() >= 0
+    }
+
+    pub pure fn is_none(self) Bool {
+        self.raw() < 0
+    }
+
+    pub pure fn as_int(self) Int
+        ensures result >= -1
+    {
+        self.raw()
+    }
+}
+
+impl KbcMemVersionId {
+    pub pure fn from_int(i Int) KbcMemVersionId {
+        if i >= 0 && i <= 2147483647 { KbcMemVersionId.from(i) } else { KBC_MEM_VER_ZERO }
+    }
+
+    pub pure fn as_int(self) Int
+        ensures result >= 0
+    {
+        self.raw()
+    }
+}
+
+/// Closed `.kbc` v2 `FACT` target scope tag (`0 = SsaVal`, `1 = MemRegion`) matching `kova/ir/facts.taut`.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcFactTargetKind {
+    SsaVal    = 0
+    MemRegion = 1
+}
+
+impl KbcFactTargetKind {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .SsaVal => "ssa"
+            .MemRegion => "mem"
+        }
+    }
+}
+
+/// Closed `.kbc` v2 `FACT` predicate kind (`0..=5`) matching `kova/ir/facts.taut::KirFactKind` byte-for-byte.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum ProofFactKind {
+    IntRange         = 0
+    NoSignedOverflow = 1
+    FiniteFloat      = 2
+    DisjointRegion   = 3
+    ErrorBoundUlp    = 4
+    MemIntRange      = 5
+}
+
+/// Backwards/naming alias for `ProofFactKind`.
+pub alias KbcFactKind = ProofFactKind
+
+impl ProofFactKind {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .IntRange => "int_range"
+            .NoSignedOverflow => "no_signed_overflow"
+            .FiniteFloat => "finite_float"
+            .DisjointRegion => "disjoint_region"
+            .ErrorBoundUlp => "error_bound_ulp"
+            .MemIntRange => "mem_int_range"
+        }
+    }
+
+    pub pure fn requires_mem_region(self) Bool {
+        match self {
+            .DisjointRegion | .MemIntRange => true
+            .IntRange | .NoSignedOverflow | .FiniteFloat | .ErrorBoundUlp => false
+        }
+    }
+}
+
+/// Closed `.kbc` v2 `FACT` provenance / evidence source tag (`0..=3`) matching `kova/ir/facts.taut::FactEvidenceKind`.
+@ffi.repr(UInt8)
+@derive(FromRepr, Name)
+pub enum KbcFactEvidenceKind {
+    FrontendReceipt    = 0
+    DomDerived         = 1
+    CheckedGuard       = 2
+    MergedIntersection = 3
+}
+
+impl KbcFactEvidenceKind {
+    pub pure fn kir_name(self) Text {
+        match self {
+            .FrontendReceipt => "frontend_receipt"
+            .DomDerived => "dom_derived"
+            .CheckedGuard => "checked_guard"
+            .MergedIntersection => "merged_intersection"
+        }
+    }
+}
+
+/// Scoped proof-carrying `.kbc` v2 `FACT` record matching `kova/ir/facts.taut::KirFact` verbatim.
+pub record KbcFact {
+    pub target_kind   KbcFactTargetKind
+    pub ssa_val       Int             // `-1` for `DisjointRegion`; builder vreg pre-encode, flat InstIdx post-decode
+    pub mem_region    KbcMemRegionId  // `KBC_NO_MEM_REGION` for `SsaVal`; `>= 0` for `MemRegion`
+    pub mem_version   KbcMemVersionId // `0` for `SsaVal`; region version for `MemRegion`
+    pub valid_bb      Int             // Dominating CFG block ID (`>= 0`)
+    pub kind          ProofFactKind
+    pub val0          Int             // `lo` / `max_ulp` / `other_region`
+    pub val1          Int             // `hi` / `0`
+    pub evidence_kind KbcFactEvidenceKind
+    pub evidence_tag  Text            // Non-empty provenance tag or sealed `kbc-cert-sha256:<64-hex>:<origin>`
+}
+
+pure fn kbc_fact_is_lower_hex_char(b Int) Bool {
+    (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+}
+
+pure fn kbc_fact_compute_cert_hex(fn_name Text, fact KbcFact, origin Text) Text {
+    var s = KbcStreamBuf.new(96)
+    s.push_text_lp("kbc-v2-fact-cert")
+    s.push_text_lp(fn_name)
+    s.push_u8(fact.target_kind.tag())
+    s.push_u8(fact.kind.tag())
+    s.push_u8(fact.evidence_kind.tag())
+    s.push_u8(0u8)
+    s.push_u32_le(fact.ssa_val)
+    s.push_u32_le(fact.mem_region.as_int())
+    s.push_u32_le(fact.mem_version.as_int())
+    s.push_u32_le(fact.valid_bb)
+    s.push_u64_le(fact.val0.wrapping_as(UInt64))
+    s.push_u64_le(fact.val1.wrapping_as(UInt64))
+    s.push_text_lp(origin)
+    crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(s.finish()))
+}
+
+impl KbcFact {
+    pub pure fn int_range(
+        ssa_val Int,
+        valid_bb Int,
+        lo Int,
+        hi Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) KbcFact {
+        KbcFact {
+            target_kind = KbcFactTargetKind.SsaVal,
+            ssa_val,
+            mem_region = KBC_NO_MEM_REGION,
+            mem_version = KBC_MEM_VER_ZERO,
+            valid_bb,
+            kind = ProofFactKind.IntRange,
+            val0 = lo,
+            val1 = hi,
+            evidence_kind,
+            evidence_tag,
+        }
+    }
+
+    pub pure fn no_signed_overflow(
+        ssa_val Int,
+        valid_bb Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) KbcFact {
+        KbcFact {
+            target_kind = KbcFactTargetKind.SsaVal,
+            ssa_val,
+            mem_region = KBC_NO_MEM_REGION,
+            mem_version = KBC_MEM_VER_ZERO,
+            valid_bb,
+            kind = ProofFactKind.NoSignedOverflow,
+            val0 = 0,
+            val1 = 0,
+            evidence_kind,
+            evidence_tag,
+        }
+    }
+
+    pub pure fn finite_float(
+        ssa_val Int,
+        valid_bb Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) KbcFact {
+        KbcFact {
+            target_kind = KbcFactTargetKind.SsaVal,
+            ssa_val,
+            mem_region = KBC_NO_MEM_REGION,
+            mem_version = KBC_MEM_VER_ZERO,
+            valid_bb,
+            kind = ProofFactKind.FiniteFloat,
+            val0 = 0,
+            val1 = 0,
+            evidence_kind,
+            evidence_tag,
+        }
+    }
+
+    pub pure fn error_bound_ulp(
+        ssa_val Int,
+        valid_bb Int,
+        max_ulp Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) KbcFact {
+        KbcFact {
+            target_kind = KbcFactTargetKind.SsaVal,
+            ssa_val,
+            mem_region = KBC_NO_MEM_REGION,
+            mem_version = KBC_MEM_VER_ZERO,
+            valid_bb,
+            kind = ProofFactKind.ErrorBoundUlp,
+            val0 = max_ulp,
+            val1 = 0,
+            evidence_kind,
+            evidence_tag,
+        }
+    }
+
+    pub pure fn disjoint_region(
+        mem_region KbcMemRegionId,
+        mem_version KbcMemVersionId,
+        other_region KbcMemRegionId,
+        valid_bb Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) KbcFact {
+        KbcFact {
+            target_kind = KbcFactTargetKind.MemRegion,
+            ssa_val = -1,
+            mem_region,
+            mem_version,
+            valid_bb,
+            kind = ProofFactKind.DisjointRegion,
+            val0 = other_region.as_int(),
+            val1 = 0,
+            evidence_kind,
+            evidence_tag,
+        }
+    }
+
+    pub pure fn mem_int_range(
+        base_ptr Int,
+        mem_region KbcMemRegionId,
+        mem_version KbcMemVersionId,
+        valid_bb Int,
+        lo Int,
+        hi Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) KbcFact {
+        KbcFact {
+            target_kind = KbcFactTargetKind.MemRegion,
+            ssa_val = base_ptr,
+            mem_region,
+            mem_version,
+            valid_bb,
+            kind = ProofFactKind.MemIntRange,
+            val0 = lo,
+            val1 = hi,
+            evidence_kind,
+            evidence_tag,
+        }
+    }
+
+    pub pure fn equals(self, other KbcFact) Bool {
+        self.target_kind == other.target_kind
+            && self.ssa_val == other.ssa_val
+            && self.mem_region == other.mem_region
+            && self.mem_version == other.mem_version
+            && self.valid_bb == other.valid_bb
+            && self.kind == other.kind
+            && self.val0 == other.val0
+            && self.val1 == other.val1
+            && self.evidence_kind == other.evidence_kind
+            && self.evidence_tag == other.evidence_tag
+    }
+
+    /// Strict `A-11 v2` / `DEF-295` FP separation: neither `FiniteFloat` nor `ErrorBoundUlp`
+    /// authorizes source `FLAG_CONTRACT` FMA contraction!
+    pub pure fn authorizes_fma_contraction(self) Bool
+        ensures !result
+    {
+        discard self.kind
+        false
+    }
+
+    /// Strict `A-11 v2` / `DEF-295` FP separation: proof facts never authorize fast-FP reassociation.
+    pub pure fn authorizes_fast_fp_reassoc(self) Bool
+        ensures !result
+    {
+        discard self.kind
+        false
+    }
+
+    /// Computes canonical SHA-256 hex digest binding `(fn_name, fact payload, origin)`.
+    pub pure fn cert_digest_hex(self, fn_name Text, origin Text) Text {
+        kbc_fact_compute_cert_hex(fn_name, self, origin)
+    }
+
+    /// Seals this fact with a tamper-evident `kbc-cert-sha256:<64-hex>:<origin>` certificate tag.
+    pub pure fn with_sealed_digest(self, fn_name Text, origin Text) KbcFact {
+        let hex = kbc_fact_compute_cert_hex(fn_name, self, origin)
+        KbcFact { ..self, evidence_tag = f"{KBC_CERT_DIGEST_PREFIX}{hex}:{origin}" }
+    }
+
+    /// Marks this fact to be automatically sealed by `KbcModuleBuilder.encode()` after flat SSA/block remapping.
+    pub pure fn with_auto_sealed_origin(self, origin Text) KbcFact {
+        KbcFact { ..self, evidence_tag = f"{KBC_CERT_AUTO_PREFIX}{origin}" }
+    }
+
+    /// Verifies a sealed `kbc-cert-sha256:<64-hex>:<origin>` tag fail-closed; non-sealed Kova tags
+    /// (e.g. `"sha256:..."`, `"dom:bb0"`, `"guard:..."`) pass iff non-empty.
+    pub pure fn verify_evidence_digest(self, fn_name Text) Result[Bool, Text] {
+        let tag = self.evidence_tag
+        if tag.len() == 0 {
+            return Err(f"empty KbcFact evidence_tag in `@{fn_name}`")
+        }
+        if !tag.starts_with(KBC_CERT_DIGEST_PREFIX) {
+            return Ok(true)
+        }
+        // Prefix is 16 bytes + 64 hex bytes + ':' + >=1 byte origin => len >= 82
+        let plen = KBC_CERT_DIGEST_PREFIX.len()
+        let sep_pos = plen + 64
+        if tag.len() < sep_pos + 2 || tag.byte_at(sep_pos) != 58 {
+            return Err(f"malformed sealed KbcFact certificate digest in `@{fn_name}`")
+        }
+        let hex_part = tag[plen..sep_pos]
+        var i = 0
+        while i < 64
+            invariant i >= 0 && i <= 64
+        {
+            if !kbc_fact_is_lower_hex_char(hex_part.byte_at(i)) {
+                return Err(f"non-hex byte in sealed KbcFact certificate digest in `@{fn_name}`")
+            }
+            i += 1
+        }
+        let origin = tag[(sep_pos + 1)..tag.len()]
+        let expected = kbc_fact_compute_cert_hex(fn_name, self, origin)
+        if hex_part != expected {
+            return Err(
+                f"tampered KbcFact certificate digest in `@{fn_name}`: expected `{expected}`, got `{hex_part}`"
+            )
+        }
+        Ok(true)
+    }
+
+    /// Filters `facts` across a potentially memory-writing instruction fail-closed (`kova/ir/facts.taut`).
+    pub pure fn invalidate_on_write(
+        facts List[KbcFact],
+        may_write Bool,
+        written_region KbcMemRegionId,
+    ) List[KbcFact] {
+        if !may_write {
+            return facts
+        }
+        var out List[KbcFact] = []
+        var i = 0
+        while i < facts.len()
+            invariant i >= 0 && i <= facts.len()
+        {
+            let cf = facts[i]
+            let is_mem = cf.target_kind == KbcFactTargetKind.MemRegion
+            let disj = if is_mem { kbc_regions_proved_disjoint(facts, cf.mem_region, written_region) } else { false }
+            if !kbc_mem_fact_invalidated_by_write(is_mem, cf.mem_region.as_int(), may_write, written_region.as_int(), disj) {
+                out.push(cf)
+            }
+            i += 1
+        }
+        out
+    }
+}
+
+pure fn kbc_regions_proved_disjoint(
+    facts List[KbcFact],
+    reg_a KbcMemRegionId,
+    reg_b KbcMemRegionId,
+) Bool {
+    if !reg_a.is_valid() || !reg_b.is_valid() || reg_a == reg_b {
+        return false
+    }
+    var i = 0
+    while i < facts.len()
+        invariant i >= 0 && i <= facts.len()
+    {
+        let cf = facts[i]
+        if cf.target_kind == KbcFactTargetKind.MemRegion && cf.kind == ProofFactKind.DisjointRegion {
+            let r0 = cf.mem_region.as_int()
+            let r1 = cf.val0
+            if (r0 == reg_a.as_int() && r1 == reg_b.as_int()) || (r0 == reg_b.as_int() && r1 == reg_a.as_int()) {
+                return true
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+/// Attaches & inspects `.kbc` v2 proof-carrying facts on `KbcBuilder` (zero-bloat domain extension).
+impl KbcBuilder {
+    pub pure fn add_fact(inout self, fact KbcFact) {
+        self.facts.push(fact)
+    }
+
+    pub pure fn add_sealed_fact(inout self, fact KbcFact, origin Text) {
+        if origin.len() == 0 {
+            self.errors.push(f"KBC add_sealed_fact failed in `{self.fn_name}`: empty origin")
+            return
+        }
+        self.facts.push(fact.with_auto_sealed_origin(origin))
+    }
+
+    pub pure fn add_int_range_fact(
+        inout self,
+        ssa_vid Int,
+        valid_bb Int,
+        lo Int,
+        hi Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) {
+        self.facts.push(KbcFact.int_range(ssa_vid, valid_bb, lo, hi, evidence_kind, evidence_tag))
+    }
+
+    pub pure fn add_no_signed_overflow_fact(
+        inout self,
+        ssa_vid Int,
+        valid_bb Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) {
+        self.facts.push(KbcFact.no_signed_overflow(ssa_vid, valid_bb, evidence_kind, evidence_tag))
+    }
+
+    pub pure fn add_finite_float_fact(
+        inout self,
+        ssa_vid Int,
+        valid_bb Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) {
+        self.facts.push(KbcFact.finite_float(ssa_vid, valid_bb, evidence_kind, evidence_tag))
+    }
+
+    pub pure fn add_error_bound_ulp_fact(
+        inout self,
+        ssa_vid Int,
+        valid_bb Int,
+        max_ulp Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) {
+        self.facts.push(KbcFact.error_bound_ulp(ssa_vid, valid_bb, max_ulp, evidence_kind, evidence_tag))
+    }
+
+    pub pure fn add_disjoint_region_fact(
+        inout self,
+        mem_region Int,
+        mem_version Int,
+        other_region Int,
+        valid_bb Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) {
+        self.facts.push(KbcFact.disjoint_region(
+                KbcMemRegionId.from_int(mem_region),
+                KbcMemVersionId.from_int(mem_version),
+                KbcMemRegionId.from_int(other_region),
+                valid_bb,
+                evidence_kind,
+                evidence_tag,
+        ))
+    }
+
+    pub pure fn add_mem_int_range_fact(
+        inout self,
+        base_ptr_vid Int,
+        mem_region Int,
+        mem_version Int,
+        valid_bb Int,
+        lo Int,
+        hi Int,
+        evidence_kind KbcFactEvidenceKind,
+        evidence_tag Text,
+    ) {
+        self.facts.push(KbcFact.mem_int_range(
+                base_ptr_vid,
+                KbcMemRegionId.from_int(mem_region),
+                KbcMemVersionId.from_int(mem_version),
+                valid_bb,
+                lo,
+                hi,
+                evidence_kind,
+                evidence_tag,
+        ))
+    }
+
+    pub pure fn facts(self) List[KbcFact] { self.facts }
+    pub pure fn fact_count(self) Int { self.facts.len() }
+    pub pure fn has_facts(self) Bool { self.facts.len() > 0 }
+    pub pure fn clear_facts(inout self) { self.facts = [] }
+}
+
+/// Validates a single decoded/mapped `KbcFact` against serialized block/instruction counts, SSA types,
+/// bit-width bounds, target-kind consistency, and sealed certificate digest integrity fail-closed.
+pure fn validate_kbc_fact_against_layout(
+    fn_name Text,
+    nb Int,
+    inst_tys List[KbcWireType],
+    fact KbcFact,
+    fact_idx Int,
+) Result[Bool, Text] {
+    let ni = inst_tys.len()
+    if fact.valid_bb < 0 || fact.valid_bb >= nb {
+        return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` valid_bb bb{fact.valid_bb} out of range (0..{nb})")
+    }
+    discard fact.verify_evidence_digest(fn_name)?
+    let expect_mem = fact.kind.requires_mem_region()
+    match fact.target_kind {
+        .SsaVal => {
+            if expect_mem {
+                return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` memory fact kind requires MemRegion target")
+            }
+            if fact.mem_region.is_valid() {
+                return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` SsaVal target must use KBC_NO_MEM_REGION (-1)")
+            }
+            if fact.ssa_val < 0 || fact.ssa_val >= ni {
+                return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` ssa_val %v{fact.ssa_val} out of range (0..{ni})")
+            }
+            let ty = inst_tys[fact.ssa_val]
+            if ty.is_void() {
+                return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` targets void ssa_val %v{fact.ssa_val}")
+            }
+            match fact.kind {
+                .IntRange | .NoSignedOverflow => {
+                    if !ty.is_int() {
+                        return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` integer fact targets non-integer %v{fact.ssa_val}")
+                    }
+                    let bw = ty.int_bit_width()
+                    if !kbc_fact_bounds_valid(fact.kind.tag().as(Int), bw, fact.val0, fact.val1, -1) {
+                        return Err(
+                            f"KBC fact[{fact_idx}] in `@{fn_name}` malformed i{bw} bounds [{fact.val0}, {fact.val1}]"
+                        )
+                    }
+                }
+                .FiniteFloat | .ErrorBoundUlp => {
+                    if !ty.is_float() {
+                        return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` float fact targets non-float %v{fact.ssa_val}")
+                    }
+                    if !kbc_fact_bounds_valid(fact.kind.tag().as(Int), 64, fact.val0, fact.val1, -1) {
+                        return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` malformed float fact payload ({fact.val0})")
+                    }
+                }
+                .DisjointRegion | .MemIntRange => {
+                    return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` memory fact cannot use SsaVal target")
+                }
+            }
+        }
+        .MemRegion => {
+            if !expect_mem {
+                return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` SSA fact kind requires SsaVal target")
+            }
+            if !fact.mem_region.is_valid() {
+                return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` MemRegion target requires mem_region >= 0")
+            }
+            if fact.kind == ProofFactKind.MemIntRange {
+                if fact.ssa_val < 0 || fact.ssa_val >= ni {
+                    return Err(
+                        f"KBC fact[{fact_idx}] in `@{fn_name}` MemIntRange base ptr %v{fact.ssa_val} out of range (0..{ni})"
+                    )
+                }
+                if !inst_tys[fact.ssa_val].is_ptr() {
+                    return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` MemIntRange base %v{fact.ssa_val} must be pointer type")
+                }
+            }
+            if !kbc_fact_bounds_valid(fact.kind.tag().as(Int), 64, fact.val0, fact.val1, fact.mem_region.as_int()) {
+                return Err(
+                    f"KBC fact[{fact_idx}] in `@{fn_name}` malformed MemRegion payload ({fact.val0}, {fact.val1})"
+                )
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Computes the exact BFS block-order (`old_to_new`), flat vreg map (`vid_to_flat`), and serialized
+/// instruction types matching `KbcBuilder.encode_body` so builder facts remap deterministically.
+record KbcBuilderFlatLayout {
+    nb          Int
+    old_to_new  List[Int]
+    vid_to_flat List[Int]
+    flat_tys    List[KbcWireType]
+}
+
+pure fn kbc_compute_builder_bfs_order(fb KbcBuilder) List[Int] {
+    let nb_orig = fb.blk_insts.len()
+    var visited = List.filled(nb_orig, false)
+    var order List[Int] = []
+    if nb_orig > 0 && visited.len() > 0 {
+        order.push(0)
+        visited[0] = true
+    }
+    var qh = 0
+    while qh < order.len() && qh < 1000000
+        invariant qh >= 0
+    {
+        let b = order[qh]
+        qh += 1
+        if b >= 0 && b < fb.blk_insts.len() && fb.blk_insts[b].len() > 0 {
+            let term = fb.blk_insts[b][fb.blk_insts[b].len() - 1]
+            let mk = term.mode.as(Int)
+            if mk == MK_JMP {
+                let tb = term.extra.as(Int)
+                if tb >= 0 && tb < visited.len() && !visited[tb] {
+                    visited[tb] = true
+                    order.push(tb)
+                }
+            } else if mk == MK_BR {
+                let bdi = term.a1.as(Int)
+                if bdi >= 0 && bdi < fb.br_descs.len() {
+                    let bd = fb.br_descs[bdi]
+                    let tb = bd.tbb.as(Int)
+                    let fbb = bd.fbb.as(Int)
+                    if tb >= 0 && tb < visited.len() && !visited[tb] {
+                        visited[tb] = true
+                        order.push(tb)
+                    }
+                    if fbb >= 0 && fbb < visited.len() && !visited[fbb] {
+                        visited[fbb] = true
+                        order.push(fbb)
+                    }
+                }
+            } else if mk == MK_SWITCH {
+                let sdi = term.a1.as(Int)
+                if sdi >= 0 && sdi < fb.sw_descs.len() {
+                    let sd = fb.sw_descs[sdi]
+                    let db = sd.def_bb.as(Int)
+                    if db >= 0 && db < visited.len() && !visited[db] {
+                        visited[db] = true
+                        order.push(db)
+                    }
+                    let ss = sd.start.as(Int)
+                    let sc = sd.cnt.as(Int)
+                    var si = 0
+                    while si < sc && si < 1000000
+                        invariant si >= 0
+                    {
+                        if ss + si >= 0 && ss + si < fb.sw_bbs.len() {
+                            let cb = fb.sw_bbs[ss + si].as(Int)
+                            if cb >= 0 && cb < visited.len() && !visited[cb] {
+                                visited[cb] = true
+                                order.push(cb)
+                            }
+                        }
+                        si += 1
+                    }
+                }
+            }
+        }
+    }
+    order
+}
+
+pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
+    let nb_orig = fb.blk_insts.len()
+    let order = kbc_compute_builder_bfs_order(fb)
+    var old_to_new = List.filled(nb_orig, -1)
+    for oi, ob in order {
+        if ob >= 0 && ob < old_to_new.len() { old_to_new[ob] = oi }
+    }
+    let raw_next = fb.next_vid.id()
+    let vid_cap = if raw_next >= 0 && raw_next < 1000000000 { raw_next + 1 } else { 1000000001 }
+    var vid_to_flat = List.filled(vid_cap, -1)
+    var flat_tys List[KbcWireType] = []
+    var flat_total = 0
+    for _, ob in order {
+        if ob >= 0 && ob < fb.blk_param_vids.len() {
+            let pvs = fb.blk_param_vids[ob]
+            let ptys = if ob < fb.blk_param_tys.len() { fb.blk_param_tys[ob] } else { [] }
+            for p_idx, pv in pvs {
+                let pty_raw = if p_idx >= 0 && p_idx < ptys.len() { ptys[p_idx] } else { K_TY_VOID }
+                let wt = KbcWireType.from_int(pty_raw) ?? KbcWireType.Void
+                if pty_raw != K_TY_VOID && pv >= 0 && pv < vid_to_flat.len() {
+                    vid_to_flat[pv] = flat_total
+                }
+                flat_tys.push(wt)
+                if flat_total < 1000000000 { flat_total += 1 }
+            }
+        }
+        if ob >= 0 && ob < fb.blk_insts.len() {
+            for _, ins in fb.blk_insts[ob] {
+                let iv = ins.vid.as(Int)
+                let ty_raw = ins.ty.as(Int)
+                let wt = KbcWireType.from_int(ty_raw) ?? KbcWireType.Void
+                let is_val = ty_raw != K_TY_VOID && !kbc_is_terminator_op(ins.op.as(Int))
+                if is_val && iv >= 0 && iv < vid_to_flat.len() {
+                    vid_to_flat[iv] = flat_total
+                }
+                flat_tys.push(wt)
+                if flat_total < 1000000000 { flat_total += 1 }
+            }
+        }
+    }
+    KbcBuilderFlatLayout { nb = order.len(), old_to_new, vid_to_flat, flat_tys }
+}
+
+/// Remaps a builder's attached `KbcFact`s into final flat serialized `(InstIdx, BlockId)` coordinates,
+/// seals any `kbc-cert-sha256:auto:<origin>` tags, and validates every fact fail-closed.
+pure fn kbc_map_and_verify_builder_facts(fb KbcBuilder) Result[List[KbcFact], Text] {
+    if fb.facts.len() == 0 {
+        return Ok([])
+    }
+    if fb.is_extern {
+        return Err(f"KBC extern declaration `@{fb.fn_name}` cannot carry proof facts")
+    }
+    let lay = kbc_compute_builder_flat_layout(fb)
+    var out List[KbcFact] = []
+    var i = 0
+    while i < fb.facts.len()
+        invariant i >= 0 && i <= fb.facts.len()
+    {
+        let raw_f = fb.facts[i]
+        let new_bb = if raw_f.valid_bb >= 0 && raw_f.valid_bb < lay.old_to_new.len() {
+            lay.old_to_new[raw_f.valid_bb]
+        } else {
+            -1
+        }
+        if new_bb < 0 {
+            return Err(f"KBC fact[{i}] in `@{fb.fn_name}` references invalid or unreachable block bb{raw_f.valid_bb}")
+        }
+        let needs_sv = raw_f.target_kind == KbcFactTargetKind.SsaVal || raw_f.kind == ProofFactKind.MemIntRange
+        let new_sv = if needs_sv {
+            if raw_f.ssa_val >= 0 && raw_f.ssa_val < lay.vid_to_flat.len() && lay.vid_to_flat[raw_f.ssa_val] >= 0 {
+                lay.vid_to_flat[raw_f.ssa_val]
+            } else {
+                return Err(f"KBC fact[{i}] in `@{fb.fn_name}` references invalid/unreachable vreg v{raw_f.ssa_val}")
+            }
+        } else {
+            raw_f.ssa_val
+        }
+        var mapped = KbcFact { ..raw_f, ssa_val = new_sv, valid_bb = new_bb }
+        if mapped.evidence_tag.starts_with(KBC_CERT_AUTO_PREFIX) {
+            let origin = mapped.evidence_tag[KBC_CERT_AUTO_PREFIX.len()..mapped.evidence_tag.len()]
+            if origin.len() == 0 {
+                return Err(f"KBC fact[{i}] in `@{fb.fn_name}` has empty auto-seal origin")
+            }
+            mapped = mapped.with_sealed_digest(fb.fn_name, origin)
+        }
+        discard validate_kbc_fact_against_layout(fb.fn_name, lay.nb, lay.flat_tys, mapped, i)?
+        out.push(mapped)
+        i += 1
+    }
+    Ok(out)
+}
+
+impl KbcStreamBuf {
+    /// Encodes one function's `KbcFact` list matching `kova/ir/binary.taut::encode_func_facts_bytes` byte-for-byte.
+    pub pure fn push_func_facts(inout self, facts List[KbcFact]) {
+        self.push_u32_le(facts.len())
+        var i = 0
+        while i < facts.len()
+            invariant i >= 0 && i <= facts.len()
+        {
+            let cf = facts[i]
+            self.push_u8(cf.target_kind.tag())
+            self.push_u8(cf.kind.tag())
+            self.push_u8(cf.evidence_kind.tag())
+            self.push_u8(0u8)
+            self.push_u32_le(cf.ssa_val)
+            self.push_u32_le(cf.mem_region.as_int())
+            self.push_u32_le(cf.mem_version.as_int())
+            self.push_u32_le(cf.valid_bb)
+            self.push_u64_le(cf.val0.wrapping_as(UInt64))
+            self.push_u64_le(cf.val1.wrapping_as(UInt64))
+            self.push_text_lp(cf.evidence_tag)
+            i += 1
+        }
+    }
+
+    /// Encodes the complete `.kbc` v2 `FACT` section trailer (`"FACT"`, `fn_count`, per-fn facts).
+    pub pure fn push_facts_section(inout self, all_facts List[List[KbcFact]]) {
+        self.push_u32_le(KBC_FACTS_SECTION_TAG)
+        self.push_u32_le(all_facts.len())
+        var fi = 0
+        while fi < all_facts.len()
+            invariant fi >= 0 && fi <= all_facts.len()
+        {
+            self.push_func_facts(all_facts[fi])
+            fi += 1
+        }
+    }
+}
+
+pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List[KbcFact], Text] {
+    let n_facts = r.read_u32_le()?
+    if n_facts < 0 || n_facts > 1000000 {
+        return Err(f"invalid .kbc facts count {n_facts} in `@{f.name}`")
+    }
+    var inst_tys List[KbcWireType] = []
+    if n_facts > 0 {
+        var ti = 0
+        while ti < f.insts.len()
+            invariant ti >= 0 && ti <= f.insts.len()
+        {
+            inst_tys.push(f.insts[ti].ty)
+            ti += 1
+        }
+    }
+    var facts List[KbcFact] = []
+    var i = 0
+    while i < n_facts
+        invariant i >= 0 && i <= n_facts
+    {
+        let tk_b = r.read_u8()?
+        let fk_b = r.read_u8()?
+        let ek_b = r.read_u8()?
+        let pad = r.read_u8()?
+        if pad != 0 {
+            return Err(f"corrupted KirFact reserved byte {pad} in .kbc `@{f.name}`")
+        }
+        let tk = match KbcFactTargetKind.from_int(tk_b) {
+            Some(v) => v
+            None => return Err(f"unknown KbcFactTargetKind {tk_b} in .kbc `@{f.name}`")
+        }
+        let fk = match ProofFactKind.from_int(fk_b) {
+            Some(v) => v
+            None => return Err(f"unknown ProofFactKind {fk_b} in .kbc `@{f.name}`")
+        }
+        let ek = match KbcFactEvidenceKind.from_int(ek_b) {
+            Some(v) => v
+            None => return Err(f"unknown KbcFactEvidenceKind {ek_b} in .kbc `@{f.name}`")
+        }
+        let sv_raw = r.read_i32_le()?
+        let mr_raw = r.read_i32_le()?
+        let mv_raw = r.read_i32_le()?
+        let bb_raw = r.read_i32_le()?
+        if sv_raw < -1 || mr_raw < -1 || mv_raw < 0 || bb_raw < -1 {
+            return Err(f"corrupted negative KbcFact ID in .kbc `@{f.name}`")
+        }
+        let v0 = r.read_i64_le()?
+        let v1 = r.read_i64_le()?
+        let ev_tag = r.read_text_lp()?
+        if ev_tag.len() == 0 {
+            return Err(f"corrupted empty KbcFact evidence_tag in .kbc `@{f.name}`")
+        }
+        if !kbc_fact_bounds_valid(fk_b, 64, v0, v1, mr_raw) {
+            return Err(f"corrupted KbcFact bounds ({v0}, {v1}) in .kbc `@{f.name}`")
+        }
+        let fact = KbcFact {
+            target_kind = tk,
+            ssa_val = sv_raw,
+            mem_region = KbcMemRegionId.from_int(mr_raw),
+            mem_version = KbcMemVersionId.from_int(mv_raw),
+            valid_bb = bb_raw,
+            kind = fk,
+            val0 = v0,
+            val1 = v1,
+            evidence_kind = ek,
+            evidence_tag = ev_tag,
+        }
+        discard validate_kbc_fact_against_layout(f.name, f.blocks.len(), inst_tys, fact, i)?
+        facts.push(fact)
+        i += 1
+    }
+    Ok(facts)
+}
+
+/// Decodes and validates the complete `.kbc` v2 `FACT` section trailer into `funcs` fail-closed.
+pure fn decode_module_facts_section(
+    inout r KbcReader,
+    inout funcs List[KbcDecodedFunc],
+) Result[Bool, Text] {
+    let ftag = r.read_u32_le()?
+    if ftag != KBC_FACTS_SECTION_TAG {
+        return Err(f"corrupted .kbc FACT section tag 0x{ftag} (expected FACT / 0x54434146)")
+    }
+    let f_fn_cnt = r.read_u32_le()?
+    if f_fn_cnt != funcs.len() {
+        return Err(f"corrupted .kbc FACT function count {f_fn_cnt} != {funcs.len()}")
+    }
+    var fi = 0
+    while fi < f_fn_cnt && fi < funcs.len()
+        invariant fi >= 0 && fi <= funcs.len()
+    {
+        var ff = funcs[fi]
+        let parsed = decode_func_facts_bytes(r, ff)?
+        ff.facts = parsed
+        funcs[fi] = ff
+        fi += 1
+    }
+    Ok(true)
+}
+
+/// Formats one `.kbc` v2 `FACT` record as a deterministic KIR comment line for `KbcDisasm`.
+pure fn disasm_format_one_fact(tb text.TextBuilder, idx Int, fact KbcFact) {
+    tb.push("  ; fact[")
+    tb.push(Text.from_int(idx))
+    tb.push("] bb")
+    tb.push(Text.from_int(fact.valid_bb))
+    tb.push(" ")
+    match fact.target_kind {
+        .SsaVal => {
+            tb.push("ssa %v")
+            tb.push(Text.from_int(fact.ssa_val))
+        }
+        .MemRegion => {
+            tb.push("mem r")
+            tb.push(Text.from_int(fact.mem_region.as_int()))
+            tb.push("@v")
+            tb.push(Text.from_int(fact.mem_version.as_int()))
+            if fact.kind == ProofFactKind.MemIntRange {
+                tb.push(" base=%v")
+                tb.push(Text.from_int(fact.ssa_val))
+            }
+        }
+    }
+    tb.push(" ")
+    tb.push(fact.kind.kir_name())
+    match fact.kind {
+        .IntRange | .MemIntRange => {
+            tb.push(" [")
+            tb.push(Text.from_int(fact.val0))
+            tb.push(", ")
+            tb.push(Text.from_int(fact.val1))
+            tb.push("]")
+        }
+        .DisjointRegion => {
+            tb.push(" r")
+            tb.push(Text.from_int(fact.val0))
+        }
+        .ErrorBoundUlp => {
+            tb.push(" <= ")
+            tb.push(Text.from_int(fact.val0))
+        }
+        .NoSignedOverflow | .FiniteFloat => {}
+    }
+    tb.push(" evidence=")
+    tb.push(fact.evidence_kind.kir_name())
+    tb.push(" ")
+    disasm_push_escaped_bytes(tb, fact.evidence_tag.to_bytes())
+    tb.push("\n")
+}
+
+/// Appends all formatted `FACT` lines of `f` to `tb` (no-op for v1 / factless functions).
+pure fn disasm_push_func_facts(tb text.TextBuilder, f KbcDecodedFunc) {
+    var i = 0
+    while i < f.facts.len()
+        invariant i >= 0 && i <= f.facts.len()
+    {
+        disasm_format_one_fact(tb, i, f.facts[i])
+        i += 1
+    }
+}

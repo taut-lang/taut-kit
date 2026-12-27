@@ -13,6 +13,7 @@ import std.ffi
 // lint_style:allow(S047)
 pub const KBC_MAGIC_VAL           Int = 0x0043424B
 pub const KBC_VER_VAL             Int = 1
+pub const KBC_VER_V2_VAL          Int = 2
 pub const KBC_FLAG_EXT_META       Int = 1
 pub const KBC_FLAG_DATA_SYM_FLAGS Int = 2
 pub const KBC_FLAG_EH_PERSONALITY Int = 4
@@ -21,6 +22,10 @@ pub const KBC_FLAG_EH_CLAUSES     Int = 16
 pub const KBC_FLAG_DATA_RELOC_EXT Int = 32
 pub const KBC_FLAG_CABI           Int = 64
 pub const KBC_FLAG_KNOWN_MASK     Int = 127
+pub const KBC_FLAG_HAS_FACTS      Int = 128
+pub const KBC_FLAG_KNOWN_MASK_V2  Int = 255
+pub const KBC_FACTS_SECTION_TAG   Int = 0x54434146 // "FACT" LE (0x46, 0x41, 0x43, 0x54)
+pub const KBC_FACT_MAX_ULP        Int = 1000000
 
 /// Zero-cost nominal SSA virtual register ID inside a `KbcBuilder`.
 @derive(Eq, Ord, Hash, Display)

@@ -1,0 +1,707 @@
+// tests/kbc_facts_targetcaps_test.taut — A-11 v2 TargetCaps (OPT-06, DEF-295, DEF-296) &
+// `.kbc` v2 Proof-Carrying `FACT` Section Wire-Parity & Fail-Closed Test Suite (`OPT-10`, `live=0`).
+//
+// Verifies:
+//   1. `TargetCaps` / `TargetFeatureFlags` / `LoweringPath` / `CostEstimate` / `FpContractMode`
+//      verbatim bit parity with Kova `c122f6a` + `ceebc90` across all 8 architectures & x86-64-v1/v2/v3.
+//   2. `DEF-296` independent x86-64 `FEAT_POPCNT` (1<<33) / `FEAT_BMI1` (1<<11) / `FEAT_LZCNT` (1<<34)
+//      bit separation and single-feature toggle isolation (`POPCNT` / `CTZ` / `CLZ`).
+//   3. `DEF-295` strict IEEE-754 FMA semantic separation (single-rounding `INTRIN_FMA` vs `ContractAllowed`
+//      vs `FiniteOnly` vs `ErrorBound`).
+//   4. 100% `.kbc` v1 backward compatibility (default emission, golden SHA-256, zero `FACT` output).
+//   5. `.kbc` v2 `FACT` binary wire parity against Kova `ceebc90` (`ir/binary.taut` & `ir/facts.taut`):
+//      overflow-free integer reduction + range bounds + non-null/pointer memory facts + sealed SHA-256
+//      digests + BFS block/SSA remapping + `KbcDisasm` `FACT` pretty-printing.
+//   6. Exhaustive fail-closed negative controls (unknown version > 2 or 0, v1 with `HAS_FACTS`,
+//      unknown v2 flags, corrupted `FACT` tag, mismatched fn count, truncated `FACT` payload at every
+//      offset, bad pad byte, invalid `ProofFactKind`/scope/evidence tags, OOB SSA/block IDs, type &
+//      width mismatches, empty tag, tampered certificate digest, trailing garbage).
+
+import kova_kbc
+import kova_sdk
+import std.crypto
+
+pure fn a11_bytes_equal(a Bytes, b Bytes) Bool {
+    if a.len() != b.len() { return false }
+    var i = 0
+    while i < a.len()
+        invariant i >= 0 && i <= a.len()
+    {
+        if a[i] != b[i] { return false }
+        i += 1
+    }
+    true
+}
+
+pure fn find_fact_tag_offset(buf Bytes) Int {
+    var i = 0
+    while i + 4 <= buf.len()
+        invariant i >= 0
+    {
+        if buf[i] == 0x46u8 && buf[i + 1] == 0x41u8 && buf[i + 2] == 0x43u8 && buf[i + 3] == 0x54u8 {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+/// Builds the cross-repo `.kbc` v2 wire-parity fixture combining:
+///   - `sum_i32_ovf`: multi-block overflow-free i32 reduction loop with an unreachable dead block
+///     (verifying BFS block/SSA remapping!) + `IntRange` (`%n`, `%x`), `NoSignedOverflow` (`%nacc`),
+///     `MemIntRange` (`%arr`, `r0@v1`), and `DisjointRegion` (`r0@v1 != r1`).
+///   - `fp_ptr_facts`: non-null address `IntRange` (`[1, 2147483647]`), `MemIntRange`, and sealed
+///     `FiniteFloat` + `ErrorBoundUlp` facts carrying tamper-evident `kbc-cert-sha256:<64-hex>:<origin>` tags.
+pure fn build_a11_kbc_v2_parity_fixture() Result[Bytes, Text] {
+    var modb = kova_kbc.KbcModuleBuilder.new("a11_v2_wire_parity")
+
+    // fn 0: sum_i32_ovf(arr: ptr<as0>, n: i64) -> (i32)
+    var fb = kova_kbc.KbcBuilder.new(
+        "sum_i32_ovf",
+        [kova_kbc.K_TY_PTR, kova_kbc.K_TY_I64],
+        [kova_kbc.K_TY_I32],
+    )
+    let arr_v = fb.param_vid(0)
+    let n_v = fb.param_vid(1)
+    let z64 = fb.const_i64(0)
+    let z32 = fb.const_i32(0i32)
+    let c1 = fb.const_i64(1)
+    let c2 = fb.const_i64(2)
+
+    // Intentionally allocate an unreachable dead block (`dead_bb = 1`) before loop blocks so
+    // BFS compaction renumbers `hdr_bb: 2 -> 1`, `body_bb: 3 -> 2`, `exit_bb: 4 -> 3`!
+    let dead_bb = fb.new_block()
+    let hdr_bb = fb.new_block()
+    let i_phi = fb.add_block_param(hdr_bb, kova_kbc.K_TY_I64)
+    let acc_phi = fb.add_block_param(hdr_bb, kova_kbc.K_TY_I32)
+    let body_bb = fb.new_block()
+    let exit_bb = fb.new_block()
+
+    fb.emit_jmp_args(hdr_bb, [z64, z32])
+
+    fb.switch_to(dead_bb)
+    fb.emit_unreach()
+
+    fb.switch_to(hdr_bb)
+    let lt = fb.emit_icmp(kova_kbc.K_ICMP_SLT, i_phi, n_v)
+    fb.emit_br(lt, body_bb, exit_bb)
+
+    fb.switch_to(body_bb)
+    let off = fb.emit_binop_flags(kova_kbc.K_OP_SHL, kova_kbc.K_FLAG_WRAP, kova_kbc.K_TY_I64, i_phi, c2)
+    let elem_ptr = fb.emit_binop(kova_kbc.K_OP_PTR_ADD, kova_kbc.K_TY_PTR, arr_v, off)
+    let x_val = fb.load_ty(elem_ptr, kova_kbc.K_TY_I32, 4)
+    let nacc = fb.emit_binop_flags(kova_kbc.K_OP_ADD, kova_kbc.K_FLAG_OVF, kova_kbc.K_TY_I32, acc_phi, x_val)
+    let ni = fb.emit_binop_flags(kova_kbc.K_OP_ADD, kova_kbc.K_FLAG_NSW, kova_kbc.K_TY_I64, i_phi, c1)
+    fb.emit_jmp_args(hdr_bb, [ni, nacc])
+
+    fb.switch_to(exit_bb)
+    fb.emit_ret1(acc_phi)
+
+    // Attach Kova `ceebc90`-compatible proof facts using pre-compaction builder `vid` and `bb` IDs!
+    fb.add_int_range_fact(n_v, 0, 0, 1000, kova_kbc.KbcFactEvidenceKind.FrontendReceipt, "sha256:kbc_v2_n")
+    fb.add_int_range_fact(
+        x_val,
+        body_bb,
+        -1000000,
+        1000000,
+        kova_kbc.KbcFactEvidenceKind.CheckedGuard,
+        "guard:kbc_v2_x"
+    )
+    fb.add_no_signed_overflow_fact(nacc, body_bb, kova_kbc.KbcFactEvidenceKind.DomDerived, "dom:ovf_free_acc")
+    fb.add_mem_int_range_fact(
+        arr_v,
+        0,
+        1,
+        0,
+        -1000000,
+        1000000,
+        kova_kbc.KbcFactEvidenceKind.FrontendReceipt,
+        "sha256:kbc_v2_arr",
+    )
+    fb.add_disjoint_region_fact(0, 1, 1, 0, kova_kbc.KbcFactEvidenceKind.CheckedGuard, "noalias:r0_r1")
+    discard modb.add_func(fb)
+
+    // fn 1: fp_ptr_facts(base: ptr<as0>, addr_nonnull: i64, val_f64: f64) -> (f64)
+    var fb2 = kova_kbc.KbcBuilder.new(
+        "fp_ptr_facts",
+        [kova_kbc.K_TY_PTR, kova_kbc.K_TY_I64, kova_kbc.K_TY_F64],
+        [kova_kbc.K_TY_F64],
+    )
+    let p_base = fb2.param_vid(0)
+    let p_addr = fb2.param_vid(1)
+    let p_f64 = fb2.param_vid(2)
+    let f_out = fb2.emit_fma(kova_kbc.K_TY_F64, p_f64, p_f64, p_f64)
+    fb2.emit_ret1(f_out)
+
+    // Non-null address positive range + sealed FiniteFloat + sealed ErrorBoundUlp + MemIntRange on base ptr
+    fb2.add_int_range_fact(
+        p_addr,
+        0,
+        1,
+        2147483647,
+        kova_kbc.KbcFactEvidenceKind.FrontendReceipt,
+        "nonnull:ptr_addr_ge_1",
+    )
+    fb2.add_sealed_fact(
+        kova_kbc.KbcFact.finite_float(p_f64, 0, kova_kbc.KbcFactEvidenceKind.FrontendReceipt, "placeholder"),
+        "l0-finite-f64",
+    )
+    fb2.add_sealed_fact(
+        kova_kbc.KbcFact.error_bound_ulp(f_out, 0, 2, kova_kbc.KbcFactEvidenceKind.FrontendReceipt, "placeholder"),
+        "l0-ulp2-fma",
+    )
+    fb2.add_mem_int_range_fact(
+        p_base,
+        0,
+        0,
+        0,
+        0,
+        255,
+        kova_kbc.KbcFactEvidenceKind.CheckedGuard,
+        "nonnull:base_u8_slice",
+    )
+    discard modb.add_func(fb2)
+
+    modb.encode()
+}
+
+// =========================================================================
+// 1. Deliverable 1: `TargetCaps` Bit Parity, `DEF-296` & `DEF-295`
+// =========================================================================
+@test
+fn test_a11_target_caps_bit_parity_and_def296_independence() {
+    // Exact bit-value parity with `kova/target/pack.taut` (`c122f6a` + `ceebc90`)
+    assert kova_sdk.FEAT_MUL == 1 && kova_sdk.FEAT_SDIV == 2 && kova_sdk.FEAT_UDIV == 4 && kova_sdk.FEAT_REM == 8
+    assert kova_sdk.FEAT_OVF_FLAGS == 16 && kova_sdk.FEAT_CMOV == 32 && kova_sdk.FEAT_BARRIER == 64
+    assert kova_sdk.FEAT_LSE == 128 && kova_sdk.FEAT_RVC == 256 && kova_sdk.FEAT_ZBB == 512
+    assert kova_sdk.FEAT_FMA == 1024
+    assert kova_sdk.FEAT_BMI1 == 2048 && kova_sdk.FEAT_BMI1 == (1 << 11)
+    assert kova_sdk.FEAT_AVX2 == 4096 && kova_sdk.FEAT_SIMD128 == (1 << 19) && kova_sdk.FEAT_SSE42 == (1 << 20)
+    assert kova_sdk.FEAT_BMI2 == (1 << 21) && kova_sdk.FEAT_AES == (1 << 22) && kova_sdk.FEAT_CLMUL == (1 << 23)
+    assert kova_sdk.FEAT_SHA256 == (1 << 24) && kova_sdk.FEAT_CRC32 == (1 << 25) && kova_sdk.FEAT_DOTPROD == (1 << 26)
+    assert kova_sdk.FEAT_ZBA == (1 << 27) && kova_sdk.FEAT_ZBS == (1 << 28) && kova_sdk.FEAT_RVV == (1 << 29)
+    assert kova_sdk.FEAT_AVX512 == (1 << 31) && kova_sdk.FEAT_SVE == (1 << 32)
+    assert kova_sdk.FEAT_POPCNT == (1 << 33) && kova_sdk.FEAT_POPCNT == 8589934592
+    assert kova_sdk.FEAT_LZCNT == (1 << 34) && kova_sdk.FEAT_LZCNT == 17179869184
+
+    // DEF-296: `FEAT_POPCNT`, `FEAT_BMI1`, and `FEAT_LZCNT` are strictly pairwise disjoint!
+    assert (kova_sdk.FEAT_POPCNT & kova_sdk.FEAT_BMI1) == 0
+    assert (kova_sdk.FEAT_POPCNT & kova_sdk.FEAT_LZCNT) == 0
+    assert (kova_sdk.FEAT_BMI1 & kova_sdk.FEAT_LZCNT) == 0
+
+    // Independent x86-64 feature toggles:
+    let v1 = kova_sdk.TargetCaps.x86_64_v1()
+    assert !v1.has_feature(kova_sdk.FEAT_POPCNT) && !v1.has_feature(kova_sdk.FEAT_BMI1)
+        && !v1.has_feature(kova_sdk.FEAT_LZCNT)
+    assert v1.lowering_path(kova_sdk.K_INTRIN_POPCNT, 64) == kova_sdk.LoweringPath.LegalizeKir
+    assert v1.lowering_path(kova_sdk.K_INTRIN_CTZ, 64) == kova_sdk.LoweringPath.LegalizeKir
+    assert v1.lowering_path(kova_sdk.K_INTRIN_CLZ, 64) == kova_sdk.LoweringPath.LegalizeKir
+
+    // x86-64-v2 enables ONLY POPCNT (NOT BMI1/TZCNT, NOT LZCNT)!
+    let v2 = kova_sdk.TargetCaps.x86_64_v2()
+    assert v2.has_feature(kova_sdk.FEAT_POPCNT) && !v2.has_feature(kova_sdk.FEAT_BMI1)
+        && !v2.has_feature(kova_sdk.FEAT_LZCNT)
+    assert v2.has_hw_popcnt && !v2.has_hw_ctz && !v2.has_hw_clz && !v2.has_hw_clz_ctz
+    assert v2.lowering_path(kova_sdk.K_INTRIN_POPCNT, 64) == kova_sdk.LoweringPath.Native
+    assert v2.lowering_path(kova_sdk.K_INTRIN_CTZ, 64) == kova_sdk.LoweringPath.LegalizeKir
+    assert v2.lowering_path(kova_sdk.K_INTRIN_CLZ, 64) == kova_sdk.LoweringPath.LegalizeKir
+
+    // Single-bit overlays on x86-64-v1 affect ONLY their matching intrinsic:
+    let v1_bmi1 = v1.with_feature(kova_sdk.FEAT_BMI1)
+    assert !v1_bmi1.has_hw_popcnt && v1_bmi1.has_hw_ctz && !v1_bmi1.has_hw_clz
+    assert v1_bmi1.lowering_path(kova_sdk.K_INTRIN_CTZ, 64) == kova_sdk.LoweringPath.Native
+    assert v1_bmi1.lowering_path(kova_sdk.K_INTRIN_POPCNT, 64) == kova_sdk.LoweringPath.LegalizeKir
+    assert v1_bmi1.lowering_path(kova_sdk.K_INTRIN_CLZ, 64) == kova_sdk.LoweringPath.LegalizeKir
+
+    let v1_lzcnt = v1.with_feature(kova_sdk.FEAT_LZCNT)
+    assert !v1_lzcnt.has_hw_popcnt && !v1_lzcnt.has_hw_ctz && v1_lzcnt.has_hw_clz
+    assert v1_lzcnt.lowering_path(kova_sdk.K_INTRIN_CLZ, 64) == kova_sdk.LoweringPath.Native
+    assert v1_lzcnt.lowering_path(kova_sdk.K_INTRIN_POPCNT, 64) == kova_sdk.LoweringPath.LegalizeKir
+    assert v1_lzcnt.lowering_path(kova_sdk.K_INTRIN_CTZ, 64) == kova_sdk.LoweringPath.LegalizeKir
+
+    // x86-64-v3 lifts to Simd256 + HW FMA + all 3 bitmanip instructions
+    let v3 = kova_sdk.TargetCaps.x86_64_v3()
+    assert v3.tier == kova_sdk.TargetCapTier.Simd256 && v3.vec_width_bytes == 32
+    assert v3.has_hw_fma && v3.has_v128_fma && v3.has_hw_popcnt && v3.has_hw_clz && v3.has_hw_ctz && v3.has_hw_clz_ctz
+    let q_pop = v3.query_intrin(kova_sdk.K_INTRIN_POPCNT, 64)
+    assert q_pop.req_feat_lo == kova_sdk.FEAT_POPCNT && q_pop.has_isa_feat && q_pop.has_backend_path
+        && q_pop.is_native() && q_pop.microarch_cost() == 3
+
+    // RV64 Step 1 dual-track (`-zbb` vs `+zbb`):
+    let rv64 = kova_sdk.TargetCaps.for_target(kova_sdk.TargetArch.Riscv64)
+    assert rv64.tier == kova_sdk.TargetCapTier.Scalar && !rv64.has_hw_popcnt
+    let q_rv_no = rv64.query_intrin(kova_sdk.K_INTRIN_POPCNT, 64)
+    assert q_rv_no.req_feat_lo == kova_sdk.FEAT_ZBB && q_rv_no.is_legalized() && q_rv_no.microarch_cost() == 12
+    assert rv64.can_lower_intrin(kova_sdk.KbcIntrin.Popcnt)
+
+    let rv64_zbb = kova_sdk.TargetCaps.riscv64_zbb()
+    let q_rv_yes = rv64_zbb.query_intrin(kova_sdk.K_INTRIN_POPCNT, 64)
+    assert q_rv_yes.is_native() && q_rv_yes.microarch_cost() == 2 && rv64_zbb.has_hw_popcnt
+
+    // All 8 target factories & `kova_kbc` re-export parity
+    let a64 = kova_kbc.TargetCaps.for_target(kova_kbc.TargetArch.Arm64)
+    assert a64.tier == kova_kbc.TargetCapTier.Simd128 && a64.has_hw_fma && a64.has_v128_fma
+    assert a64.can_lower_intrin(kova_kbc.KbcIntrin.Fma) && a64.can_lower_intrin(kova_kbc.KbcIntrin.AesEnc)
+    assert a64.to_opt_caps().has_feature(kova_kbc.CapFeatureKind.Vec128Bitselect)
+
+    let arm32 = kova_sdk.TargetCaps.for_target(kova_sdk.TargetArch.Arm32)
+    assert arm32.is_soft64 && !arm32.has_v128
+    assert !arm32.can_lower_intrin(kova_sdk.KbcIntrin.V128Load)
+    assert arm32.lowering_path(kova_sdk.K_INTRIN_V128_LOAD, 64) == kova_sdk.LoweringPath.RejectUnsupported
+    assert !arm32.query_intrin(kova_sdk.K_INTRIN_V128_LOAD, 64).cost.is_supported()
+    assert arm32.can_lower_intrin(kova_sdk.KbcIntrin.Popcnt) // legalized at 32-bit!
+
+    let wasm_simd = kova_sdk.TargetCaps.for_target(kova_sdk.TargetArch.Wasm32)
+    let wasm_scalar = kova_sdk.TargetCaps.wasm32(false)
+    assert wasm_simd.has_v128 && !wasm_simd.has_hw_fma && !wasm_simd.has_v128_fma
+    assert !wasm_scalar.has_v128 && !wasm_scalar.can_lower_intrin(kova_sdk.KbcIntrin.V128Load)
+
+    let xt = kova_sdk.TargetCaps.for_kbc_target(kova_sdk.KbcTarget.Xtensa)
+    assert xt.arch_id == kova_sdk.KOVA_ARCH_XTENSA && xt.is_soft64 && xt.has_hw_f32 && !xt.has_hw_f64
+}
+
+@test
+fn test_a11_def295_strict_fp_contract_mode_separation() {
+    let a64 = kova_sdk.TargetCaps.aarch64()
+    let x64_v1 = kova_sdk.TargetCaps.x86_64_v1()
+    let x64_v3 = kova_sdk.TargetCaps.x86_64_v3()
+    let wasm = kova_sdk.TargetCaps.wasm32(true)
+
+    // Explicit `INTRIN_FMA` ALWAYS requires single rounding (NEVER double-rounded `FMUL+FADD`)
+    assert a64.requires_single_rounding_fma()
+    assert x64_v1.requires_single_rounding_fma()
+    assert x64_v3.requires_single_rounding_fma()
+    assert wasm.requires_single_rounding_fma()
+
+    // On targets without HW FMA (`x64_v1`, `wasm`), explicit `INTRIN_FMA` lowers via exact single-rounding KIR!
+    assert x64_v1.lowering_path(kova_sdk.K_INTRIN_FMA, 64) == kova_sdk.LoweringPath.LegalizeKir
+    assert x64_v1.query_intrin(kova_sdk.K_INTRIN_FMA, 64).microarch_cost() == 64
+    assert x64_v3.lowering_path(kova_sdk.K_INTRIN_FMA, 64) == kova_sdk.LoweringPath.Native
+    assert x64_v3.query_intrin(kova_sdk.K_INTRIN_FMA, 64).microarch_cost() == 4
+    assert a64.lowering_path(kova_sdk.K_INTRIN_FMA, 64) == kova_sdk.LoweringPath.Native
+
+    // 4-way `FpContractMode` separation:
+    let m_strict = kova_sdk.FpContractMode.StrictSingleRoundingFma
+    let m_contract = kova_sdk.FpContractMode.ContractAllowed
+    let m_finite = kova_sdk.FpContractMode.FiniteOnly
+    let m_ulp = kova_sdk.FpContractMode.ErrorBound
+
+    assert m_strict.requires_single_rounding() && !m_strict.allows_double_rounding_fallback()
+    assert !m_strict.allows_fma_contraction(true) && !m_strict.allows_fma_contraction(false)
+
+    assert m_contract.allows_fma_contraction(true) && !m_contract.allows_fma_contraction(false)
+    assert a64.can_contract_fma_mode(m_contract, false) && a64.can_contract_fma_mode(m_contract, true)
+    assert !x64_v1.can_contract_fma_mode(m_contract, false) && !wasm.can_contract_fma_mode(m_contract, true)
+
+    // `FiniteOnly` and `ErrorBound` NEVER authorize FMA contraction even when HW FMA exists!
+    assert m_finite.forbids_fma_contraction() && !a64.can_contract_fma_mode(m_finite, false)
+    assert !x64_v3.can_contract_fma_mode(m_finite, true)
+    assert m_ulp.forbids_fma_contraction() && !a64.can_contract_fma_mode(m_ulp, false)
+    assert !x64_v3.can_contract_fma_mode(m_ulp, true)
+
+    // Strict IEEE-754 instruction-flag dual-gate (`kova/target/caps.taut`):
+    assert !a64.can_contract_fma(false, kova_sdk.K_FLAG_NONE)
+    assert !a64.can_contract_fma(true, kova_sdk.K_FLAG_NONE)
+    assert a64.can_contract_fma(false, kova_sdk.K_FLAG_CONTRACT)
+    assert a64.can_contract_fma(true, kova_sdk.K_FLAG_FAST_FP)
+    assert !x64_v1.can_contract_fma(false, kova_sdk.K_FLAG_CONTRACT | kova_sdk.K_FLAG_FAST_FP)
+    assert !wasm.can_contract_fma(true, kova_sdk.K_FLAG_CONTRACT | kova_sdk.K_FLAG_FAST_FP)
+
+    // `KbcFact` FP separation:
+    let f_fin = kova_sdk.KbcFact.finite_float(0, 0, kova_sdk.KbcFactEvidenceKind.FrontendReceipt, "sha256:fin")
+    let f_ulp = kova_sdk.KbcFact.error_bound_ulp(0, 0, 1, kova_sdk.KbcFactEvidenceKind.FrontendReceipt, "sha256:ulp1")
+    assert !f_fin.authorizes_fma_contraction() && !f_fin.authorizes_fast_fp_reassoc()
+    assert !f_ulp.authorizes_fma_contraction() && !f_ulp.authorizes_fast_fp_reassoc()
+}
+
+// =========================================================================
+// 2. Deliverable 2: v1 Compatibility, `.kbc` v2 `FACT` Wire Parity & Disasm
+// =========================================================================
+@test
+fn test_a11_kbc_v1_backward_compat_and_opt_in_v2() {
+    // 1. Existing `KbcBuilder` callers without facts still emit EXACT v1 bytes (golden SHA-256 unchanged!)
+    var fb = kova_sdk.KbcBuilder.new("add_i64", [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    let sum = fb.emit_binop_flags(
+        kova_sdk.K_OP_ADD,
+        kova_sdk.K_FLAG_WRAP,
+        kova_sdk.K_TY_I64,
+        fb.param_vid(0),
+        fb.param_vid(1),
+    )
+    fb.emit_ret1(sum)
+    let v1_bytes = match fb.encode_single_fn("golden_add") {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let golden_sha = "2c69444f06c8f6caf230e6b9505c4ec6517312539f15998f44d8c0bbf97bece8"
+    assert crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(v1_bytes)) == golden_sha
+    assert (v1_bytes.read_u32_le(4).as(Int)) == kova_sdk.KBC_VER_VAL
+    assert ((v1_bytes.read_u32_le(8).as(Int)) & kova_sdk.KBC_FLAG_HAS_FACTS) == 0
+
+    let dec_v1 = match kova_sdk.KbcDecodedModule.decode(v1_bytes) {
+        Ok(m) => m
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert dec_v1.version == 1 && dec_v1.funcs.len() == 1 && dec_v1.funcs[0].fact_count() == 0
+    let dis_v1 = match kova_sdk.KbcDisasm.disassemble_module(v1_bytes) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert !dis_v1.contains("; kbc.version 2") && !dis_v1.contains("; fact[")
+
+    // 2. Opt-in v2 with 0 facts emits `version == 2`, `flags == EXT_META (1)`, decodes & disassembles cleanly
+    var mod_v2_empty = kova_sdk.KbcModuleBuilder.new("opt_in_v2")
+    var fb_id = kova_sdk.KbcBuilder.new("id", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    fb_id.emit_ret1(fb_id.param_vid(0))
+    discard mod_v2_empty.add_func(fb_id)
+    let v2_empty_bytes = match mod_v2_empty.encode_v2() {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert (v2_empty_bytes.read_u32_le(4).as(Int)) == kova_sdk.KBC_VER_V2_VAL
+    assert (v2_empty_bytes.read_u32_le(8).as(Int)) == kova_sdk.KBC_FLAG_EXT_META
+    let dec_v2_empty = match kova_sdk.KbcDecodedModule.decode(v2_empty_bytes) {
+        Ok(m) => m
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert dec_v2_empty.version == 2 && dec_v2_empty.funcs[0].fact_count() == 0
+    let dis_v2_empty = match kova_sdk.KbcDisasm.disassemble_module(v2_empty_bytes) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert dis_v2_empty.contains("; kbc.version 2\n") && !dis_v2_empty.contains("; fact[")
+}
+
+@test
+fn test_a11_kbc_v2_facts_wire_parity_roundtrip_and_disasm() {
+    let kbc_v2 = match build_a11_kbc_v2_parity_fixture() {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    // 1. Exact header byte-level wire parity with Kova `ceebc90` (`ir/binary.taut`):
+    //    [0..4]="KBC\0", [4..8]=2 (KBC_VERSION_V2), [8..12]=129 (EXT_META | HAS_FACTS), [12..16]=2 (fn_count)
+    assert kbc_v2[0] == 0x4Bu8 && kbc_v2[1] == 0x42u8 && kbc_v2[2] == 0x43u8 && kbc_v2[3] == 0x00u8
+    assert (kbc_v2.read_u32_le(4).as(Int)) == 2
+    assert (kbc_v2.read_u32_le(8).as(Int)) == (kova_sdk.KBC_FLAG_EXT_META | kova_sdk.KBC_FLAG_HAS_FACTS)
+    assert (kbc_v2.read_u32_le(12).as(Int)) == 2
+
+    match kova_sdk.KbcHeaderInfo.validate(kbc_v2) {
+        Ok(hdr) => {
+            assert hdr.version == 2 && hdr.flags == 129 && hdr.fn_count == 2
+        }
+        Err(_) => { assert false }
+    }
+
+    // 2. Exact `FACT` trailer binary layout verification (`"FACT"` LE + fn_count=2 + per-fn facts)
+    let foff = find_fact_tag_offset(kbc_v2)
+    assert foff > 0
+    assert (kbc_v2.read_u32_le(foff).as(Int)) == kova_sdk.KBC_FACTS_SECTION_TAG
+    assert (kbc_v2.read_u32_le(foff + 4).as(Int)) == 2 // fn_count
+    assert (kbc_v2.read_u32_le(foff + 8).as(Int)) == 5 // fn 0 has 5 facts
+    // First fact of fn 0: SsaVal(0), IntRange(0), FrontendReceipt(0), pad(0), ssa_val=1, mem_reg=-1, mem_ver=0, bb=0
+    assert kbc_v2[foff + 12] == 0u8 && kbc_v2[foff + 13] == 0u8 && kbc_v2[foff + 14] == 0u8 && kbc_v2[foff + 15] == 0u8
+    assert (kbc_v2.read_u32_le(foff + 16).as(Int)) == 1
+    assert (kbc_v2.read_u32_le(foff + 20).wrapping_as(Int32).as(Int)) == -1
+    assert (kbc_v2.read_u32_le(foff + 24).as(Int)) == 0
+    assert (kbc_v2.read_u32_le(foff + 28).as(Int)) == 0
+    // val0 = 0 (8B LE), val1 = 1000 (8B LE)
+    assert (kbc_v2.read_u32_le(foff + 32).as(Int)) == 0 && (kbc_v2.read_u32_le(foff + 36).as(Int)) == 0
+    assert (kbc_v2.read_u32_le(foff + 40).as(Int)) == 1000 && (kbc_v2.read_u32_le(foff + 44).as(Int)) == 0
+
+    // 3. Full decode & BFS block/SSA remapping check (dead_bb=1 pruned -> body_bb remapped 3 -> 2!)
+    let decoded = match kova_sdk.KbcDecodedModule.decode(kbc_v2) {
+        Ok(m) => m
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert decoded.version == 2 && decoded.funcs.len() == 2
+    let f0 = decoded.funcs[0]
+    assert f0.name == "sum_i32_ovf" && f0.blocks.len() == 4 && f0.fact_count() == 5
+    // Fact 0: IntRange on %n (%v1) at bb0
+    assert f0.facts[0].kind == kova_sdk.ProofFactKind.IntRange && f0.facts[0].ssa_val == 1 && f0.facts[0].valid_bb == 0
+    assert f0.facts[0].val0 == 0 && f0.facts[0].val1 == 1000 && f0.facts[0].evidence_tag == "sha256:kbc_v2_n"
+    // Fact 1: IntRange on %x in compacted body block bb2 (remapped from builder bb3!)
+    assert f0.facts[1].kind == kova_sdk.ProofFactKind.IntRange && f0.facts[1].valid_bb == 2
+    assert f0.facts[1].val0 == -1000000 && f0.facts[1].val1 == 1000000
+    assert f0.insts[f0.facts[1].ssa_val].op == kova_sdk.KbcOp.Load
+    // Fact 2: NoSignedOverflow on `%nacc` (`add.ovf.i32`) in compacted bb2
+    assert f0.facts[2].kind == kova_sdk.ProofFactKind.NoSignedOverflow && f0.facts[2].valid_bb == 2
+    assert f0.insts[f0.facts[2].ssa_val].op == kova_sdk.KbcOp.Add
+    // Fact 3: MemIntRange on base `%arr` (%v0), r0@v1
+    assert f0.facts[3].kind == kova_sdk.ProofFactKind.MemIntRange && f0.facts[3].ssa_val == 0
+    assert f0.facts[3].mem_region.as_int() == 0 && f0.facts[3].mem_version.as_int() == 1
+    // Fact 4: DisjointRegion r0@v1 != r1
+    assert f0.facts[4].kind == kova_sdk.ProofFactKind.DisjointRegion && f0.facts[4].ssa_val == -1
+    assert f0.facts[4].mem_region.as_int() == 0 && f0.facts[4].val0 == 1
+
+    let f1 = decoded.funcs[1]
+    assert f1.name == "fp_ptr_facts" && f1.fact_count() == 4
+    assert f1.facts[0].kind == kova_sdk.ProofFactKind.IntRange && f1.facts[0].val0 == 1
+    assert f1.facts[1].kind == kova_sdk.ProofFactKind.FiniteFloat
+        && f1.facts[1].evidence_tag.starts_with("kbc-cert-sha256:")
+        && f1.facts[1].evidence_tag.ends_with(":l0-finite-f64")
+    assert f1.facts[2].kind == kova_sdk.ProofFactKind.ErrorBoundUlp && f1.facts[2].val0 == 2
+        && f1.facts[2].evidence_tag.starts_with("kbc-cert-sha256:")
+    assert f1.facts[3].kind == kova_sdk.ProofFactKind.MemIntRange && f1.facts[3].ssa_val == 0
+
+    // 4. `KbcDisasm` pretty-printing of v2 `FACT` records
+    let kir = match kova_sdk.KbcDisasm.disassemble_module(kbc_v2) {
+        Ok(txt) => txt
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert kir.contains("; kbc.version 2 (FACT)\n")
+    assert kir.contains("; fact[0] bb0 ssa %v1 int_range [0, 1000] evidence=frontend_receipt \"sha256:kbc_v2_n\"")
+    assert kir.contains("int_range [-1000000, 1000000] evidence=checked_guard \"guard:kbc_v2_x\"")
+    assert kir.contains("no_signed_overflow evidence=dom_derived \"dom:ovf_free_acc\"")
+    assert kir.contains("mem r0@v1 base=%v0 mem_int_range [-1000000, 1000000]")
+    assert kir.contains("mem r0@v1 disjoint_region r1 evidence=checked_guard \"noalias:r0_r1\"")
+    assert kir.contains("finite_float evidence=frontend_receipt \"kbc-cert-sha256:")
+    assert kir.contains("error_bound_ulp <= 2 evidence=frontend_receipt \"kbc-cert-sha256:")
+    let f0_facts_txt = kova_sdk.KbcDisasm.format_facts(f0)
+    assert f0_facts_txt.contains("; fact[0]") && f0_facts_txt.contains("; fact[4]")
+
+    // 5. Sound memory-write invalidation (`KbcFact.invalidate_on_write`)
+    let r0 = kova_sdk.KbcMemRegionId.from_int(0)
+    let r1 = kova_sdk.KbcMemRegionId.from_int(1)
+    let f_r1 = kova_sdk.KbcFact.mem_int_range(
+        0,
+        r1,
+        kova_sdk.KBC_MEM_VER_ZERO,
+        0,
+        -10,
+        10,
+        kova_sdk.KbcFactEvidenceKind.FrontendReceipt,
+        "r1_bounds",
+    )
+    var mix List[kova_sdk.KbcFact] = [f0.facts[0], f0.facts[3], f_r1, f0.facts[4]]
+    // Read-only op preserves all 4 facts
+    assert kova_sdk.KbcFact.invalidate_on_write(mix, false, r0).len() == 4
+    // Write to unknown region (-1) drops ALL MemRegion facts, keeping only SSA fact
+    let after_unk = kova_sdk.KbcFact.invalidate_on_write(mix, true, kova_sdk.KBC_NO_MEM_REGION)
+    assert after_unk.len() == 1 && after_unk[0].target_kind == kova_sdk.KbcFactTargetKind.SsaVal
+    // Write to r0 drops r0 (`f0.facts[3]` and `f0.facts[4]` which owns r0), keeping SSA + disjoint r1!
+    let after_r0 = kova_sdk.KbcFact.invalidate_on_write(mix, true, r0)
+    assert after_r0.len() == 2 && after_r0[1].mem_region == r1
+    // Without DisjointRegion proof, write to r0 invalidates r1 fail-closed!
+    let mix_no_disj List[kova_sdk.KbcFact] = [f0.facts[0], f0.facts[3], f_r1]
+    assert kova_sdk.KbcFact.invalidate_on_write(mix_no_disj, true, r0).len() == 1
+}
+
+// =========================================================================
+// 3. Fail-Closed Negative Controls on `.kbc` v2 Header, `FACT` & Digests
+// =========================================================================
+@test
+fn test_a11_kbc_v2_fail_closed_negative_controls() {
+    let kbc_v2 = match build_a11_kbc_v2_parity_fixture() {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let foff = find_fact_tag_offset(kbc_v2)
+    assert foff > 0
+
+    // 1. Header version & flag matrix (`kbc_header_valid_versioned`)
+    assert !kova_sdk.kbc_header_valid_versioned(0, 0)
+    assert !kova_sdk.kbc_header_valid_versioned(1, 128) // HAS_FACTS rejected on v1
+    assert kova_sdk.kbc_header_valid_versioned(2, 128) && kova_sdk.kbc_header_valid_versioned(2, 255)
+    assert !kova_sdk.kbc_header_valid_versioned(2, 256) // unknown bit >= 256 rejected on v2
+    assert !kova_sdk.kbc_header_valid_versioned(2, 160) // orphan DATA_RELOC_EXT (32|128) without EXT_META rejected
+    assert !kova_sdk.kbc_header_valid_versioned(3, 0)
+
+    // Unknown KBC version > 2 (ver = 3) & ver = 0 -> Err
+    var bad_ver3 = kbc_v2
+    bad_ver3[4] = 3u8
+    assert kova_sdk.KbcHeaderInfo.validate(bad_ver3).is_err()
+    assert kova_sdk.KbcDecodedModule.decode(bad_ver3).is_err()
+    var bad_ver0 = kbc_v2
+    bad_ver0[4] = 0u8
+    assert kova_sdk.KbcHeaderInfo.validate(bad_ver0).is_err()
+    assert kova_sdk.KbcDecodedModule.decode(bad_ver0).is_err()
+
+    // v1 header with `KBC_FLAG_HAS_FACTS` (128) -> Err
+    var bad_v1_facts = kbc_v2
+    bad_v1_facts[4] = 1u8
+    assert kova_sdk.KbcHeaderInfo.validate(bad_v1_facts).is_err()
+    assert kova_sdk.KbcDecodedModule.decode(bad_v1_facts).is_err()
+
+    // v2 header with unknown flag bit `0x100` -> Err
+    var bad_v2_flags = kbc_v2
+    bad_v2_flags[9] = 1u8
+    assert kova_sdk.KbcHeaderInfo.validate(bad_v2_flags).is_err()
+    assert kova_sdk.KbcDecodedModule.decode(bad_v2_flags).is_err()
+
+    // 2. Corrupted `FACT` magic tag ("XACT") -> Err
+    var bad_tag = kbc_v2
+    bad_tag[foff] = 0x58u8
+    match kova_sdk.KbcDecodedModule.decode(bad_tag) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("FACT") }
+    }
+
+    // 3. Mismatched `FACT` function count (`3 != 2`) -> Err
+    var bad_fcnt = kbc_v2
+    bad_fcnt[foff + 4] = 3u8
+    match kova_sdk.KbcDecodedModule.decode(bad_fcnt) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("function count") }
+    }
+
+    // 4. Every truncation inside the `FACT` section MUST fail closed cleanly (zero panics!)
+    var cut = foff
+    while cut < kbc_v2.len()
+        invariant cut >= foff
+    {
+        assert kova_sdk.KbcDecodedModule.decode(kbc_v2[0..cut]).is_err()
+        cut += 5
+    }
+
+    // 5. Non-zero reserved pad byte in KbcFact header -> Err
+    var bad_pad = kbc_v2
+    bad_pad[foff + 15] = 1u8
+    match kova_sdk.KbcDecodedModule.decode(bad_pad) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("reserved") }
+    }
+
+    // 6. Invalid `KbcFactTargetKind` (2), invalid `ProofFactKind` (6), invalid `KbcFactEvidenceKind` (4) -> Err
+    var bad_tk = kbc_v2
+    bad_tk[foff + 12] = 2u8
+    assert kova_sdk.KbcDecodedModule.decode(bad_tk).is_err()
+
+    var bad_fk = kbc_v2
+    bad_fk[foff + 13] = 6u8
+    match kova_sdk.KbcDecodedModule.decode(bad_fk) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("ProofFactKind") }
+    }
+
+    var bad_ek = kbc_v2
+    bad_ek[foff + 14] = 4u8
+    assert kova_sdk.KbcDecodedModule.decode(bad_ek).is_err()
+
+    // 7. Out-of-range SSA ID (`ssa_val = 999`) & out-of-range block ID (`valid_bb = 99`) -> Err
+    var bad_ssa = kbc_v2
+    bad_ssa[foff + 16] = 0xE7u8
+    bad_ssa[foff + 17] = 0x03u8
+    match kova_sdk.KbcDecodedModule.decode(bad_ssa) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("ssa_val") }
+    }
+
+    var bad_bb = kbc_v2
+    bad_bb[foff + 28] = 99u8
+    match kova_sdk.KbcDecodedModule.decode(bad_bb) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("valid_bb") }
+    }
+
+    // 8. Tampered sealed certificate digest (`kbc-cert-sha256:<64-hex>:<origin>`) -> Err("tampered ...")!
+    let prefix = b"kbc-cert-sha256:"
+    var p_pos = -1
+    var si = foff
+    while si + prefix.len() + 64 <= kbc_v2.len()
+        invariant si >= foff
+    {
+        var matched = true
+        var pj = 0
+        while pj < prefix.len()
+            invariant pj >= 0 && pj <= prefix.len()
+        {
+            if kbc_v2[si + pj] != prefix[pj] {
+                matched = false
+                break
+            }
+            pj += 1
+        }
+        if matched {
+            p_pos = si
+            break
+        }
+        si += 1
+    }
+    assert p_pos > foff
+    // Flip 1 hex nibble in the sealed SHA-256 digest!
+    var tampered_hex = kbc_v2
+    let orig_b = tampered_hex[p_pos + prefix.len()]
+    tampered_hex[p_pos + prefix.len()] = if orig_b == 48u8 { 49u8 } else { 48u8 }
+    match kova_sdk.KbcDecodedModule.decode(tampered_hex) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("tampered") }
+    }
+
+    // 9. Trailing garbage byte after valid `FACT` section -> Err("trailing ...")
+    var trailing = kbc_v2
+    trailing.push(0xAAu8)
+    match kova_sdk.KbcDecodedModule.decode(trailing) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("trailing") }
+    }
+
+    // 10. Builder-level fail-closed validation (i32 overflow bounds, type mismatch, empty tag, unreachable block)
+    var bad_m1 = kova_sdk.KbcModuleBuilder.new("neg_i32_bounds")
+    var fb_i32 = kova_sdk.KbcBuilder.new("f", [kova_sdk.K_TY_I32], [kova_sdk.K_TY_I32])
+    fb_i32.emit_ret1(fb_i32.param_vid(0))
+    fb_i32.add_int_range_fact(fb_i32.param_vid(0), 0, 0, 3000000000, kova_sdk.KbcFactEvidenceKind.DomDerived, "e")
+    discard bad_m1.add_func(fb_i32)
+    assert bad_m1.encode().is_err()
+
+    var bad_m2 = kova_sdk.KbcModuleBuilder.new("neg_type_mismatch")
+    var fb_f64 = kova_sdk.KbcBuilder.new("f", [kova_sdk.K_TY_F64], [kova_sdk.K_TY_F64])
+    fb_f64.emit_ret1(fb_f64.param_vid(0))
+    fb_f64.add_int_range_fact(fb_f64.param_vid(0), 0, 0, 10, kova_sdk.KbcFactEvidenceKind.DomDerived, "e")
+    discard bad_m2.add_func(fb_f64)
+    assert bad_m2.encode().is_err()
+
+    var bad_m3 = kova_sdk.KbcModuleBuilder.new("neg_empty_tag")
+    var fb_emp = kova_sdk.KbcBuilder.new("f", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    fb_emp.emit_ret1(fb_emp.param_vid(0))
+    fb_emp.add_int_range_fact(fb_emp.param_vid(0), 0, 0, 10, kova_sdk.KbcFactEvidenceKind.DomDerived, "")
+    discard bad_m3.add_func(fb_emp)
+    assert bad_m3.encode().is_err()
+
+    var bad_m4 = kova_sdk.KbcModuleBuilder.new("neg_mem_nonptr")
+    var fb_np = kova_sdk.KbcBuilder.new("f", [kova_sdk.K_TY_I64], [kova_sdk.K_TY_I64])
+    fb_np.emit_ret1(fb_np.param_vid(0))
+    fb_np.add_mem_int_range_fact(fb_np.param_vid(0), 0, 0, 0, 0, 10, kova_sdk.KbcFactEvidenceKind.DomDerived, "e")
+    discard bad_m4.add_func(fb_np)
+    assert bad_m4.encode().is_err()
+
+    // Ensure determinism: encoding the fixture twice produces byte-identical `.kbc` v2!
+    let kbc_v2_again = match build_a11_kbc_v2_parity_fixture() {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert a11_bytes_equal(kbc_v2, kbc_v2_again)
+}

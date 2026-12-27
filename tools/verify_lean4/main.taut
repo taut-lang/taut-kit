@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 261 direct-exported obligations and all 59 metatheory theorems.
+// with exact independent inventories for all 284 direct-exported obligations and all 64 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -97,14 +97,18 @@ pure fn fmt_lint_obligations() List[Text] {
     ]
 }
 
-/// All 102 `kova_sdk` obligations (including KBC v1 + atomic_cas + ELF32/stack_slot + `KbcIntrin.arity`,
-/// KBC v1 decoder/disassembler wire enums & readers, nominal refinements, KIR, LibKovaLoadOptions, TargetArch, KbcTarget, and Tiered JIT kernels).
+/// All 125 `kova_sdk` obligations (including KBC v1 + v2 `FACT` + atomic_cas + ELF32/stack_slot + `KbcIntrin.arity`,
+/// `TargetCaps` OPT-06 / DEF-295 / DEF-296, KBC decoder/disassembler wire enums & readers, nominal refinements, KIR,
+/// LibKovaLoadOptions, TargetArch, KbcTarget, and Tiered JIT kernels).
 pure fn kova_sdk_obligations() List[Text] {
     [
         "taut_obl_KbcType_tag_ensures_0",
         "taut_obl_KbcDataKind_tag_ensures_0",
         "taut_obl_KbcRelocKind_tag_ensures_0",
         "taut_obl_KbcMemOrder_tag_ensures_0",
+        "taut_obl_KbcFactTargetKind_tag_ensures_0",
+        "taut_obl_ProofFactKind_tag_ensures_0",
+        "taut_obl_KbcFactEvidenceKind_tag_ensures_0",
         "taut_obl_KbcWireType_tag_ensures_0",
         "taut_obl_KbcCallConv_tag_ensures_0",
         "taut_obl_KbcIcmpPred_tag_ensures_0",
@@ -113,7 +117,6 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_KbcCabiFieldKind_tag_ensures_0",
         "taut_obl_KbcOp_tag_ensures_0",
         "taut_obl_KbcIntrin_tag_ensures_0",
-        "taut_obl_KbcIntrin_arity_ensures_0",
         "taut_obl_KirType_tag_ensures_0",
         "taut_obl_KovaOptLevel_tag_ensures_0",
         "taut_obl_KovaTargetId_tag_ensures_0",
@@ -122,6 +125,11 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_TargetArch_tag_ensures_0",
         "taut_obl_ObjectFormat_tag_ensures_0",
         "taut_obl_KbcTarget_tag_ensures_0",
+        "taut_obl_TargetCapArch_tag_ensures_0",
+        "taut_obl_TargetCapTier_tag_ensures_0",
+        "taut_obl_LoweringPath_tag_ensures_0",
+        "taut_obl_FpContractMode_tag_ensures_0",
+        "taut_obl_CapFeatureKind_tag_ensures_0",
         "taut_obl_JitTier_tag_ensures_0",
         "taut_obl_KbcBlockId_entry_ret_refinement",
         "taut_obl_KbcVReg_zero_ret_refinement",
@@ -131,15 +139,20 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_KbcVReg_next_ret_refinement",
         "taut_obl_KbcBuilder_add_const_frame",
         "taut_obl_KbcBuilder_add_const_ensures_0",
-        "taut_obl_kbc_is_atomic_cas_ty_ensures_0",
-        "taut_obl_kbc_is_atomic_ord_ensures_0",
         "taut_obl_kbc_is_terminator_op_ensures_0",
         "taut_obl_kbc_is_valid_stack_align_ensures_0",
+        "taut_obl_kbc_is_atomic_ord_ensures_0",
+        "taut_obl_kbc_is_atomic_cas_ty_ensures_0",
         "taut_obl_KbcMemOrder_wire_ord_ensures_0",
         "taut_obl_KbcDecodedBlock_body_count_ensures_0",
         "taut_obl_KbcReader_new_ensures_0",
         "taut_obl_KbcReader_position_ensures_0",
         "taut_obl_KbcInst_is_terminator_ensures_0",
+        "taut_obl_KbcMemRegionId_from_int_ret_refinement",
+        "taut_obl_KbcMemRegionId_as_int_ensures_0",
+        "taut_obl_KbcMemVersionId_from_int_ret_refinement",
+        "taut_obl_KbcMemVersionId_as_int_ensures_0",
+        "taut_obl_kbc_fact_bounds_valid_ensures_0",
         "taut_obl_KbcStreamBuf_len_ensures_0",
         "taut_obl_kbc_pack_u16_pair_ensures_0",
         "taut_obl_kbc_pack_u16_pair_ensures_1",
@@ -154,6 +167,8 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_KbcModuleBuilder_add_mut_data_inv",
         "taut_obl_KbcModuleBuilder_add_mut_data_frame",
         "taut_obl_KbcModuleBuilder_add_mut_data_ensures_0",
+        "taut_obl_KbcWireType_int_bit_width_ensures_0",
+        "taut_obl_KbcIntrin_arity_ensures_0",
         "taut_obl_jit_tier_valid_ensures_0",
         "taut_obl_jit_next_tier_ensures_0",
         "taut_obl_jit_next_tier_ensures_1",
@@ -179,6 +194,12 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_kbc_module_min_bytes_ensures_0",
         "taut_obl_kbc_module_min_bytes_ensures_1",
         "taut_obl_kjit_meta_header_valid_ensures_0",
+        "taut_obl_kbc_header_valid_versioned_ensures_0",
+        "taut_obl_kbc_mem_fact_invalidated_by_write_ensures_0",
+        "taut_obl_target_caps_fma_contract_allowed_ensures_0",
+        "taut_obl_target_caps_select_lowering_path_ensures_0",
+        "taut_obl_target_caps_select_lowering_path_ensures_1",
+        "taut_obl_target_caps_select_lowering_path_ensures_2",
         "taut_obl_KirFuncBuilder_new_block_frame",
         "taut_obl_KirFuncBuilder_new_block_ensures_0",
         "taut_obl_KirFuncBuilder_select_block_frame",
@@ -199,6 +220,8 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_KbcTarget_elf_class_ensures_0",
         "taut_obl_KbcTarget_elf_machine_ensures_0",
         "taut_obl_KbcTarget_elf_flags_ensures_0",
+        "taut_obl_TargetCapArch_arch_id_ensures_0",
+        "taut_obl_TargetOptCaps_has_v128_ensures_0",
         "taut_obl_JitTier_to_int_ensures_0",
         "taut_obl_TieredJitPolicy_with_thresholds_ensures_0",
         "taut_obl_TieredJitPolicy_with_max_deopts_ensures_0",
@@ -350,6 +373,11 @@ pure fn metatheory_theorems() List[Text] {
         "TautKitMetatheory.kbc_pack_u16_roundtrip",
         "TautKitMetatheory.verifykit_receipt_clean_iff",
         "TautKitMetatheory.verifykit_receipt_unexecuted_never_clean",
+        "TautKitMetatheory.a11_target_caps_fma_dual_gate_and_lowering_sound",
+        "TautKitMetatheory.a11_def296_x64_bitmanip_bits_independent",
+        "TautKitMetatheory.a11_def295_fp_contract_mode_separation",
+        "TautKitMetatheory.a11_kbc_v2_versioned_header_sound",
+        "TautKitMetatheory.a11_kbc_fact_bounds_and_mem_invalidation_sound",
     ]
 }
 
@@ -365,8 +393,8 @@ pub fn main() Int {
         cfg.add_expected_metatheory_theorem(thm)
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 261
-    cfg.min_metatheory_thms = 59
+    cfg.min_exported_obligations = 284
+    cfg.min_metatheory_thms = 64
     cfg.require_all_declared_theorems = true
 
     match cfg.run() {

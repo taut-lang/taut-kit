@@ -74,9 +74,17 @@ pub record KbcDecodedFunc {
     pub dbg_vars          List[KbcDecodedDbgVar]
     pub eh_type_syms      List[Text]
     pub eh_clause_pool    List[Int]
+    pub facts             List[KbcFact]
 }
 
 impl KbcDecodedFunc {
+    pub pure fn fact_count(self) Int {
+        self.facts.len()
+    }
+
+    pub pure fn has_facts(self) Bool {
+        self.facts.len() > 0
+    }
     pub pure fn is_variadic(self) Bool {
         self.fixed_param_count >= 0
     }
@@ -181,7 +189,7 @@ record KbcCabiDecoded {
     sigs    List[KbcDecodedCabiSig]
 }
 
-/// Complete, validated `.kbc` v1 binary module decoded fail-closed from bytes.
+/// Complete, validated `.kbc` v1/v2 binary module decoded fail-closed from bytes.
 pub record KbcDecodedModule {
     pub name             Text
     pub version          Int
@@ -192,7 +200,7 @@ pub record KbcDecodedModule {
     pub target_op_names  List[Text]
     pub cabi_structs     List[KbcDecodedCabiStruct]
     pub cabi_sigs        List[KbcDecodedCabiSig]
-} where version == 1 && pinned_reg_count >= 0 && pinned_reg_count <= 4
+} where (version == 1 || version == 2) && pinned_reg_count >= 0 && pinned_reg_count <= 4
 
 /// Bounds-checked little-endian `.kbc` v1 binary stream reader (zero panics, monotonic cursor).
 pub record KbcReader {
@@ -599,6 +607,7 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
             dbg_vars = [],
             eh_type_syms = [],
             eh_clause_pool = [],
+            facts = [],
     })
 }
 
@@ -1006,12 +1015,12 @@ impl KbcDecodedModule {
         len(self.data_blobs)
     }
 
-    /// Decodes a complete `.kbc` v1 binary buffer into a structurally validated `KbcDecodedModule`,
+    /// Decodes a complete `.kbc` v1 or v2 binary buffer into a structurally validated `KbcDecodedModule`,
     /// failing closed on bad magic/version/flags, truncated buffers, invalid opcodes/types/blocks,
-    /// or trailing bytes.
+    /// malformed or tampered v2 `FACT` records, or trailing bytes.
     pub pure fn decode(buf Bytes) Result[KbcDecodedModule, Text]
         ensures match result {
-        Ok(m) => m.version == 1 && m.pinned_reg_count >= 0 && m.pinned_reg_count <= 4
+        Ok(m) => (m.version == 1 || m.version == 2) && m.pinned_reg_count >= 0 && m.pinned_reg_count <= 4
         Err(_) => true
     }
     {
@@ -1024,14 +1033,15 @@ impl KbcDecodedModule {
             return Err(f"invalid .kbc magic 0x{magic} (expected KBC\\0)")
         }
         let ver = r.read_u32_le()?
-        if ver != KBC_VER_VAL {
-            return Err(f"unsupported .kbc version {ver} (expected 1)")
+        if ver != KBC_VER_VAL && ver != KBC_VER_V2_VAL {
+            return Err(f"unsupported .kbc version {ver} (expected 1 or 2)")
         }
         let flags = r.read_u32_le()?
-        if flags < 0 || (flags & (~KBC_FLAG_KNOWN_MASK)) != 0 {
-            return Err(f"unsupported .kbc header flags {flags} (allowed bitmask: 0..=127)")
-        }
-        if (flags & KBC_FLAG_DATA_RELOC_EXT) != 0 && (flags & KBC_FLAG_EXT_META) == 0 {
+        if !kbc_header_valid_versioned(ver, flags) {
+            let max_mask = if ver == KBC_VER_V2_VAL { KBC_FLAG_KNOWN_MASK_V2 } else { KBC_FLAG_KNOWN_MASK }
+            if flags < 0 || (flags & (~max_mask)) != 0 {
+                return Err(f"unsupported .kbc v{ver} header flags {flags} (allowed bitmask: 0..={max_mask})")
+            }
             return Err(
                 f"unsupported .kbc header flags {flags} (KBC_FLAG_DATA_RELOC_EXT requires KBC_FLAG_EXT_META)"
             )
@@ -1065,13 +1075,16 @@ impl KbcDecodedModule {
         }
 
         let cabi = decode_optional_trailers(r, flags, funcs, blobs)?
+        if (flags & KBC_FLAG_HAS_FACTS) != 0 {
+            discard decode_module_facts_section(r, funcs)?
+        }
         if r.remaining() != 0 {
             return Err(f"trailing {r.remaining()} byte(s) at end of .kbc stream")
         }
 
         Ok(KbcDecodedModule {
                 name = mod_name,
-                version = 1,
+                version = ver,
                 flags,
                 pinned_reg_count,
                 funcs,

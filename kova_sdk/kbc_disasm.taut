@@ -232,6 +232,7 @@ pure fn disasm_format_func(m KbcDecodedModule, f KbcDecodedFunc) Result[Text, Te
     }
     tb.push(" {\n")
     discard disasm_format_func_blocks(tb, m, f)?
+    disasm_push_func_facts(tb, f)
     tb.push("}\n")
     Ok(tb.finish())
 }
@@ -481,6 +482,13 @@ impl KbcDisasm {
         Ok(out)
     }
 
+    /// Formats a function's `.kbc` v2 `FACT` records into deterministic comment lines for test inspection.
+    pub pure fn format_facts(f KbcDecodedFunc) Text {
+        let tb = text.TextBuilder.new()
+        disasm_push_func_facts(tb, f)
+        tb.finish()
+    }
+
     /// Formats an already-decoded `KbcDecodedModule` into deterministic Kova KIR v0.1 text.
     pub pure fn format_module(m KbcDecodedModule) Result[Text, Text]
         ensures match result {
@@ -492,6 +500,13 @@ impl KbcDisasm {
         tb.push("module ")
         disasm_push_escaped_bytes(tb, m.name.to_bytes())
         tb.push("\n")
+        if m.version == KBC_VER_V2_VAL {
+            if (m.flags & KBC_FLAG_HAS_FACTS) != 0 {
+                tb.push("; kbc.version 2 (FACT)\n")
+            } else {
+                tb.push("; kbc.version 2\n")
+            }
+        }
         if m.pinned_reg_count > 0 {
             tb.push("pinned_regs ")
             tb.push(Text.from_int(m.pinned_reg_count))

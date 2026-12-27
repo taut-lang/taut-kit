@@ -844,6 +844,190 @@ theorem verifykit_receipt_unexecuted_never_clean (unknowns boundaries : Nat) :
   rfl
 
 -- =========================================================================
+-- 9. A-11 v2 TargetCaps (OPT-06, DEF-295, DEF-296) & `.kbc` v2 `FACT` Metatheory (OPT-10)
+-- =========================================================================
+
+def a11FlagFastFp : Nat := 2048
+def a11FlagContract : Nat := 4096
+
+def a11FmaContractAllowed (hasHwFma : Bool) (instFlags : Nat) : Bool :=
+  hasHwFma && ((((instFlags / a11FlagFastFp) % 2) == 1) || (((instFlags / a11FlagContract) % 2) == 1))
+
+inductive A11LoweringPath where
+  | native
+  | legalizeKir
+  | rejectUnsupported
+  deriving DecidableEq
+
+def a11SelectLoweringPath (hasIsaFeat hasBackendPath kirLegalizable : Bool) : A11LoweringPath :=
+  if hasIsaFeat && hasBackendPath then .native
+  else if kirLegalizable then .legalizeKir
+  else .rejectUnsupported
+
+/-- Theorem (`kova_sdk/kernels.taut::target_caps_fma_contract_allowed` & `target_caps_select_lowering_path`):
+    1. Strict IEEE-754 FMA dual-gate: contraction is allowed iff BOTH `hasHwFma = true` AND
+       `K_FLAG_FAST_FP` (`2048`) or `K_FLAG_CONTRACT` (`4096`) is set.
+    2. 3-axis Feat × Path × Cost lowering totality: `.native` requires BOTH `hasIsaFeat` AND `hasBackendPath`;
+       missing either falls back to `.legalizeKir` iff `kirLegalizable`, else fails closed `.rejectUnsupported`. -/
+theorem a11_target_caps_fma_dual_gate_and_lowering_sound
+    (hasHwFma hasIsaFeat hasBackendPath kirLegalizable : Bool) (instFlags : Nat) :
+    (a11FmaContractAllowed false instFlags = false) ∧
+    (a11FmaContractAllowed hasHwFma 0 = false) ∧
+    (a11FmaContractAllowed true a11FlagContract = true) ∧
+    (a11FmaContractAllowed true a11FlagFastFp = true) ∧
+    (a11SelectLoweringPath hasIsaFeat hasBackendPath kirLegalizable = .native ↔
+      hasIsaFeat = true ∧ hasBackendPath = true) ∧
+    (a11SelectLoweringPath hasIsaFeat hasBackendPath kirLegalizable = .legalizeKir ↔
+      (hasIsaFeat = false ∨ hasBackendPath = false) ∧ kirLegalizable = true) ∧
+    (a11SelectLoweringPath hasIsaFeat hasBackendPath kirLegalizable = .rejectUnsupported ↔
+      (hasIsaFeat = false ∨ hasBackendPath = false) ∧ kirLegalizable = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp [a11FmaContractAllowed]
+  · cases hasHwFma <;> simp [a11FmaContractAllowed, a11FlagFastFp, a11FlagContract]
+  · decide
+  · decide
+  · cases hasIsaFeat <;> cases hasBackendPath <;> cases kirLegalizable <;> simp [a11SelectLoweringPath]
+  · cases hasIsaFeat <;> cases hasBackendPath <;> cases kirLegalizable <;> simp [a11SelectLoweringPath]
+  · cases hasIsaFeat <;> cases hasBackendPath <;> cases kirLegalizable <;> simp [a11SelectLoweringPath]
+
+/-- DEF-296 independent x86-64 bitmanip capability bits (`kova_sdk/target_caps.taut`):
+    `FEAT_BMI1 = 1 << 11`, `FEAT_POPCNT = 1 << 33`, `FEAT_LZCNT = 1 << 34` are pairwise disjoint
+    non-zero 64-bit masks, so toggling any one never affects the other two. -/
+def a11FeatBmi1 : BitVec 64 := 1#64 <<< 11
+def a11FeatPopcnt : BitVec 64 := 1#64 <<< 33
+def a11FeatLzcnt : BitVec 64 := 1#64 <<< 34
+
+theorem a11_def296_x64_bitmanip_bits_independent (base : BitVec 64) :
+    a11FeatBmi1 ≠ 0#64 ∧
+    a11FeatPopcnt ≠ 0#64 ∧
+    a11FeatLzcnt ≠ 0#64 ∧
+    (a11FeatBmi1 &&& a11FeatPopcnt = 0#64) ∧
+    (a11FeatBmi1 &&& a11FeatLzcnt = 0#64) ∧
+    (a11FeatPopcnt &&& a11FeatLzcnt = 0#64) ∧
+    (((base ||| a11FeatPopcnt) &&& a11FeatBmi1) = (base &&& a11FeatBmi1)) ∧
+    (((base ||| a11FeatPopcnt) &&& a11FeatLzcnt) = (base &&& a11FeatLzcnt)) ∧
+    (((base ||| a11FeatBmi1) &&& a11FeatLzcnt) = (base &&& a11FeatLzcnt)) := by
+  have hdist : ∀ (a b c : BitVec 64), b &&& c = 0#64 → ((a ||| b) &&& c) = (a &&& c) := by
+    intro a b c hbc
+    apply BitVec.eq_of_getLsbD_eq
+    intro i _
+    have h0 := congrArg (fun bv => bv.getLsbD i) hbc
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_zero] at h0 ⊢
+    cases ha : a.getLsbD i <;> cases hb : b.getLsbD i <;> cases hc : c.getLsbD i <;> simp_all
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by decide, ?_, ?_, ?_⟩
+  · exact hdist base a11FeatPopcnt a11FeatBmi1 (by decide)
+  · exact hdist base a11FeatPopcnt a11FeatLzcnt (by decide)
+  · exact hdist base a11FeatBmi1 a11FeatLzcnt (by decide)
+
+/-- DEF-295 explicit 4-way FP semantic separation (`kova_sdk/target_caps.taut::FpContractMode`). -/
+inductive A11FpContractMode where
+  | strictSingleRoundingFma
+  | contractAllowed
+  | finiteOnly
+  | errorBound
+  deriving DecidableEq
+
+def a11FpAllowsContraction (m : A11FpContractMode) (hasHwFma : Bool) : Bool :=
+  match m with
+  | .contractAllowed => hasHwFma
+  | .strictSingleRoundingFma | .finiteOnly | .errorBound => false
+
+def a11FpRequiresSingleRounding (m : A11FpContractMode) : Bool :=
+  match m with
+  | .strictSingleRoundingFma => true
+  | .contractAllowed | .finiteOnly | .errorBound => false
+
+theorem a11_def295_fp_contract_mode_separation (m : A11FpContractMode) (hasHwFma : Bool) :
+    (a11FpRequiresSingleRounding .strictSingleRoundingFma = true) ∧
+    (a11FpAllowsContraction .strictSingleRoundingFma hasHwFma = false) ∧
+    (a11FpAllowsContraction .finiteOnly hasHwFma = false) ∧
+    (a11FpAllowsContraction .errorBound hasHwFma = false) ∧
+    (a11FpAllowsContraction m false = false) ∧
+    (a11FpAllowsContraction m hasHwFma = true ↔ m = .contractAllowed ∧ hasHwFma = true) := by
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
+  · cases m <;> rfl
+  · cases m <;> cases hasHwFma <;> simp [a11FpAllowsContraction]
+
+/-- Exact model of `kova_sdk/kernels.taut::kbc_header_valid_versioned`. -/
+def a11KbcHeaderValidVersioned (ver flags : Nat) : Bool :=
+  if ver == 1 then
+    decide (flags ≤ 127) && (((flags / 32) % 2 == 0) || (flags % 2 == 1))
+  else if ver == 2 then
+    decide (flags ≤ 255) && (((flags / 32) % 2 == 0) || (flags % 2 == 1))
+  else
+    false
+
+/-- Theorem (`kova_sdk/kernels.taut::kbc_header_valid_versioned`, locked to Kova `ceebc90`):
+    v1 accepts `0..=127` (rejecting `HAS_FACTS = 128`), v2 accepts `0..=255` (rejecting `>= 256` and
+    orphan `DATA_RELOC_EXT` `32`/`160`), and unknown versions `0` and `>= 3` always fail closed. -/
+theorem a11_kbc_v2_versioned_header_sound (ver flags : Nat) :
+    (a11KbcHeaderValidVersioned 1 128 = false) ∧
+    (a11KbcHeaderValidVersioned 2 128 = true) ∧
+    (a11KbcHeaderValidVersioned 2 255 = true) ∧
+    (a11KbcHeaderValidVersioned 2 256 = false) ∧
+    (a11KbcHeaderValidVersioned 2 160 = false) ∧
+    (a11KbcHeaderValidVersioned 0 flags = false) ∧
+    (ver ≥ 3 → a11KbcHeaderValidVersioned ver flags = false) ∧
+    (a11KbcHeaderValidVersioned ver flags = true →
+      (ver = 1 ∧ flags ≤ 127) ∨ (ver = 2 ∧ flags ≤ 255)) := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide, ?_, ?_, ?_⟩
+  · simp [a11KbcHeaderValidVersioned]
+  · intro hv
+    have h1 : (ver == 1) = false := by simp; omega
+    have h2 : (ver == 2) = false := by simp; omega
+    simp [a11KbcHeaderValidVersioned, h1, h2]
+  · intro h
+    by_cases hv1 : ver = 1
+    · subst hv1
+      simp only [a11KbcHeaderValidVersioned, beq_self_eq_true, ↓reduceIte, Bool.and_eq_true,
+        decide_eq_true_eq] at h
+      exact Or.inl ⟨rfl, h.1⟩
+    · by_cases hv2 : ver = 2
+      · subst hv2
+        have h21 : ((2 : Nat) == 1) = false := by decide
+        simp only [a11KbcHeaderValidVersioned, h21, Bool.false_eq_true, beq_self_eq_true, ↓reduceIte,
+          Bool.and_eq_true, decide_eq_true_eq] at h
+        exact Or.inr ⟨rfl, h.1⟩
+      · have h1 : (ver == 1) = false := beq_false_of_ne hv1
+        have h2 : (ver == 2) = false := beq_false_of_ne hv2
+        simp [a11KbcHeaderValidVersioned, h1, h2] at h
+
+/-- Exact model of `kova_sdk/kernels.taut::kbc_mem_fact_invalidated_by_write`. -/
+def a11MemFactInvalidatedByWrite
+    (factIsMemRegion : Bool) (factMemRegion : Int)
+    (mayWrite : Bool) (writtenRegion : Int) (disjointFromWritten : Bool) : Bool :=
+  if !mayWrite || !factIsMemRegion then false
+  else if writtenRegion < 0 || factMemRegion < 0 || writtenRegion == factMemRegion then true
+  else !disjointFromWritten
+
+/-- Theorem (`kova_sdk/kernels.taut::kbc_fact_bounds_valid` & `kbc_mem_fact_invalidated_by_write`):
+    1. Interval hull `[min lo1 lo2, max hi1 hi2]` soundly contains values from either path.
+    2. Memory-write invalidation preserves SSA facts & readonly ops, and fails closed on
+       unknown-region writes (`writtenRegion < 0`), same-region writes, or unproved disjointness. -/
+theorem a11_kbc_fact_bounds_and_mem_invalidation_sound
+    (lo1 hi1 lo2 hi2 x : Int)
+    (factIsMemRegion mayWrite disjointFromWritten : Bool)
+    (factMemRegion writtenRegion : Int) :
+    (((lo1 ≤ x ∧ x ≤ hi1) ∨ (lo2 ≤ x ∧ x ≤ hi2)) →
+      min lo1 lo2 ≤ x ∧ x ≤ max hi1 hi2) ∧
+    (a11MemFactInvalidatedByWrite factIsMemRegion factMemRegion false writtenRegion disjointFromWritten = false) ∧
+    (a11MemFactInvalidatedByWrite false factMemRegion mayWrite writtenRegion disjointFromWritten = false) ∧
+    (writtenRegion < 0 →
+      a11MemFactInvalidatedByWrite true factMemRegion true writtenRegion disjointFromWritten = true) ∧
+    (a11MemFactInvalidatedByWrite true factMemRegion true factMemRegion true = true) ∧
+    (a11MemFactInvalidatedByWrite true factMemRegion true writtenRegion false = true) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro h
+    rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> omega
+  · simp [a11MemFactInvalidatedByWrite]
+  · simp [a11MemFactInvalidatedByWrite]
+  · intro hlt
+    have hd : decide (writtenRegion < 0) = true := decide_eq_true hlt
+    simp [a11MemFactInvalidatedByWrite, hd]
+  · simp [a11MemFactInvalidatedByWrite]
+  · simp [a11MemFactInvalidatedByWrite]
+
+-- =========================================================================
 -- Axiom Audits (Verified by `lean` & `verifykit.audit_lean_axioms_output`)
 -- =========================================================================
 
@@ -906,5 +1090,10 @@ theorem verifykit_receipt_unexecuted_never_clean (unknowns boundaries : Nat) :
 #print axioms kbc_pack_u16_roundtrip
 #print axioms verifykit_receipt_clean_iff
 #print axioms verifykit_receipt_unexecuted_never_clean
+#print axioms a11_target_caps_fma_dual_gate_and_lowering_sound
+#print axioms a11_def296_x64_bitmanip_bits_independent
+#print axioms a11_def295_fp_contract_mode_separation
+#print axioms a11_kbc_v2_versioned_header_sound
+#print axioms a11_kbc_fact_bounds_and_mem_invalidation_sound
 
 end TautKitMetatheory

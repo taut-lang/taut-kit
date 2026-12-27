@@ -73,12 +73,26 @@ impl KbcStreamBuf {
     pub pure fn push_header(inout self, flags Int, fn_count Int, module_name Text)
         ensures len(self.buf) >= 0
     {
+        self.push_header_versioned(KBC_VER_VAL, flags, fn_count, module_name)
+    }
+
+    /// Writes a `.kbc` v2 file header (`"KBC\0"`, version `2`, `flags`, `fn_count`) followed by `module_name`.
+    pub pure fn push_header_v2(inout self, flags Int, fn_count Int, module_name Text)
+        ensures self.buf.len() >= 0
+    {
+        self.push_header_versioned(KBC_VER_V2_VAL, flags, fn_count, module_name)
+    }
+
+    /// Writes a versioned 16-byte `.kbc` header (`"KBC\0"`, `version`, `flags`, `fn_count`) + `module_name`.
+    pub pure fn push_header_versioned(inout self, version Int, flags Int, fn_count Int, module_name Text)
+        ensures self.buf.len() >= 0
+    {
         let magic = b"KBC"
         self.buf.push(magic[0])
         self.buf.push(magic[1])
         self.buf.push(magic[2])
         self.buf.push(0u8)
-        self.buf.push_u32_le(KBC_VER_VAL)
+        self.buf.push_u32_le(version)
         self.buf.push_u32_le(flags)
         self.buf.push_u32_le(fn_count)
         self.push_text_lp(module_name)
@@ -709,13 +723,15 @@ impl KbcBuilder {
     }
 }
 
-/// Multi-function `.kbc` v1 binary module builder supporting pinned context registers (`0..=4`),
-/// static `.rodata`/`.data`/`.bss`/`.tls` blobs, and symbolic `KbcDataReloc` (`Abs64`/`Rel32`) entries.
+/// Multi-function `.kbc` v1/v2 binary module builder supporting pinned context registers (`0..=4`),
+/// static `.rodata`/`.data`/`.bss`/`.tls` blobs, symbolic `KbcDataReloc` (`Abs64`/`Rel32`) entries,
+/// and automatic `.kbc` v2 `FACT` proof-carrying trailer upgrades.
 pub record KbcModuleBuilder {
     module_name      Text
     pinned_reg_count Int
     funcs            List[KbcBuilder]
     data_blobs       List[KbcDataBlob]
+    force_v2         Bool
 } where pinned_reg_count >= 0 && pinned_reg_count <= 4
 
 impl KbcModuleBuilder {
@@ -725,6 +741,7 @@ impl KbcModuleBuilder {
             pinned_reg_count = 0,
             funcs = [],
             data_blobs = [],
+            force_v2 = false,
         }
     }
 
@@ -733,6 +750,25 @@ impl KbcModuleBuilder {
         ensures result.pinned_reg_count == count
     {
         KbcModuleBuilder { ..self, pinned_reg_count = count }
+    }
+
+    /// Opts this module into emitting a `.kbc` v2 header even when no `KbcFact`s are attached.
+    pub pure fn with_kbc_v2(self, enable Bool) KbcModuleBuilder {
+        KbcModuleBuilder { ..self, force_v2 = enable }
+    }
+
+    /// Returns `true` iff any function in this module carries at least one `.kbc` v2 `KbcFact`.
+    pub pure fn has_facts(self) Bool {
+        var fi = 0
+        while fi < self.funcs.len()
+            invariant fi >= 0 && fi <= self.funcs.len()
+        {
+            if self.funcs[fi].facts.len() > 0 {
+                return true
+            }
+            fi += 1
+        }
+        false
     }
 
     pub pure fn name(self) Text { self.module_name }
@@ -920,149 +956,204 @@ impl KbcModuleBuilder {
         Ok(bs)
     }
 
-    /// Serializes this complete multi-function module (including data blobs, data relocations,
-    /// `pinned_reg_count`, and per-function symbol flags) into canonical `.kbc` v1 binary bytes.
-    pub pure fn encode(inout self) Result[Bytes, Text]
+    /// Encodes this module explicitly as `.kbc` v2 (attaching `FACT` section if any facts are present).
+    pub pure fn encode_v2(inout self) Result[Bytes, Text]
         ensures match result {
-        Ok(bs) => len(bs) >= 0
+        Ok(bs) => bs.len() >= 0
         Err(_) => true
     }
     {
-        let nf = len(self.funcs)
+        let prev = self.force_v2
+        self.force_v2 = true
+        match self.encode() {
+            Ok(bs) => {
+                self.force_v2 = prev
+                Ok(bs)
+            }
+            Err(e) => {
+                self.force_v2 = prev
+                Err(e)
+            }
+        }
+    }
+
+    /// Serializes this complete multi-function module (including data blobs, data relocations,
+    /// `pinned_reg_count`, per-function symbol flags, and optional `.kbc` v2 `FACT` trailer)
+    /// into canonical `.kbc` v1 (default) or `.kbc` v2 (auto-upgraded when facts are attached) bytes.
+    pub pure fn encode(inout self) Result[Bytes, Text]
+        ensures match result {
+        Ok(bs) => bs.len() >= 0
+        Err(_) => true
+    }
+    {
+        let nf = self.funcs.len()
         if nf > 65535 {
             return Err(f"KBC module `{self.module_name}` function count {nf} exceeds u16 limit 65535")
         }
-        let nd = len(self.data_blobs)
+        let nd = self.data_blobs.len()
         if nd > 65535 {
             return Err(f"KBC module `{self.module_name}` data blob count {nd} exceeds u16 limit 65535")
         }
-        var has_data_reloc_ext = false
-        var chk_di = 0
-        while chk_di < len(self.data_blobs)
-            invariant chk_di >= 0
-        {
-            let db = self.data_blobs[chk_di]
-            match db.kind {
-                .Bss => {
-                    if db.bss_size <= 0 || db.bss_size > 4294967295 {
-                        return Err(
-                            f"KBC module `{self.module_name}` BSS blob `{db.name}` size {db.bss_size} out of u32 range 1..=4294967295"
-                        )
-                    }
-                    if len(db.relocs) > 0 {
-                        return Err(f"KBC module `{self.module_name}` BSS blob `{db.name}` cannot carry relocations")
-                    }
-                }
-                .Rodata | .Data | .Tls => {
-                    let blen = len(db.bytes)
-                    if blen > 4294967295 {
-                        return Err(
-                            f"KBC module `{self.module_name}` data blob `{db.name}` size {blen} exceeds u32 limit 4294967295"
-                        )
-                    }
-                    for _, dr in db.relocs {
-                        let rw = dr.kind.width_bytes()
-                        if dr.offset < 0 || rw > blen || dr.offset > blen - rw {
-                            return Err(
-                                f"KBC module `{self.module_name}` relocation at offset {dr.offset} (width {rw}) exceeds blob `{db.name}` length {blen}"
-                            )
-                        }
-                        if dr.kind != KbcRelocKind.Abs64 || dr.base_sym.len() > 0 {
-                            has_data_reloc_ext = true
-                        }
-                    }
-                }
-            }
-            if chk_di < 1000000 { chk_di += 1 } else { break }
-        }
-        let hdr_flags = if has_data_reloc_ext {
+        let has_data_reloc_ext = kbc_validate_module_data_blobs(self.module_name, self.data_blobs)?
+        let has_facts = self.has_facts()
+        let use_v2 = has_facts || self.force_v2
+        let base_flags = if has_data_reloc_ext {
             KBC_FLAG_EXT_META | KBC_FLAG_DATA_RELOC_EXT
         } else {
             KBC_FLAG_EXT_META
         }
+        let hdr_flags = if has_facts { base_flags | KBC_FLAG_HAS_FACTS } else { base_flags }
         var kbc = KbcStreamBuf.new(64 + nf * 256 + nd * 64)
-        kbc.push_header(hdr_flags, nf, self.module_name)
+        if use_v2 {
+            kbc.push_header_v2(hdr_flags, nf, self.module_name)
+        } else {
+            kbc.push_header(hdr_flags, nf, self.module_name)
+        }
+        var all_mapped_facts List[List[KbcFact]] = []
         var fi = 0
-        while fi < nf && fi < len(self.funcs)
+        while fi < nf && fi < self.funcs.len()
             invariant fi >= 0
         {
             var fb = self.funcs[fi]
             let fbytes = fb.encode_body()?
+            if has_facts {
+                let mapped = kbc_map_and_verify_builder_facts(fb)?
+                all_mapped_facts.push(mapped)
+            }
             self.funcs[fi] = fb
             kbc.append_bytes(fbytes)
             if fi < 1000000 { fi += 1 } else { break }
         }
-        // DataBlob section
-        kbc.push_u32_le(nd)
-        var di = 0
-        while di < nd && di < len(self.data_blobs)
-            invariant di >= 0
-        {
-            let db = self.data_blobs[di]
-            kbc.push_text_lp(db.name)
-            let kind_align = (((db.kind.tag().as(Int)) & 255) << 16) | (db.align & 65535)
-            kbc.push_u32_le(kind_align)
-            match db.kind {
-                .Bss => { kbc.push_u32_le(db.bss_size) }
-                .Rodata | .Data | .Tls => {
-                    kbc.push_u32_le(len(db.bytes))
-                    kbc.append_bytes(db.bytes)
-                }
-            }
-            if di < 1000000 { di += 1 } else { break }
-        }
-        // Extended metadata trailer (`KBC_FLAG_EXT_META`)
-        kbc.push_u32_le(self.pinned_reg_count)
-        fi = 0
-        while fi < nf && fi < len(self.funcs)
-            invariant fi >= 0
-        {
-            kbc.push_u32_le(self.funcs[fi].sym_flags)
-            kbc.push_u32_le(-1) // fixed_param_count = -1 (non-variadic)
-            kbc.push_u32_le(0)  // param_attrs len
-            kbc.push_u32_le(0)  // ret_attrs len
-            if fi < 1000000 { fi += 1 } else { break }
-        }
-        di = 0
-        while di < nd && di < len(self.data_blobs)
-            invariant di >= 0
-        {
-            let rels = self.data_blobs[di].relocs
-            kbc.push_u32_le(len(rels))
-            for _, dr in rels {
-                kbc.push_u32_le(dr.offset)
-                kbc.push_text_lp(dr.target_sym)
-                kbc.push_u64_le(dr.addend.wrapping_as(UInt64))
-            }
-            if di < 1000000 { di += 1 } else { break }
-        }
-        kbc.push_u32_le(0) // target_op_names len
-        // Additive Phase 2A data relocation extension trailer (`KBC_FLAG_DATA_RELOC_EXT = 32`):
-        // emitted iff any relocation uses `kind != Abs64 || base_sym.len() > 0`, keeping plain
-        // `Abs64` modules 100% wire-compatible with `KBC_FLAG_EXT_META` (`1`).
-        if has_data_reloc_ext {
-            di = 0
-            while di < nd && di < len(self.data_blobs)
-                invariant di >= 0
-            {
-                let rels = self.data_blobs[di].relocs
-                for _, dr in rels {
-                    kbc.push_u8(dr.kind.tag())
-                    kbc.push_text_lp(dr.base_sym)
-                }
-                if di < 1000000 { di += 1 } else { break }
-            }
+        kbc_write_module_trailers(
+            kbc,
+            self.pinned_reg_count,
+            self.funcs,
+            self.data_blobs,
+            has_data_reloc_ext,
+        )
+        if has_facts {
+            kbc.push_facts_section(all_mapped_facts)
         }
         Ok(kbc.finish())
     }
 }
 
+pure fn kbc_validate_module_data_blobs(module_name Text, blobs List[KbcDataBlob]) Result[Bool, Text] {
+    var has_data_reloc_ext = false
+    var chk_di = 0
+    while chk_di < blobs.len()
+        invariant chk_di >= 0
+    {
+        let db = blobs[chk_di]
+        match db.kind {
+            .Bss => {
+                if db.bss_size <= 0 || db.bss_size > 4294967295 {
+                    return Err(
+                        f"KBC module `{module_name}` BSS blob `{db.name}` size {db.bss_size} out of u32 range 1..=4294967295"
+                    )
+                }
+                if db.relocs.len() > 0 {
+                    return Err(f"KBC module `{module_name}` BSS blob `{db.name}` cannot carry relocations")
+                }
+            }
+            .Rodata | .Data | .Tls => {
+                let blen = db.bytes.len()
+                if blen > 4294967295 {
+                    return Err(
+                        f"KBC module `{module_name}` data blob `{db.name}` size {blen} exceeds u32 limit 4294967295"
+                    )
+                }
+                for _, dr in db.relocs {
+                    let rw = dr.kind.width_bytes()
+                    if dr.offset < 0 || rw > blen || dr.offset > blen - rw {
+                        return Err(
+                            f"KBC module `{module_name}` relocation at offset {dr.offset} (width {rw}) exceeds blob `{db.name}` length {blen}"
+                        )
+                    }
+                    if dr.kind != KbcRelocKind.Abs64 || dr.base_sym.len() > 0 {
+                        has_data_reloc_ext = true
+                    }
+                }
+            }
+        }
+        if chk_di < 1000000 { chk_di += 1 } else { break }
+    }
+    Ok(has_data_reloc_ext)
+}
+
+pure fn kbc_write_module_trailers(
+    inout kbc KbcStreamBuf,
+    pinned_reg_count Int,
+    funcs List[KbcBuilder],
+    blobs List[KbcDataBlob],
+    has_data_reloc_ext Bool,
+) {
+    let nf = funcs.len()
+    let nd = blobs.len()
+    kbc.push_u32_le(nd)
+    var di = 0
+    while di < nd && di < blobs.len()
+        invariant di >= 0
+    {
+        let db = blobs[di]
+        kbc.push_text_lp(db.name)
+        let kind_align = (((db.kind.tag().as(Int)) & 255) << 16) | (db.align & 65535)
+        kbc.push_u32_le(kind_align)
+        match db.kind {
+            .Bss => { kbc.push_u32_le(db.bss_size) }
+            .Rodata | .Data | .Tls => {
+                kbc.push_u32_le(db.bytes.len())
+                kbc.append_bytes(db.bytes)
+            }
+        }
+        if di < 1000000 { di += 1 } else { break }
+    }
+    kbc.push_u32_le(pinned_reg_count)
+    var fi = 0
+    while fi < nf && fi < funcs.len()
+        invariant fi >= 0
+    {
+        kbc.push_u32_le(funcs[fi].sym_flags)
+        kbc.push_u32_le(-1) // fixed_param_count = -1 (non-variadic)
+        kbc.push_u32_le(0)  // param_attrs len
+        kbc.push_u32_le(0)  // ret_attrs len
+        if fi < 1000000 { fi += 1 } else { break }
+    }
+    di = 0
+    while di < nd && di < blobs.len()
+        invariant di >= 0
+    {
+        let rels = blobs[di].relocs
+        kbc.push_u32_le(rels.len())
+        for _, dr in rels {
+            kbc.push_u32_le(dr.offset)
+            kbc.push_text_lp(dr.target_sym)
+            kbc.push_u64_le(dr.addend.wrapping_as(UInt64))
+        }
+        if di < 1000000 { di += 1 } else { break }
+    }
+    kbc.push_u32_le(0) // target_op_names len
+    if has_data_reloc_ext {
+        di = 0
+        while di < nd && di < blobs.len()
+            invariant di >= 0
+        {
+            let rels = blobs[di].relocs
+            for _, dr in rels {
+                kbc.push_u8(dr.kind.tag())
+                kbc.push_text_lp(dr.base_sym)
+            }
+            if di < 1000000 { di += 1 } else { break }
+        }
+    }
+}
+
 impl KbcHeaderInfo {
-    /// Validates the binary `.kbc` v1 magic, version, flags, function count, declared module-name length,
-    /// and minimum size envelope fail-closed.
+    /// Validates the binary `.kbc` v1/v2 magic, version, flags (`kbc_header_valid_versioned`),
+    /// function count, declared module-name length, and minimum size envelope fail-closed.
     pub pure fn validate(buf Bytes) Result[KbcHeaderInfo, Text]
         ensures match result {
-        Ok(h) => h.version == 1 && h.fn_count >= 0
+        Ok(h) => (h.version == 1 || h.version == 2) && h.fn_count >= 0
         Err(_) => true
     }
     {
@@ -1075,14 +1166,15 @@ impl KbcHeaderInfo {
             return Err(f"invalid .kbc magic 0x{magic} (expected KBC\\0)")
         }
         let ver = (buf[4].as(Int)) | ((buf[5].as(Int)) << 8) | ((buf[6].as(Int)) << 16) | ((buf[7].as(Int)) << 24)
-        if ver != KBC_VER_VAL {
-            return Err(f"unsupported .kbc version {ver} (expected {KBC_VER_VAL})")
+        if ver != KBC_VER_VAL && ver != KBC_VER_V2_VAL {
+            return Err(f"unsupported .kbc version {ver} (expected {KBC_VER_VAL} or {KBC_VER_V2_VAL})")
         }
         let flags = (buf[8].as(Int)) | ((buf[9].as(Int)) << 8) | ((buf[10].as(Int)) << 16) | ((buf[11].as(Int)) << 24)
-        if flags < 0 || (flags & (~KBC_FLAG_KNOWN_MASK)) != 0 {
-            return Err(f"unsupported .kbc header flags {flags} (allowed bitmask: 0..={KBC_FLAG_KNOWN_MASK})")
-        }
-        if (flags & KBC_FLAG_DATA_RELOC_EXT) != 0 && (flags & KBC_FLAG_EXT_META) == 0 {
+        if !kbc_header_valid_versioned(ver, flags) {
+            let max_mask = if ver == KBC_VER_V2_VAL { KBC_FLAG_KNOWN_MASK_V2 } else { KBC_FLAG_KNOWN_MASK }
+            if flags < 0 || (flags & (~max_mask)) != 0 {
+                return Err(f"unsupported .kbc v{ver} header flags {flags} (allowed bitmask: 0..={max_mask})")
+            }
             return Err(
                 f"unsupported .kbc header flags {flags} (KBC_FLAG_DATA_RELOC_EXT requires KBC_FLAG_EXT_META)"
             )
@@ -1093,11 +1185,12 @@ impl KbcHeaderInfo {
         }
         let fn_bodies_min = fn_count * 32
         let has_ext_meta = (flags & KBC_FLAG_EXT_META) != 0
-        let min_envelope = if has_ext_meta {
-            kbc_module_min_bytes(fn_count) + fn_bodies_min
-        } else {
-            20 + fn_bodies_min
-        }
+        let facts_min = if (flags & KBC_FLAG_HAS_FACTS) != 0 { 8 + fn_count * 4 } else { 0 }
+        let min_envelope = (if has_ext_meta {
+                kbc_module_min_bytes(fn_count) + fn_bodies_min
+            } else {
+                20 + fn_bodies_min
+        }) + facts_min
         if n < min_envelope {
             return Err(f"invalid .kbc size {n} bytes < minimum envelope {min_envelope} for {fn_count} function(s)")
         }
