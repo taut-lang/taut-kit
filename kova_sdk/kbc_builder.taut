@@ -36,6 +36,7 @@ pub record KbcBuilder {
     cur_bb         KbcBlockId
     next_vid       KbcVReg
     errors         List[Text]
+    facts          List[KbcFact]
 }
 
 impl KbcBuilder {
@@ -62,6 +63,7 @@ impl KbcBuilder {
             cur_bb = KbcBlockId.entry(),
             next_vid = KbcVReg.zero(),
             errors = [],
+            facts = [],
         }
         var pi = 0
         while pi < len(param_tys)
@@ -98,6 +100,7 @@ impl KbcBuilder {
             cur_bb = KbcBlockId.entry(),
             next_vid = KbcVReg.zero(),
             errors = [],
+            facts = [],
         }
     }
 

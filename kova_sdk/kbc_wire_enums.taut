@@ -75,6 +75,28 @@ impl KbcWireType {
         }
     }
 
+    pub pure fn is_float(self) Bool {
+        match self {
+            .F16 | .Bf16 | .F32 | .F64 => true
+            .Void | .I1 | .I8 | .I16 | .I32 | .I64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared
+                | .PtrLocal | .V128 => false
+        }
+    }
+
+    pub pure fn int_bit_width(self) Int
+        ensures result == 0 || result == 1 || result == 8 || result == 16 || result == 32 || result == 64 // lint:allow(S011)
+    {
+        match self {
+            .I1 => 1
+            .I8 => 8
+            .I16 => 16
+            .I32 => 32
+            .I64 => 64
+            .Void | .F16 | .Bf16 | .F32 | .F64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal
+                | .V128 => 0
+        }
+    }
+
     pub pure fn is_atomic_cas_ty(self) Bool {
         match self {
             .I8 | .I16 | .I32 | .I64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal => true

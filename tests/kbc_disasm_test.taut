@@ -522,8 +522,13 @@ fn test_kbc_disasm_adversarial_negative_controls() {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("magic") }
     }
-    let bad_ver = build_raw_1inst_kbc(false, 2, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    let bad_ver = build_raw_1inst_kbc(false, 3, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
     match KbcDisasm.disassemble_module(bad_ver) {
+        Ok(_) => { assert false }
+        Err(msg) => { assert msg.contains("version") }
+    }
+    let bad_ver0 = build_raw_1inst_kbc(false, 0, 0, K_CC_C, K_TY_I64, K_OP_ADD, 0, K_TY_I64, 0, 0, 0, false)
+    match KbcDisasm.disassemble_module(bad_ver0) {
         Ok(_) => { assert false }
         Err(msg) => { assert msg.contains("version") }
     }
