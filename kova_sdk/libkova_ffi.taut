@@ -302,9 +302,18 @@ fn os_dlopen(path Text) DlHandle {
     unsafe { dlopen(path.as_cstr_ptr().as(CStr), 6i32) }
 }
 
+/// Linux `dlopen` mode flags: `RTLD_NOW (2) | RTLD_NODELETE (4096) = 4098`.
+/// DEF-304 (Linux twin of Windows DEF-292): `libkova.so` embeds `taut_rt` `pthread_key_t`
+/// destructors (`g_mt_cache_key`, `g_ts_key`). Unloading via `dlclose` resets `.bss`
+/// `pthread_once_t` while leaking 2 keys per cycle until `PTHREAD_KEYS_MAX` (1024) is
+/// exhausted (~512 cycles), causing silent key-0 type confusion (`SIGSEGV`/`SIGBUS`).
+/// `RTLD_NODELETE` keeps the DSO resident for process lifetime while `LibKova.close()`
+/// still atomically transitions `open_state` and decrements the dynamic linker refcount.
+pub const LINUX_DLOPEN_RTLD_NOW_NODELETE Int = 4098
+
 @target(os = "linux")
 fn os_dlopen(path Text) DlHandle {
-    unsafe { dlopen(path.as_cstr_ptr().as(CStr), 2i32) }
+    unsafe { dlopen(path.as_cstr_ptr().as(CStr), LINUX_DLOPEN_RTLD_NOW_NODELETE.as(CInt)) }
 }
 
 @target(os = "windows")

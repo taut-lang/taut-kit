@@ -2686,3 +2686,37 @@ fn test_coro_kit_obs_state_quotient_resource_conservation_and_witness() {
     assert !coro_kit.coro_resource_release_conservation(1, 0, 0)
     assert !coro_kit.coro_resource_release_conservation(1, 2, 0)
 }
+
+// DEF-304 regression: Linux `dlopen` MUST include `RTLD_NODELETE` (0x1000) alongside `RTLD_NOW` (0x2),
+// and >512 consecutive `LibKova.try_load()` + `verify_kir()` + `close()` cycles MUST NOT exhaust
+// `PTHREAD_KEYS_MAX` (1024) or leak RC objects (`live=0`).
+@test
+fn test_def304_libkova_linux_rtld_nodelete_repeated_load_close() {
+    assert kova_sdk.LINUX_DLOPEN_RTLD_NOW_NODELETE == 4098
+    assert (kova_sdk.LINUX_DLOPEN_RTLD_NOW_NODELETE & 4096) == 4096
+    assert (kova_sdk.LINUX_DLOPEN_RTLD_NOW_NODELETE & 2) == 2
+    match kova_sdk.LibKova.try_load() {
+        None => return
+        Some(probe) => probe.close()
+    }
+    let tiny_kir = "fn @f() -> i32 {\nbb0:\n  %0 = const.i32 1\n  ret %0\n}\n"
+    var i = 0
+    while i < 550
+        invariant i >= 0 && i <= 550
+    {
+        match kova_sdk.LibKova.try_load() {
+            Some(lib) => {
+                match lib.verify_kir(tiny_kir) {
+                    Ok(_) => {}
+                    Err(e) => {
+                        lib.close()
+                        panic(f"DEF-304 libkova verify_kir failed at cycle {i}: {e.message}")
+                    }
+                }
+                lib.close()
+            }
+            None => panic(f"DEF-304 libkova try_load failed at cycle {i}")
+        }
+        i += 1
+    }
+}
