@@ -81,7 +81,9 @@ pub record DocTestSummary {
 }
 
 impl DocTestSummary {
-    pub pure fn is_ok(self) Bool {
+    pub pure fn is_ok(self) Bool
+        ensures result == (self.failed == 0)
+    {
         self.failed == 0
     }
 

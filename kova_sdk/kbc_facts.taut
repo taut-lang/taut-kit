@@ -359,7 +359,7 @@ impl KbcFact {
         // Prefix is 16 bytes + 64 hex bytes + ':' + >=1 byte origin => len >= 82
         let plen = KBC_CERT_DIGEST_PREFIX.len()
         let sep_pos = plen + 64
-        if tag.len() < sep_pos + 2 || tag.byte_at(sep_pos) != 58 {
+        if !kbc_fact_digest_tag_len_valid(tag.len()) || tag.byte_at(sep_pos) != 58 {
             return Err(f"malformed sealed KbcFact certificate digest in `@{fn_name}`")
         }
         let hex_part = tag[plen..sep_pos]

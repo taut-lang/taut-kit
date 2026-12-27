@@ -1274,6 +1274,20 @@ def coro_clamping_valid (lower_bound : Int) (total_bytes : Int) (naive_bytes : I
 theorem taut_obl_coro_clamping_valid_ensures_0 (lower_bound : Int) (total_bytes : Int) (naive_bytes : Int) : (let result := (coro_clamping_valid lower_bound total_bytes naive_bytes); (result = (((decide (lower_bound ≥ 0)) && (decide (lower_bound ≤ total_bytes))) && (decide (total_bytes ≤ naive_bytes))))) := by
   first | rfl | (dsimp only [coro_clamping_valid]; rfl)
 
+def coro_state_id_in_bitmask_limit (state_id : Int) : Bool :=
+  ((decide (state_id ≥ 0)) && (decide (state_id < 60)))
+
+-- Taut Obligation: coro_state_id_in_bitmask_limit::ensures_0 [ensures] sha256=3cca867b77f5dc2d
+theorem taut_obl_coro_state_id_in_bitmask_limit_ensures_0 (state_id : Int) : (let result := (coro_state_id_in_bitmask_limit state_id); (result = ((decide (state_id ≥ 0)) && (decide (state_id < 60))))) := by
+  first | rfl | (dsimp only [coro_state_id_in_bitmask_limit]; rfl)
+
+def coro_cost_verdict_tag (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) : Int :=
+  (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if (is_fallback ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ is_exact_opt) then 0 else (if (u_actual < naive) then 1 else 2))))
+
+-- Taut Obligation: coro_cost_verdict_tag::ensures_0 [ensures] sha256=9a2a97944f220d86
+theorem taut_obl_coro_cost_verdict_tag_ensures_0 (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) (h_req_0 : ((l_raw ≥ (-1)) ∧ (l_raw ≤ 1000000000))) (h_req_1 : ((u_actual ≥ 0) ∧ (u_actual ≤ 1000000000))) (h_req_2 : ((naive ≥ 0) ∧ (naive ≤ 1000000000))) : (let result := (coro_cost_verdict_tag l_raw u_actual naive is_fallback is_exact_opt); (result = (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if (is_fallback ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ is_exact_opt) then 0 else (if (u_actual < naive) then 1 else 2)))))) := by
+  first | rfl | (dsimp only [coro_cost_verdict_tag]; rfl)
+
 def CoroVal_new (id : Int) (name : String) (size_bytes : Int) (align_bytes : Int) (is_gc_ptr : Bool) (def_seg : Int) : CoroVal :=
   ({ id := id, name := name, size_bytes := size_bytes, align_bytes := align_bytes, is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [], is_entry_param := false } : CoroVal)
 

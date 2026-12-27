@@ -79,3 +79,54 @@ pub pure fn edit_two_applied_len(
     let after_first = doc_len - del1 + r1
     after_first - del2 + r2
 }
+
+/// Pure `S062` shrink-only yellow-line file-LOC ratchet predicate (`fmt_lint/style_arch_bloat.taut`):
+/// fires iff non-test production file, active threshold `yellow_loc > 0`, `cur_lines >= yellow_loc`,
+/// and strict growth `cur_lines > base_lines`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s062_shrink_only_monotone`.
+@verify.checkfree
+pub pure fn fmt_s062_ratchet_fires(
+    is_test Bool,
+    base_lines Int,
+    cur_lines Int,
+    yellow_loc Int,
+) Bool
+    ensures result == (!is_test && yellow_loc > 0 && cur_lines >= yellow_loc && cur_lines > base_lines)
+{
+    !is_test && yellow_loc > 0 && cur_lines >= yellow_loc && cur_lines > base_lines
+}
+
+/// Pure `S060` production function LOC cap predicate (`fmt_lint/style_arch_bloat.taut`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s060_exceeds_iff`.
+@verify.checkfree
+pub pure fn fmt_s060_fn_loc_exceeds(is_test Bool, fn_loc Int, max_fn_loc Int) Bool
+    requires fn_loc >= 1 && fn_loc <= 1000000
+    ensures result == (!is_test && max_fn_loc > 0 && fn_loc > max_fn_loc)
+{
+    !is_test && max_fn_loc > 0 && fn_loc > max_fn_loc
+}
+
+/// Pure strict topological layering check for 1-way architecture DAG edges (`from_layer > to_layer`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_arch_dag_ranked_acyclic`.
+@verify.checkfree
+pub pure fn fmt_arch_dag_edge_strictly_ranked(from_layer Int, to_layer Int) Bool
+    requires from_layer >= 0 && from_layer <= 1024 && to_layer >= 0 && to_layer <= 1024
+    ensures result == (from_layer > to_layer)
+{
+    from_layer > to_layer
+}
+
+/// Monotone strict-mode severity promotion kernel (`1 = Error`, `2 = Warning`, `3 = Note`, `4 = Help`):
+/// strict promotion NEVER downgrades severity (`result <= default_lsp`) and stays in `[1, 4]`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_style_strict_never_downgrades`.
+@verify.checkfree
+pub pure fn fmt_style_strict_severity(default_lsp Int, promote_in_strict Bool, strict Bool) Int
+    requires default_lsp >= 1 && default_lsp <= 4
+    ensures result >= 1 && result <= 4 && result <= default_lsp
+{
+    if strict && promote_in_strict && default_lsp > 1 {
+        default_lsp - 1
+    } else {
+        default_lsp
+    }
+}

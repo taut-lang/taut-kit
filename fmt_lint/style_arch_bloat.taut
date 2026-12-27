@@ -496,16 +496,10 @@ pub pure fn check_yellow_line_ratchet(
     yellow_loc Int,
     strict Bool,
 ) Option[LintFinding] {
-    if yellow_loc <= 0 || sl_is_test_file_path(file_path) {
-        return None
-    }
-    if cur_lines < yellow_loc || cur_lines <= base_lines {
+    if !fmt_s062_ratchet_fires(sl_is_test_file_path(file_path), base_lines, cur_lines, yellow_loc) {
         return None
     }
     let fid = file_id.raw()
-    if fid < 0 {
-        return None
-    }
     let delta = cur_lines - base_lines
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
     let detail = if base_lines >= yellow_loc {

@@ -326,3 +326,56 @@ pub pure fn coro_clamping_valid(lower_bound Int, total_bytes Int, naive_bytes In
 {
     lower_bound >= 0 && lower_bound <= total_bytes && total_bytes <= naive_bytes
 }
+
+/// Checks whether a suspend state ID fits within the 60-bit mask capacity (`0 <= state_id < 60`);
+/// states `>= 60` trigger fail-closed sequential fallback without bitmask truncation.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_state_bit_capacity_60`.
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_state_id_in_bitmask_limit(state_id Int) Bool
+    ensures result == (state_id >= 0 && state_id < 60)
+{
+    state_id >= 0 && state_id < 60
+}
+
+/// Unclipped cost-witness verdict kernel (`0 = OptimalWithinZero`, `1 = ProvenImprovement`,
+/// `2 = BoundedGap`, `3 = Unknown`, `4 = Contradiction`): NEVER clips `l_raw > u_actual`!
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_cost_verdict_no_clipping`.
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_cost_verdict_tag(
+    l_raw Int,
+    u_actual Int,
+    naive Int,
+    is_fallback Bool,
+    is_exact_opt Bool,
+) Int
+    requires l_raw >= -1 && l_raw <= 1000000000
+    requires u_actual >= 0 && u_actual <= 1000000000
+    requires naive >= 0 && naive <= 1000000000
+    ensures result == (
+    if l_raw >= 0 && l_raw > u_actual {
+        4
+    } else if is_fallback || l_raw < 0 {
+        3
+    } else if l_raw == u_actual && is_exact_opt {
+        0
+    } else if u_actual < naive {
+        1
+    } else {
+        2
+    }
+)
+{
+    if l_raw >= 0 && l_raw > u_actual {
+        4
+    } else if is_fallback || l_raw < 0 {
+        3
+    } else if l_raw == u_actual && is_exact_opt {
+        0
+    } else if u_actual < naive {
+        1
+    } else {
+        2
+    }
+}

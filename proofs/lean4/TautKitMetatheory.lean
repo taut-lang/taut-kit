@@ -1096,4 +1096,3174 @@ theorem a11_kbc_fact_bounds_and_mem_invalidation_sound
 #print axioms a11_kbc_v2_versioned_header_sound
 #print axioms a11_kbc_fact_bounds_and_mem_invalidation_sound
 
+-- =========================================================================
+-- 10. `kova_kbc` / `kova_sdk` `.kbc` v1/v2 Codec, `FACT` Tags, Payload Bounds,
+--     Sealed SHA-256 Evidence Digests & Truncation/Malformed Rejection
+-- =========================================================================
+
+inductive KbcFactTargetKindModel where
+  | ssaVal
+  | memRegion
+  deriving DecidableEq
+
+def KbcFactTargetKindModel.tag : KbcFactTargetKindModel → Nat
+  | .ssaVal    => 0
+  | .memRegion => 1
+
+def KbcFactTargetKindModel.fromTag : Nat → Option KbcFactTargetKindModel
+  | 0 => some .ssaVal
+  | 1 => some .memRegion
+  | _ => none
+
+theorem kbc_fact_target_tag_roundtrip (t : KbcFactTargetKindModel) :
+    KbcFactTargetKindModel.fromTag t.tag = some t := by
+  cases t <;> rfl
+
+theorem kbc_fact_target_tag_le_1 (t : KbcFactTargetKindModel) :
+    t.tag ≤ 1 := by
+  cases t <;> decide
+
+theorem kbc_fact_target_from_tag_invalid (n : Nat) (h : n ≥ 2) :
+    KbcFactTargetKindModel.fromTag n = none := by
+  match n with
+  | 0 | 1 => omega
+  | _ + 2 => rfl
+
+inductive ProofFactKindModel where
+  | intRange
+  | noSignedOverflow
+  | finiteFloat
+  | disjointRegion
+  | errorBoundUlp
+  | memIntRange
+  deriving DecidableEq
+
+def ProofFactKindModel.tag : ProofFactKindModel → Nat
+  | .intRange         => 0
+  | .noSignedOverflow => 1
+  | .finiteFloat      => 2
+  | .disjointRegion   => 3
+  | .errorBoundUlp    => 4
+  | .memIntRange      => 5
+
+def ProofFactKindModel.fromTag : Nat → Option ProofFactKindModel
+  | 0 => some .intRange
+  | 1 => some .noSignedOverflow
+  | 2 => some .finiteFloat
+  | 3 => some .disjointRegion
+  | 4 => some .errorBoundUlp
+  | 5 => some .memIntRange
+  | _ => none
+
+def ProofFactKindModel.requiresMemRegion : ProofFactKindModel → Bool
+  | .disjointRegion | .memIntRange => true
+  | .intRange | .noSignedOverflow | .finiteFloat | .errorBoundUlp => false
+
+def ProofFactKindModel.authorizesFmaContraction : ProofFactKindModel → Bool
+  | _ => false
+
+def ProofFactKindModel.authorizesFastFpReassoc : ProofFactKindModel → Bool
+  | _ => false
+
+theorem kbc_proof_fact_kind_tag_roundtrip (k : ProofFactKindModel) :
+    ProofFactKindModel.fromTag k.tag = some k := by
+  cases k <;> rfl
+
+theorem kbc_proof_fact_kind_tag_injective (k1 k2 : ProofFactKindModel) (h : k1.tag = k2.tag) :
+    k1 = k2 := by
+  cases k1 <;> cases k2 <;> simp [ProofFactKindModel.tag] at h <;> rfl
+
+theorem kbc_proof_fact_kind_from_tag_invalid (n : Nat) (h : n ≥ 6) :
+    ProofFactKindModel.fromTag n = none := by
+  match n with
+  | 0 | 1 | 2 | 3 | 4 | 5 => omega
+  | _ + 6 => rfl
+
+theorem kbc_proof_fact_requires_mem_iff (k : ProofFactKindModel) :
+    k.requiresMemRegion = true ↔ (k = .disjointRegion ∨ k = .memIntRange) := by
+  cases k <;> simp [ProofFactKindModel.requiresMemRegion]
+
+theorem kbc_proof_fact_never_authorizes_fma_or_reassoc (k : ProofFactKindModel) :
+    k.authorizesFmaContraction = false ∧ k.authorizesFastFpReassoc = false := by
+  cases k <;> exact ⟨rfl, rfl⟩
+
+inductive KbcFactEvidenceKindModel where
+  | frontendReceipt
+  | domDerived
+  | checkedGuard
+  | mergedIntersection
+  deriving DecidableEq
+
+def KbcFactEvidenceKindModel.tag : KbcFactEvidenceKindModel → Nat
+  | .frontendReceipt    => 0
+  | .domDerived         => 1
+  | .checkedGuard       => 2
+  | .mergedIntersection => 3
+
+def KbcFactEvidenceKindModel.fromTag : Nat → Option KbcFactEvidenceKindModel
+  | 0 => some .frontendReceipt
+  | 1 => some .domDerived
+  | 2 => some .checkedGuard
+  | 3 => some .mergedIntersection
+  | _ => none
+
+theorem kbc_fact_evidence_tag_roundtrip (e : KbcFactEvidenceKindModel) :
+    KbcFactEvidenceKindModel.fromTag e.tag = some e := by
+  cases e <;> rfl
+
+theorem kbc_fact_evidence_from_tag_invalid (n : Nat) (h : n ≥ 4) :
+    KbcFactEvidenceKindModel.fromTag n = none := by
+  match n with
+  | 0 | 1 | 2 | 3 => omega
+  | _ + 4 => rfl
+
+inductive KbcWireTypeModel where
+  | void | i1 | i8 | i16 | i32 | i64 | f16 | bf16 | f32 | f64
+  | ptrAs0 | ptrIram | ptrFlash | ptrMmio | ptrShared | ptrLocal | v128
+  deriving DecidableEq
+
+def KbcWireTypeModel.tag : KbcWireTypeModel → Nat
+  | .void => 0 | .i1 => 1 | .i8 => 2 | .i16 => 3 | .i32 => 4 | .i64 => 5
+  | .f16 => 6 | .bf16 => 7 | .f32 => 8 | .f64 => 9
+  | .ptrAs0 => 10 | .ptrIram => 11 | .ptrFlash => 12 | .ptrMmio => 13
+  | .ptrShared => 14 | .ptrLocal => 15 | .v128 => 16
+
+def KbcWireTypeModel.fromTag : Nat → Option KbcWireTypeModel
+  | 0 => some .void | 1 => some .i1 | 2 => some .i8 | 3 => some .i16
+  | 4 => some .i32 | 5 => some .i64 | 6 => some .f16 | 7 => some .bf16
+  | 8 => some .f32 | 9 => some .f64 | 10 => some .ptrAs0 | 11 => some .ptrIram
+  | 12 => some .ptrFlash | 13 => some .ptrMmio | 14 => some .ptrShared
+  | 15 => some .ptrLocal | 16 => some .v128 | _ => none
+
+def KbcWireTypeModel.isVoid : KbcWireTypeModel → Bool
+  | .void => true | _ => false
+
+def KbcWireTypeModel.isInt : KbcWireTypeModel → Bool
+  | .i1 | .i8 | .i16 | .i32 | .i64 => true | _ => false
+
+def KbcWireTypeModel.isFloat : KbcWireTypeModel → Bool
+  | .f16 | .bf16 | .f32 | .f64 => true | _ => false
+
+def KbcWireTypeModel.isPtr : KbcWireTypeModel → Bool
+  | .ptrAs0 | .ptrIram | .ptrFlash | .ptrMmio | .ptrShared | .ptrLocal => true | _ => false
+
+def KbcWireTypeModel.isV128 : KbcWireTypeModel → Bool
+  | .v128 => true | _ => false
+
+def KbcWireTypeModel.intBitWidth : KbcWireTypeModel → Nat
+  | .i1 => 1 | .i8 => 8 | .i16 => 16 | .i32 => 32 | .i64 => 64 | _ => 0
+
+def KbcWireTypeModel.isAtomicCasTy : KbcWireTypeModel → Bool
+  | .i8 | .i16 | .i32 | .i64
+  | .ptrAs0 | .ptrIram | .ptrFlash | .ptrMmio | .ptrShared | .ptrLocal => true
+  | .void | .i1 | .f16 | .bf16 | .f32 | .f64 | .v128 => false
+
+def kbcIsAtomicCasTyTag (ty : Nat) : Bool :=
+  (decide (2 ≤ ty) && decide (ty ≤ 5)) || (decide (10 ≤ ty) && decide (ty ≤ 15))
+
+theorem kbc_wire_type_tag_roundtrip (wt : KbcWireTypeModel) :
+    KbcWireTypeModel.fromTag wt.tag = some wt := by
+  cases wt <;> rfl
+
+theorem kbc_wire_type_from_tag_invalid (n : Nat) (h : n ≥ 17) :
+    KbcWireTypeModel.fromTag n = none := by
+  match n with
+  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 => omega
+  | _ + 17 => rfl
+
+theorem kbc_wire_type_classes_mutually_exclusive (wt : KbcWireTypeModel) :
+    (wt.isInt = true → wt.isFloat = false ∧ wt.isPtr = false ∧ wt.isVoid = false ∧ wt.isV128 = false) ∧
+    (wt.isFloat = true → wt.isPtr = false ∧ wt.isVoid = false ∧ wt.isV128 = false) ∧
+    (wt.isPtr = true → wt.isVoid = false ∧ wt.isV128 = false) := by
+  cases wt <;> simp [KbcWireTypeModel.isInt, KbcWireTypeModel.isFloat, KbcWireTypeModel.isPtr,
+    KbcWireTypeModel.isVoid, KbcWireTypeModel.isV128]
+
+theorem kbc_wire_type_int_width_pos_iff_is_int (wt : KbcWireTypeModel) :
+    0 < wt.intBitWidth ↔ wt.isInt = true := by
+  cases wt <;> simp [KbcWireTypeModel.intBitWidth, KbcWireTypeModel.isInt]
+
+theorem kbc_wire_type_atomic_cas_iff_kernel (wt : KbcWireTypeModel) :
+    wt.isAtomicCasTy = kbcIsAtomicCasTyTag wt.tag := by
+  cases wt <;> rfl
+
+inductive KbcMemOrderModel where
+  | relaxed | acquire | release | acqRel | seqCst
+  deriving DecidableEq
+
+def KbcMemOrderModel.tag : KbcMemOrderModel → Nat
+  | .relaxed => 0 | .acquire => 1 | .release => 2 | .acqRel => 3 | .seqCst => 4
+
+def KbcMemOrderModel.fromTag : Nat → Option KbcMemOrderModel
+  | 0 => some .relaxed | 1 => some .acquire | 2 => some .release
+  | 3 => some .acqRel | 4 => some .seqCst | _ => none
+
+theorem kbc_mem_order_tag_roundtrip_and_invalid (o : KbcMemOrderModel) (n : Nat) (hn : n ≥ 5) :
+    KbcMemOrderModel.fromTag o.tag = some o ∧ o.tag ≤ 4 ∧ KbcMemOrderModel.fromTag n = none := by
+  refine ⟨by cases o <;> rfl, by cases o <;> decide, ?_⟩
+  match n with
+  | 0 | 1 | 2 | 3 | 4 => omega
+  | _ + 5 => rfl
+
+inductive KbcRelocKindModel where
+  | abs64 | rel32
+  deriving DecidableEq
+
+def KbcRelocKindModel.tag : KbcRelocKindModel → Nat
+  | .abs64 => 0 | .rel32 => 1
+
+def KbcRelocKindModel.fromTag : Nat → Option KbcRelocKindModel
+  | 0 => some .abs64 | 1 => some .rel32 | _ => none
+
+def KbcRelocKindModel.widthBytes : KbcRelocKindModel → Nat
+  | .abs64 => 8 | .rel32 => 4
+
+def KbcRelocKindModel.isPcRelative : KbcRelocKindModel → Bool
+  | .abs64 => false | .rel32 => true
+
+theorem kbc_reloc_kind_width_and_pcrel (r : KbcRelocKindModel) (n : Nat) (hn : n ≥ 2) :
+    KbcRelocKindModel.fromTag r.tag = some r ∧
+    (r.widthBytes = 8 ∨ r.widthBytes = 4) ∧
+    (r.isPcRelative = true ↔ r = .rel32) ∧
+    KbcRelocKindModel.fromTag n = none := by
+  refine ⟨by cases r <;> rfl, by cases r <;> simp [KbcRelocKindModel.widthBytes],
+          by cases r <;> simp [KbcRelocKindModel.isPcRelative], ?_⟩
+  match n with
+  | 0 | 1 => omega
+  | _ + 2 => rfl
+
+theorem kbc_v2_header_strictly_extends_v1 (flags : Nat)
+    (h : a11KbcHeaderValidVersioned 1 flags = true) :
+    a11KbcHeaderValidVersioned 2 flags = true := by
+  unfold a11KbcHeaderValidVersioned at h ⊢
+  simp only [beq_self_eq_true, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at h
+  have h21 : ((2 : Nat) == 1) = false := by decide
+  simp only [h21, Bool.false_eq_true, beq_self_eq_true, ↓reduceIte, Bool.and_eq_true,
+    decide_eq_true_eq]
+  exact ⟨by omega, h.2⟩
+
+theorem kbc_v1_rejects_any_has_facts_bit (flags : Nat) (hbit : (flags / 128) % 2 = 1) :
+    a11KbcHeaderValidVersioned 1 flags = false := by
+  have hge : 128 ≤ flags := by omega
+  unfold a11KbcHeaderValidVersioned
+  simp only [beq_self_eq_true, ↓reduceIte, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  left; omega
+
+theorem kbc_v1_v2_reject_orphan_data_reloc_ext (ver flags : Nat)
+    (hrel : (flags / 32) % 2 = 1) (hnoext : flags % 2 = 0) :
+    a11KbcHeaderValidVersioned ver flags = false := by
+  unfold a11KbcHeaderValidVersioned
+  split
+  · simp [hrel, hnoext]
+  · split
+    · simp [hrel, hnoext]
+    · rfl
+
+theorem kbc_v2_accepts_ext_meta_with_has_facts :
+    a11KbcHeaderValidVersioned 2 129 = true ∧
+    a11KbcHeaderValidVersioned 1 129 = false ∧
+    a11KbcHeaderValidVersioned 2 255 = true ∧
+    a11KbcHeaderValidVersioned 1 255 = false := by
+  decide
+
+/-- Exact model of `kova_sdk/kernels.taut::kbc_fact_bounds_valid`. -/
+def kbcFactBoundsValid (kindTag bw : Nat) (val0 val1 memRegion : Int) : Bool :=
+  if kindTag == 0 || kindTag == 5 then
+    if bw == 1 then decide (val0 ≤ val1 ∧ 0 ≤ val0 ∧ val1 ≤ 1)
+    else if bw == 8 then decide (val0 ≤ val1 ∧ -128 ≤ val0 ∧ val1 ≤ 127)
+    else if bw == 16 then decide (val0 ≤ val1 ∧ -32768 ≤ val0 ∧ val1 ≤ 32767)
+    else if bw == 32 then decide (val0 ≤ val1 ∧ -2147483648 ≤ val0 ∧ val1 ≤ 2147483647)
+    else if bw == 64 then decide (val0 ≤ val1)
+    else false
+  else if kindTag == 1 || kindTag == 2 then
+    decide (val0 = 0 ∧ val1 = 0)
+  else if kindTag == 3 then
+    decide (0 ≤ memRegion ∧ 0 ≤ val0 ∧ val0 ≠ memRegion ∧ val1 = 0)
+  else if kindTag == 4 then
+    decide (0 ≤ val0 ∧ val0 ≤ 1000000 ∧ val1 = 0)
+  else
+    false
+
+theorem kbc_fact_bounds_int_range_valid_iff_le (kindTag bw : Nat) (val0 val1 memRegion : Int)
+    (hk : kindTag = 0 ∨ kindTag = 5)
+    (h : kbcFactBoundsValid kindTag bw val0 val1 memRegion = true) :
+    val0 ≤ val1 ∧ (bw = 1 ∨ bw = 8 ∨ bw = 16 ∨ bw = 32 ∨ bw = 64) := by
+  have hk_b : (kindTag == 0 || kindTag == 5) = true := by
+    rcases hk with rfl | rfl <;> rfl
+  unfold kbcFactBoundsValid at h
+  simp only [hk_b, ↓reduceIte] at h
+  by_cases h1 : bw = 1
+  · subst h1; simp at h; exact ⟨h.1, Or.inl rfl⟩
+  · by_cases h8 : bw = 8
+    · subst h8; simp at h; exact ⟨h.1, Or.inr (Or.inl rfl)⟩
+    · by_cases h16 : bw = 16
+      · subst h16; simp at h; exact ⟨h.1, Or.inr (Or.inr (Or.inl rfl))⟩
+      · by_cases h32 : bw = 32
+        · subst h32; simp at h; exact ⟨h.1, Or.inr (Or.inr (Or.inr (Or.inl rfl)))⟩
+        · by_cases h64 : bw = 64
+          · subst h64; simp at h; exact ⟨h, Or.inr (Or.inr (Or.inr (Or.inr rfl)))⟩
+          · have b1 : (bw == 1) = false := beq_false_of_ne h1
+            have b8 : (bw == 8) = false := beq_false_of_ne h8
+            have b16 : (bw == 16) = false := beq_false_of_ne h16
+            have b32 : (bw == 32) = false := beq_false_of_ne h32
+            have b64 : (bw == 64) = false := beq_false_of_ne h64
+            simp [b1, b8, b16, b32, b64] at h
+
+theorem kbc_fact_bounds_int_range_rejects_reversed (kindTag bw : Nat) (val0 val1 memRegion : Int)
+    (hk : kindTag = 0 ∨ kindTag = 5) (hgt : val1 < val0) :
+    kbcFactBoundsValid kindTag bw val0 val1 memRegion = false := by
+  cases hv : kbcFactBoundsValid kindTag bw val0 val1 memRegion
+  · rfl
+  · exfalso
+    have hle := (kbc_fact_bounds_int_range_valid_iff_le kindTag bw val0 val1 memRegion hk hv).1
+    omega
+
+theorem kbc_fact_bounds_int_range_rejects_bad_bitwidth (val0 val1 memRegion : Int) :
+    kbcFactBoundsValid 0 0 val0 val1 memRegion = false ∧
+    kbcFactBoundsValid 0 4 val0 val1 memRegion = false ∧
+    kbcFactBoundsValid 0 24 val0 val1 memRegion = false ∧
+    kbcFactBoundsValid 5 128 val0 val1 memRegion = false := by
+  simp [kbcFactBoundsValid]
+
+theorem kbc_fact_bounds_i8_i32_overflow_rejected :
+    kbcFactBoundsValid 0 8 0 128 (-1) = false ∧
+    kbcFactBoundsValid 0 8 (-129) 0 (-1) = false ∧
+    kbcFactBoundsValid 0 32 0 3000000000 (-1) = false ∧
+    kbcFactBoundsValid 0 32 (-2147483649) 0 (-1) = false := by
+  decide
+
+theorem kbc_fact_bounds_i1_exact_domain (val0 val1 memRegion : Int) :
+    kbcFactBoundsValid 0 1 val0 val1 memRegion = true ↔ (val0 ≤ val1 ∧ 0 ≤ val0 ∧ val1 ≤ 1) := by
+  simp [kbcFactBoundsValid]
+
+theorem kbc_fact_bounds_nsw_finite_require_zero_payload (bw : Nat) (val0 val1 memRegion : Int) :
+    (kbcFactBoundsValid 1 bw val0 val1 memRegion = true ↔ val0 = 0 ∧ val1 = 0) ∧
+    (kbcFactBoundsValid 2 bw val0 val1 memRegion = true ↔ val0 = 0 ∧ val1 = 0) ∧
+    (val0 ≠ 0 → kbcFactBoundsValid 1 bw val0 val1 memRegion = false) ∧
+    (val1 ≠ 0 → kbcFactBoundsValid 2 bw val0 val1 memRegion = false) := by
+  refine ⟨by simp [kbcFactBoundsValid], by simp [kbcFactBoundsValid], ?_, ?_⟩
+  · intro h; simp [kbcFactBoundsValid, h]
+  · intro h; simp [kbcFactBoundsValid, h]
+
+theorem kbc_fact_bounds_disjoint_irreflexive (bw : Nat) (r val1 : Int) :
+    kbcFactBoundsValid 3 bw r val1 r = false := by
+  simp [kbcFactBoundsValid]
+
+theorem kbc_fact_bounds_disjoint_symmetric (bw : Nat) (r1 r2 val1 : Int) :
+    kbcFactBoundsValid 3 bw r1 val1 r2 = kbcFactBoundsValid 3 bw r2 val1 r1 := by
+  apply Bool.eq_iff_iff.mpr
+  simp [kbcFactBoundsValid]
+  omega
+
+theorem kbc_fact_bounds_disjoint_rejects_negative_region (bw : Nat) (r1 r2 val1 : Int)
+    (h : r1 < 0 ∨ r2 < 0) :
+    kbcFactBoundsValid 3 bw r1 val1 r2 = false := by
+  simp only [kbcFactBoundsValid]
+  change decide (0 ≤ r2 ∧ 0 ≤ r1 ∧ r1 ≠ r2 ∧ val1 = 0) = false
+  simp only [decide_eq_false_iff_not]
+  omega
+
+theorem kbc_fact_bounds_ulp_exact_range (bw : Nat) (val0 val1 memRegion : Int) :
+    (kbcFactBoundsValid 4 bw val0 val1 memRegion = true ↔ 0 ≤ val0 ∧ val0 ≤ 1000000 ∧ val1 = 0) ∧
+    kbcFactBoundsValid 4 bw (-1) 0 memRegion = false ∧
+    kbcFactBoundsValid 4 bw 1000001 0 memRegion = false ∧
+    kbcFactBoundsValid 4 bw 2 1 memRegion = false := by
+  refine ⟨by simp [kbcFactBoundsValid], by simp [kbcFactBoundsValid],
+          by simp [kbcFactBoundsValid], by simp [kbcFactBoundsValid]⟩
+
+theorem kbc_fact_bounds_unknown_kind_rejected (kindTag bw : Nat) (val0 val1 memRegion : Int)
+    (hk : kindTag ≥ 6) :
+    kbcFactBoundsValid kindTag bw val0 val1 memRegion = false := by
+  unfold kbcFactBoundsValid
+  have h0 : (kindTag == 0) = false := by simp; omega
+  have h1 : (kindTag == 1) = false := by simp; omega
+  have h2 : (kindTag == 2) = false := by simp; omega
+  have h3 : (kindTag == 3) = false := by simp; omega
+  have h4 : (kindTag == 4) = false := by simp; omega
+  have h5 : (kindTag == 5) = false := by simp; omega
+  simp [h0, h1, h2, h3, h4, h5]
+
+theorem kbc_mem_fact_survival_exact_iff
+    (isMem mayWrite disj : Bool) (factReg writtenReg : Int) :
+    a11MemFactInvalidatedByWrite isMem factReg mayWrite writtenReg disj = false ↔
+      (mayWrite = false ∨ isMem = false ∨
+        (0 ≤ writtenReg ∧ 0 ≤ factReg ∧ writtenReg ≠ factReg ∧ disj = true)) := by
+  cases mayWrite <;> cases isMem <;> cases disj
+  all_goals simp [a11MemFactInvalidatedByWrite]
+  omega
+
+theorem kbc_mem_fact_same_region_always_invalidated (r : Int) (disj : Bool) :
+    a11MemFactInvalidatedByWrite true r true r disj = true := by
+  simp [a11MemFactInvalidatedByWrite]
+
+/-- Bounds-checked `KbcReader` cursor model (`kova_sdk/kbc_decode.taut`). -/
+structure KbcReaderModel where
+  pos    : Nat
+  bufLen : Nat
+  valid  : pos ≤ bufLen
+
+def KbcReaderModel.remaining (r : KbcReaderModel) : Nat :=
+  r.bufLen - r.pos
+
+def KbcReaderModel.readN (r : KbcReaderModel) (n : Nat) : Option KbcReaderModel :=
+  if h : r.pos + n ≤ r.bufLen then
+    some ⟨r.pos + n, r.bufLen, h⟩
+  else
+    none
+
+def KbcReaderModel.isEof (r : KbcReaderModel) : Bool :=
+  r.pos == r.bufLen
+
+theorem kbc_reader_advance_preserves_total (r r' : KbcReaderModel) (n : Nat)
+    (h : r.readN n = some r') :
+    r'.pos = r.pos + n ∧ r'.pos + r'.remaining = r.bufLen ∧ r'.remaining + n = r.remaining := by
+  unfold KbcReaderModel.readN at h
+  split at h
+  · rename_i hle
+    injection h with heq
+    have hp : r'.pos = r.pos + n := (congrArg KbcReaderModel.pos heq).symm
+    have hb : r'.bufLen = r.bufLen := (congrArg KbcReaderModel.bufLen heq).symm
+    have hv : r.pos ≤ r.bufLen := r.valid
+    refine ⟨hp, ?_, ?_⟩
+    · simp only [KbcReaderModel.remaining, hp, hb]; omega
+    · simp only [KbcReaderModel.remaining, hp, hb]; omega
+  · simp at h
+
+theorem kbc_reader_rejects_truncated_read (r : KbcReaderModel) (n : Nat)
+    (htrunc : r.bufLen < r.pos + n) :
+    r.readN n = none := by
+  unfold KbcReaderModel.readN
+  have hnot : ¬ (r.pos + n ≤ r.bufLen) := by omega
+  simp [hnot]
+
+theorem kbc_reader_eof_rejects_trailing_garbage (r : KbcReaderModel)
+    (htrail : r.pos < r.bufLen) :
+    r.isEof = false := by
+  unfold KbcReaderModel.isEof
+  simp; omega
+
+def kbcFactSectionHeaderValid (tag fnCount expectedFns reservedPad : Nat) : Bool :=
+  (tag == 0x54434146) && (fnCount == expectedFns) && (reservedPad == 0)
+
+theorem kbc_fact_section_header_valid_iff (tag fnCount expectedFns reservedPad : Nat) :
+    (kbcFactSectionHeaderValid tag fnCount expectedFns reservedPad = true ↔
+      tag = 0x54434146 ∧ fnCount = expectedFns ∧ reservedPad = 0) ∧
+    (tag ≠ 0x54434146 → kbcFactSectionHeaderValid tag fnCount expectedFns reservedPad = false) ∧
+    (fnCount ≠ expectedFns → kbcFactSectionHeaderValid tag fnCount expectedFns reservedPad = false) ∧
+    (reservedPad ≠ 0 → kbcFactSectionHeaderValid tag fnCount expectedFns reservedPad = false) := by
+  unfold kbcFactSectionHeaderValid
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp [and_assoc]
+  · intro h; simp [beq_false_of_ne h]
+  · intro h; simp [beq_false_of_ne h]
+  · intro h; simp [beq_false_of_ne h]
+
+/-- Sealed `.kbc` v2 `FACT` certificate tag model (`"kbc-cert-sha256:"` 16B + 64 hex + `":"` 1B + origin). -/
+def kbcFactSealedTagLen (originLen : Nat) : Nat :=
+  16 + 64 + 1 + originLen
+
+def kbcFactDigestTagLenValid (tagLen : Nat) : Bool :=
+  decide (82 ≤ tagLen)
+
+theorem kbc_fact_sealed_tag_min_len (originLen : Nat) :
+    (1 ≤ originLen → kbcFactDigestTagLenValid (kbcFactSealedTagLen originLen) = true) ∧
+    kbcFactDigestTagLenValid (kbcFactSealedTagLen 0) = false ∧
+    kbcFactDigestTagLenValid 0 = false ∧
+    kbcFactDigestTagLenValid 81 = false := by
+  refine ⟨?_, by decide, by decide, by decide⟩
+  intro h
+  unfold kbcFactDigestTagLenValid kbcFactSealedTagLen
+  simp; omega
+
+structure SealedFactTag (Digest : Type) where
+  hasPrefix : Bool
+  hexLen    : Nat
+  allHex    : Bool
+  hasColon  : Bool
+  originLen : Nat
+  digest    : Digest
+
+def verifySealedFactTag {Payload Digest : Type} [DecidableEq Digest]
+    (hashFn : Payload → Digest) (payload : Payload) (tag : SealedFactTag Digest) : Bool :=
+  tag.hasPrefix && (tag.hexLen == 64) && tag.allHex && tag.hasColon &&
+    decide (1 ≤ tag.originLen) && decide (tag.digest = hashFn payload)
+
+def sealFactTag {Payload Digest : Type}
+    (hashFn : Payload → Digest) (payload : Payload) (originLen : Nat) : SealedFactTag Digest :=
+  { hasPrefix := true, hexLen := 64, allHex := true, hasColon := true,
+    originLen := originLen, digest := hashFn payload }
+
+theorem kbc_fact_sealed_digest_honest_verifies {Payload Digest : Type} [DecidableEq Digest]
+    (hashFn : Payload → Digest) (payload : Payload) (originLen : Nat) (horig : 1 ≤ originLen) :
+    verifySealedFactTag hashFn payload (sealFactTag hashFn payload originLen) = true := by
+  unfold verifySealedFactTag sealFactTag
+  simp [horig]
+
+theorem kbc_fact_sealed_digest_tamper_rejected {Payload Digest : Type} [DecidableEq Digest]
+    (hashFn : Payload → Digest) (payload : Payload) (tag : SealedFactTag Digest)
+    (htamper : tag.digest ≠ hashFn payload) :
+    verifySealedFactTag hashFn payload tag = false := by
+  unfold verifySealedFactTag
+  simp [htamper]
+
+theorem kbc_fact_sealed_payload_mutation_rejected {Payload Digest : Type} [DecidableEq Digest]
+    (hashFn : Payload → Digest) (p1 p2 : Payload) (originLen : Nat)
+    (hdiff : hashFn p1 ≠ hashFn p2) :
+    verifySealedFactTag hashFn p2 (sealFactTag hashFn p1 originLen) = false := by
+  unfold verifySealedFactTag sealFactTag
+  simp [hdiff]
+
+def kbcModuleMinBytes (fnCount : Nat) : Nat :=
+  32 + fnCount * 16
+
+theorem kbc_module_min_bytes_monotone_and_ge_32 (n1 n2 bufLen : Nat) (hle : n1 ≤ n2) :
+    32 ≤ kbcModuleMinBytes n1 ∧
+    kbcModuleMinBytes n1 ≤ kbcModuleMinBytes n2 ∧
+    (bufLen < kbcModuleMinBytes n1 → ¬ (kbcModuleMinBytes n1 ≤ bufLen)) := by
+  unfold kbcModuleMinBytes
+  omega
+
+def kbcIsValidStackAlign (a : Nat) : Bool :=
+  a == 1 || a == 2 || a == 4 || a == 8 || a == 16 || a == 32 || a == 64 ||
+  a == 128 || a == 256 || a == 512 || a == 1024 || a == 2048 || a == 4096
+
+def kbcStackSlotValid (size align flags : Nat) : Bool :=
+  decide (0 < size ∧ size ≤ 2147483647) && kbcIsValidStackAlign align && decide (flags ≤ 65535)
+
+theorem kbc_stack_slot_valid_align_divides_4096 (size align flags : Nat) :
+    (kbcIsValidStackAlign align = true → 0 < align ∧ align ≤ 4096 ∧ 4096 % align = 0) ∧
+    kbcStackSlotValid 0 8 0 = false ∧
+    kbcStackSlotValid 16 0 0 = false ∧
+    kbcStackSlotValid 16 3 0 = false ∧
+    kbcStackSlotValid 16 8192 0 = false ∧
+    kbcStackSlotValid 16 8 65536 = false ∧
+    (kbcStackSlotValid size align flags = true → 0 < size ∧ flags ≤ 65535) := by
+  refine ⟨?_, by decide, by decide, by decide, by decide, by decide, ?_⟩
+  · intro h
+    unfold kbcIsValidStackAlign at h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with (((((((((((rfl | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl) | rfl <;> decide
+  · intro h
+    unfold kbcStackSlotValid at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨h.1.1.1, h.2⟩
+
+-- =========================================================================
+-- 11. `kova_sdk` `TargetCaps` 3-Axis Query, `DEF-296` x86-64 Bitmanip Matrix,
+--     `DEF-295` 4-Way FP Separation, `DEF-292`/`DEF-304` DSO Pinning,
+--     Atomic Idempotent `LibKova.close()`, `KbcTarget` & KJIT
+-- =========================================================================
+
+def A11LoweringPath.tag : A11LoweringPath → Nat
+  | .native            => 0
+  | .legalizeKir       => 1
+  | .rejectUnsupported => 2
+
+def A11LoweringPath.fromTag : Nat → Option A11LoweringPath
+  | 0 => some .native
+  | 1 => some .legalizeKir
+  | 2 => some .rejectUnsupported
+  | _ => none
+
+def A11LoweringPath.isSupported : A11LoweringPath → Bool
+  | .native | .legalizeKir => true
+  | .rejectUnsupported     => false
+
+theorem target_caps_lowering_path_tag_bijection (p : A11LoweringPath) (n : Nat) (hn : n ≥ 3) :
+    A11LoweringPath.fromTag p.tag = some p ∧ A11LoweringPath.fromTag n = none := by
+  refine ⟨by cases p <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 => omega
+  | _ + 3 => rfl
+
+theorem target_caps_lowering_supported_iff (p : A11LoweringPath) :
+    (p.isSupported = true ↔ (p = .native ∨ p = .legalizeKir)) ∧
+    A11LoweringPath.rejectUnsupported.isSupported = false := by
+  exact ⟨by cases p <;> simp [A11LoweringPath.isSupported], rfl⟩
+
+def targetCapsEstimateLatency (p : A11LoweringPath) (isInOrder : Bool) (bw : Nat) : Int :=
+  match p with
+  | .native            => if isInOrder then 2 else 1
+  | .legalizeKir       => if bw ≥ 64 then 12 else 8
+  | .rejectUnsupported => -1
+
+theorem target_caps_cost_supported_iff_path_supported (p : A11LoweringPath) (io : Bool) (bw : Nat) :
+    (0 ≤ targetCapsEstimateLatency p io bw) ↔ p.isSupported = true := by
+  cases p <;> cases io <;> simp [targetCapsEstimateLatency, A11LoweringPath.isSupported] <;> split <;> omega
+
+structure TargetFeatureFlagsModel where
+  lo : BitVec 64
+  hi : BitVec 64
+  deriving DecidableEq
+
+def TargetFeatureFlagsModel.has (f : TargetFeatureFlagsModel) (mask : BitVec 64) : Bool :=
+  (mask != 0#64) && ((f.lo &&& mask) == mask)
+
+def TargetFeatureFlagsModel.withFeat (f : TargetFeatureFlagsModel) (mask : BitVec 64) : TargetFeatureFlagsModel :=
+  ⟨f.lo ||| mask, f.hi⟩
+
+def TargetFeatureFlagsModel.withoutFeat (f : TargetFeatureFlagsModel) (mask : BitVec 64) : TargetFeatureFlagsModel :=
+  ⟨f.lo &&& (~~~mask), f.hi⟩
+
+def TargetFeatureFlagsModel.merge (a b : TargetFeatureFlagsModel) : TargetFeatureFlagsModel :=
+  ⟨a.lo ||| b.lo, a.hi ||| b.hi⟩
+
+def TargetFeatureFlagsModel.intersect (a b : TargetFeatureFlagsModel) : TargetFeatureFlagsModel :=
+  ⟨a.lo &&& b.lo, a.hi &&& b.hi⟩
+
+theorem target_caps_feature_flags_merge_comm_assoc_idem (a b c : TargetFeatureFlagsModel) :
+    a.merge b = b.merge a ∧
+    (a.merge b).merge c = a.merge (b.merge c) ∧
+    a.merge a = a := by
+  cases a with | mk alo ahi =>
+  cases b with | mk blo bhi =>
+  cases c with | mk clo chi =>
+  refine ⟨?_, ?_, ?_⟩
+  · unfold TargetFeatureFlagsModel.merge; dsimp only; rw [BitVec.or_comm alo blo, BitVec.or_comm ahi bhi]
+  · unfold TargetFeatureFlagsModel.merge; dsimp only; rw [BitVec.or_assoc, BitVec.or_assoc]
+  · unfold TargetFeatureFlagsModel.merge; dsimp only; rw [BitVec.or_self, BitVec.or_self]
+
+theorem target_caps_feature_flags_intersect_comm_assoc_idem (a b c : TargetFeatureFlagsModel) :
+    a.intersect b = b.intersect a ∧
+    (a.intersect b).intersect c = a.intersect (b.intersect c) ∧
+    a.intersect a = a := by
+  cases a with | mk alo ahi =>
+  cases b with | mk blo bhi =>
+  cases c with | mk clo chi =>
+  refine ⟨?_, ?_, ?_⟩
+  · unfold TargetFeatureFlagsModel.intersect; dsimp only; rw [BitVec.and_comm alo blo, BitVec.and_comm ahi bhi]
+  · unfold TargetFeatureFlagsModel.intersect; dsimp only; rw [BitVec.and_assoc, BitVec.and_assoc]
+  · unfold TargetFeatureFlagsModel.intersect; dsimp only; rw [BitVec.and_self, BitVec.and_self]
+
+theorem target_caps_feature_flags_zero_mask_fail_closed (f : TargetFeatureFlagsModel) :
+    f.has 0#64 = false := by
+  simp [TargetFeatureFlagsModel.has]
+
+theorem target_caps_feature_flags_with_without_roundtrip
+    (f : TargetFeatureFlagsModel) (mask : BitVec 64) (hunset : f.lo &&& mask = 0#64) :
+    (f.withFeat mask).withoutFeat mask = f := by
+  cases f with
+  | mk lo hi =>
+    have hlo : (lo ||| mask) &&& ~~~mask = lo := by
+      apply BitVec.eq_of_getLsbD_eq; intro i hi64
+      have h0 := congrArg (fun bv => bv.getLsbD i) hunset
+      simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_not, hi64,
+        decide_true, Bool.true_and, BitVec.getLsbD_zero] at h0 ⊢
+      cases hlo0 : lo.getLsbD i <;> cases hm : mask.getLsbD i
+      · rfl
+      · rfl
+      · rfl
+      · rw [hlo0, hm] at h0; cases h0
+    unfold TargetFeatureFlagsModel.withFeat TargetFeatureFlagsModel.withoutFeat
+    dsimp only
+    rw [hlo]
+
+def targetCapsTierForWidth (w : Nat) : Nat :=
+  if w ≥ 32 then 2 else if w ≥ 16 then 1 else 0
+
+theorem target_caps_tier_monotone (w1 w2 : Nat) (hle : w1 ≤ w2) :
+    targetCapsTierForWidth w1 ≤ targetCapsTierForWidth w2 ∧ targetCapsTierForWidth w2 ≤ 2 := by
+  unfold targetCapsTierForWidth
+  repeat (first | split | omega)
+
+theorem target_caps_tier_has_v128_iff_non_scalar (w : Nat) :
+    16 ≤ w ↔ targetCapsTierForWidth w ≠ 0 := by
+  unfold targetCapsTierForWidth
+  split <;> try split
+  all_goals omega
+
+-- Exact x86-64-v1 / v2 / v3 bitmasks matching `kova_sdk/target_caps.taut`
+def a11FeatMul      : BitVec 64 := 1#64 <<< 0
+def a11FeatSdiv     : BitVec 64 := 1#64 <<< 1
+def a11FeatUdiv     : BitVec 64 := 1#64 <<< 2
+def a11FeatOvfFlags : BitVec 64 := 1#64 <<< 4
+def a11FeatCmov     : BitVec 64 := 1#64 <<< 5
+def a11FeatBarrier  : BitVec 64 := 1#64 <<< 6
+def a11FeatFma      : BitVec 64 := 1#64 <<< 10
+def a11FeatAvx2     : BitVec 64 := 1#64 <<< 12
+def a11FeatSimd128  : BitVec 64 := 1#64 <<< 19
+def a11FeatSse42    : BitVec 64 := 1#64 <<< 20
+def a11FeatBmi2     : BitVec 64 := 1#64 <<< 21
+def a11FeatCrc32    : BitVec 64 := 1#64 <<< 25
+
+def a11X64V1Mask : BitVec 64 :=
+  a11FeatMul ||| a11FeatSdiv ||| a11FeatUdiv ||| a11FeatOvfFlags |||
+  a11FeatCmov ||| a11FeatBarrier ||| a11FeatSimd128
+
+def a11X64V2Mask : BitVec 64 :=
+  a11X64V1Mask ||| a11FeatSse42 ||| a11FeatPopcnt ||| a11FeatCrc32
+
+def a11X64V3Mask : BitVec 64 :=
+  a11X64V2Mask ||| a11FeatBmi1 ||| a11FeatBmi2 ||| a11FeatLzcnt ||| a11FeatAvx2 ||| a11FeatFma
+
+def x64HasFeat (m feat : BitVec 64) : Bool := (m &&& feat) != 0#64
+
+def x64BitmanipPath (m feat : BitVec 64) : A11LoweringPath :=
+  a11SelectLoweringPath (x64HasFeat m feat) (x64HasFeat m feat) true
+
+theorem def296_x64_v1_lacks_all_three_bitmanip :
+    x64HasFeat a11X64V1Mask a11FeatPopcnt = false ∧
+    x64HasFeat a11X64V1Mask a11FeatBmi1 = false ∧
+    x64HasFeat a11X64V1Mask a11FeatLzcnt = false ∧
+    x64BitmanipPath a11X64V1Mask a11FeatPopcnt = .legalizeKir ∧
+    x64BitmanipPath a11X64V1Mask a11FeatBmi1 = .legalizeKir ∧
+    x64BitmanipPath a11X64V1Mask a11FeatLzcnt = .legalizeKir := by
+  decide
+
+theorem def296_x64_v2_has_only_popcnt :
+    x64HasFeat a11X64V2Mask a11FeatPopcnt = true ∧
+    x64HasFeat a11X64V2Mask a11FeatBmi1 = false ∧
+    x64HasFeat a11X64V2Mask a11FeatLzcnt = false ∧
+    x64BitmanipPath a11X64V2Mask a11FeatPopcnt = .native ∧
+    x64BitmanipPath a11X64V2Mask a11FeatBmi1 = .legalizeKir ∧
+    x64BitmanipPath a11X64V2Mask a11FeatLzcnt = .legalizeKir := by
+  decide
+
+theorem def296_x64_v3_has_all_three_and_avx2_fma :
+    x64HasFeat a11X64V3Mask a11FeatPopcnt = true ∧
+    x64HasFeat a11X64V3Mask a11FeatBmi1 = true ∧
+    x64HasFeat a11X64V3Mask a11FeatLzcnt = true ∧
+    x64HasFeat a11X64V3Mask a11FeatAvx2 = true ∧
+    x64HasFeat a11X64V3Mask a11FeatFma = true ∧
+    x64BitmanipPath a11X64V3Mask a11FeatPopcnt = .native ∧
+    x64BitmanipPath a11X64V3Mask a11FeatBmi1 = .native ∧
+    x64BitmanipPath a11X64V3Mask a11FeatLzcnt = .native := by
+  decide
+
+theorem def296_x64_tier_subset_chain :
+    (a11X64V1Mask &&& a11X64V2Mask = a11X64V1Mask) ∧
+    (a11X64V2Mask &&& a11X64V3Mask = a11X64V2Mask) ∧
+    (a11X64V1Mask &&& a11X64V3Mask = a11X64V1Mask) := by
+  decide
+
+theorem def296_toggle_bmi1_isolates_popcnt_lzcnt (base : BitVec 64) :
+    ((base ||| a11FeatBmi1) &&& a11FeatPopcnt = base &&& a11FeatPopcnt) ∧
+    ((base ||| a11FeatBmi1) &&& a11FeatLzcnt = base &&& a11FeatLzcnt) ∧
+    ((base &&& ~~~a11FeatBmi1) &&& a11FeatPopcnt = base &&& a11FeatPopcnt) ∧
+    ((base &&& ~~~a11FeatBmi1) &&& a11FeatLzcnt = base &&& a11FeatLzcnt) := by
+  have hclear : ∀ (b m t : BitVec 64), m &&& t = 0#64 → ((b &&& ~~~m) &&& t) = (b &&& t) := by
+    intro b m t hmt
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    have h0 := congrArg (fun bv => bv.getLsbD i) hmt
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, decide_true, Bool.true_and,
+      BitVec.getLsbD_zero] at h0 ⊢
+    cases hm : m.getLsbD i <;> cases ht : t.getLsbD i
+    · simp
+    · simp
+    · simp
+    · rw [hm, ht] at h0; cases h0
+  have hset : ∀ (b m t : BitVec 64), m &&& t = 0#64 → ((b ||| m) &&& t) = (b &&& t) := by
+    intro b m t hmt
+    apply BitVec.eq_of_getLsbD_eq; intro i _
+    have h0 := congrArg (fun bv => bv.getLsbD i) hmt
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_zero] at h0 ⊢
+    cases hm : m.getLsbD i <;> cases ht : t.getLsbD i
+    · simp
+    · simp
+    · simp
+    · rw [hm, ht] at h0; cases h0
+  exact ⟨hset base a11FeatBmi1 a11FeatPopcnt (by decide),
+         hset base a11FeatBmi1 a11FeatLzcnt (by decide),
+         hclear base a11FeatBmi1 a11FeatPopcnt (by decide),
+         hclear base a11FeatBmi1 a11FeatLzcnt (by decide)⟩
+
+theorem def296_toggle_popcnt_isolates_bmi1_lzcnt (base : BitVec 64) :
+    ((base ||| a11FeatPopcnt) &&& a11FeatBmi1 = base &&& a11FeatBmi1) ∧
+    ((base ||| a11FeatPopcnt) &&& a11FeatLzcnt = base &&& a11FeatLzcnt) ∧
+    ((base &&& ~~~a11FeatPopcnt) &&& a11FeatBmi1 = base &&& a11FeatBmi1) ∧
+    ((base &&& ~~~a11FeatPopcnt) &&& a11FeatLzcnt = base &&& a11FeatLzcnt) := by
+  have hclear : ∀ (b m t : BitVec 64), m &&& t = 0#64 → ((b &&& ~~~m) &&& t) = (b &&& t) := by
+    intro b m t hmt
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    have h0 := congrArg (fun bv => bv.getLsbD i) hmt
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, decide_true, Bool.true_and,
+      BitVec.getLsbD_zero] at h0 ⊢
+    cases hm : m.getLsbD i <;> cases ht : t.getLsbD i
+    · simp
+    · simp
+    · simp
+    · rw [hm, ht] at h0; cases h0
+  have hset : ∀ (b m t : BitVec 64), m &&& t = 0#64 → ((b ||| m) &&& t) = (b &&& t) := by
+    intro b m t hmt
+    apply BitVec.eq_of_getLsbD_eq; intro i _
+    have h0 := congrArg (fun bv => bv.getLsbD i) hmt
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_zero] at h0 ⊢
+    cases hm : m.getLsbD i <;> cases ht : t.getLsbD i
+    · simp
+    · simp
+    · simp
+    · rw [hm, ht] at h0; cases h0
+  exact ⟨hset base a11FeatPopcnt a11FeatBmi1 (by decide),
+         hset base a11FeatPopcnt a11FeatLzcnt (by decide),
+         hclear base a11FeatPopcnt a11FeatBmi1 (by decide),
+         hclear base a11FeatPopcnt a11FeatLzcnt (by decide)⟩
+
+theorem def296_toggle_lzcnt_isolates_popcnt_bmi1 (base : BitVec 64) :
+    ((base ||| a11FeatLzcnt) &&& a11FeatPopcnt = base &&& a11FeatPopcnt) ∧
+    ((base ||| a11FeatLzcnt) &&& a11FeatBmi1 = base &&& a11FeatBmi1) ∧
+    ((base &&& ~~~a11FeatLzcnt) &&& a11FeatPopcnt = base &&& a11FeatPopcnt) ∧
+    ((base &&& ~~~a11FeatLzcnt) &&& a11FeatBmi1 = base &&& a11FeatBmi1) := by
+  have hclear : ∀ (b m t : BitVec 64), m &&& t = 0#64 → ((b &&& ~~~m) &&& t) = (b &&& t) := by
+    intro b m t hmt
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    have h0 := congrArg (fun bv => bv.getLsbD i) hmt
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, decide_true, Bool.true_and,
+      BitVec.getLsbD_zero] at h0 ⊢
+    cases hm : m.getLsbD i <;> cases ht : t.getLsbD i
+    · simp
+    · simp
+    · simp
+    · rw [hm, ht] at h0; cases h0
+  have hset : ∀ (b m t : BitVec 64), m &&& t = 0#64 → ((b ||| m) &&& t) = (b &&& t) := by
+    intro b m t hmt
+    apply BitVec.eq_of_getLsbD_eq; intro i _
+    have h0 := congrArg (fun bv => bv.getLsbD i) hmt
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_zero] at h0 ⊢
+    cases hm : m.getLsbD i <;> cases ht : t.getLsbD i
+    · simp
+    · simp
+    · simp
+    · rw [hm, ht] at h0; cases h0
+  exact ⟨hset base a11FeatLzcnt a11FeatPopcnt (by decide),
+         hset base a11FeatLzcnt a11FeatBmi1 (by decide),
+         hclear base a11FeatLzcnt a11FeatPopcnt (by decide),
+         hclear base a11FeatLzcnt a11FeatBmi1 (by decide)⟩
+
+def x64HasClzCtz (m : BitVec 64) : Bool :=
+  x64HasFeat m a11FeatLzcnt && x64HasFeat m a11FeatBmi1
+
+theorem def296_clz_ctz_requires_both_lzcnt_and_bmi1 (m : BitVec 64) :
+    (x64HasClzCtz m = true ↔ x64HasFeat m a11FeatLzcnt = true ∧ x64HasFeat m a11FeatBmi1 = true) ∧
+    x64HasClzCtz a11X64V1Mask = false ∧
+    x64HasClzCtz a11X64V2Mask = false ∧
+    x64HasClzCtz (a11X64V1Mask ||| a11FeatBmi1) = false ∧
+    x64HasClzCtz (a11X64V1Mask ||| a11FeatLzcnt) = false ∧
+    x64HasClzCtz a11X64V3Mask = true := by
+  refine ⟨by simp [x64HasClzCtz], by decide, by decide, by decide, by decide, by decide⟩
+
+def A11FpContractMode.tag : A11FpContractMode → Nat
+  | .strictSingleRoundingFma => 0
+  | .contractAllowed         => 1
+  | .finiteOnly              => 2
+  | .errorBound              => 3
+
+def A11FpContractMode.fromTag : Nat → Option A11FpContractMode
+  | 0 => some .strictSingleRoundingFma
+  | 1 => some .contractAllowed
+  | 2 => some .finiteOnly
+  | 3 => some .errorBound
+  | _ => none
+
+def a11FpAllowsDoubleRounding : A11FpContractMode → Bool
+  | _ => false
+
+def a11FpForbidsContraction : A11FpContractMode → Bool
+  | .finiteOnly | .errorBound => true
+  | .strictSingleRoundingFma | .contractAllowed => false
+
+theorem def295_fp_contract_mode_tag_bijection (m : A11FpContractMode) (n : Nat) (hn : n ≥ 4) :
+    A11FpContractMode.fromTag m.tag = some m ∧ A11FpContractMode.fromTag n = none := by
+  refine ⟨by cases m <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 | 3 => omega
+  | _ + 4 => rfl
+
+theorem def295_fp_double_rounding_never_allowed (m : A11FpContractMode) :
+    a11FpAllowsDoubleRounding m = false := by
+  cases m <;> rfl
+
+theorem def295_finite_and_error_bound_forbid_contraction (m : A11FpContractMode) (hw : Bool) :
+    (a11FpForbidsContraction m = true ↔ (m = .finiteOnly ∨ m = .errorBound)) ∧
+    (a11FpForbidsContraction m = true → a11FpAllowsContraction m hw = false) := by
+  cases m <;> simp [a11FpForbidsContraction, a11FpAllowsContraction]
+
+theorem def295_fma_dual_gate_unrelated_flags_never_enable (hw : Bool) (instFlags : Nat)
+    (hlt : instFlags < 2048) :
+    a11FmaContractAllowed hw instFlags = false := by
+  unfold a11FmaContractAllowed a11FlagFastFp a11FlagContract
+  have h1 : instFlags / 2048 = 0 := Nat.div_eq_of_lt hlt
+  have h2 : instFlags / 4096 = 0 := Nat.div_eq_of_lt (by omega)
+  cases hw <;> simp [h1, h2]
+
+theorem def295_fma_dual_gate_exact_iff (hw : Bool) (instFlags : Nat) :
+    a11FmaContractAllowed hw instFlags = true ↔
+      (hw = true ∧ (((instFlags / 2048) % 2 = 1) ∨ ((instFlags / 4096) % 2 = 1))) := by
+  unfold a11FmaContractAllowed a11FlagFastFp a11FlagContract
+  cases hw <;> simp
+
+def def295IntrinFmaLowering (fpOk hasHwFma hasHwFcmp : Bool) : A11LoweringPath :=
+  a11SelectLoweringPath (fpOk && hasHwFma) (fpOk && hasHwFma) (fpOk && hasHwFcmp)
+
+theorem def295_intrin_fma_lowering_no_double_round (fpOk hasHwFma hasHwFcmp : Bool) :
+    (def295IntrinFmaLowering true true hasHwFcmp = .native) ∧
+    (def295IntrinFmaLowering true false true = .legalizeKir) ∧
+    (def295IntrinFmaLowering false hasHwFma hasHwFcmp = .rejectUnsupported) ∧
+    (def295IntrinFmaLowering fpOk false false = .rejectUnsupported) := by
+  cases fpOk <;> cases hasHwFma <;> cases hasHwFcmp <;> simp [def295IntrinFmaLowering, a11SelectLoweringPath]
+
+-- `DEF-304` (Linux `RTLD_NOW | RTLD_NODELETE = 4098`) & `DEF-292` (Windows FLS Pinning)
+def linuxRtldNow : BitVec 32 := 2#32
+def linuxRtldNodelete : BitVec 32 := 4096#32
+def linuxDlopenMode : BitVec 32 := 4098#32
+
+def linuxDlopenFlagsSafe (flags : Nat) : Bool :=
+  (((flags / 2) % 2) == 1) && (((flags / 4096) % 2) == 1)
+
+theorem def304_linux_dlopen_flags_safe :
+    linuxDlopenMode = (linuxRtldNow ||| linuxRtldNodelete) ∧
+    (linuxRtldNow &&& linuxRtldNodelete = 0#32) ∧
+    linuxDlopenFlagsSafe 4098 = true := by
+  decide
+
+theorem def304_linux_dlopen_without_nodelete_rejected :
+    linuxDlopenFlagsSafe 0 = false ∧
+    linuxDlopenFlagsSafe 1 = false ∧
+    linuxDlopenFlagsSafe 2 = false ∧
+    linuxDlopenFlagsSafe 6 = false ∧
+    linuxDlopenFlagsSafe 4096 = false := by
+  decide
+
+/-- Process-lifetime DSO residency & `pthread_key_t` / Windows FLS destructor model (`DEF-304` / `DEF-292`). -/
+structure ProcessDsoState where
+  dsoMapped        : Bool
+  bssInitDone      : Bool
+  tlsKeysAllocated : Nat
+  flsCallbackValid : Bool
+
+def dsoLoadCloseCyclePinned (st : ProcessDsoState) : ProcessDsoState :=
+  if !st.dsoMapped then
+    { dsoMapped := true, bssInitDone := true, tlsKeysAllocated := st.tlsKeysAllocated + 2, flsCallbackValid := true }
+  else
+    -- `RTLD_NODELETE` / Windows pinned DLL: DSO remains mapped, `.bss` `pthread_once_t` stays initialized, 0 new keys!
+    st
+
+def dsoLoadCloseCycleUnpinned (st : ProcessDsoState) : ProcessDsoState :=
+  -- Bug model without `RTLD_NODELETE` / with `FreeLibrary`: `dlclose` unmaps `.bss` while leaking 2 pthread keys
+  -- and invalidating registered FLS destructors!
+  { dsoMapped := false, bssInitDone := false, tlsKeysAllocated := st.tlsKeysAllocated + 2, flsCallbackValid := false }
+
+def runDsoCycles (step : ProcessDsoState → ProcessDsoState) : Nat → ProcessDsoState → ProcessDsoState
+  | 0, st     => st
+  | n + 1, st => runDsoCycles step n (step st)
+
+def initialDsoState : ProcessDsoState :=
+  { dsoMapped := false, bssInitDone := false, tlsKeysAllocated := 0, flsCallbackValid := true }
+
+theorem def304_pinned_dso_cycles_constant_keys (n : Nat) :
+    let st := runDsoCycles dsoLoadCloseCyclePinned (n + 1) initialDsoState
+    st.dsoMapped = true ∧ st.bssInitDone = true ∧ st.tlsKeysAllocated = 2 ∧ st.flsCallbackValid = true := by
+  have hfixed : ∀ (k : Nat) (s : ProcessDsoState), s.dsoMapped = true →
+      runDsoCycles dsoLoadCloseCyclePinned k s = s := by
+    intro k
+    induction k with
+    | zero => intro s _; rfl
+    | succ k ih =>
+      intro s hm
+      simp only [runDsoCycles, dsoLoadCloseCyclePinned, hm, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      exact ih s hm
+  have hs1 : dsoLoadCloseCyclePinned initialDsoState = ⟨true, true, 2, true⟩ := rfl
+  change let st := runDsoCycles dsoLoadCloseCyclePinned n (dsoLoadCloseCyclePinned initialDsoState)
+         st.dsoMapped = true ∧ st.bssInitDone = true ∧ st.tlsKeysAllocated = 2 ∧ st.flsCallbackValid = true
+  rw [hs1, hfixed n ⟨true, true, 2, true⟩ rfl]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem def304_pinned_dso_never_exhausts_pthread_keys (n : Nat) :
+    (runDsoCycles dsoLoadCloseCyclePinned n initialDsoState).tlsKeysAllocated < 1024 := by
+  cases n with
+  | zero => simp [runDsoCycles, initialDsoState]
+  | succ k =>
+    have h := (def304_pinned_dso_cycles_constant_keys k).2.2.1
+    omega
+
+theorem def304_unpinned_dso_exhausts_pthread_keys_negative (n : Nat) :
+    (runDsoCycles dsoLoadCloseCycleUnpinned n initialDsoState).tlsKeysAllocated = 2 * n ∧
+    1024 ≤ (runDsoCycles dsoLoadCloseCycleUnpinned 512 initialDsoState).tlsKeysAllocated ∧
+    1024 < (runDsoCycles dsoLoadCloseCycleUnpinned 550 initialDsoState).tlsKeysAllocated := by
+  have hgen : ∀ (k : Nat) (s : ProcessDsoState),
+      (runDsoCycles dsoLoadCloseCycleUnpinned k s).tlsKeysAllocated = s.tlsKeysAllocated + 2 * k := by
+    intro k
+    induction k with
+    | zero => intro s; simp [runDsoCycles]
+    | succ k ih =>
+      intro s
+      change (runDsoCycles dsoLoadCloseCycleUnpinned k (dsoLoadCloseCycleUnpinned s)).tlsKeysAllocated = _
+      rw [ih (dsoLoadCloseCycleUnpinned s)]
+      simp only [dsoLoadCloseCycleUnpinned]
+      omega
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hgen n initialDsoState]; change 0 + 2 * n = 2 * n; omega
+  · rw [hgen 512 initialDsoState]; change 1024 ≤ 0 + 2 * 512; omega
+  · rw [hgen 550 initialDsoState]; change 1024 < 0 + 2 * 550; omega
+
+theorem def292_windows_pinned_preserves_fls_callback (n : Nat) :
+    (runDsoCycles dsoLoadCloseCyclePinned n initialDsoState).flsCallbackValid = true := by
+  cases n with
+  | zero => rfl
+  | succ k => exact (def304_pinned_dso_cycles_constant_keys k).2.2.2
+
+theorem def292_windows_unpinned_freelib_invalidates_fls_negative (n : Nat) :
+    (runDsoCycles dsoLoadCloseCycleUnpinned (n + 1) initialDsoState).flsCallbackValid = false := by
+  have hinv : ∀ (k : Nat) (s : ProcessDsoState), s.flsCallbackValid = false →
+      (runDsoCycles dsoLoadCloseCycleUnpinned k s).flsCallbackValid = false := by
+    intro k
+    induction k with
+    | zero => intro s h; exact h
+    | succ k ih =>
+      intro s _
+      exact ih (dsoLoadCloseCycleUnpinned s) rfl
+  exact hinv n (dsoLoadCloseCycleUnpinned initialDsoState) rfl
+
+/-- Atomic idempotent `LibKova.close()` / `ops.Drop` state machine (`kova_sdk/libkova_ffi.taut`). -/
+structure LibKovaHandleState where
+  handleNonNull : Bool
+  openState     : Bool
+  dlcloseCalls  : Nat
+  deriving DecidableEq
+
+def LibKovaHandleState.isOpen (s : LibKovaHandleState) : Bool :=
+  s.handleNonNull && s.openState
+
+def LibKovaHandleState.close (s : LibKovaHandleState) : LibKovaHandleState :=
+  if s.handleNonNull && s.openState then
+    { handleNonNull := s.handleNonNull, openState := false, dlcloseCalls := s.dlcloseCalls + 1 }
+  else
+    { handleNonNull := s.handleNonNull, openState := false, dlcloseCalls := s.dlcloseCalls }
+
+def LibKovaHandleState.closeN : Nat → LibKovaHandleState → LibKovaHandleState
+  | 0, s     => s
+  | k + 1, s => LibKovaHandleState.closeN k s.close
+
+inductive LibKovaApiOutcome where
+  | ok
+  | disabled
+  deriving DecidableEq
+
+def libKovaCallApi (s : LibKovaHandleState) : LibKovaApiOutcome :=
+  if s.isOpen then .ok else .disabled
+
+theorem libkova_close_clears_is_open (s : LibKovaHandleState) :
+    s.close.isOpen = false := by
+  cases s with
+  | mk h o c => cases h <;> cases o <;> rfl
+
+theorem libkova_close_idempotent_state (s : LibKovaHandleState) :
+    s.close.close = s.close := by
+  cases s with
+  | mk h o c => cases h <;> cases o <;> rfl
+
+theorem libkova_close_at_most_once (h o : Bool) (k : Nat) :
+    let init : LibKovaHandleState := ⟨h, o, 0⟩
+    (init.closeN k).dlcloseCalls ≤ 1 ∧
+    (k ≥ 1 → (init.closeN k).isOpen = false) ∧
+    (k ≥ 1 → (init.closeN k).dlcloseCalls = (if h && o then 1 else 0)) := by
+  have hiter : ∀ (m : Nat) (s : LibKovaHandleState), s.openState = false → s.closeN m = s := by
+    intro m
+    induction m with
+    | zero => intro s _; rfl
+    | succ m ih =>
+      intro s ho
+      have hstep : s.close = s := by
+        cases s with | mk hn os dc => simp at ho; subst ho; cases hn <;> rfl
+      simp only [LibKovaHandleState.closeN, hstep]
+      exact ih s ho
+  cases k with
+  | zero =>
+    simp [LibKovaHandleState.closeN]
+  | succ m =>
+    have hclosed : (LibKovaHandleState.mk h o 0).close.openState = false := by
+      cases h <;> cases o <;> rfl
+    have hfix : LibKovaHandleState.closeN m (LibKovaHandleState.mk h o 0).close =
+        (LibKovaHandleState.mk h o 0).close :=
+      hiter m (LibKovaHandleState.mk h o 0).close hclosed
+    dsimp only
+    change (LibKovaHandleState.closeN m (LibKovaHandleState.mk h o 0).close).dlcloseCalls ≤ 1 ∧
+           (m + 1 ≥ 1 → (LibKovaHandleState.closeN m (LibKovaHandleState.mk h o 0).close).isOpen = false) ∧
+           (m + 1 ≥ 1 → (LibKovaHandleState.closeN m (LibKovaHandleState.mk h o 0).close).dlcloseCalls =
+             (if h && o then 1 else 0))
+    rw [hfix]
+    cases h <;> cases o <;> simp [LibKovaHandleState.close, LibKovaHandleState.isOpen]
+
+theorem libkova_null_handle_never_open_or_closed (o : Bool) (k : Nat) :
+    let init : LibKovaHandleState := ⟨false, o, 0⟩
+    init.isOpen = false ∧ (init.closeN k).isOpen = false ∧ (init.closeN k).dlcloseCalls = 0 := by
+  have hnull : ∀ (m : Nat) (s : LibKovaHandleState), s.handleNonNull = false →
+      (s.closeN m).handleNonNull = false ∧ (s.closeN m).dlcloseCalls = s.dlcloseCalls := by
+    intro m
+    induction m with
+    | zero => intro s h; exact ⟨h, rfl⟩
+    | succ m ih =>
+      intro s h
+      have hs : s.close.handleNonNull = false ∧ s.close.dlcloseCalls = s.dlcloseCalls := by
+        cases s with | mk hn os dc => simp at h; subst h; cases os <;> simp [LibKovaHandleState.close]
+      have r := ih s.close hs.1
+      change (LibKovaHandleState.closeN m s.close).handleNonNull = false ∧
+             (LibKovaHandleState.closeN m s.close).dlcloseCalls = s.dlcloseCalls
+      exact ⟨r.1, by rw [r.2, hs.2]⟩
+  have r := hnull k ⟨false, o, 0⟩ rfl
+  refine ⟨rfl, ?_, r.2⟩
+  simp [LibKovaHandleState.isOpen, r.1]
+
+theorem libkova_post_close_api_fails_closed (s : LibKovaHandleState) :
+    libKovaCallApi s.close = .disabled := by
+  simp [libKovaCallApi, libkova_close_clears_is_open]
+
+def kovaAbiCompatible (actual minAbi : Nat) : Bool :=
+  decide (700 ≤ minAbi ∧ minAbi ≤ actual)
+
+theorem libkova_abi_compatible_preorder_and_floor (a b c : Nat) :
+    (700 ≤ a → kovaAbiCompatible a a = true) ∧
+    (kovaAbiCompatible a b = true → kovaAbiCompatible b c = true → kovaAbiCompatible a c = true) ∧
+    kovaAbiCompatible 699 700 = false ∧
+    kovaAbiCompatible 709 710 = false ∧
+    kovaAbiCompatible 710 710 = true := by
+  refine ⟨?_, ?_, by decide, by decide, by decide⟩
+  · intro ha; simp [kovaAbiCompatible, ha]
+  · intro h1 h2; simp [kovaAbiCompatible] at h1 h2 ⊢; omega
+
+inductive KbcTargetModel where
+  | darwinArm64 | riscv32 | xtensa | wasm32 | linuxAmd64 | windowsAmd64
+  | linuxArm64 | linuxRiscv64 | windowsArm64 | darwinAmd64 | arm32Thumbv7m | arm32Thumbv7em
+  deriving DecidableEq
+
+def KbcTargetModel.targetId : KbcTargetModel → Nat
+  | .darwinArm64 => 1 | .riscv32 => 2 | .xtensa => 3 | .wasm32 => 4
+  | .linuxAmd64 => 5 | .windowsAmd64 => 6 | .linuxArm64 => 7 | .linuxRiscv64 => 9
+  | .windowsArm64 => 10 | .darwinAmd64 => 11 | .arm32Thumbv7m => 12 | .arm32Thumbv7em => 12
+
+def KbcTargetModel.ptrBytes : KbcTargetModel → Nat
+  | .riscv32 | .xtensa | .wasm32 | .arm32Thumbv7m | .arm32Thumbv7em => 4
+  | _ => 8
+
+def KbcTargetModel.stackAlign : KbcTargetModel → Nat
+  | .arm32Thumbv7m | .arm32Thumbv7em => 8
+  | _ => 16
+
+def KbcTargetModel.isElf32 : KbcTargetModel → Bool
+  | .riscv32 | .xtensa | .arm32Thumbv7m | .arm32Thumbv7em => true
+  | _ => false
+
+def KbcTargetModel.elfClass : KbcTargetModel → Nat
+  | .riscv32 | .xtensa | .arm32Thumbv7m | .arm32Thumbv7em => 1
+  | .linuxAmd64 | .linuxArm64 | .linuxRiscv64 => 2
+  | _ => 0
+
+def KbcTargetModel.elfMachine : KbcTargetModel → Nat
+  | .riscv32 | .linuxRiscv64 => 243
+  | .arm32Thumbv7m | .arm32Thumbv7em => 40
+  | .xtensa => 94
+  | .linuxAmd64 => 62
+  | .linuxArm64 => 183
+  | _ => 0
+
+def KbcTargetModel.elfFlags : KbcTargetModel → Nat
+  | .arm32Thumbv7m | .arm32Thumbv7em => 0x05000000
+  | _ => 0
+
+theorem kbc_target_matrix_bounds_and_elf32 (t : KbcTargetModel) :
+    1 ≤ t.targetId ∧ t.targetId ≤ 12 ∧
+    (t.ptrBytes = 4 ∨ t.ptrBytes = 8) ∧
+    (t.stackAlign = 8 ∨ t.stackAlign = 16) ∧
+    (t.isElf32 = true → t.ptrBytes = 4 ∧ t.elfClass = 1) := by
+  cases t <;> decide
+
+theorem kbc_target_arm32_aapcs_stack_and_eflags (t : KbcTargetModel)
+    (h : t = .arm32Thumbv7m ∨ t = .arm32Thumbv7em) :
+    t.stackAlign = 8 ∧ t.elfMachine = 40 ∧ t.elfFlags = 0x05000000 := by
+  rcases h with rfl | rfl <;> decide
+
+def kjitMetaHeaderValid (magic ver nFn nRel fn0Off codeLen : Nat) : Bool :=
+  (magic == 1414089291) && (ver == 1) && decide (1 ≤ nFn) && (nRel == 0) && decide (fn0Off < codeLen)
+
+theorem kjit_meta_header_valid_iff_and_negatives (magic ver nFn nRel fn0Off codeLen : Nat) :
+    (kjitMetaHeaderValid magic ver nFn nRel fn0Off codeLen = true ↔
+      magic = 1414089291 ∧ ver = 1 ∧ 1 ≤ nFn ∧ nRel = 0 ∧ fn0Off < codeLen) ∧
+    kjitMetaHeaderValid 0 1 1 0 0 64 = false ∧
+    kjitMetaHeaderValid 1414089291 2 1 0 0 64 = false ∧
+    kjitMetaHeaderValid 1414089291 1 0 0 0 64 = false ∧
+    kjitMetaHeaderValid 1414089291 1 1 1 0 64 = false ∧
+    kjitMetaHeaderValid 1414089291 1 1 0 64 64 = false := by
+  refine ⟨?_, by decide, by decide, by decide, by decide, by decide⟩
+  unfold kjitMetaHeaderValid
+  simp [and_assoc]
+
+def jitOsrEligible (curTier backedges osrThresh deopts maxDeopts : Nat) : Bool :=
+  (curTier == 1) && decide (osrThresh ≤ backedges) && decide (deopts < maxDeopts)
+
+def jitTwcCacheEligible (abiVer expAbi codeBytes deopts maxDeopts : Nat) : Bool :=
+  (abiVer == expAbi) && decide (0 < codeBytes) && decide (deopts < maxDeopts)
+
+theorem jit_osr_and_twc_cache_guards_sound (tier be th abi expAbi cb dc md : Nat) :
+    (jitOsrEligible tier be th dc md = true → tier = 1 ∧ th ≤ be ∧ dc < md) ∧
+    (md ≤ dc → jitOsrEligible tier be th dc md = false) ∧
+    (jitTwcCacheEligible abi expAbi cb dc md = true → abi = expAbi ∧ 0 < cb ∧ dc < md) ∧
+    jitTwcCacheEligible abi expAbi 0 dc md = false ∧
+    (abi ≠ expAbi → jitTwcCacheEligible abi expAbi cb dc md = false) := by
+  unfold jitOsrEligible jitTwcCacheEligible
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro h
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    exact ⟨h.1.1, h.1.2, h.2⟩
+  · intro h
+    have hnot : decide (dc < md) = false := decide_eq_false (by omega)
+    simp [hnot]
+  · intro h
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    exact ⟨h.1.1, h.1.2, h.2⟩
+  · simp
+  · intro h; simp [beq_false_of_ne h]
+
+theorem kir_stack_slot_align_divisible_and_bounded (off align : Nat)
+    (ha : align = 1 ∨ align = 2 ∨ align = 4 ∨ align = 8 ∨ align = 16) :
+    off ≤ alignUp off align ∧ alignUp off align % align = 0 ∧ alignUp off align < off + align := by
+  have hpos : 0 < align := by rcases ha with rfl | rfl | rfl | rfl | rfl <;> omega
+  refine ⟨coro_align_up_ge off align, coro_align_up_divisible off align hpos, ?_⟩
+  unfold alignUp; dsimp only
+  have hlt : off % align < align := Nat.mod_lt off hpos
+  split <;> omega
+
+def kbcIsTerminatorOp (op : Nat) : Bool :=
+  (decide (60 ≤ op) && decide (op ≤ 69)) || (op == 102)
+
+theorem kbc_is_terminator_op_exact_range (op : Nat) :
+    (kbcIsTerminatorOp op = true ↔ (60 ≤ op ∧ op ≤ 69) ∨ op = 102) ∧
+    kbcIsTerminatorOp 59 = false ∧
+    kbcIsTerminatorOp 70 = false ∧
+    kbcIsTerminatorOp 101 = false ∧
+    kbcIsTerminatorOp 102 = true ∧
+    kbcIsTerminatorOp 103 = false := by
+  refine ⟨by unfold kbcIsTerminatorOp; simp, by decide, by decide, by decide, by decide, by decide⟩
+
+def libKovaMinAbiForJit (curMin : Nat) (requireJit : Bool) : Nat :=
+  let clamped := if 700 ≤ curMin ∧ curMin ≤ 100000 then curMin else 700
+  if requireJit && decide (clamped < 710) then 710 else clamped
+
+theorem kbc_load_options_kbc_jit_raises_min_abi_floor (curMin : Nat) (req : Bool) :
+    700 ≤ libKovaMinAbiForJit curMin req ∧
+    libKovaMinAbiForJit curMin req ≤ 100000 ∧
+    (req = true → 710 ≤ libKovaMinAbiForJit curMin true) ∧
+    (710 ≤ curMin → curMin ≤ 100000 → libKovaMinAbiForJit curMin true = curMin) := by
+  unfold libKovaMinAbiForJit
+  by_cases h1 : 700 ≤ curMin ∧ curMin ≤ 100000 <;> by_cases h2 : curMin < 710 <;> cases req
+  all_goals simp [h1, h2]
+  all_goals omega
+
+inductive TargetArchModel where
+  | arm64 | x86_64 | riscv64 | wasm32 | riscv32 | arm32
+  deriving DecidableEq
+
+def TargetArchModel.ptrBytes : TargetArchModel → Nat
+  | .wasm32 | .riscv32 | .arm32 => 4
+  | .arm64 | .x86_64 | .riscv64 => 8
+
+def TargetArchModel.stackAlign : TargetArchModel → Nat
+  | .arm32 => 8
+  | _ => 16
+
+theorem target_arch_ptr_and_stack_align_bounds (a : TargetArchModel) :
+    (a.ptrBytes = 4 ∨ a.ptrBytes = 8) ∧ (a.stackAlign = 8 ∨ a.stackAlign = 16) := by
+  cases a <;> decide
+
+-- =========================================================================
+-- 12. `verifykit` Lean 4 Axiom Allowlist, Forbidden Tokens, Exact Set Bijection,
+--     Canonical Token SHA-256 Pins, D-53 Receipt & Slow-Verify Watchdog
+-- =========================================================================
+
+inductive LeanAxKind where
+  | stdPropext
+  | stdChoice
+  | stdQuotSound
+  | disallowedSorry
+  | disallowedTrustCompiler
+  | disallowedOfReduceBool
+  | customAx (id : Nat)
+  deriving DecidableEq
+
+def isAllowedLeanAx : LeanAxKind → Bool
+  | .stdPropext | .stdChoice | .stdQuotSound => true
+  | .disallowedSorry | .disallowedTrustCompiler | .disallowedOfReduceBool | .customAx _ => false
+
+theorem verifykit_axiom_allowlist_exact (a : LeanAxKind) :
+    isAllowedLeanAx a = true ↔ (a = .stdPropext ∨ a = .stdChoice ∨ a = .stdQuotSound) := by
+  cases a <;> simp [isAllowedLeanAx]
+
+theorem verifykit_axiom_rejects_sorry_and_custom (id : Nat) :
+    isAllowedLeanAx .disallowedSorry = false ∧
+    isAllowedLeanAx .disallowedTrustCompiler = false ∧
+    isAllowedLeanAx .disallowedOfReduceBool = false ∧
+    isAllowedLeanAx (.customAx id) = false := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+def auditAxList (axs : List LeanAxKind) : Bool :=
+  !axs.isEmpty && axs.all isAllowedLeanAx
+
+theorem verifykit_axiom_list_all_allowed_iff (axs : List LeanAxKind) :
+    (auditAxList axs = true ↔ axs ≠ [] ∧ ∀ a ∈ axs, isAllowedLeanAx a = true) ∧
+    auditAxList [] = false := by
+  have hall : ∀ (xs : List LeanAxKind), xs.all isAllowedLeanAx = true ↔ ∀ a ∈ xs, isAllowedLeanAx a = true := by
+    intro xs
+    induction xs with
+    | nil => simp
+    | cons x rest ih =>
+      simp only [List.all_cons, Bool.and_eq_true, ih, List.mem_cons]
+      constructor
+      · intro ⟨hx, hr⟩ a ha
+        rcases ha with rfl | hmem
+        · exact hx
+        · exact hr a hmem
+      · intro h
+        exact ⟨h x (Or.inl rfl), fun a ha => h a (Or.inr ha)⟩
+  refine ⟨?_, rfl⟩
+  unfold auditAxList
+  cases axs with
+  | nil => simp
+  | cons hd tl =>
+    simp only [List.isEmpty_cons, Bool.not_false, Bool.true_and, ne_eq, reduceCtorEq,
+      not_false_eq_true, true_and]
+    exact hall (hd :: tl)
+
+theorem verifykit_axiom_list_rejects_injected_bad_axiom
+    (pre post : List LeanAxKind) (bad : LeanAxKind) (hbad : isAllowedLeanAx bad = false) :
+    auditAxList (pre ++ [bad] ++ post) = false := by
+  cases h : auditAxList (pre ++ [bad] ++ post)
+  · rfl
+  · exfalso
+    have hmem : bad ∈ pre ++ [bad] ++ post :=
+      List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr (List.mem_cons.mpr (Or.inl rfl)))))
+    have hall := ((verifykit_axiom_list_all_allowed_iff _).1.mp h).2 bad hmem
+    rw [hbad] at hall
+    cases hall
+
+theorem verifykit_axiom_list_append_iff (a b : List LeanAxKind)
+    (ha : a ≠ []) (hb : b ≠ []) :
+    auditAxList (a ++ b) = (auditAxList a && auditAxList b) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [Bool.and_eq_true, (verifykit_axiom_list_all_allowed_iff (a ++ b)).1,
+      (verifykit_axiom_list_all_allowed_iff a).1,
+      (verifykit_axiom_list_all_allowed_iff b).1]
+  constructor
+  · intro ⟨_, hall⟩
+    exact ⟨⟨ha, fun x hx => hall x (List.mem_append.mpr (Or.inl hx))⟩,
+           ⟨hb, fun x hx => hall x (List.mem_append.mpr (Or.inr hx))⟩⟩
+  · intro h
+    rcases h with ⟨⟨_, h1⟩, ⟨_, h2⟩⟩
+    refine ⟨?_, fun x hx => ?_⟩
+    · intro hnil; cases a with | nil => exact ha rfl | cons _ _ => cases hnil
+    · rcases List.mem_append.mp hx with hx1 | hx2
+      · exact h1 x hx1
+      · exact h2 x hx2
+
+inductive LeanTokenKind where
+  | normal (id : Nat)
+  | tokSorry | tokAdmit | tokAxDecl | tokUnsafe | tokNativeDecide
+  | tokImplementedBy | tokSorryAx | tokTrustCompiler | tokOfReduceBool
+  deriving DecidableEq
+
+def isForbiddenLeanTok : LeanTokenKind → Bool
+  | .normal _ => false
+  | _         => true
+
+def hasForbiddenLeanTok : List LeanTokenKind → Bool
+  | []      => false
+  | t :: ts => isForbiddenLeanTok t || hasForbiddenLeanTok ts
+
+theorem verifykit_forbidden_token_detected_anywhere
+    (pre post : List LeanTokenKind) (bad : LeanTokenKind) (hbad : isForbiddenLeanTok bad = true) :
+    hasForbiddenLeanTok (pre ++ [bad] ++ post) = true := by
+  induction pre with
+  | nil =>
+    simp [hasForbiddenLeanTok, hbad]
+  | cons hd tl ih =>
+    change (isForbiddenLeanTok hd || hasForbiddenLeanTok (tl ++ [bad] ++ post)) = true
+    rw [ih, Bool.or_true]
+
+theorem verifykit_allowed_axioms_disjoint_from_forbidden (id : Nat) :
+    isForbiddenLeanTok (.normal id) = false := by
+  rfl
+
+/-- Exact 1:1 theorem inventory set bijection (`verifykit/lean4_audit.taut::verify_exact_theorem_set`). -/
+def exactSetMatch {α : Type} (audited expected : List α) : Prop :=
+  audited.Nodup ∧ expected.Nodup ∧ ∀ x, x ∈ audited ↔ x ∈ expected
+
+theorem verifykit_exact_set_refl_symm_trans {α : Type} (a b c : List α) :
+    (a.Nodup → exactSetMatch a a) ∧
+    (exactSetMatch a b → exactSetMatch b a) ∧
+    (exactSetMatch a b → exactSetMatch b c → exactSetMatch a c) := by
+  refine ⟨fun h => ⟨h, h, fun _ => Iff.rfl⟩,
+          fun ⟨ha, hb, hiff⟩ => ⟨hb, ha, fun x => (hiff x).symm⟩,
+          fun ⟨ha, _, h1⟩ ⟨_, hc, h2⟩ => ⟨ha, hc, fun x => (h1 x).trans (h2 x)⟩⟩
+
+theorem verifykit_exact_set_equal_length {α : Type} [DecidableEq α] (a b : List α)
+    (h : exactSetMatch a b) :
+    a.length = b.length := by
+  have hsub_len : ∀ (xs ys : List α), xs.Nodup → (∀ x ∈ xs, x ∈ ys) → xs.length ≤ ys.length := by
+    intro xs
+    induction xs with
+    | nil => intro _ _ _; simp
+    | cons hd tl ih =>
+      intro ys hnod hsub
+      have hhd_not_tl : hd ∉ tl := (List.nodup_cons.mp hnod).1
+      have htl_nod : tl.Nodup := (List.nodup_cons.mp hnod).2
+      have hhd_in : hd ∈ ys := hsub hd (by simp)
+      let ys' := ys.erase hd
+      have htl_sub : ∀ x ∈ tl, x ∈ ys' := by
+        intro x hx
+        have hne : x ≠ hd := fun heq => hhd_not_tl (heq ▸ hx)
+        exact (List.mem_erase_of_ne hne).mpr (hsub x (by simp [hx]))
+      have hih := ih ys' htl_nod htl_sub
+      have herase : ys'.length = ys.length - 1 := List.length_erase_of_mem hhd_in
+      have hpos : 0 < ys.length := List.length_pos_of_mem hhd_in
+      simp only [List.length_cons]
+      omega
+  rcases h with ⟨ha, hb, hiff⟩
+  have h1 := hsub_len a b ha (fun x hx => (hiff x).mp hx)
+  have h2 := hsub_len b a hb (fun x hx => (hiff x).mpr hx)
+  omega
+
+theorem verifykit_exact_set_rejects_duplicate {α : Type} (x : α) (tl expected : List α) :
+    ¬ exactSetMatch (x :: x :: tl) expected := by
+  intro ⟨hnod, _, _⟩
+  exact (List.nodup_cons.mp hnod).1 (List.mem_cons.mpr (Or.inl rfl))
+
+theorem verifykit_exact_set_rejects_missing {α : Type} (m : α) (audited expected : List α)
+    (hin : m ∈ expected) (hmiss : m ∉ audited) :
+    ¬ exactSetMatch audited expected := by
+  intro ⟨_, _, hiff⟩
+  exact hmiss ((hiff m).mpr hin)
+
+theorem verifykit_exact_set_rejects_surplus {α : Type} (s : α) (audited expected : List α)
+    (hin : s ∈ audited) (hnot : s ∉ expected) :
+    ¬ exactSetMatch audited expected := by
+  intro ⟨_, _, hiff⟩
+  exact hnot ((hiff s).mp hin)
+
+theorem verifykit_exact_set_rejects_suffix_spoof {α : Type} (x y : α) (hne : x ≠ y) :
+    ¬ exactSetMatch [y] [x] := by
+  intro ⟨_, _, hiff⟩
+  have h := (hiff x).mpr (List.mem_cons.mpr (Or.inl rfl))
+  rcases List.mem_cons.mp h with h1 | h2
+  · exact hne h1
+  · cases h2
+
+/-- Canonical token-hash pin verification model (`verifykit/pins.taut`). -/
+theorem verifykit_pin_whitespace_comment_invariant {Tok Digest : Type}
+    (hashFn : List Tok → Digest) (t1 t2 : List Tok) (heq : t1 = t2) :
+    hashFn t1 = hashFn t2 := by
+  rw [heq]
+
+theorem verifykit_pin_single_token_tamper_detected {Tok Digest : Type}
+    (hashFn : List Tok → Digest) (hinj : ∀ a b, hashFn a = hashFn b → a = b)
+    (t1 t2 : List Tok) (hdiff : t1 ≠ t2) :
+    hashFn t1 ≠ hashFn t2 := by
+  intro heq
+  exact hdiff (hinj t1 t2 heq)
+
+theorem verifykit_pin_attr_removal_changes_tokens {Tok : Type} (attr : Tok) (body : List Tok) :
+    attr :: body ≠ body := by
+  intro h
+  have hl := congrArg List.length h
+  simp only [List.length_cons] at hl
+  omega
+
+theorem verifykit_pin_modifier_removal_changes_tokens {Tok : Type} (pre : List Tok) (m : Tok) (post : List Tok) :
+    pre ++ [m] ++ post ≠ pre ++ post := by
+  intro h
+  have hl := congrArg List.length h
+  simp only [List.length_append, List.length_cons, List.length_nil] at hl
+  omega
+
+def verifykitPinReportOk (total matched mismatched : Nat) : Bool :=
+  (mismatched == 0) && (matched == total)
+
+theorem verifykit_pin_report_ok_iff (total matched mismatched : Nat) :
+    verifykitPinReportOk total matched mismatched = true ↔ (mismatched = 0 ∧ matched = total) := by
+  unfold verifykitPinReportOk
+  simp
+
+theorem verifykit_pin_report_drift_or_missing_or_surplus_fails (total matched mismatched : Nat)
+    (h : 1 ≤ mismatched ∨ matched ≠ total) :
+    verifykitPinReportOk total matched mismatched = false := by
+  unfold verifykitPinReportOk
+  rcases h with hm | hne
+  · have h0 : (mismatched == 0) = false := by simp; omega
+    simp [h0]
+  · simp [beq_false_of_ne hne]
+
+def verifykitSha256HexLenValid (n : Nat) : Bool := n == 64
+
+theorem verifykit_sha256_hex_len_exact_64 (n : Nat) :
+    (verifykitSha256HexLenValid n = true ↔ n = 64) ∧
+    verifykitSha256HexLenValid 0 = false ∧
+    verifykitSha256HexLenValid 63 = false ∧
+    verifykitSha256HexLenValid 65 = false := by
+  exact ⟨by simp [verifykitSha256HexLenValid], rfl, rfl, rfl⟩
+
+inductive VerifyProofsSolverModel where
+  | lean4Kernel
+  | lean4StaticAuditor
+  | z3Only
+  deriving DecidableEq
+
+def verifyProofsCertOk (solver : VerifyProofsSolverModel) (total verified expected failed : Nat) : Bool :=
+  (solver == .lean4Kernel) && (failed == 0) && (verified == total) && (total == expected)
+
+theorem verifykit_cert_rejects_static_fallback (total verified expected failed : Nat) :
+    verifyProofsCertOk .lean4StaticAuditor total verified expected failed = false ∧
+    verifyProofsCertOk .z3Only total verified expected failed = false := by
+  exact ⟨rfl, rfl⟩
+
+theorem verifykit_cert_requires_exact_counts_and_zero_failed (total verified expected failed : Nat) :
+    (verifyProofsCertOk .lean4Kernel total verified expected failed = true ↔
+      failed = 0 ∧ verified = total ∧ total = expected) ∧
+    (failed ≥ 1 → verifyProofsCertOk .lean4Kernel total verified expected failed = false) ∧
+    (verified ≠ total → verifyProofsCertOk .lean4Kernel total verified expected failed = false) := by
+  unfold verifyProofsCertOk
+  refine ⟨by simp [and_assoc], ?_, ?_⟩
+  · intro hf
+    have h0 : (failed == 0) = false := beq_false_of_ne (by omega)
+    simp [h0]
+  · intro hne; simp [beq_false_of_ne hne]
+
+def verifykitReceiptHasEvidence (l0 l1 l2 l3d l3m pins : Nat) : Bool :=
+  decide (0 < l0 ∨ 0 < l1 ∨ 0 < l2 ∨ 0 < l3d ∨ 0 < l3m ∨ 0 < pins)
+
+theorem verifykit_receipt_has_evidence_iff (l0 l1 l2 l3d l3m pins : Nat) :
+    verifykitReceiptHasEvidence l0 l1 l2 l3d l3m pins = true ↔
+      (0 < l0 ∨ 0 < l1 ∨ 0 < l2 ∨ 0 < l3d ∨ 0 < l3m ∨ 0 < pins) := by
+  simp [verifykitReceiptHasEvidence]
+
+theorem verifykit_receipt_zero_layers_no_evidence :
+    verifykitReceiptHasEvidence 0 0 0 0 0 0 = false := by
+  decide
+
+theorem verifykit_receipt_unknowns_not_clean (exec : Bool) (u b : Nat) (hu : 0 < u) :
+    verifykitReceiptIsClean exec u b = false := by
+  unfold verifykitReceiptIsClean
+  have h0 : (u == 0) = false := by simp; omega
+  cases exec <;> simp [h0]
+
+theorem verifykit_receipt_boundaries_not_clean (exec : Bool) (u b : Nat) (hb : 0 < b) :
+    verifykitReceiptIsClean exec u b = false := by
+  unfold verifykitReceiptIsClean
+  have h0 : (b == 0) = false := by simp; omega
+  cases exec <;> simp [h0]
+
+theorem verifykit_receipt_with_evidence_marks_executed (prevExec : Bool) (l0 l1 l2 l3d l3m pins : Nat)
+    (hev : verifykitReceiptHasEvidence l0 l1 l2 l3d l3m pins = true) :
+    (prevExec || verifykitReceiptHasEvidence l0 l1 l2 l3d l3m pins) = true := by
+  simp [hev]
+
+/-- Slow-Verify Watchdog (`verifykit/watchdog.taut`). -/
+structure Z3VerModel where
+  major : Nat
+  minor : Nat
+  patch : Nat
+  deriving DecidableEq
+
+def Z3VerModel.isLegacySlow (v : Z3VerModel) : Bool :=
+  decide (v.major < 4 ∨ (v.major = 4 ∧ v.minor < 12))
+
+def Z3VerModel.isAtLeast (v req : Z3VerModel) : Bool :=
+  decide (v.major > req.major ∨
+          (v.major = req.major ∧ v.minor > req.minor) ∨
+          (v.major = req.major ∧ v.minor = req.minor ∧ v.patch ≥ req.patch))
+
+theorem verifykit_z3_legacy_iff_lt_4_12 (v : Z3VerModel) :
+    v.isLegacySlow = true ↔ v.isAtLeast ⟨4, 12, 0⟩ = false := by
+  unfold Z3VerModel.isLegacySlow Z3VerModel.isAtLeast
+  simp only [decide_eq_true_eq, decide_eq_false_iff_not]
+  omega
+
+theorem verifykit_z3_legacy_boundary_controls :
+    (Z3VerModel.mk 4 8 12).isLegacySlow = true ∧
+    (Z3VerModel.mk 4 11 99).isLegacySlow = true ∧
+    (Z3VerModel.mk 4 12 0).isLegacySlow = false ∧
+    (Z3VerModel.mk 4 13 0).isLegacySlow = false ∧
+    (Z3VerModel.mk 5 0 0).isLegacySlow = false := by
+  decide
+
+theorem verifykit_z3_at_least_refl (v : Z3VerModel) :
+    v.isAtLeast v = true := by
+  unfold Z3VerModel.isAtLeast
+  simp
+
+theorem verifykit_z3_at_least_trans (a b c : Z3VerModel)
+    (h1 : a.isAtLeast b = true) (h2 : b.isAtLeast c = true) :
+    a.isAtLeast c = true := by
+  unfold Z3VerModel.isAtLeast at h1 h2 ⊢
+  simp only [decide_eq_true_eq] at h1 h2 ⊢
+  omega
+
+theorem verifykit_z3_at_least_antisym (a b : Z3VerModel)
+    (h1 : a.isAtLeast b = true) (h2 : b.isAtLeast a = true) :
+    a = b := by
+  cases a with | mk m1 n1 p1 =>
+  cases b with | mk m2 n2 p2 =>
+  unfold Z3VerModel.isAtLeast at h1 h2
+  simp only [decide_eq_true_eq] at h1 h2
+  have hm : m1 = m2 := by omega
+  have hmi : n1 = n2 := by omega
+  have hp : p1 = p2 := by omega
+  simp [hm, hmi, hp]
+
+def durationSaturatingAdd (a b : Nat) : Nat :=
+  if a ≤ 1000000000000 ∧ b ≤ 1000000000000 then a + b
+  else if a ≥ b then a else b
+
+theorem verifykit_duration_saturating_add_ge_operands (a b : Nat) :
+    a ≤ durationSaturatingAdd a b ∧ b ≤ durationSaturatingAdd a b := by
+  unfold durationSaturatingAdd
+  repeat (first | split | omega)
+
+inductive SmtOutcomeModel where
+  | sat | unsat | unknown | timeout | rlimit | error
+  deriving DecidableEq
+
+def SmtOutcomeModel.isSlowOrFailed : SmtOutcomeModel → Bool
+  | .sat | .unsat => false
+  | .unknown | .timeout | .rlimit | .error => true
+
+def SmtOutcomeModel.costPenalty : SmtOutcomeModel → Nat
+  | .sat | .unsat => 0
+  | .unknown | .error => 2500
+  | .timeout | .rlimit => 5000
+
+theorem verifykit_smt_outcome_cost_penalty_bounds (o : SmtOutcomeModel) :
+    o.costPenalty ≤ 5000 ∧ (o.isSlowOrFailed = true ↔ 0 < o.costPenalty) := by
+  cases o <;> simp [SmtOutcomeModel.costPenalty, SmtOutcomeModel.isSlowOrFailed]
+
+inductive SlowCauseKindModel where
+  | oldZ3 | loopExplosion | missingInvariant | wideBvNonlinear
+  | unbatchedSmt | monolithicFn | budgetExhausted | wallClockNondet
+  deriving DecidableEq
+
+def SlowCauseKindModel.idx : SlowCauseKindModel → Nat
+  | .oldZ3 => 0 | .loopExplosion => 1 | .missingInvariant => 2 | .wideBvNonlinear => 3
+  | .unbatchedSmt => 4 | .monolithicFn => 5 | .budgetExhausted => 6 | .wallClockNondet => 7
+
+def SlowCauseKindModel.fromIdx : Nat → Option SlowCauseKindModel
+  | 0 => some .oldZ3 | 1 => some .loopExplosion | 2 => some .missingInvariant | 3 => some .wideBvNonlinear
+  | 4 => some .unbatchedSmt | 5 => some .monolithicFn | 6 => some .budgetExhausted | 7 => some .wallClockNondet
+  | _ => none
+
+def SlowCauseKindModel.severityWeight : SlowCauseKindModel → Nat
+  | .budgetExhausted => 100 | .oldZ3 => 95 | .wideBvNonlinear => 90 | .missingInvariant => 85
+  | .loopExplosion => 80 | .unbatchedSmt => 70 | .monolithicFn => 60 | .wallClockNondet => 50
+
+theorem verifykit_slow_cause_severity_bounds_and_bijection (c : SlowCauseKindModel) (n : Nat) (hn : n ≥ 8) :
+    SlowCauseKindModel.fromIdx c.idx = some c ∧
+    50 ≤ c.severityWeight ∧ c.severityWeight ≤ 100 ∧
+    SlowCauseKindModel.fromIdx n = none := by
+  refine ⟨by cases c <;> rfl, by cases c <;> decide, by cases c <;> decide, ?_⟩
+  match n with
+  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => omega
+  | _ + 8 => rfl
+
+inductive WatchdogStatusModel where
+  | ok | warnSlow | budgetExceeded
+  deriving DecidableEq
+
+def WatchdogStatusModel.isOk : WatchdogStatusModel → Bool
+  | .ok => true | _ => false
+
+def WatchdogStatusModel.isBudgetExceeded : WatchdogStatusModel → Bool
+  | .budgetExceeded => true | _ => false
+
+theorem verifykit_watchdog_status_budget_iff (s : WatchdogStatusModel) :
+    ¬ (s.isOk = true ∧ s.isBudgetExceeded = true) := by
+  cases s <;> decide
+
+-- =========================================================================
+-- 13. `fmt_lint` Architecture DAG Acyclicity & Cycle Detection,
+--     `S060`/`S061`/`S062` Shrink-Only Ratchet Monotonicity & `S001–S062` Totality
+-- =========================================================================
+
+/-- Positive-length directed walk in a package dependency graph `E`. -/
+inductive DirectedWalk (E : Nat → Nat → Prop) : Nat → Nat → Prop where
+  | single {u v : Nat} : E u v → DirectedWalk E u v
+  | step   {u v w : Nat} : E u v → DirectedWalk E v w → DirectedWalk E u w
+
+theorem fmt_arch_dag_walk_strictly_decreases_rank
+    (E : Nat → Nat → Prop) (rank : Nat → Nat)
+    (hrank : ∀ u v, E u v → rank v < rank u)
+    {u v : Nat} (w : DirectedWalk E u v) :
+    rank v < rank u := by
+  induction w with
+  | single he => exact hrank _ _ he
+  | step he _ ih =>
+    have h1 := hrank _ _ he
+    omega
+
+theorem fmt_arch_dag_ranked_acyclic
+    (E : Nat → Nat → Prop) (rank : Nat → Nat)
+    (hrank : ∀ u v, E u v → rank v < rank u)
+    (u : Nat) :
+    ¬ DirectedWalk E u u := by
+  intro hcyc
+  have hlt := fmt_arch_dag_walk_strictly_decreases_rank E rank hrank hcyc
+  omega
+
+theorem fmt_arch_dag_ranked_no_self_loop
+    (E : Nat → Nat → Prop) (rank : Nat → Nat)
+    (hrank : ∀ u v, E u v → rank v < rank u) (u : Nat) :
+    ¬ E u u := by
+  intro he
+  exact fmt_arch_dag_ranked_acyclic E rank hrank u (.single he)
+
+theorem fmt_arch_dag_ranked_no_2_cycle
+    (E : Nat → Nat → Prop) (rank : Nat → Nat)
+    (hrank : ∀ u v, E u v → rank v < rank u) (u v : Nat) :
+    ¬ (E u v ∧ E v u) := by
+  intro ⟨h1, h2⟩
+  exact fmt_arch_dag_ranked_acyclic E rank hrank u (.step h1 (.single h2))
+
+theorem fmt_arch_dag_cycle_forbids_ranking
+    (E : Nat → Nat → Prop) (u : Nat) (hcyc : DirectedWalk E u u) :
+    ¬ ∃ rank : Nat → Nat, ∀ a b, E a b → rank b < rank a := by
+  intro ⟨rank, hrank⟩
+  exact fmt_arch_dag_ranked_acyclic E rank hrank u hcyc
+
+/-- Concrete `taut-kit` 9-package architecture DAG (`arch_dag.txt`):
+    Layer 0: `0=diag, 1=cli_kit, 2=coro_kit, 3=verifykit, 4=kova_sdk`
+    Layer 1: `5=fmt_lint, 6=testkit, 7=kova_kbc`
+    Layer 2: `8=tools` -/
+def tautKitPkgRank : Nat → Nat
+  | 0 | 1 | 2 | 3 | 4 => 0
+  | 5 | 6 | 7         => 1
+  | _                 => 2
+
+def tautKitAllowedEdge (u v : Nat) : Prop :=
+  (u = 5 ∧ v = 0) ∨ (u = 6 ∧ v = 3) ∨ (u = 7 ∧ v = 4) ∨ (u = 8 ∧ v < 8)
+
+theorem fmt_arch_dag_taut_kit_layering_sound (u v : Nat)
+    (he : tautKitAllowedEdge u v) :
+    tautKitPkgRank v < tautKitPkgRank u := by
+  rcases he with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hv⟩
+  · decide
+  · decide
+  · decide
+  · match v with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => decide
+    | _ + 8 => omega
+
+theorem fmt_arch_dag_taut_kit_cycle_free (u : Nat) :
+    ¬ DirectedWalk tautKitAllowedEdge u u :=
+  fmt_arch_dag_ranked_acyclic tautKitAllowedEdge tautKitPkgRank fmt_arch_dag_taut_kit_layering_sound u
+
+theorem fmt_arch_dag_taut_kit_forbidden_edges_violate_rank :
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 0) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 1) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 2) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 3) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 4) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 5) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 6) ∧
+    ¬ (tautKitPkgRank 8 < tautKitPkgRank 7) ∧
+    ¬ (tautKitPkgRank 5 < tautKitPkgRank 0) ∧
+    ¬ (tautKitPkgRank 7 < tautKitPkgRank 4) ∧
+    ¬ (tautKitPkgRank 6 < tautKitPkgRank 3) := by
+  decide
+
+/-- Exact dotted-segment prefix match (`a.b` matches `a` and `a.b`, never `a_other`). -/
+def dagSegPrefixMatches : List Nat → List Nat → Bool
+  | _, []               => true
+  | [], _ :: _          => false
+  | m :: ms, p :: ps    => (m == p) && dagSegPrefixMatches ms ps
+
+theorem fmt_arch_dag_prefix_refl (p : List Nat) :
+    dagSegPrefixMatches p p = true := by
+  induction p with
+  | nil => rfl
+  | cons hd tl ih => simp [dagSegPrefixMatches, ih]
+
+theorem fmt_arch_dag_prefix_trans (a b c : List Nat)
+    (h1 : dagSegPrefixMatches a b = true) (h2 : dagSegPrefixMatches b c = true) :
+    dagSegPrefixMatches a c = true := by
+  induction c generalizing a b with
+  | nil => cases a <;> rfl
+  | cons ch ct ih =>
+    cases b with
+    | nil => cases h2
+    | cons bh bt =>
+      cases a with
+      | nil => cases h1
+      | cons ah at_ =>
+        simp only [dagSegPrefixMatches, Bool.and_eq_true, beq_iff_eq] at h1 h2 ⊢
+        exact ⟨h1.1.trans h2.1, ih at_ bt h1.2 h2.2⟩
+
+theorem fmt_arch_dag_prefix_segment_boundary_negative :
+    dagSegPrefixMatches [1, 2] [1] = true ∧
+    dagSegPrefixMatches [10] [1] = false := by
+  decide
+
+def anyRuleViolates {Rule Edge : Type} (violates : Rule → Edge → Bool) :
+    List Rule → Edge → Bool
+  | [], _      => false
+  | r :: rs, e => violates r e || anyRuleViolates violates rs e
+
+theorem fmt_arch_dag_forbid_rules_monotone {Rule Edge : Type}
+    (violates : Rule → Edge → Bool) (rules : List Rule) (newRule : Rule) (e : Edge)
+    (h : anyRuleViolates violates rules e = true) :
+    anyRuleViolates violates (newRule :: rules) e = true := by
+  change (violates newRule e || anyRuleViolates violates rules e) = true
+  rw [h, Bool.or_true]
+
+/-- Exact model of `fmt_lint/kernels.taut::fmt_s062_ratchet_fires`. -/
+def s062RatchetFires (isTest : Bool) (baseLines curLines yellowLoc : Nat) : Bool :=
+  !isTest && decide (0 < yellowLoc) && decide (yellowLoc ≤ curLines) && decide (baseLines < curLines)
+
+theorem fmt_s062_fires_exact_iff (isTest : Bool) (base cur yellow : Nat) :
+    s062RatchetFires isTest base cur yellow = true ↔
+      (isTest = false ∧ 0 < yellow ∧ yellow ≤ cur ∧ base < cur) := by
+  unfold s062RatchetFires
+  cases isTest <;> simp [and_assoc]
+
+theorem fmt_s062_shrink_only_single_step (base cur yellow : Nat)
+    (hy : 0 < yellow) (hbase : yellow ≤ base)
+    (hclean : s062RatchetFires false base cur yellow = false) :
+    cur ≤ base := by
+  unfold s062RatchetFires at hclean
+  simp only [Bool.not_false, Bool.true_and, decide_eq_true hy, Bool.and_eq_false_iff,
+    decide_eq_false_iff_not] at hclean
+  rcases hclean with hlt | hle <;> omega
+
+def s062TraceClean (yellow : Nat) : Nat → List Nat → Prop
+  | _, []        => True
+  | cur, n :: ns => s062RatchetFires false cur n yellow = false ∧ s062TraceClean yellow n ns
+
+def lastOr (init : Nat) : List Nat → Nat
+  | []      => init
+  | x :: xs => lastOr x xs
+
+/-- Multi-commit `S062` shrink-only ratchet theorem: ANY `S062`-clean sequence of commits starting
+    at `L_0 ≥ yellow > 0` NEVER exceeds `L_0` (`lastOr L_0 commits ≤ L_0`)! -/
+theorem fmt_s062_shrink_only_monotone (yellow L0 : Nat) (commits : List Nat)
+    (hy : 0 < yellow) (hinit : yellow ≤ L0)
+    (hclean : s062TraceClean yellow L0 commits) :
+    lastOr L0 commits ≤ L0 := by
+  have hbound : ∀ (xs : List Nat) (cur cap : Nat),
+      cur ≤ cap → yellow ≤ cap → s062TraceClean yellow cur xs → lastOr cur xs ≤ cap := by
+    intro xs
+    induction xs with
+    | nil => intro cur cap hle _ _; exact hle
+    | cons nxt rest ih =>
+      intro cur cap hle hcap ⟨hstep, hrest⟩
+      have hnxt : nxt ≤ cap := by
+        by_cases hny : yellow ≤ nxt
+        · unfold s062RatchetFires at hstep
+          simp only [Bool.not_false, Bool.true_and, decide_eq_true hy, decide_eq_true hny,
+            decide_eq_false_iff_not] at hstep
+          omega
+        · omega
+      exact ih nxt cap hnxt hcap hrest
+  exact hbound commits L0 L0 (Nat.le_refl L0) hinit hclean
+
+theorem fmt_s062_below_yellow_never_fires (isTest : Bool) (base cur yellow : Nat)
+    (hlt : cur < yellow) :
+    s062RatchetFires isTest base cur yellow = false := by
+  unfold s062RatchetFires
+  have hnot : ¬ (yellow ≤ cur) := by omega
+  cases isTest <;> simp [hnot]
+
+theorem fmt_s062_equal_or_shrinking_never_fires (isTest : Bool) (base cur yellow : Nat)
+    (hle : cur ≤ base) :
+    s062RatchetFires isTest base cur yellow = false := by
+  unfold s062RatchetFires
+  have hnot : ¬ (base < cur) := by omega
+  cases isTest <;> simp [hnot]
+
+theorem fmt_s062_crossing_yellow_fires_negative :
+    s062RatchetFires false 1290 1300 1300 = true := by
+  decide
+
+theorem fmt_s062_growth_above_yellow_fires_negative :
+    s062RatchetFires false 1300 1301 1300 = true := by
+  decide
+
+theorem fmt_s062_test_file_and_disabled_exempt (base cur yellow : Nat) :
+    s062RatchetFires true base cur yellow = false ∧
+    s062RatchetFires false base cur 0 = false := by
+  exact ⟨by simp [s062RatchetFires], by simp [s062RatchetFires]⟩
+
+theorem fmt_arch_loc_and_s062_dual_guard (base cur : Nat)
+    (hstart : base ≤ 1300) (hexceeds : 1450 < cur) :
+    s062RatchetFires false base cur 1300 = true ∧ 1450 < cur := by
+  refine ⟨?_, hexceeds⟩
+  unfold s062RatchetFires
+  simp only [Bool.not_false, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+def s060FnLocExceeds (isTest : Bool) (fnLoc cap : Nat) : Bool :=
+  !isTest && decide (0 < cap) && decide (cap < fnLoc)
+
+theorem fmt_s060_exceeds_iff (isTest : Bool) (fnLoc cap : Nat) :
+    s060FnLocExceeds isTest fnLoc cap = true ↔ (isTest = false ∧ 0 < cap ∧ cap < fnLoc) := by
+  unfold s060FnLocExceeds
+  cases isTest <;> simp
+
+theorem fmt_s060_fn_span_loc_pos (startLine endLine : Nat) (_hle : startLine ≤ endLine) :
+    1 ≤ endLine - startLine + 1 := by
+  omega
+
+inductive OverflowSuffixKind where
+  | helpers | ext | extra | aux | more | part2 | part3 | v2 | domainNamed
+  deriving DecidableEq
+
+def s061Fires (isTest : Bool) (sfx : OverflowSuffixKind) : Bool :=
+  match sfx with
+  | .domainNamed => false
+  | _            => !isTest
+
+theorem fmt_s061_overflow_suffix_test_exempt (sfx : OverflowSuffixKind) :
+    s061Fires true sfx = false ∧
+    s061Fires false .domainNamed = false ∧
+    (sfx ≠ .domainNamed → s061Fires false sfx = true) := by
+  cases sfx <;> simp [s061Fires]
+
+/-- Complete 30-rule `S001–S062` style lint catalog & severity totality (`fmt_lint/style_lint.taut`). -/
+inductive DiagSevModel where
+  | error | warning | note | help
+  deriving DecidableEq
+
+def DiagSevModel.lspCode : DiagSevModel → Nat
+  | .error => 1 | .warning => 2 | .note => 3 | .help => 4
+
+inductive StyleRuleId where
+  | s001 | s003 | s004 | s010 | s011 | s012 | s020
+  | s040 | s041 | s042 | s043 | s044 | s045 | s046 | s047 | s048 | s049
+  | s050 | s051 | s052 | s053 | s054 | s055 | s056 | s057 | s058 | s059
+  | s060 | s061 | s062
+  deriving DecidableEq
+
+def StyleRuleId.all : List StyleRuleId :=
+  [.s001, .s003, .s004, .s010, .s011, .s012, .s020,
+   .s040, .s041, .s042, .s043, .s044, .s045, .s046, .s047, .s048, .s049,
+   .s050, .s051, .s052, .s053, .s054, .s055, .s056, .s057, .s058, .s059,
+   .s060, .s061, .s062]
+
+def StyleRuleId.defaultSev : StyleRuleId → DiagSevModel
+  | .s020 | .s041 | .s042 | .s056 => .error
+  | .s047 => .note
+  | _     => .warning
+
+def StyleRuleId.strictSev : StyleRuleId → DiagSevModel
+  | .s020 | .s041 | .s042 | .s043 | .s044 | .s045 | .s046 | .s049
+  | .s050 | .s051 | .s052 | .s053 | .s054 | .s055 | .s056 | .s060 | .s061 | .s062 => .error
+  | .s047 => .warning
+  | .s001 | .s003 | .s004 | .s010 | .s011 | .s012 | .s040 | .s048 | .s057 | .s058 | .s059 => .warning
+
+theorem fmt_style_catalog_has_30_rules :
+    StyleRuleId.all.length = 30 ∧ ∀ r : StyleRuleId, r ∈ StyleRuleId.all := by
+  refine ⟨rfl, ?_⟩
+  intro r
+  cases r <;> simp [StyleRuleId.all]
+
+theorem fmt_style_strict_never_downgrades (r : StyleRuleId) :
+    r.strictSev.lspCode ≤ r.defaultSev.lspCode := by
+  cases r <;> decide
+
+theorem fmt_style_always_error_rules_preserved :
+    StyleRuleId.s020.defaultSev = .error ∧ StyleRuleId.s020.strictSev = .error ∧
+    StyleRuleId.s041.defaultSev = .error ∧ StyleRuleId.s041.strictSev = .error ∧
+    StyleRuleId.s042.defaultSev = .error ∧ StyleRuleId.s042.strictSev = .error ∧
+    StyleRuleId.s056.defaultSev = .error ∧ StyleRuleId.s056.strictSev = .error := by
+  decide
+
+theorem fmt_style_no_rule_is_help_severity (r : StyleRuleId) :
+    r.defaultSev.lspCode ≤ 3 ∧ r.strictSev.lspCode ≤ 3 := by
+  cases r <;> decide
+
+def fmtStyleStrictSeverity (defaultLsp : Nat) (promote strict : Bool) : Nat :=
+  if strict && promote && decide (1 < defaultLsp) then defaultLsp - 1 else defaultLsp
+
+theorem fmt_style_strict_severity_kernel_bounds (d : Nat) (hd1 : 1 ≤ d) (hd4 : d ≤ 4) (p s : Bool) :
+    1 ≤ fmtStyleStrictSeverity d p s ∧ fmtStyleStrictSeverity d p s ≤ d ∧ fmtStyleStrictSeverity d p s ≤ 4 := by
+  unfold fmtStyleStrictSeverity
+  cases p <;> cases s <;> simp
+  · omega
+  · omega
+  · omega
+  · split <;> omega
+
+theorem fmt_style_strict_promotes_s062_warning_to_error :
+    StyleRuleId.s062.defaultSev = .warning ∧ StyleRuleId.s062.strictSev = .error := by
+  decide
+
+def fmtFitsWidth (col seg maxW : Nat) : Bool := decide (col + seg ≤ maxW)
+
+theorem fmt_fits_width_monotone (c1 c2 s1 s2 w1 w2 : Nat)
+    (hc : c1 ≤ c2) (hs : s1 ≤ s2) (hw : w1 ≤ w2)
+    (hfit : fmtFitsWidth c2 s2 w1 = true) :
+    fmtFitsWidth c1 s1 w2 = true := by
+  unfold fmtFitsWidth at hfit ⊢
+  simp only [decide_eq_true_eq] at hfit ⊢
+  omega
+
+theorem fmt_edit_three_disjoint_len_exact (docLen s1 e1 r1 s2 e2 r2 s3 e3 r3 : Nat)
+    (h1 : s1 ≤ e1) (hd12 : e1 ≤ s2) (h2 : s2 ≤ e2) (hd23 : e2 ≤ s3) (h3 : s3 ≤ e3) (hdoc : e3 ≤ docLen) :
+    let L := editAppliedLen (editAppliedLen (editAppliedLen docLen s1 e1 r1) s2 e2 r2) s3 e3 r3
+    L = docLen - (e1 - s1) - (e2 - s2) - (e3 - s3) + r1 + r2 + r3 ∧ r1 + r2 + r3 ≤ L := by
+  simp only [editAppliedLen]
+  omega
+
+def editsNonOverlapping (endA startB : Nat) : Bool := decide (endA ≤ startB)
+
+theorem fmt_edit_overlapping_rejected_negative (endA startB : Nat) (hov : startB < endA) :
+    editsNonOverlapping endA startB = false := by
+  unfold editsNonOverlapping
+  simp; omega
+
+def allEqNat (target : Nat) : List Nat → Bool
+  | []      => true
+  | x :: xs => (x == target) && allEqNat target xs
+
+def singleFileScopeOk (fids : List Nat) : Bool :=
+  match fids with
+  | []        => true
+  | f :: rest => allEqNat f rest
+
+theorem fmt_fix_engine_multifile_scope_rejected (f1 f2 : Nat) (hne : f1 ≠ f2) (rest : List Nat) :
+    singleFileScopeOk (f1 :: f2 :: rest) = false := by
+  unfold singleFileScopeOk allEqNat
+  simp only [beq_false_of_ne hne.symm, Bool.false_and]
+
+-- Axiom audits for Sections 10–13
+#print axioms kbc_fact_target_tag_roundtrip
+#print axioms kbc_fact_target_tag_le_1
+#print axioms kbc_fact_target_from_tag_invalid
+#print axioms kbc_proof_fact_kind_tag_roundtrip
+#print axioms kbc_proof_fact_kind_tag_injective
+#print axioms kbc_proof_fact_kind_from_tag_invalid
+#print axioms kbc_proof_fact_requires_mem_iff
+#print axioms kbc_proof_fact_never_authorizes_fma_or_reassoc
+#print axioms kbc_fact_evidence_tag_roundtrip
+#print axioms kbc_fact_evidence_from_tag_invalid
+#print axioms kbc_wire_type_tag_roundtrip
+#print axioms kbc_wire_type_from_tag_invalid
+#print axioms kbc_wire_type_classes_mutually_exclusive
+#print axioms kbc_wire_type_int_width_pos_iff_is_int
+#print axioms kbc_wire_type_atomic_cas_iff_kernel
+#print axioms kbc_mem_order_tag_roundtrip_and_invalid
+#print axioms kbc_reloc_kind_width_and_pcrel
+#print axioms kbc_v2_header_strictly_extends_v1
+#print axioms kbc_v1_rejects_any_has_facts_bit
+#print axioms kbc_v1_v2_reject_orphan_data_reloc_ext
+#print axioms kbc_v2_accepts_ext_meta_with_has_facts
+#print axioms kbc_fact_bounds_int_range_valid_iff_le
+#print axioms kbc_fact_bounds_int_range_rejects_reversed
+#print axioms kbc_fact_bounds_int_range_rejects_bad_bitwidth
+#print axioms kbc_fact_bounds_i8_i32_overflow_rejected
+#print axioms kbc_fact_bounds_i1_exact_domain
+#print axioms kbc_fact_bounds_nsw_finite_require_zero_payload
+#print axioms kbc_fact_bounds_disjoint_irreflexive
+#print axioms kbc_fact_bounds_disjoint_symmetric
+#print axioms kbc_fact_bounds_disjoint_rejects_negative_region
+#print axioms kbc_fact_bounds_ulp_exact_range
+#print axioms kbc_fact_bounds_unknown_kind_rejected
+#print axioms kbc_mem_fact_survival_exact_iff
+#print axioms kbc_mem_fact_same_region_always_invalidated
+#print axioms kbc_reader_advance_preserves_total
+#print axioms kbc_reader_rejects_truncated_read
+#print axioms kbc_reader_eof_rejects_trailing_garbage
+#print axioms kbc_fact_section_header_valid_iff
+#print axioms kbc_fact_sealed_tag_min_len
+#print axioms kbc_fact_sealed_digest_honest_verifies
+#print axioms kbc_fact_sealed_digest_tamper_rejected
+#print axioms kbc_fact_sealed_payload_mutation_rejected
+#print axioms kbc_module_min_bytes_monotone_and_ge_32
+#print axioms kbc_stack_slot_valid_align_divides_4096
+#print axioms target_caps_lowering_path_tag_bijection
+#print axioms target_caps_lowering_supported_iff
+#print axioms target_caps_cost_supported_iff_path_supported
+#print axioms target_caps_feature_flags_merge_comm_assoc_idem
+#print axioms target_caps_feature_flags_intersect_comm_assoc_idem
+#print axioms target_caps_feature_flags_zero_mask_fail_closed
+#print axioms target_caps_feature_flags_with_without_roundtrip
+#print axioms target_caps_tier_monotone
+#print axioms target_caps_tier_has_v128_iff_non_scalar
+#print axioms def296_x64_v1_lacks_all_three_bitmanip
+#print axioms def296_x64_v2_has_only_popcnt
+#print axioms def296_x64_v3_has_all_three_and_avx2_fma
+#print axioms def296_x64_tier_subset_chain
+#print axioms def296_toggle_bmi1_isolates_popcnt_lzcnt
+#print axioms def296_toggle_popcnt_isolates_bmi1_lzcnt
+#print axioms def296_toggle_lzcnt_isolates_popcnt_bmi1
+#print axioms def296_clz_ctz_requires_both_lzcnt_and_bmi1
+#print axioms def295_fp_contract_mode_tag_bijection
+#print axioms def295_fp_double_rounding_never_allowed
+#print axioms def295_finite_and_error_bound_forbid_contraction
+#print axioms def295_fma_dual_gate_unrelated_flags_never_enable
+#print axioms def295_fma_dual_gate_exact_iff
+#print axioms def295_intrin_fma_lowering_no_double_round
+#print axioms def304_linux_dlopen_flags_safe
+#print axioms def304_linux_dlopen_without_nodelete_rejected
+#print axioms def304_pinned_dso_cycles_constant_keys
+#print axioms def304_pinned_dso_never_exhausts_pthread_keys
+#print axioms def304_unpinned_dso_exhausts_pthread_keys_negative
+#print axioms def292_windows_pinned_preserves_fls_callback
+#print axioms def292_windows_unpinned_freelib_invalidates_fls_negative
+#print axioms libkova_close_clears_is_open
+#print axioms libkova_close_idempotent_state
+#print axioms libkova_close_at_most_once
+#print axioms libkova_null_handle_never_open_or_closed
+#print axioms libkova_post_close_api_fails_closed
+#print axioms libkova_abi_compatible_preorder_and_floor
+#print axioms kbc_target_matrix_bounds_and_elf32
+#print axioms kbc_target_arm32_aapcs_stack_and_eflags
+#print axioms kjit_meta_header_valid_iff_and_negatives
+#print axioms jit_osr_and_twc_cache_guards_sound
+#print axioms kir_stack_slot_align_divisible_and_bounded
+#print axioms kbc_is_terminator_op_exact_range
+#print axioms kbc_load_options_kbc_jit_raises_min_abi_floor
+#print axioms target_arch_ptr_and_stack_align_bounds
+#print axioms verifykit_axiom_allowlist_exact
+#print axioms verifykit_axiom_rejects_sorry_and_custom
+#print axioms verifykit_axiom_list_all_allowed_iff
+#print axioms verifykit_axiom_list_rejects_injected_bad_axiom
+#print axioms verifykit_axiom_list_append_iff
+#print axioms verifykit_forbidden_token_detected_anywhere
+#print axioms verifykit_allowed_axioms_disjoint_from_forbidden
+#print axioms verifykit_exact_set_refl_symm_trans
+#print axioms verifykit_exact_set_equal_length
+#print axioms verifykit_exact_set_rejects_duplicate
+#print axioms verifykit_exact_set_rejects_missing
+#print axioms verifykit_exact_set_rejects_surplus
+#print axioms verifykit_exact_set_rejects_suffix_spoof
+#print axioms verifykit_pin_whitespace_comment_invariant
+#print axioms verifykit_pin_single_token_tamper_detected
+#print axioms verifykit_pin_attr_removal_changes_tokens
+#print axioms verifykit_pin_modifier_removal_changes_tokens
+#print axioms verifykit_pin_report_ok_iff
+#print axioms verifykit_pin_report_drift_or_missing_or_surplus_fails
+#print axioms verifykit_sha256_hex_len_exact_64
+#print axioms verifykit_cert_rejects_static_fallback
+#print axioms verifykit_cert_requires_exact_counts_and_zero_failed
+#print axioms verifykit_receipt_has_evidence_iff
+#print axioms verifykit_receipt_zero_layers_no_evidence
+#print axioms verifykit_receipt_unknowns_not_clean
+#print axioms verifykit_receipt_boundaries_not_clean
+#print axioms verifykit_receipt_with_evidence_marks_executed
+#print axioms verifykit_z3_legacy_iff_lt_4_12
+#print axioms verifykit_z3_legacy_boundary_controls
+#print axioms verifykit_z3_at_least_refl
+#print axioms verifykit_z3_at_least_trans
+#print axioms verifykit_z3_at_least_antisym
+#print axioms verifykit_duration_saturating_add_ge_operands
+#print axioms verifykit_smt_outcome_cost_penalty_bounds
+#print axioms verifykit_slow_cause_severity_bounds_and_bijection
+#print axioms verifykit_watchdog_status_budget_iff
+#print axioms fmt_arch_dag_walk_strictly_decreases_rank
+#print axioms fmt_arch_dag_ranked_acyclic
+#print axioms fmt_arch_dag_ranked_no_self_loop
+#print axioms fmt_arch_dag_ranked_no_2_cycle
+#print axioms fmt_arch_dag_cycle_forbids_ranking
+#print axioms fmt_arch_dag_taut_kit_layering_sound
+#print axioms fmt_arch_dag_taut_kit_cycle_free
+#print axioms fmt_arch_dag_taut_kit_forbidden_edges_violate_rank
+#print axioms fmt_arch_dag_prefix_refl
+#print axioms fmt_arch_dag_prefix_trans
+#print axioms fmt_arch_dag_prefix_segment_boundary_negative
+#print axioms fmt_arch_dag_forbid_rules_monotone
+#print axioms fmt_s062_fires_exact_iff
+#print axioms fmt_s062_shrink_only_single_step
+#print axioms fmt_s062_shrink_only_monotone
+#print axioms fmt_s062_below_yellow_never_fires
+#print axioms fmt_s062_equal_or_shrinking_never_fires
+#print axioms fmt_s062_crossing_yellow_fires_negative
+#print axioms fmt_s062_growth_above_yellow_fires_negative
+#print axioms fmt_s062_test_file_and_disabled_exempt
+#print axioms fmt_arch_loc_and_s062_dual_guard
+#print axioms fmt_s060_exceeds_iff
+#print axioms fmt_s060_fn_span_loc_pos
+#print axioms fmt_s061_overflow_suffix_test_exempt
+#print axioms fmt_style_catalog_has_30_rules
+#print axioms fmt_style_strict_never_downgrades
+#print axioms fmt_style_always_error_rules_preserved
+#print axioms fmt_style_no_rule_is_help_severity
+#print axioms fmt_style_strict_severity_kernel_bounds
+#print axioms fmt_style_strict_promotes_s062_warning_to_error
+#print axioms fmt_fits_width_monotone
+#print axioms fmt_edit_three_disjoint_len_exact
+#print axioms fmt_edit_overlapping_rejected_negative
+#print axioms fmt_fix_engine_multifile_scope_rejected
+
+-- =========================================================================
+-- 14. `coro_kit` Cost-Witness Unclipped Verdict, 5-Field 32-Bit Header Packing,
+--     Partitioned vs Relaxed Bounds & Stack-Alignment Safety
+-- =========================================================================
+
+inductive CoroCostVerdictModel where
+  | optimalWithinZero
+  | provenImprovement
+  | boundedGap
+  | unknown
+  | contradiction
+  deriving DecidableEq
+
+def CoroCostVerdictModel.tag : CoroCostVerdictModel → Nat
+  | .optimalWithinZero => 0
+  | .provenImprovement => 1
+  | .boundedGap        => 2
+  | .unknown           => 3
+  | .contradiction     => 4
+
+def CoroCostVerdictModel.fromTag : Nat → Option CoroCostVerdictModel
+  | 0 => some .optimalWithinZero
+  | 1 => some .provenImprovement
+  | 2 => some .boundedGap
+  | 3 => some .unknown
+  | 4 => some .contradiction
+  | _ => none
+
+def coroCostVerdictDerive (lRaw uActual naive : Int) (isFallback isExactOpt : Bool) :
+    CoroCostVerdictModel :=
+  if 0 ≤ lRaw ∧ lRaw > uActual then .contradiction
+  else if isFallback || decide (lRaw < 0) then .unknown
+  else if lRaw = uActual ∧ isExactOpt = true then .optimalWithinZero
+  else if uActual < naive then .provenImprovement
+  else .boundedGap
+
+theorem coro_cost_verdict_tag_bijection (v : CoroCostVerdictModel) (n : Nat) (hn : n ≥ 5) :
+    CoroCostVerdictModel.fromTag v.tag = some v ∧ CoroCostVerdictModel.fromTag n = none := by
+  refine ⟨by cases v <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 | 3 | 4 => omega
+  | _ + 5 => rfl
+
+theorem coro_cost_verdict_no_clipping (lRaw uActual naive : Int) (fb ex : Bool)
+    (hnn : 0 ≤ lRaw) (hgt : uActual < lRaw) :
+    coroCostVerdictDerive lRaw uActual naive fb ex = .contradiction := by
+  unfold coroCostVerdictDerive
+  have hc : 0 ≤ lRaw ∧ lRaw > uActual := ⟨hnn, hgt⟩
+  simp [hc]
+
+theorem coro_cost_verdict_optimal_iff (lRaw uActual naive : Int) (fb ex : Bool) :
+    coroCostVerdictDerive lRaw uActual naive fb ex = .optimalWithinZero ↔
+      (fb = false ∧ 0 ≤ lRaw ∧ lRaw = uActual ∧ ex = true) := by
+  unfold coroCostVerdictDerive
+  by_cases h1 : 0 ≤ lRaw ∧ lRaw > uActual
+  · simp [h1]; omega
+  · by_cases h2 : lRaw < 0
+    · cases fb
+      · simp [h1, h2]; omega
+      · simp [h1, h2]
+    · cases fb <;> cases ex
+      · simp [h1, h2]; split <;> simp
+      · by_cases h3 : lRaw = uActual
+        · subst h3
+          have hnn : 0 ≤ lRaw := by omega
+          simp [hnn]
+        · simp [h1, h2, h3]; split <;> simp
+      · simp [h1, h2]
+      · simp [h1, h2]
+
+theorem coro_cost_verdict_fallback_unknown (lRaw uActual naive : Int) (ex : Bool)
+    (hle : lRaw ≤ uActual) :
+    coroCostVerdictDerive lRaw uActual naive true ex = .unknown := by
+  unfold coroCostVerdictDerive
+  have hnc : ¬ (0 ≤ lRaw ∧ lRaw > uActual) := by omega
+  simp [hnc]
+
+theorem coro_cost_verdict_negative_lraw_unknown (lRaw uActual naive : Int) (fb ex : Bool)
+    (hneg : lRaw < 0) :
+    coroCostVerdictDerive lRaw uActual naive fb ex = .unknown := by
+  unfold coroCostVerdictDerive
+  have hnc : ¬ (0 ≤ lRaw ∧ lRaw > uActual) := by omega
+  simp [hnc, hneg]
+
+theorem coro_cost_verdict_proven_improvement_iff (lRaw uActual naive : Int)
+    (hnn : 0 ≤ lRaw) (hle : lRaw ≤ uActual) (hne : lRaw ≠ uActual) :
+    (coroCostVerdictDerive lRaw uActual naive false false = .provenImprovement ↔ uActual < naive) ∧
+    (coroCostVerdictDerive lRaw uActual naive false false = .boundedGap ↔ naive ≤ uActual) := by
+  unfold coroCostVerdictDerive
+  have hnc : ¬ (0 ≤ lRaw ∧ lRaw > uActual) := by omega
+  have hnl : ¬ (lRaw < 0) := by omega
+  simp only [hnc, ↓reduceIte, Bool.false_or, hnl, decide_false, Bool.false_eq_true, and_false, hne]
+  split <;> simp <;> omega
+
+def coroClampingValid (l u n : Int) : Bool :=
+  decide (0 ≤ l ∧ l ≤ u ∧ u ≤ n)
+
+theorem coro_clamping_valid_iff_and_savings (l u n : Nat) (hpos : 0 < n) :
+    (coroClampingValid l u n = true ↔ l ≤ u ∧ u ≤ n) ∧
+    (coroClampingValid l u n = true → ((n - u) * 100) / n ≤ 100) := by
+  refine ⟨?_, fun _ => coro_savings_pct_bounds n u hpos⟩
+  unfold coroClampingValid
+  simp only [decide_eq_true_eq]
+  omega
+
+theorem coro_clamping_rejects_contradiction_negative (l u n : Int) (hgt : u < l) :
+    coroClampingValid l u n = false := by
+  unfold coroClampingValid
+  simp; omega
+
+theorem coro_clamping_rejects_worse_than_naive_negative (l u n : Int) (hgt : n < u) :
+    coroClampingValid l u n = false := by
+  unfold coroClampingValid
+  simp; omega
+
+/-- 32-bit `coro_pack_frame_header` model (`coro_kit/kernels.taut`):
+    bits 0..15: `stateId < 60`, bit 16: `isMvsPush`, bit 17: `isMovable`,
+    bit 18: `trySync`, bits 19..30: `ptrSlots < 4096`, bit 31: `0`. -/
+def coroPackFrameHeader (stateId isMvsPush isMovable trySync ptrSlots : Nat) : Nat :=
+  stateId + isMvsPush * 65536 + isMovable * 131072 + trySync * 262144 + ptrSlots * 524288
+
+theorem coro_pack_frame_header_roundtrip (st mvs mov sync ptrs : Nat)
+    (hst : st < 60) (hmvs : mvs ≤ 1) (hmov : mov ≤ 1) (hsync : sync ≤ 1) (hptrs : ptrs < 4096) :
+    let w := coroPackFrameHeader st mvs mov sync ptrs
+    w % 65536 = st ∧
+    (w / 65536) % 2 = mvs ∧
+    (w / 131072) % 2 = mov ∧
+    (w / 262144) % 2 = sync ∧
+    (w / 524288) % 4096 = ptrs ∧
+    w < 2147483648 := by
+  dsimp only [coroPackFrameHeader]
+  omega
+
+theorem coro_pack_frame_header_injective
+    (st1 mvs1 mov1 sync1 ptrs1 st2 mvs2 mov2 sync2 ptrs2 : Nat)
+    (hst1 : st1 < 60) (hmvs1 : mvs1 ≤ 1) (hmov1 : mov1 ≤ 1) (hsync1 : sync1 ≤ 1) (hptrs1 : ptrs1 < 4096)
+    (hst2 : st2 < 60) (hmvs2 : mvs2 ≤ 1) (hmov2 : mov2 ≤ 1) (hsync2 : sync2 ≤ 1) (hptrs2 : ptrs2 < 4096)
+    (heq : coroPackFrameHeader st1 mvs1 mov1 sync1 ptrs1 =
+           coroPackFrameHeader st2 mvs2 mov2 sync2 ptrs2) :
+    st1 = st2 ∧ mvs1 = mvs2 ∧ mov1 = mov2 ∧ sync1 = sync2 ∧ ptrs1 = ptrs2 := by
+  have r1 := coro_pack_frame_header_roundtrip st1 mvs1 mov1 sync1 ptrs1 hst1 hmvs1 hmov1 hsync1 hptrs1
+  have r2 := coro_pack_frame_header_roundtrip st2 mvs2 mov2 sync2 ptrs2 hst2 hmvs2 hmov2 hsync2 hptrs2
+  rw [heq] at r1
+  omega
+
+def coroPartitionedLB (hdr ptrLive nonptrLive frameAlign : Nat) : Nat :=
+  alignUp (alignUp (alignUp hdr 8 + ptrLive) 8 + nonptrLive) frameAlign
+
+def coroRelaxedLB (hdr totalLive frameAlign : Nat) : Nat :=
+  alignUp (alignUp hdr 8 + totalLive) frameAlign
+
+theorem coro_partitioned_lb_ge_relaxed_lb (hdr ptrLive nonptrLive frameAlign : Nat)
+    (ha : 0 < frameAlign) :
+    coroRelaxedLB hdr (ptrLive + nonptrLive) frameAlign ≤
+      coroPartitionedLB hdr ptrLive nonptrLive frameAlign := by
+  unfold coroRelaxedLB coroPartitionedLB
+  have hge := coro_align_up_ge (alignUp hdr 8 + ptrLive) 8
+  exact coro_align_up_monotone _ _ frameAlign ha (by omega)
+
+def coroPtrPrefixAdvance (cursor slotSize : Nat) : Nat :=
+  alignUp (cursor + slotSize) 8
+
+theorem coro_ptr_prefix_advance_strict_monotone_aligned (cursor slotSize : Nat)
+    (hsz : 1 ≤ slotSize) :
+    cursor < coroPtrPrefixAdvance cursor slotSize ∧
+    cursor + slotSize ≤ coroPtrPrefixAdvance cursor slotSize ∧
+    coroPtrPrefixAdvance cursor slotSize % 8 = 0 ∧
+    coroPtrPrefixAdvance cursor slotSize < cursor + slotSize + 8 := by
+  unfold coroPtrPrefixAdvance
+  have hge := coro_align_up_ge (cursor + slotSize) 8
+  have hdiv := coro_align_up_divisible (cursor + slotSize) 8 (by omega)
+  refine ⟨by omega, hge, hdiv, ?_⟩
+  unfold alignUp; dsimp only
+  split <;> omega
+
+theorem coro_nonptr_offset_after_ptrdata (ptrdata relOff : Nat) :
+    ptrdata ≤ ptrdata + relOff ∧ (ptrdata + relOff = ptrdata ↔ relOff = 0) := by
+  omega
+
+def coroIsPow2Align (a : Nat) : Bool :=
+  a == 1 || a == 2 || a == 4 || a == 8 || a == 16 || a == 32 || a == 64
+
+theorem coro_is_pow2_align_divides_64 (a : Nat) :
+    (coroIsPow2Align a = true → 0 < a ∧ a ≤ 64 ∧ 64 % a = 0) ∧
+    coroIsPow2Align 0 = false ∧
+    coroIsPow2Align 3 = false ∧
+    coroIsPow2Align 128 = false := by
+  refine ⟨?_, by decide, by decide, by decide⟩
+  intro h
+  unfold coroIsPow2Align at h
+  simp only [Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with (((((rfl | rfl) | rfl) | rfl) | rfl) | rfl) | rfl <;> decide
+
+def coroStateIdInBitmaskLimit (s : Nat) : Bool := decide (s < 60)
+
+theorem coro_state_bit_capacity_60 (s : Nat) :
+    (coroStateIdInBitmaskLimit s = true ↔ s < 60) ∧
+    (s < 60 → 0 < 2 ^ s ∧ 2 ^ s < 2 ^ 60) ∧
+    coroStateIdInBitmaskLimit 60 = false ∧
+    coroStateIdInBitmaskLimit 61 = false := by
+  refine ⟨by simp [coroStateIdInBitmaskLimit], ?_, by decide, by decide⟩
+  intro hs
+  exact ⟨Nat.two_pow_pos s, Nat.pow_lt_pow_right (by omega) hs⟩
+
+def coroResourceConservation (init rel rem : Int) : Bool :=
+  decide (0 ≤ init ∧ 0 ≤ rel ∧ 0 ≤ rem ∧ rel ≤ init ∧ rem ≤ init ∧ rel = init - rem)
+
+theorem coro_resource_conservation_iff_and_negatives (init rel rem : Int) :
+    (coroResourceConservation init rel rem = true ↔ 0 ≤ rel ∧ 0 ≤ rem ∧ rel + rem = init) ∧
+    coroResourceConservation 1 0 0 = false ∧
+    coroResourceConservation 1 2 0 = false ∧
+    coroResourceConservation 1 1 0 = true := by
+  refine ⟨?_, by decide, by decide, by decide⟩
+  unfold coroResourceConservation
+  simp; omega
+
+theorem coro_2d_pair_safe_symm (a b : PackedSlotModel) :
+    pairSafe2D a b ↔ pairSafe2D b a := by
+  unfold pairSafe2D byteDisjoint
+  rw [coro_disjoint_mask_symm]
+  constructor
+  · intro h; rcases h with (h1 | h2) | h3
+    · exact Or.inl (Or.inr h1)
+    · exact Or.inl (Or.inl h2)
+    · exact Or.inr h3
+  · intro h; rcases h with (h1 | h2) | h3
+    · exact Or.inl (Or.inr h1)
+    · exact Or.inl (Or.inl h2)
+    · exact Or.inr h3
+
+theorem coro_suspend_effect_lattice_order (x : Nat) (hx : x ≤ 2) :
+    suspendJoin 0 x = x ∧ suspendJoin 2 x = 2 := by
+  unfold suspendJoin
+  constructor <;> split <;> omega
+
+theorem coro_frame_align_preserves_8byte_alignment (x frameAlign : Nat)
+    (ha : frameAlign = 8 ∨ frameAlign = 16 ∨ frameAlign = 32 ∨ frameAlign = 64) :
+    alignUp x frameAlign % 8 = 0 := by
+  rcases ha with rfl | rfl | rfl | rfl
+  · exact coro_align_up_divisible x 8 (by omega)
+  · have h := coro_align_up_divisible x 16 (by omega); omega
+  · have h := coro_align_up_divisible x 32 (by omega); omega
+  · have h := coro_align_up_divisible x 64 (by omega); omega
+
+-- =========================================================================
+-- 15. `diag` Span Containment Lattice, UTF-8/UTF-16 Mapping & Severity/Label
+-- =========================================================================
+
+def spanContains (outer inner : SpanModel) : Prop :=
+  outer.lo ≤ inner.lo ∧ inner.hi ≤ outer.hi
+
+def spanLen (s : SpanModel) : Nat := s.hi - s.lo
+
+def spanIsEmpty (s : SpanModel) : Bool := s.lo == s.hi
+
+def spanPoint (p : Nat) : SpanModel := ⟨p, p, Nat.le_refl p⟩
+
+theorem diag_span_contains_refl (a : SpanModel) :
+    spanContains a a :=
+  ⟨Nat.le_refl _, Nat.le_refl _⟩
+
+theorem diag_span_contains_antisym (a b : SpanModel)
+    (h1 : spanContains a b) (h2 : spanContains b a) :
+    a = b := by
+  cases a with | mk alo ahi av =>
+  cases b with | mk blo bhi bv =>
+  unfold spanContains at h1 h2
+  dsimp only at h1 h2
+  have hlo : alo = blo := by omega
+  have hhi : ahi = bhi := by omega
+  subst hlo; subst hhi; rfl
+
+theorem diag_span_contains_trans (a b c : SpanModel)
+    (h1 : spanContains a b) (h2 : spanContains b c) :
+    spanContains a c := by
+  unfold spanContains at h1 h2 ⊢
+  omega
+
+theorem diag_span_merge_is_lub (a b c : SpanModel) :
+    (spanContains c a ∧ spanContains c b) ↔ spanContains c (spanMerge a b) := by
+  unfold spanContains spanMerge
+  dsimp only
+  omega
+
+theorem diag_span_merge_assoc (a b c : SpanModel) :
+    spanMerge (spanMerge a b) c = spanMerge a (spanMerge b c) := by
+  cases a; cases b; cases c
+  simp [spanMerge, Nat.min_assoc, Nat.max_assoc]
+
+theorem diag_span_len_merge_ge_operands (a b : SpanModel) :
+    spanLen a ≤ spanLen (spanMerge a b) ∧ spanLen b ≤ spanLen (spanMerge a b) := by
+  have ha := a.valid
+  have hb := b.valid
+  unfold spanLen spanMerge
+  dsimp only
+  omega
+
+theorem diag_span_point_len_zero_and_empty_iff (s : SpanModel) (p : Nat) :
+    spanLen (spanPoint p) = 0 ∧ (spanIsEmpty s = true ↔ spanLen s = 0) := by
+  have hv := s.valid
+  refine ⟨by simp [spanLen, spanPoint], ?_⟩
+  unfold spanIsEmpty spanLen
+  simp; omega
+
+theorem diag_span_merge_disjoint_includes_gap (a b : SpanModel) (hgap : a.hi < b.lo) :
+    spanLen (spanMerge a b) = spanLen a + (b.lo - a.hi) + spanLen b := by
+  have ha := a.valid
+  have hb := b.valid
+  unfold spanLen spanMerge
+  dsimp only
+  omega
+
+theorem diag_span_contains_negative_not_strictly_smaller (a b : SpanModel)
+    (h : a.lo < b.lo ∨ b.hi < a.hi) :
+    ¬ spanContains b a := by
+  unfold spanContains
+  omega
+
+def utf8SeqByteLen (b : Nat) : Nat :=
+  if 240 ≤ b ∧ b ≤ 247 then 4
+  else if 224 ≤ b ∧ b ≤ 239 then 3
+  else if 192 ≤ b ∧ b ≤ 223 then 2
+  else 1
+
+def utf8SeqUtf16Len (b : Nat) : Nat :=
+  if 240 ≤ b ∧ b ≤ 247 then 2 else 1
+
+theorem diag_utf8_seq_byte_len_bounds (b : Nat) :
+    1 ≤ utf8SeqByteLen b ∧ utf8SeqByteLen b ≤ 4 := by
+  unfold utf8SeqByteLen
+  repeat (first | split | omega)
+
+theorem diag_utf8_seq_utf16_len_bounds (b : Nat) :
+    1 ≤ utf8SeqUtf16Len b ∧ utf8SeqUtf16Len b ≤ 2 := by
+  unfold utf8SeqUtf16Len
+  split <;> omega
+
+theorem diag_utf8_utf16_le_byte_len (b : Nat) :
+    utf8SeqUtf16Len b ≤ utf8SeqByteLen b := by
+  unfold utf8SeqUtf16Len utf8SeqByteLen
+  repeat (first | split | omega)
+
+theorem diag_utf8_surrogate_pair_iff_4byte (b : Nat) :
+    utf8SeqUtf16Len b = 2 ↔ utf8SeqByteLen b = 4 := by
+  unfold utf8SeqUtf16Len utf8SeqByteLen
+  repeat (first | split | simp | omega)
+
+theorem diag_utf8_ascii_is_1_1 (b : Nat) (hascii : b < 128) :
+    utf8SeqByteLen b = 1 ∧ utf8SeqUtf16Len b = 1 := by
+  unfold utf8SeqByteLen utf8SeqUtf16Len
+  repeat (first | split | omega)
+
+def DiagSevModel.fromLspCode : Nat → Option DiagSevModel
+  | 1 => some .error | 2 => some .warning | 3 => some .note | 4 => some .help | _ => none
+
+inductive SarifLevelModel where
+  | sarifError | sarifWarning | sarifNote
+  deriving DecidableEq
+
+def DiagSevModel.sarifLevel : DiagSevModel → SarifLevelModel
+  | .error => .sarifError | .warning => .sarifWarning | .note | .help => .sarifNote
+
+theorem diag_severity_lsp_code_bijection (s : DiagSevModel) (n : Nat) (hn : n = 0 ∨ n ≥ 5) :
+    DiagSevModel.fromLspCode s.lspCode = some s ∧
+    1 ≤ s.lspCode ∧ s.lspCode ≤ 4 ∧
+    DiagSevModel.fromLspCode n = none := by
+  refine ⟨by cases s <;> rfl, by cases s <;> decide, by cases s <;> decide, ?_⟩
+  rcases hn with rfl | hge
+  · rfl
+  · match n with
+    | 0 | 1 | 2 | 3 | 4 => omega
+    | _ + 5 => rfl
+
+theorem diag_severity_sarif_level_total (s : DiagSevModel) :
+    (s.sarifLevel = .sarifError ↔ s = .error) ∧
+    (s.sarifLevel = .sarifWarning ↔ s = .warning) ∧
+    (s.sarifLevel = .sarifNote ↔ s = .note ∨ s = .help) := by
+  cases s <;> simp [DiagSevModel.sarifLevel]
+
+structure DiagLabelModel where
+  spanId  : Nat
+  primary : Bool
+  deriving DecidableEq
+
+def findPrimaryLabelAux : List DiagLabelModel → Option DiagLabelModel
+  | []      => none
+  | l :: ls => if l.primary then some l else findPrimaryLabelAux ls
+
+def diagPrimaryLabel (labels : List DiagLabelModel) : Option DiagLabelModel :=
+  match labels with
+  | []      => none
+  | l :: ls =>
+    match findPrimaryLabelAux (l :: ls) with
+    | some p => some p
+    | none   => some l
+
+theorem diag_primary_label_none_iff_empty (labels : List DiagLabelModel) :
+    diagPrimaryLabel labels = none ↔ labels = [] := by
+  cases labels with
+  | nil => simp [diagPrimaryLabel]
+  | cons hd tl =>
+    unfold diagPrimaryLabel
+    dsimp only
+    cases findPrimaryLabelAux (hd :: tl) <;> simp
+
+theorem diag_primary_label_prefers_primary_or_first (hd : DiagLabelModel) (tl : List DiagLabelModel) :
+    (hd.primary = true → diagPrimaryLabel (hd :: tl) = some hd) ∧
+    ∃ l, diagPrimaryLabel (hd :: tl) = some l ∧ l ∈ hd :: tl := by
+  have hmem : ∀ (xs : List DiagLabelModel) (p : DiagLabelModel),
+      findPrimaryLabelAux xs = some p → p ∈ xs := by
+    intro xs
+    induction xs with
+    | nil => intro p h; simp [findPrimaryLabelAux] at h
+    | cons x rest ih =>
+      intro p h
+      unfold findPrimaryLabelAux at h
+      cases hx : x.primary
+      · simp [hx] at h; exact List.mem_cons_of_mem x (ih p h)
+      · simp [hx] at h; subst h; exact List.mem_cons.mpr (Or.inl rfl)
+  refine ⟨?_, ?_⟩
+  · intro hp; simp [diagPrimaryLabel, findPrimaryLabelAux, hp]
+  · unfold diagPrimaryLabel
+    dsimp only
+    cases hf : findPrimaryLabelAux (hd :: tl) with
+    | none => exact ⟨hd, rfl, List.mem_cons.mpr (Or.inl rfl)⟩
+    | some p => exact ⟨p, rfl, hmem (hd :: tl) p hf⟩
+
+-- =========================================================================
+-- 16. `cli_kit` Flag Parser Determinism, `--` Barrier, Subcommand Dispatch &
+--     Fail-Closed Unknown Flag Rejection
+-- =========================================================================
+
+inductive CliFlagKindModel where
+  | boolFlag | valueFlag | repeatableFlag
+  deriving DecidableEq
+
+def CliFlagKindModel.tag : CliFlagKindModel → Nat
+  | .boolFlag => 0 | .valueFlag => 1 | .repeatableFlag => 2
+
+def CliFlagKindModel.fromTag : Nat → Option CliFlagKindModel
+  | 0 => some .boolFlag | 1 => some .valueFlag | 2 => some .repeatableFlag | _ => none
+
+def CliFlagKindModel.isBool : CliFlagKindModel → Bool
+  | .boolFlag => true | _ => false
+
+def CliFlagKindModel.isRepeatable : CliFlagKindModel → Bool
+  | .repeatableFlag => true | _ => false
+
+theorem cli_flag_kind_tag_bijection (k : CliFlagKindModel) (n : Nat) (hn : n ≥ 3) :
+    CliFlagKindModel.fromTag k.tag = some k ∧ CliFlagKindModel.fromTag n = none := by
+  refine ⟨by cases k <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 => omega
+  | _ + 3 => rfl
+
+theorem cli_flag_spec_bool_repeatable_disjoint (k : CliFlagKindModel) :
+    ¬ (k.isBool = true ∧ k.isRepeatable = true) := by
+  cases k <;> decide
+
+/-- Pure token & configuration model of `cli_kit/parser.taut::CliApp.parse`. -/
+inductive CliTokModel where
+  | dashDash
+  | helpFlag
+  | versionFlag
+  | longFlag (id : Nat)
+  | longFlagEq (id val : Nat)
+  | shortFlag (id : Nat)
+  | badMultiShort (id : Nat)
+  | word (id : Nat)
+  deriving DecidableEq
+
+structure CliCfgModel where
+  lookupLong  : Nat → Option CliFlagKindModel
+  lookupShort : Nat → Option CliFlagKindModel
+  hasCommands : Bool
+  isCommand   : Nat → Bool
+
+structure CliStateModel where
+  selectedCmd  : Option Nat
+  positionals  : List CliTokModel
+  helpReq      : Bool
+  versionReq   : Bool
+  afterDash    : Bool
+  pendingVal   : Bool
+  deriving DecidableEq
+
+def cliParseLoop (cfg : CliCfgModel) : List CliTokModel → CliStateModel → Option CliStateModel
+  | [], st =>
+    if st.pendingVal then
+      none
+    else if cfg.hasCommands && st.selectedCmd.isNone && !st.helpReq && !st.versionReq then
+      none
+    else
+      some st
+  | tok :: rest, st =>
+    if st.pendingVal then
+      cliParseLoop cfg rest { st with pendingVal := false }
+    else if st.afterDash then
+      cliParseLoop cfg rest { st with positionals := st.positionals ++ [tok] }
+    else
+      match tok with
+      | .dashDash =>
+        cliParseLoop cfg rest { st with afterDash := true }
+      | .helpFlag =>
+        cliParseLoop cfg rest { st with helpReq := true }
+      | .versionFlag =>
+        if st.selectedCmd.isNone then
+          cliParseLoop cfg rest { st with versionReq := true }
+        else
+          none
+      | .longFlag fid =>
+        match cfg.lookupLong fid with
+        | none => none
+        | some .boolFlag => cliParseLoop cfg rest st
+        | some .valueFlag | some .repeatableFlag =>
+          cliParseLoop cfg rest { st with pendingVal := true }
+      | .longFlagEq fid _ =>
+        match cfg.lookupLong fid with
+        | none => none
+        | some .boolFlag => none
+        | some .valueFlag | some .repeatableFlag => cliParseLoop cfg rest st
+      | .shortFlag sid =>
+        match cfg.lookupShort sid with
+        | none => none
+        | some .boolFlag => cliParseLoop cfg rest st
+        | some .valueFlag | some .repeatableFlag =>
+          cliParseLoop cfg rest { st with pendingVal := true }
+      | .badMultiShort _ => none
+      | .word wid =>
+        if cfg.hasCommands && st.selectedCmd.isNone then
+          if cfg.isCommand wid then
+            cliParseLoop cfg rest { st with selectedCmd := some wid }
+          else
+            none
+        else
+          cliParseLoop cfg rest { st with positionals := st.positionals ++ [tok] }
+
+def cliInitState : CliStateModel :=
+  { selectedCmd := none, positionals := [], helpReq := false, versionReq := false,
+    afterDash := false, pendingVal := false }
+
+def cliParse (cfg : CliCfgModel) (argv : List CliTokModel) : Option CliStateModel :=
+  cliParseLoop cfg argv cliInitState
+
+theorem cli_parse_deterministic (cfg : CliCfgModel) (a1 a2 : List CliTokModel) (h : a1 = a2) :
+    cliParse cfg a1 = cliParse cfg a2 := by
+  rw [h]
+
+theorem cli_parse_unknown_long_flag_fails_closed (cfg : CliCfgModel) (fid : Nat)
+    (rest : List CliTokModel) (hunk : cfg.lookupLong fid = none) :
+    cliParse cfg (.longFlag fid :: rest) = none := by
+  unfold cliParse cliParseLoop
+  simp [cliInitState, hunk]
+
+theorem cli_parse_unknown_short_flag_fails_closed (cfg : CliCfgModel) (sid : Nat)
+    (rest : List CliTokModel) (hunk : cfg.lookupShort sid = none) :
+    cliParse cfg (.shortFlag sid :: rest) = none := by
+  unfold cliParse cliParseLoop
+  simp [cliInitState, hunk]
+
+theorem cli_parse_multi_char_short_flag_fails_closed (cfg : CliCfgModel) (id : Nat)
+    (rest : List CliTokModel) :
+    cliParse cfg (.badMultiShort id :: rest) = none := by
+  simp [cliParse, cliParseLoop, cliInitState]
+
+theorem cli_parse_bool_flag_rejects_inline_value (cfg : CliCfgModel) (fid val : Nat)
+    (rest : List CliTokModel) (hbool : cfg.lookupLong fid = some .boolFlag) :
+    cliParse cfg (.longFlagEq fid val :: rest) = none := by
+  simp [cliParse, cliParseLoop, cliInitState, hbool]
+
+theorem cli_parse_value_flag_missing_arg_fails_closed (cfg : CliCfgModel) (fid : Nat)
+    (hval : cfg.lookupLong fid = some .valueFlag) :
+    cliParse cfg [.longFlag fid] = none := by
+  simp [cliParse, cliParseLoop, cliInitState, hval]
+
+theorem cli_parse_dashdash_treats_all_following_as_positionals
+    (cfg : CliCfgModel) (tail : List CliTokModel) (hnocmd : cfg.hasCommands = false) :
+    cliParse cfg (.dashDash :: tail) =
+      some { cliInitState with positionals := tail, afterDash := true } := by
+  have hloop : ∀ (xs : List CliTokModel) (st : CliStateModel),
+      st.afterDash = true → st.pendingVal = false →
+      cliParseLoop cfg xs st = some { st with positionals := st.positionals ++ xs } := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro st _ hp
+      cases st with | mk sc ps hr vr ad pv =>
+      simp only at hp
+      subst hp
+      simp [cliParseLoop, hnocmd]
+    | cons t ts ih =>
+      intro st ha hp
+      cases st with | mk sc ps hr vr ad pv =>
+      simp only at ha hp
+      subst ha
+      subst hp
+      unfold cliParseLoop
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [ih ⟨sc, ps ++ [t], hr, vr, true, false⟩ rfl rfl]
+      simp [List.append_assoc]
+  have hstep : cliParse cfg (.dashDash :: tail) =
+      cliParseLoop cfg tail { cliInitState with afterDash := true } := rfl
+  rw [hstep, hloop tail { cliInitState with afterDash := true } rfl rfl]
+  simp [cliInitState]
+
+theorem cli_parse_dashdash_preserves_exact_count
+    (cfg : CliCfgModel) (tail : List CliTokModel) (hnocmd : cfg.hasCommands = false) :
+    ∃ st, cliParse cfg (.dashDash :: tail) = some st ∧ st.positionals.length = tail.length := by
+  rw [cli_parse_dashdash_treats_all_following_as_positionals cfg tail hnocmd]
+  exact ⟨_, rfl, rfl⟩
+
+theorem cli_parse_help_flag_sets_help_requested (cfg : CliCfgModel) :
+    cliParse cfg [.helpFlag] = some { cliInitState with helpReq := true } := by
+  simp [cliParse, cliParseLoop, cliInitState]
+
+theorem cli_parse_version_flag_sets_version_requested (cfg : CliCfgModel) :
+    cliParse cfg [.versionFlag] = some { cliInitState with versionReq := true } := by
+  simp [cliParse, cliParseLoop, cliInitState]
+
+theorem cli_parse_missing_required_subcommand_fails_closed (cfg : CliCfgModel)
+    (hcmd : cfg.hasCommands = true) :
+    cliParse cfg [] = none := by
+  simp [cliParse, cliParseLoop, cliInitState, hcmd]
+
+theorem cli_parse_unknown_subcommand_fails_closed (cfg : CliCfgModel) (wid : Nat)
+    (rest : List CliTokModel) (hcmd : cfg.hasCommands = true) (hunk : cfg.isCommand wid = false) :
+    cliParse cfg (.word wid :: rest) = none := by
+  simp [cliParse, cliParseLoop, cliInitState, hcmd, hunk]
+
+def cliRecordFlagVal (isRepeatable : Bool) (cur : List Nat) (v : Nat) : List Nat :=
+  if isRepeatable then cur ++ [v] else [v]
+
+theorem cli_parse_single_value_keeps_last (cur : List Nat) (v1 v2 : Nat) :
+    cliRecordFlagVal false (cliRecordFlagVal false cur v1) v2 = [v2] ∧
+    (cliRecordFlagVal false (cliRecordFlagVal false cur v1) v2).length = 1 := by
+  simp [cliRecordFlagVal]
+
+theorem cli_parse_repeatable_value_appends_all (cur : List Nat) (v1 v2 : Nat) :
+    cliRecordFlagVal true (cliRecordFlagVal true cur v1) v2 = cur ++ [v1, v2] ∧
+    (cliRecordFlagVal true (cliRecordFlagVal true cur v1) v2).length = cur.length + 2 := by
+  simp [cliRecordFlagVal, List.append_assoc]
+
+def cliApplyDefault (current : Option Nat) (defVal : Nat) : Nat :=
+  match current with
+  | some v => v
+  | none   => defVal
+
+theorem cli_parse_default_applied_iff_unset (v defVal : Nat) :
+    cliApplyDefault none defVal = defVal ∧ cliApplyDefault (some v) defVal = v := by
+  exact ⟨rfl, rfl⟩
+
+def cliPositionalAt {α : Type} (xs : List α) (idx : Nat) : Option α :=
+  xs[idx]?
+
+theorem cli_parse_positional_index_bounds {α : Type} (xs : List α) (idx : Nat) (v : α) :
+    (cliPositionalAt xs idx = some v → idx < xs.length) ∧
+    (xs.length ≤ idx → cliPositionalAt xs idx = none) := by
+  unfold cliPositionalAt
+  refine ⟨?_, ?_⟩
+  · intro h
+    by_cases hlt : idx < xs.length
+    · exact hlt
+    · have hge : xs.length ≤ idx := by omega
+      rw [List.getElem?_eq_none hge] at h
+      cases h
+  · intro hge
+    exact List.getElem?_eq_none hge
+
+-- =========================================================================
+-- 17. `testkit` Diff-Line Locator, Runner Accounting, DocTest Fence &
+--     Compile-Fail Attribution Soundness
+-- =========================================================================
+
+def firstDiffLineAux {α : Type} [DecidableEq α] (lineNo : Nat) : List α → List α → Option Nat
+  | [], []           => none
+  | _ :: _, []       => some lineNo
+  | [], _ :: _       => some lineNo
+  | x :: xs, y :: ys =>
+    if x = y then firstDiffLineAux (lineNo + 1) xs ys else some lineNo
+
+def firstDiffLine {α : Type} [DecidableEq α] (xs ys : List α) : Option Nat :=
+  firstDiffLineAux 1 xs ys
+
+theorem testkit_first_diff_line_none_iff_eq {α : Type} [DecidableEq α] (xs ys : List α) :
+    firstDiffLine xs ys = none ↔ xs = ys := by
+  have hgen : ∀ (k : Nat) (a b : List α), firstDiffLineAux k a b = none ↔ a = b := by
+    intro k a
+    induction a generalizing k with
+    | nil =>
+      intro b
+      cases b <;> simp [firstDiffLineAux]
+    | cons ah at_ ih =>
+      intro b
+      cases b with
+      | nil => simp [firstDiffLineAux]
+      | cons bh bt =>
+        unfold firstDiffLineAux
+        by_cases heq : ah = bh
+        · subst heq; simp [ih (k + 1) bt]
+        · simp [heq]
+  exact hgen 1 xs ys
+
+theorem testkit_first_diff_line_symm {α : Type} [DecidableEq α] (xs ys : List α) :
+    firstDiffLine xs ys = firstDiffLine ys xs := by
+  have hgen : ∀ (k : Nat) (a b : List α), firstDiffLineAux k a b = firstDiffLineAux k b a := by
+    intro k a
+    induction a generalizing k with
+    | nil =>
+      intro b
+      cases b <;> rfl
+    | cons ah at_ ih =>
+      intro b
+      cases b with
+      | nil => rfl
+      | cons bh bt =>
+        unfold firstDiffLineAux
+        by_cases heq : ah = bh
+        · subst heq; simp [ih (k + 1) bt]
+        · have hne : bh ≠ ah := Ne.symm heq
+          simp [heq, hne]
+  exact hgen 1 xs ys
+
+theorem testkit_first_diff_line_pos_and_bounded {α : Type} [DecidableEq α]
+    (xs ys : List α) (k : Nat) (h : firstDiffLine xs ys = some k) :
+    1 ≤ k ∧ k ≤ max xs.length ys.length := by
+  have hgen : ∀ (start : Nat) (a b : List α) (res : Nat),
+      firstDiffLineAux start a b = some res →
+      start ≤ res ∧ res < start + max a.length b.length := by
+    intro start a
+    induction a generalizing start with
+    | nil =>
+      intro b res hr
+      cases b with
+      | nil => simp [firstDiffLineAux] at hr
+      | cons _ tl =>
+        simp [firstDiffLineAux] at hr
+        subst hr
+        simp only [List.length_nil, List.length_cons, Nat.max_def]
+        split <;> omega
+    | cons ah at_ ih =>
+      intro b res hr
+      cases b with
+      | nil =>
+        simp [firstDiffLineAux] at hr
+        subst hr
+        simp only [List.length_nil, List.length_cons, Nat.max_def]
+        split <;> omega
+      | cons bh bt =>
+        unfold firstDiffLineAux at hr
+        by_cases heq : ah = bh
+        · simp [heq] at hr
+          have hsub := ih (start + 1) bt res hr
+          simp only [List.length_cons, Nat.max_def] at hsub ⊢
+          split at hsub <;> split <;> omega
+        · simp [heq] at hr
+          subst hr
+          simp only [List.length_cons, Nat.max_def]
+          split <;> omega
+  have hb := hgen 1 xs ys k h
+  omega
+
+theorem testkit_first_diff_line_prefix_shift {α : Type} [DecidableEq α]
+    (p xs ys : List α) (k : Nat) (h : firstDiffLine xs ys = some k) :
+    firstDiffLine (p ++ xs) (p ++ ys) = some (p.length + k) := by
+  have hshift : ∀ (d start : Nat) (a b : List α),
+      firstDiffLineAux (start + d) a b = (firstDiffLineAux start a b).map (· + d) := by
+    intro d start a
+    induction a generalizing start with
+    | nil =>
+      intro b
+      cases b <;> simp [firstDiffLineAux]
+    | cons ah at_ ih =>
+      intro b
+      cases b with
+      | nil => simp [firstDiffLineAux]
+      | cons bh bt =>
+        unfold firstDiffLineAux
+        by_cases heq : ah = bh
+        · simp only [heq, ↓reduceIte]
+          have h1 : start + d + 1 = (start + 1) + d := by omega
+          rw [h1, ih (start + 1) bt]
+        · simp [heq]
+  have hpref : ∀ (pref : List α) (start : Nat),
+      firstDiffLineAux start (pref ++ xs) (pref ++ ys) =
+        firstDiffLineAux (start + pref.length) xs ys := by
+    intro pref
+    induction pref with
+    | nil => intro start; simp
+    | cons ph pt ih =>
+      intro start
+      simp only [List.cons_append, firstDiffLineAux, ↓reduceIte, List.length_cons]
+      rw [ih (start + 1)]
+      have h1 : start + 1 + pt.length = start + (pt.length + 1) := by omega
+      rw [h1]
+  unfold firstDiffLine at h ⊢
+  rw [hpref p 1, hshift p.length 1 xs ys, h]
+  simp only [Option.map_some]
+  congr 1; omega
+
+theorem testkit_first_diff_line_head_mismatch_is_1 {α : Type} [DecidableEq α]
+    (x y : α) (xs ys : List α) (hne : x ≠ y) :
+    firstDiffLine (x :: xs) (y :: ys) = some 1 := by
+  simp [firstDiffLine, firstDiffLineAux, hne]
+
+theorem testkit_first_diff_line_length_mismatch_detected {α : Type} [DecidableEq α]
+    (xs ys : List α) (hne : xs.length ≠ ys.length) :
+    firstDiffLine xs ys ≠ none := by
+  intro h
+  have heq := (testkit_first_diff_line_none_iff_eq xs ys).mp h
+  subst heq
+  exact hne rfl
+
+inductive TestOutcomeModel where
+  | pass | fail | skip
+  deriving DecidableEq
+
+def TestOutcomeModel.isPass : TestOutcomeModel → Bool
+  | .pass => true | _ => false
+
+def TestOutcomeModel.isFail : TestOutcomeModel → Bool
+  | .fail => true | _ => false
+
+theorem testkit_outcome_pass_fail_mutually_exclusive (o : TestOutcomeModel) :
+    ¬ (o.isPass = true ∧ o.isFail = true) ∧
+    (TestOutcomeModel.skip.isPass = false ∧ TestOutcomeModel.skip.isFail = false) := by
+  exact ⟨by cases o <;> decide, ⟨rfl, rfl⟩⟩
+
+def countPass : List TestOutcomeModel → Nat
+  | [] => 0 | .pass :: tl => 1 + countPass tl | _ :: tl => countPass tl
+
+def countFail : List TestOutcomeModel → Nat
+  | [] => 0 | .fail :: tl => 1 + countFail tl | _ :: tl => countFail tl
+
+def countSkip : List TestOutcomeModel → Nat
+  | [] => 0 | .skip :: tl => 1 + countSkip tl | _ :: tl => countSkip tl
+
+theorem testkit_runner_counts_conserved (rs : List TestOutcomeModel) :
+    countPass rs + countFail rs + countSkip rs = rs.length := by
+  induction rs with
+  | nil => rfl
+  | cons hd tl ih =>
+    cases hd <;> simp only [countPass, countFail, countSkip, List.length_cons] <;> omega
+
+theorem testkit_runner_all_pass_iff_zero_fail_and_skip (rs : List TestOutcomeModel) :
+    countPass rs = rs.length ↔ (countFail rs = 0 ∧ countSkip rs = 0) := by
+  have h := testkit_runner_counts_conserved rs
+  omega
+
+inductive DocTestModeModel where
+  | run | noRun | compileFail | ignore
+  deriving DecidableEq
+
+def DocTestModeModel.tag : DocTestModeModel → Nat
+  | .run => 0 | .noRun => 1 | .compileFail => 2 | .ignore => 3
+
+def DocTestModeModel.fromTag : Nat → Option DocTestModeModel
+  | 0 => some .run | 1 => some .noRun | 2 => some .compileFail | 3 => some .ignore | _ => none
+
+theorem testkit_doctest_mode_tag_bijection (m : DocTestModeModel) (n : Nat) (hn : n ≥ 4) :
+    DocTestModeModel.fromTag m.tag = some m ∧ DocTestModeModel.fromTag n = none := by
+  refine ⟨by cases m <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 | 3 => omega
+  | _ + 4 => rfl
+
+def parseDocTestFence (isTaut hasIgnore hasCompileFail hasNoRun : Bool) : Option DocTestModeModel :=
+  if !isTaut then none
+  else if hasIgnore then some .ignore
+  else if hasCompileFail then some .compileFail
+  else if hasNoRun then some .noRun
+  else some .run
+
+theorem testkit_doctest_fence_non_taut_rejected (ig cf nr : Bool) :
+    parseDocTestFence false ig cf nr = none := by
+  rfl
+
+theorem testkit_doctest_fence_precedence (cf nr : Bool) :
+    parseDocTestFence true true cf nr = some .ignore ∧
+    parseDocTestFence true false true nr = some .compileFail ∧
+    parseDocTestFence true false false true = some .noRun ∧
+    parseDocTestFence true false false false = some .run := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+def isValidCompileFailModel
+    (exitCode : Int) (tmpNonEmpty hasIoError hasAttributedDiag : Bool) : Bool :=
+  (exitCode != 0) && (exitCode != 127) && tmpNonEmpty && !hasIoError && hasAttributedDiag
+
+theorem testkit_compile_fail_rejects_zero_exit (tmp io diag : Bool) :
+    isValidCompileFailModel 0 tmp io diag = false := by
+  rfl
+
+theorem testkit_compile_fail_rejects_127_missing_bin (tmp io diag : Bool) :
+    isValidCompileFailModel 127 tmp io diag = false := by
+  rfl
+
+theorem testkit_compile_fail_rejects_infra_io_errors (ec : Int) (tmp diag : Bool) :
+    isValidCompileFailModel ec tmp true diag = false := by
+  simp [isValidCompileFailModel]
+
+theorem testkit_compile_fail_requires_attributed_diag
+    (ec : Int) (tmp io diag : Bool) :
+    (isValidCompileFailModel ec tmp io diag = true ↔
+      ec ≠ 0 ∧ ec ≠ 127 ∧ tmp = true ∧ io = false ∧ diag = true) ∧
+    isValidCompileFailModel ec tmp io false = false := by
+  unfold isValidCompileFailModel
+  cases tmp <;> cases io <;> cases diag <;> simp
+
+-- Axiom audits for Sections 14–17
+#print axioms coro_cost_verdict_tag_bijection
+#print axioms coro_cost_verdict_no_clipping
+#print axioms coro_cost_verdict_optimal_iff
+#print axioms coro_cost_verdict_fallback_unknown
+#print axioms coro_cost_verdict_negative_lraw_unknown
+#print axioms coro_cost_verdict_proven_improvement_iff
+#print axioms coro_clamping_valid_iff_and_savings
+#print axioms coro_clamping_rejects_contradiction_negative
+#print axioms coro_clamping_rejects_worse_than_naive_negative
+#print axioms coro_pack_frame_header_roundtrip
+#print axioms coro_pack_frame_header_injective
+#print axioms coro_partitioned_lb_ge_relaxed_lb
+#print axioms coro_ptr_prefix_advance_strict_monotone_aligned
+#print axioms coro_nonptr_offset_after_ptrdata
+#print axioms coro_is_pow2_align_divides_64
+#print axioms coro_state_bit_capacity_60
+#print axioms coro_resource_conservation_iff_and_negatives
+#print axioms coro_2d_pair_safe_symm
+#print axioms coro_suspend_effect_lattice_order
+#print axioms coro_frame_align_preserves_8byte_alignment
+#print axioms diag_span_contains_refl
+#print axioms diag_span_contains_antisym
+#print axioms diag_span_contains_trans
+#print axioms diag_span_merge_is_lub
+#print axioms diag_span_merge_assoc
+#print axioms diag_span_len_merge_ge_operands
+#print axioms diag_span_point_len_zero_and_empty_iff
+#print axioms diag_span_merge_disjoint_includes_gap
+#print axioms diag_span_contains_negative_not_strictly_smaller
+#print axioms diag_utf8_seq_byte_len_bounds
+#print axioms diag_utf8_seq_utf16_len_bounds
+#print axioms diag_utf8_utf16_le_byte_len
+#print axioms diag_utf8_surrogate_pair_iff_4byte
+#print axioms diag_utf8_ascii_is_1_1
+#print axioms diag_severity_lsp_code_bijection
+#print axioms diag_severity_sarif_level_total
+#print axioms diag_primary_label_none_iff_empty
+#print axioms diag_primary_label_prefers_primary_or_first
+#print axioms cli_flag_kind_tag_bijection
+#print axioms cli_flag_spec_bool_repeatable_disjoint
+#print axioms cli_parse_deterministic
+#print axioms cli_parse_unknown_long_flag_fails_closed
+#print axioms cli_parse_unknown_short_flag_fails_closed
+#print axioms cli_parse_multi_char_short_flag_fails_closed
+#print axioms cli_parse_bool_flag_rejects_inline_value
+#print axioms cli_parse_value_flag_missing_arg_fails_closed
+#print axioms cli_parse_dashdash_treats_all_following_as_positionals
+#print axioms cli_parse_dashdash_preserves_exact_count
+#print axioms cli_parse_help_flag_sets_help_requested
+#print axioms cli_parse_version_flag_sets_version_requested
+#print axioms cli_parse_missing_required_subcommand_fails_closed
+#print axioms cli_parse_unknown_subcommand_fails_closed
+#print axioms cli_parse_single_value_keeps_last
+#print axioms cli_parse_repeatable_value_appends_all
+#print axioms cli_parse_default_applied_iff_unset
+#print axioms cli_parse_positional_index_bounds
+#print axioms testkit_first_diff_line_none_iff_eq
+#print axioms testkit_first_diff_line_symm
+#print axioms testkit_first_diff_line_pos_and_bounded
+#print axioms testkit_first_diff_line_prefix_shift
+#print axioms testkit_first_diff_line_head_mismatch_is_1
+#print axioms testkit_first_diff_line_length_mismatch_detected
+#print axioms testkit_outcome_pass_fail_mutually_exclusive
+#print axioms testkit_runner_counts_conserved
+#print axioms testkit_runner_all_pass_iff_zero_fail_and_skip
+#print axioms testkit_doctest_mode_tag_bijection
+#print axioms testkit_doctest_fence_non_taut_rejected
+#print axioms testkit_doctest_fence_precedence
+#print axioms testkit_compile_fail_rejects_zero_exit
+#print axioms testkit_compile_fail_rejects_127_missing_bin
+#print axioms testkit_compile_fail_rejects_infra_io_errors
+#print axioms testkit_compile_fail_requires_attributed_diag
+
 end TautKitMetatheory

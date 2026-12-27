@@ -59,7 +59,9 @@ impl FlagSpec {
         }
     }
 
-    pub pure fn with_default(self, val Text) FlagSpec {
+    pub pure fn with_default(self, val Text) FlagSpec
+        ensures result.has_default
+    {
         FlagSpec {
             long_name = self.long_name,
             short_name = self.short_name,
@@ -71,12 +73,16 @@ impl FlagSpec {
         }
     }
 
-    pub pure fn is_bool(self) Bool {
-        self.kind.match(.Bool)
+    pub pure fn is_bool(self) Bool
+        ensures result == (self.kind == FlagKind.Bool)
+    {
+        self.kind == FlagKind.Bool
     }
 
-    pub pure fn is_repeatable(self) Bool {
-        self.kind.match(.Repeatable)
+    pub pure fn is_repeatable(self) Bool
+        ensures result == (self.kind == FlagKind.Repeatable)
+    {
+        self.kind == FlagKind.Repeatable
     }
 
     pub pure fn format_usage(self) Text {

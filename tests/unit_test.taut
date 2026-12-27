@@ -2720,3 +2720,134 @@ fn test_def304_libkova_linux_rtld_nodelete_repeated_load_close() {
         i += 1
     }
 }
+
+@test
+fn test_formal_hardening_kernels_and_negative_controls() {
+    // 1. `kova_sdk` DEF-304 / DEF-292 / KBC v2 / TargetCaps `@verify.checkfree` kernels + negative controls
+    assert kova_sdk.libkova_linux_dlopen_flags_safe(4098)
+    assert kova_sdk.libkova_linux_dlopen_flags_safe(kova_sdk.LINUX_DLOPEN_RTLD_NOW_NODELETE)
+    assert !kova_sdk.libkova_linux_dlopen_flags_safe(2) // RTLD_NOW without RTLD_NODELETE rejected!
+    assert !kova_sdk.libkova_linux_dlopen_flags_safe(4096) // RTLD_NODELETE without RTLD_NOW rejected!
+    assert !kova_sdk.libkova_linux_dlopen_flags_safe(0)
+
+    assert kova_sdk.libkova_close_should_dlclose(true, 1) // non-null + atomic swap 1->0
+    assert !kova_sdk.libkova_close_should_dlclose(true, 0) // Idempotent close (already closed)!
+    assert !kova_sdk.libkova_close_should_dlclose(false, 1) // Null handle never closes!
+    assert !kova_sdk.libkova_close_should_dlclose(false, 0)
+
+    assert !kova_sdk.kbc_fact_digest_tag_len_valid(81) // 16 + 64 + 1 + 0 = 81 (missing origin) rejected!
+    assert kova_sdk.kbc_fact_digest_tag_len_valid(82) // 16 + 64 + 1 + 1 = 82 minimum valid!
+    assert kova_sdk.kbc_fact_digest_tag_len_valid(96)
+
+    assert kova_sdk.kbc_reader_can_advance(0, 16, 32)
+    assert kova_sdk.kbc_reader_can_advance(16, 16, 32)
+    assert !kova_sdk.kbc_reader_can_advance(17, 16, 32) // Truncation rejected!
+
+    assert kova_sdk.target_caps_tier_for_width(0) == 0
+    assert kova_sdk.target_caps_tier_for_width(8) == 0
+    assert kova_sdk.target_caps_tier_for_width(16) == 1
+    assert kova_sdk.target_caps_tier_for_width(32) == 2
+    assert kova_sdk.target_caps_tier_for_width(64) == 2
+
+    // DEF-295 4-way FpContractMode separation
+    assert !kova_sdk.target_caps_fp_mode_allows_contract(0, true) // StrictSingleRoundingFma
+    assert kova_sdk.target_caps_fp_mode_allows_contract(1, true) // ContractAllowed + HW FMA
+    assert !kova_sdk.target_caps_fp_mode_allows_contract(1, false) // ContractAllowed without HW FMA
+    assert !kova_sdk.target_caps_fp_mode_allows_contract(2, true) // FiniteOnly NEVER contracts
+    assert !kova_sdk.target_caps_fp_mode_allows_contract(3, true) // ErrorBound NEVER contracts
+
+    // 2. `fmt_lint` S062 / S060 / arch_dag / strict severity `@verify.checkfree` kernels + negative controls
+    assert !fmt_lint.fmt_s062_ratchet_fires(false, 1200, 1299, 1300)
+    assert fmt_lint.fmt_s062_ratchet_fires(false, 1290, 1300, 1300) // Crossing yellow line fires!
+    assert fmt_lint.fmt_s062_ratchet_fires(false, 1320, 1321, 1300) // Growth above yellow line fires!
+    assert !fmt_lint.fmt_s062_ratchet_fires(false, 1320, 1320, 1300) // Unchanged OK
+    assert !fmt_lint.fmt_s062_ratchet_fires(false, 1320, 1310, 1300) // Shrinking OK
+    assert !fmt_lint.fmt_s062_ratchet_fires(true, 1400, 1500, 1300) // Test files exempt
+    assert !fmt_lint.fmt_s062_ratchet_fires(false, 1400, 1500, 0) // Disabled when threshold == 0
+
+    assert !fmt_lint.fmt_s060_fn_loc_exceeds(false, 150, 150)
+    assert fmt_lint.fmt_s060_fn_loc_exceeds(false, 151, 150)
+    assert !fmt_lint.fmt_s060_fn_loc_exceeds(true, 999, 150) // Test files exempt
+    assert !fmt_lint.fmt_s060_fn_loc_exceeds(false, 999, 0) // Disabled when cap == 0
+
+    assert fmt_lint.fmt_arch_dag_edge_strictly_ranked(3, 1)
+    assert !fmt_lint.fmt_arch_dag_edge_strictly_ranked(2, 2) // Self-loop rejected
+    assert !fmt_lint.fmt_arch_dag_edge_strictly_ranked(1, 3) // Upward edge rejected
+
+    assert fmt_lint.fmt_style_strict_severity(1, true, false) == 1
+    assert fmt_lint.fmt_style_strict_severity(2, true, false) == 2
+    assert fmt_lint.fmt_style_strict_severity(2, true, true) == 1 // Warning promoted to Error in strict mode
+    assert fmt_lint.fmt_style_strict_severity(3, false, true) == 3 // Non-promoted rule unchanged
+
+    // 3. `verifykit` axiom allowlist / Z3 legacy / Lean solver `@verify.checkfree` kernels + negative controls
+    assert verifykit.verifykit_axiom_tag_allowed(0) // propext
+    assert verifykit.verifykit_axiom_tag_allowed(1) // Classical.choice
+    assert verifykit.verifykit_axiom_tag_allowed(2) // Quot.sound
+    assert !verifykit.verifykit_axiom_tag_allowed(3) // sorryAx / custom rejected!
+    assert !verifykit.verifykit_axiom_tag_allowed(99)
+
+    assert verifykit.verifykit_z3_is_legacy_slow(4, 8)
+    assert verifykit.verifykit_z3_is_legacy_slow(4, 11)
+    assert !verifykit.verifykit_z3_is_legacy_slow(4, 12)
+    assert !verifykit.verifykit_z3_is_legacy_slow(5, 0)
+
+    assert verifykit.verifykit_lean_solver_is_kernel(true, 0)
+    assert !verifykit.verifykit_lean_solver_is_kernel(false, 0) // Static fallback rejected!
+    assert !verifykit.verifykit_lean_solver_is_kernel(true, 1) // Failed obligation rejected!
+
+    // 4. `coro_kit` state bitmask limit & unclipped cost verdict `@verify.checkfree` kernels
+    assert coro_kit.coro_state_id_in_bitmask_limit(0)
+    assert coro_kit.coro_state_id_in_bitmask_limit(59)
+    assert !coro_kit.coro_state_id_in_bitmask_limit(60)
+    assert coro_kit.coro_cost_verdict_tag(24, 16, 32, false, true) == 4 // Contradiction (l_raw > u_actual, never clipped!)
+    assert coro_kit.coro_cost_verdict_tag(16, 16, 32, true, true) == 3 // Unknown (fallback)
+    assert coro_kit.coro_cost_verdict_tag(-1, 16, 32, false, true) == 3 // Unknown (negative l_raw)
+    assert coro_kit.coro_cost_verdict_tag(16, 16, 32, false, true) == 0 // OptimalWithinZero
+    assert coro_kit.coro_cost_verdict_tag(8, 16, 32, false, false) == 1 // ProvenImprovement
+    assert coro_kit.coro_cost_verdict_tag(8, 32, 32, false, false) == 2 // BoundedGap
+
+    // 5. `cli_kit` & `testkit` new contracts + negative pin tamper control
+    let fs_val = cli_kit.FlagSpec.value_flag("out", "o", "PATH", "Output").with_default("a.out")
+    assert fs_val.has_default && fs_val.default_value == "a.out" && !fs_val.is_bool() && !fs_val.is_repeatable()
+    let fs_bool = cli_kit.FlagSpec.bool_flag("verbose", "v", "Verbose")
+    assert fs_bool.is_bool() && !fs_bool.is_repeatable()
+    let fs_rep = cli_kit.FlagSpec.repeatable_flag("inc", "I", "DIR", "Include")
+    assert !fs_rep.is_bool() && fs_rep.is_repeatable()
+
+    let dt_ok = testkit.DocTestSummary {
+        files_scanned = 1,
+        total_blocks = 5,
+        passed = 5,
+        failed = 0,
+        ignored = 0,
+        failures = [],
+    }
+    let dt_bad = testkit.DocTestSummary {
+        files_scanned = 1,
+        total_blocks = 5,
+        passed = 4,
+        failed = 1,
+        ignored = 0,
+        failures = ["err"],
+    }
+    assert dt_ok.is_ok() && !dt_bad.is_ok()
+
+    // 6. Live `PinManifest.verify_text` negative tamper control (1-nibble digest mutation MUST fail closed!)
+    let good_digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let bad_digest = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let pt = verifykit.PinTarget.new(
+        "kova_sdk/kernels.taut",
+        "libkova_linux_dlopen_flags_safe",
+        "Lean4:DirectExport+DEF304"
+    )
+    let raw_good = f"{pt.key()} {good_digest} {pt.proof_ref}\n"
+    let raw_tampered = f"{pt.key()} {bad_digest} {pt.proof_ref}\n"
+    match verifykit.PinManifest.verify_text([(pt, good_digest)], raw_good, "ok_manifest") {
+        Ok(rep) => { assert rep.is_ok() && rep.matched == 1 && rep.mismatched == 0 }
+        Err(_) => { assert false }
+    }
+    match verifykit.PinManifest.verify_text([(pt, good_digest)], raw_tampered, "tampered_manifest") {
+        Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+}

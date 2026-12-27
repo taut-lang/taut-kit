@@ -107,3 +107,34 @@ pub pure fn verifykit_exact_set_counts_match(audited_count Int, expected_count I
 {
     audited_count == expected_count
 }
+
+/// Fail-closed Lean 4 standard axiom allowlist check (`0 = propext`, `1 = Classical.choice`,
+/// `2 = Quot.sound`); every other tag (`>= 3`, including `sorryAx` and custom axioms) is rejected!
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#verifykit_axiom_allowlist_exact`.
+@verify.checkfree
+pub pure fn verifykit_axiom_tag_allowed(ax_tag Int) Bool
+    ensures result == (ax_tag >= 0 && ax_tag <= 2)
+{
+    ax_tag >= 0 && ax_tag <= 2
+}
+
+/// Exact legacy slow Z3 version detector (`< 4.12`, e.g. Ubuntu's `4.8.12`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#verifykit_z3_legacy_iff_lt_4_12`.
+@verify.checkfree
+pub pure fn verifykit_z3_is_legacy_slow(major Int, minor Int) Bool
+    requires major >= 0 && major <= 1000 && minor >= 0 && minor <= 1000
+    ensures result == (major < 4 || (major == 4 && minor < 12))
+{
+    major < 4 || (major == 4 && minor < 12)
+}
+
+/// Fail-closed Lean 4 proof-certificate solver policy: requires the live `lean4-kernel`
+/// solver (rejecting static-only fallback) and strictly zero failed obligations.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#verifykit_cert_rejects_static_fallback`.
+@verify.checkfree
+pub pure fn verifykit_lean_solver_is_kernel(is_lean4_kernel Bool, failed_count Int) Bool
+    requires failed_count >= 0
+    ensures result == (is_lean4_kernel && failed_count == 0)
+{
+    is_lean4_kernel && failed_count == 0
+}

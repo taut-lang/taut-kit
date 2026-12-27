@@ -419,3 +419,78 @@ pub pure fn target_caps_select_lowering_path(
         2
     }
 }
+
+/// Validates Linux `dlopen` flags for `DEF-304`: BOTH `RTLD_NOW` (`bit 1 = 2`) and
+/// `RTLD_NODELETE` (`bit 12 = 4096`) MUST be set so `libkova.so` remains process-lifetime
+/// pinned and never exhausts `PTHREAD_KEYS_MAX` (1024) across repeated load/close cycles.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#def304_linux_dlopen_flags_safe`.
+@verify.checkfree
+pub pure fn libkova_linux_dlopen_flags_safe(flags Int) Bool
+    requires flags >= 0 && flags <= 65535
+    ensures result == ((((flags / 2) % 2) == 1) && (((flags / 4096) % 2) == 1))
+{
+    (((flags / 2) % 2) == 1) && (((flags / 4096) % 2) == 1)
+}
+
+/// Atomic idempotent `LibKova.close()` / `ops.Drop` guard (`DEF-292` / `DEF-304`):
+/// OS close is invoked iff the handle is non-null AND the atomic swap transitioned `open: 1 -> 0`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#libkova_close_at_most_once`.
+@verify.checkfree
+pub pure fn libkova_close_should_dlclose(handle_non_null Bool, prev_open_state Int) Bool
+    requires prev_open_state == 0 || prev_open_state == 1
+    ensures result == (handle_non_null && prev_open_state == 1)
+{
+    handle_non_null && prev_open_state == 1
+}
+
+/// Validates minimum byte length of a sealed `.kbc` v2 `FACT` certificate digest tag
+/// (`"kbc-cert-sha256:"` 16B + 64 lowercase hex chars + `":"` 1B + `>= 1B` origin => `>= 82` bytes).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#kbc_fact_sealed_tag_min_len`.
+@verify.checkfree
+pub pure fn kbc_fact_digest_tag_len_valid(tag_len Int) Bool
+    ensures result == (tag_len >= 82)
+{
+    tag_len >= 82
+}
+
+/// Overflow-free fail-closed bounds guard for `KbcReader` cursor advancement by `count` bytes.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#kbc_reader_advance_preserves_total`.
+@verify.checkfree
+pub pure fn kbc_reader_can_advance(pos Int, count Int, buf_len Int) Bool
+    requires pos >= 0 && pos <= 1073741824
+    requires count >= 0 && count <= 1073741824
+    requires buf_len >= 0 && buf_len <= 1073741824
+    ensures result == (pos <= buf_len && count <= buf_len - pos)
+{
+    pos <= buf_len && count <= buf_len - pos
+}
+
+/// Classifies target vector width bytes into closed `TargetCapTier` tags:
+/// `0 = Scalar (< 16B)`, `1 = Simd128 (16..31B)`, `2 = Simd256 (>= 32B)`.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#target_caps_tier_monotone`.
+@verify.checkfree
+pub pure fn target_caps_tier_for_width(vec_width_bytes Int) Int
+    requires vec_width_bytes >= 0 && vec_width_bytes <= 1024
+    ensures result >= 0 && result <= 2
+    ensures result == (if vec_width_bytes >= 32 { 2 } else if vec_width_bytes >= 16 { 1 } else { 0 })
+{
+    if vec_width_bytes >= 32 {
+        2
+    } else if vec_width_bytes >= 16 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Explicit 4-way `DEF-295` `FpContractMode` contraction gate (`0 = StrictSingleRoundingFma`,
+/// `1 = ContractAllowed`, `2 = FiniteOnly`, `3 = ErrorBound`): strictly forbids FMA contraction
+/// for `StrictSingleRoundingFma`, `FiniteOnly`, and `ErrorBound` even when hardware FMA exists!
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_def295_fp_contract_mode_separation`.
+@verify.checkfree
+pub pure fn target_caps_fp_mode_allows_contract(mode_tag Int, has_hw_fma Bool) Bool
+    requires mode_tag >= 0 && mode_tag <= 3
+    ensures result == (mode_tag == 1 && has_hw_fma)
+{
+    mode_tag == 1 && has_hw_fma
+}
