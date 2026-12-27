@@ -68,7 +68,9 @@ jobs:
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
+          taut check tests/kbc_v128_crypto_schema_test.taut
           taut check tests/style_s057_s059_test.taut
+          taut check tests/style_s060_s062_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
@@ -181,6 +183,9 @@ jobs:
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
+          taut check tests/kbc_v128_crypto_schema_test.taut
+          taut check tests/style_s057_s059_test.taut
+          taut check tests/style_s060_s062_test.taut
 
       - name: Tier-3 Direct-Production Lean 4 Proof Audit (82 Direct + 54 Metatheory = 136 Thms, 0 sorry) & Pins (41/41)
         env:
@@ -274,6 +279,9 @@ jobs:
           taut check tests/kbc_roundtrip_test.taut
           taut check tests/kova_kbc_ssa_view_test.taut
           taut check tests/kbc_v1_contract_test.taut
+          taut check tests/kbc_v128_crypto_schema_test.taut
+          taut check tests/style_s057_s059_test.taut
+          taut check tests/style_s060_s062_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
           taut test tests/ --backend kova
@@ -323,6 +331,9 @@ jobs:
           taut check tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
           taut check tests/kova_kbc_ssa_view_test.taut; Check-Exit "check kova_kbc_ssa_view_test"
           taut check tests/kbc_v1_contract_test.taut; Check-Exit "check kbc_v1_contract_test"
+          taut check tests/kbc_v128_crypto_schema_test.taut; Check-Exit "check kbc_v128_crypto_schema_test"
+          taut check tests/style_s057_s059_test.taut; Check-Exit "check style_s057_s059_test"
+          taut check tests/style_s060_s062_test.taut; Check-Exit "check style_s060_s062_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"

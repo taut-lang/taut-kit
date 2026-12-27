@@ -1,0 +1,232 @@
+// kova_sdk/kbc_schema.taut — Deterministic KBC v1 Wire Schema Fingerprint & Cross-Compiler Parity Verifier.
+//
+// Single source of truth for wire-table parity across `kova`, `taut`, `carve`, `gantry`, `wasmvm`, and `pivot`.
+// Computes a deterministic SHA-256 checksum over EVERY canonical `.kbc` v1 wire tag (types, calling convs,
+// predicates, scopes, orderings, data/reloc/C-ABI kinds, opcodes `1..=102`, and intrinsics `1..=120`) so any
+// downstream compiler can verify zero opcode/intrinsic drift fail-closed at test time.
+
+import std.crypto
+import std.text
+
+/// Canonical KBC v1 wire schema identifier locked to `kova/ir/{types,intrin,binary}.taut`.
+pub const KBC_WIRE_SCHEMA_ID Text = "kbc-v1-wire-schema-2026-04-intrin120"
+
+/// Golden SHA-256 digest of `kbc_schema_descriptor()` locked to the canonical `.kbc` v1 wire table
+/// (74 opcodes, 114 intrinsics `1..=120`, 17 wire types, calling convs, predicates, scopes, orderings).
+pub const KBC_WIRE_SCHEMA_SHA256 Text = "31a64dfa311098af6c04072cfa44f73ab56b1334c4fc808285fc4f1f5b18fdf4"
+
+/// Canonical KBC v1 wire schema major version & table cardinality constants.
+// lint_style:allow(S047)
+pub const KBC_WIRE_SCHEMA_VERSION Int = 1
+
+/// Upper tag bounds of the canonical KBC v1 wire tables.
+pub const KBC_MAX_WIRE_TYPE_TAG Int = 16
+pub const KBC_MAX_OPCODE_TAG    Int = 102
+pub const KBC_MAX_INTRIN_TAG    Int = 120
+
+/// Exact cardinality of canonical KBC v1 opcode and intrinsic tables.
+pub const KBC_KNOWN_OPCODE_COUNT Int = 74
+pub const KBC_KNOWN_INTRIN_COUNT Int = 114
+
+pure fn schema_append_enum_headers(tb text.TextBuilder) {
+    tb.push(f"schema={KBC_WIRE_SCHEMA_ID}\n")
+    tb.push(f"magic={KBC_MAGIC_VAL}|ver={KBC_VER_VAL}|flags_mask={KBC_FLAG_KNOWN_MASK}\n")
+
+    var t = 0
+    while t <= KBC_MAX_WIRE_TYPE_TAG {
+        match KbcWireType.from_int(t) {
+            Some(wt) => { tb.push(f"ty:{t}:{wt.kir_name()}\n") }
+            None => {}
+        }
+        t += 1
+    }
+    var cc = 0
+    while cc <= 16 {
+        match KbcCallConv.from_int(cc) {
+            Some(c) => { tb.push(f"cc:{cc}:{c.kir_name()}\n") }
+            None => {}
+        }
+        cc += 1
+    }
+    var ic = 0
+    while ic <= 16 {
+        match KbcIcmpPred.from_int(ic) {
+            Some(p) => { tb.push(f"icmp:{ic}:{p.kir_name()}\n") }
+            None => {}
+        }
+        ic += 1
+    }
+    var fc = 0
+    while fc <= 16 {
+        match KbcFcmpPred.from_int(fc) {
+            Some(p) => { tb.push(f"fcmp:{fc}:{p.kir_name()}\n") }
+            None => {}
+        }
+        fc += 1
+    }
+    var sc = 0
+    while sc <= 16 {
+        match KbcMemScope.from_int(sc) {
+            Some(s) => { tb.push(f"scope:{sc}:{s.kir_name()}\n") }
+            None => {}
+        }
+        sc += 1
+    }
+    var ord = 0
+    while ord <= 16 {
+        match KbcMemOrder.from_int(ord) {
+            Some(o) => { tb.push(f"ord:{ord}:{o.label()}\n") }
+            None => {}
+        }
+        ord += 1
+    }
+    var dk = 0
+    while dk <= 16 {
+        match KbcDataKind.from_int(dk) {
+            Some(k) => { tb.push(f"data_kind:{dk}:{k.name()}\n") }
+            None => {}
+        }
+        dk += 1
+    }
+    var rk = 0
+    while rk <= 16 {
+        match KbcRelocKind.from_int(rk) {
+            Some(k) => { tb.push(f"reloc_kind:{rk}:{k.name()}:{k.width_bytes()}\n") }
+            None => {}
+        }
+        rk += 1
+    }
+    var cf = 0
+    while cf <= 16 {
+        match KbcCabiFieldKind.from_int(cf) {
+            Some(k) => { tb.push(f"cabi_field:{cf}:{k.kir_name()}\n") }
+            None => {}
+        }
+        cf += 1
+    }
+}
+
+/// Builds the canonical deterministic text serialization of the complete `.kbc` v1 wire table
+/// (headers, types, calling convs, predicates, scopes, orderings, opcodes, and intrinsics).
+pub pure fn kbc_schema_descriptor() Text {
+    let tb = text.TextBuilder.new()
+    schema_append_enum_headers(tb)
+
+    var op_i = 0
+    while op_i <= KBC_MAX_OPCODE_TAG {
+        match KbcOp.from_int(op_i) {
+            Some(op) => {
+                let is_t = if op.is_terminator() { "1" } else { "0" }
+                tb.push(f"op:{op_i}:{op.name()}:term={is_t}\n")
+            }
+            None => {}
+        }
+        op_i += 1
+    }
+
+    var in_i = 0
+    while in_i <= KBC_MAX_INTRIN_TAG {
+        match KbcIntrin.from_int(in_i) {
+            Some(intr) => {
+                let is_v = if intr.is_void() { "1" } else { "0" }
+                tb.push(f"intrin:{in_i}:{intr.kir_name()}:arity={intr.arity()}:void={is_v}\n")
+            }
+            None => {}
+        }
+        in_i += 1
+    }
+    tb.finish()
+}
+
+/// Computes the canonical lowercase 64-hex SHA-256 digest of the complete `.kbc` v1 wire schema.
+pub pure fn kbc_schema_checksum() Text {
+    crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(kbc_schema_descriptor().to_bytes()))
+}
+
+/// Counts registered opcodes in `KbcOp` (`0..=KBC_MAX_OPCODE_TAG`).
+pub pure fn kbc_schema_opcode_count() Int {
+    var cnt = 0
+    var i = 0
+    while i <= KBC_MAX_OPCODE_TAG {
+        if KbcOp.from_int(i).is_some() { cnt += 1 }
+        i += 1
+    }
+    cnt
+}
+
+/// Counts registered intrinsics in `KbcIntrin` (`0..=KBC_MAX_INTRIN_TAG`).
+pub pure fn kbc_schema_intrin_count() Int {
+    var cnt = 0
+    var i = 0
+    while i <= KBC_MAX_INTRIN_TAG {
+        if KbcIntrin.from_int(i).is_some() { cnt += 1 }
+        i += 1
+    }
+    cnt
+}
+
+/// Verifies fail-closed that a downstream compiler's pinned schema ID and SHA-256 checksum match
+/// the live canonical `kova_sdk` / `kova_kbc` wire schema.
+pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum Text) Result[Bool, Text] {
+    if expected_schema_id != KBC_WIRE_SCHEMA_ID {
+        return Err(
+            f"KBC wire schema ID drift: expected `{expected_schema_id}`, canonical is `{KBC_WIRE_SCHEMA_ID}`"
+        )
+    }
+    let actual = kbc_schema_checksum()
+    if actual != KBC_WIRE_SCHEMA_SHA256 {
+        return Err(
+            f"KBC wire schema golden digest mismatch: computed `{actual}`, locked constant is `{KBC_WIRE_SCHEMA_SHA256}`"
+        )
+    }
+    if expected_checksum != actual {
+        return Err(
+            f"KBC wire schema checksum drift for `{KBC_WIRE_SCHEMA_ID}`: expected `{expected_checksum}`, canonical is `{actual}`"
+        )
+    }
+    Ok(true)
+}
+
+/// Verifies downstream compiler `(opcode_tag, enum_name)` and `(intrin_tag, kir_name, arity)` tables
+/// against the canonical `kova_sdk` wire registry fail-closed on any tag, mnemonic, or arity drift.
+pub pure fn kbc_verify_wire_table_tags(
+    op_tags List[(Int, Text)],
+    intrin_tags List[(Int, Text, Int)],
+) Result[Bool, Text] {
+    for _, entry in op_tags {
+        let (tag, expected_name) = entry
+        match KbcOp.from_int(tag) {
+            Some(op) => {
+                if op.name() != expected_name {
+                    return Err(
+                        f"KBC opcode tag {tag} name drift: expected `{expected_name}`, canonical is `{op.name()}`"
+                    )
+                }
+            }
+            None => {
+                return Err(f"KBC opcode tag {tag} (`{expected_name}`) is unknown in canonical schema `{KBC_WIRE_SCHEMA_ID}`")
+            }
+        }
+    }
+    for _, ientry in intrin_tags {
+        let (tag, expected_kir_name, expected_arity) = ientry
+        match KbcIntrin.from_int(tag) {
+            Some(intr) => {
+                if intr.kir_name() != expected_kir_name {
+                    return Err(
+                        f"KBC intrinsic tag {tag} name drift: expected `{expected_kir_name}`, canonical is `{intr.kir_name()}`"
+                    )
+                }
+                if intr.arity() != expected_arity {
+                    return Err(
+                        f"KBC intrinsic tag {tag} (`{expected_kir_name}`) arity drift: expected {expected_arity}, canonical is {intr.arity()}"
+                    )
+                }
+            }
+            None => {
+                return Err(f"KBC intrinsic tag {tag} (`{expected_kir_name}`) is unknown in canonical schema `{KBC_WIRE_SCHEMA_ID}`")
+            }
+        }
+    }
+    Ok(true)
+}

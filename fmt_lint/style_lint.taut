@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S059`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S062`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -14,6 +14,7 @@
 //   - `style_formal_d85.taut`: `S056` (`d85_legacy_formal_syntax` D-85 formal syntax & OOP `std.proof.pcm` guard)
 //   - `style_imports.taut`: `S057` (`import_hygiene`: redundant aliases, duplicate imports, unused imports)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
+//   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
 //   - `style_arch_dag.taut`: `--max-file-loc` modular file-size ratchet & `--dag-config` 1-way module layering DAG guard
 //   - `style_incremental.taut`: unified diff parser & changed-line interval filtering
 //   - `style_autofix.taut`: deterministic ordering, non-overlap & fixed-point `fix_file`
@@ -193,6 +194,9 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S057" => ["s057", "import_hygiene", "redundant_import_alias", "dup_same_mod_import", "unused_import", "all", "style"]
         "S058" => ["s058", "prefer_method_push", "all", "style"]
         "S059" => ["s059", "prefer_method_len", "all", "style"]
+        "S060" => ["s060", "max_fn_loc", "fn_length_cap", "long_function", "all", "style"]
+        "S061" => ["s061", "no_overflow_filename", "overflow_filename", "mechanical_filename", "all", "style"]
+        "S062" => ["s062", "yellow_file_loc", "yellow_line_ratchet", "shrink_only_ratchet", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -239,7 +243,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI & formal guardrails linter (`S001`–`S059`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S062`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -267,7 +271,157 @@ pub record StyleLinter {
     pub check_s057 Bool
     pub check_s058 Bool
     pub check_s059 Bool
+    pub check_s060 Bool
+    pub max_fn_loc Int
+    pub check_s061 Bool
+    pub check_s062 Bool
     pub strict     Bool
+}
+
+pure fn sl_core_rules() List[LintRule] {
+    let retired_ovf = f"--strict-{"overflow"}"
+    [
+        LintRule.new(
+            "S001",
+            "literal-cast: prefer suffixed numeric literals (`8u64`, `0xFFu8`, `1.5f32`) over `<lit>.as(T)` [auto-fix]",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S003",
+            "prefer-wrapping-as: prefer `<expr>.wrapping_as(T)` over single-expression `wrapping { <expr>.as(T) }` [auto-fix]",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S004",
+            "no-legacy-syntax: disallow legacy `@distinct`, infix `as`, prefix `await`, and procedural `size_of[T]()`/`align_of[T]()`/`offset_of[T, f]()`/`type_name[T]()` [partial auto-fix]",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S010",
+            "prefer-coalesce: prefer `<e> ?? <default>` over simple 2-arm `match <e> { Some(v) => v, None => <default> }` or `Option` `<e>.unwrap_or(<default>)` [auto-fix]",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S011",
+            "prefer-postfix-match: prefer `x.match(A | B | C)` over >= 3 chained `==` comparisons on the same receiver",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S012",
+            "prefer-try-propagate: prefer `<e>?` over simple `match <e> { Ok(v) => v, Err(e) => return Err(e) }`",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S020",
+            "no-oop-procedural-mirror: disallow procedural constructors/methods duplicating package `impl Type` blocks (via `OopStyleLinter`)",
+            diag.Severity.Error,
+        ),
+        LintRule.new(
+            "S040",
+            "no-redundant-invariant-check: compiler-delegated (`taut check --warn-redundant-checks` / `W0451`)",
+            diag.Severity.Warning,
+        ).with_enabled(false),
+        LintRule.new(
+            "S041",
+            f"no-legacy-strict-overflow-flag: disallow retired `{retired_ovf}` flags, `mutate <x> {{ ... }}`, and `@verify.induct` (Error); warn on legacy `@verify.pin` -> `@verify.lean` and `@verify.strict_match` -> `@deny(wildcard_match)`",
+            diag.Severity.Error,
+        ),
+        LintRule.new(
+            "S042",
+            "no-extern-bare-int-ptr: disallow bare `Int`/`Int32`/`Int64`/`UInt64` for pointer/handle parameters or returns in `extern \"C\" fn`",
+            diag.Severity.Error,
+        ),
+        LintRule.new(
+            "S043",
+            "prefer-cstr-and-cvoid: prefer `CStr` or `Ptr[CVoid]`/`MutPtr[CVoid]` over `Ptr[UInt8]`/`MutPtr[UInt8]` for C-string and opaque `void*` FFI signatures",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S044",
+            "prefer-usize-ffi-size: prefer `USize`/`ISize` over bare `Int` for size/length/count parameters in `extern \"C\" fn`",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S045",
+            "no-int-backed-ptr-type: prefer `Ptr[CVoid]`/`MutPtr[CVoid]` or `USize` over signed `Int` for nominal `*Ptr`/`*Handle`/`*Addr` types",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S046",
+            "no-pre-oop-procedural-record: disallow records without `impl` paired with >= 2 `<record_snake>_*` module-level functions taking/returning the record",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S047",
+            "prefer-ffi-repr-enum: prefer `@ffi.repr(UInt8|Int32)` unit enum over >= 5 consecutive shared-prefix integer tag `const` declarations (`D-60`)",
+            diag.Severity.Note,
+        ),
+        LintRule.new(
+            "S048",
+            "no-non-generic-nonneg: prefer parameterized `NonNegative[T]`/`Positive[T]`/`NonZero[T]` over bare non-generic refinement names (`D-80`)",
+            diag.Severity.Warning,
+        ),
+    ]
+}
+
+pure fn sl_guardrail_and_modern_rules() List[LintRule] {
+    [
+        LintRule.new(
+            "S049",
+            "wildcard-match: disallow unannotated `_ =>` wildcards on closed enum / compiler IR opcode matches (Error on soundness paths & `--strict`)",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S050",
+            "hardcoded-posix-path: disallow hardcoded POSIX path literals (`/tmp/`, `/bin/sh`, `/usr/include`, `/Library/Developer`) in non-test production code",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S051",
+            "silent-err-swallow: disallow silent `Err(_) => <bare default>` swallows and `panic(...)` in non-test production code",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S052",
+            "missing-resource-drop: require `impl ops.Drop` (or `@linear`) on records holding OS/FFI handle fields and defining `.close(...)`",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S053",
+            "loop-text-concat: disallow O(N^2) runtime `Text` `++` self-concatenation inside `while`/`for` loops (skips `@comptime` `quote` builders)",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S054",
+            "loop-linear-scan-or-clone: disallow O(N^2) linear `List` scans (`.contains`/`.index_of`/`.find`) and hot `.clone()` calls inside `while`/`for` loops",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S055",
+            "large-enum-variant: warn when an enum's largest payload variant is >= 256B, >= 4x smallest (or vs unit), and delta >= 192B",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S056",
+            "d85-legacy-formal-syntax: disallow hard-retired colon quantifiers & standalone `by { ... }` (Error, `E0459`); warn on transitional `forall/exists ... =>`, `assert { ... }`, and deprecated procedural `std.proof.pcm` shims (`D-85`)",
+            diag.Severity.Error,
+        ),
+        LintRule.new(
+            "S057",
+            "import-hygiene: remove redundant `import a.b.foo as foo` aliases, duplicate same-module imports, and unused imports [auto-fix]",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S058",
+            "prefer-method-push: prefer in-place `xs.push(v)` over legacy functional `xs = push(xs, v)` [auto-fix]",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S059",
+            "prefer-method-len: prefer OOP `xs.len()` over procedural `len(xs)` (Scheme A, Warning) [auto-fix]",
+            diag.Severity.Warning,
+        ),
+    ]
 }
 
 impl StyleLinter {
@@ -299,6 +453,10 @@ impl StyleLinter {
             check_s057 = true,
             check_s058 = true,
             check_s059 = true,
+            check_s060 = false,
+            max_fn_loc = 0,
+            check_s061 = true,
+            check_s062 = true,
             strict = false,
         }
     }
@@ -335,13 +493,26 @@ impl StyleLinter {
             check_s057 = false,
             check_s058 = false,
             check_s059 = false,
+            check_s060 = false,
+            max_fn_loc = 0,
+            check_s061 = false,
+            check_s062 = false,
             strict = false,
         }
     }
 
-    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055` Warning -> Error, `S047` Note -> Warning).
+    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S062` Warning -> Error, `S047` Note -> Warning).
     pub pure fn with_strict(self, strict Bool) StyleLinter {
         StyleLinter { ..self, strict }
+    }
+
+    /// Configures the `S060` production function length cap (`max_lines > 0` enables `S060`, `<= 0` disables).
+    pub pure fn with_max_fn_loc(self, max_lines Int) StyleLinter {
+        if max_lines > 0 {
+            StyleLinter { ..self, check_s060 = true, max_fn_loc = max_lines }
+        } else {
+            StyleLinter { ..self, check_s060 = false, max_fn_loc = 0 }
+        }
     }
 
     /// Disables the specified rule IDs/slugs (supports `--allow <rule>`, fail-closed on unknown rules).
@@ -407,8 +578,15 @@ impl StyleLinter {
                 linter.check_s058 = false
             } else if norm == "s059" || norm == "prefer_method_len" {
                 linter.check_s059 = false
+            } else if norm.match("s060" | "max_fn_loc" | "fn_length_cap" | "long_function") {
+                linter.check_s060 = false
+                linter.max_fn_loc = 0
+            } else if norm.match("s061" | "no_overflow_filename" | "overflow_filename" | "mechanical_filename") {
+                linter.check_s061 = false
+            } else if norm.match("s062" | "yellow_file_loc" | "yellow_line_ratchet" | "shrink_only_ratchet") {
+                linter.check_s062 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062)")
             }
         }
         Ok(linter)
@@ -477,153 +655,29 @@ impl StyleLinter {
                 linter.check_s058 = true
             } else if norm == "s059" || norm == "prefer_method_len" {
                 linter.check_s059 = true
+            } else if norm.match("s060" | "max_fn_loc" | "fn_length_cap" | "long_function") {
+                linter.check_s060 = true
+                if linter.max_fn_loc <= 0 {
+                    linter.max_fn_loc = ARCH_DEFAULT_MAX_FN_LOC
+                }
+            } else if norm.match("s061" | "no_overflow_filename" | "overflow_filename" | "mechanical_filename") {
+                linter.check_s061 = true
+            } else if norm.match("s062" | "yellow_file_loc" | "yellow_line_ratchet" | "shrink_only_ratchet") {
+                linter.check_s062 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062)")
             }
         }
         Ok(linter)
     }
 
-    /// Canonical rule catalog (`S001`–`S059`).
+    /// Canonical rule catalog (`S001`–`S062`).
     pub pure fn rules() List[LintRule] {
-        let retired_ovf = f"--strict-{"overflow"}"
-        [
-            LintRule.new(
-                "S001",
-                "literal-cast: prefer suffixed numeric literals (`8u64`, `0xFFu8`, `1.5f32`) over `<lit>.as(T)` [auto-fix]",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S003",
-                "prefer-wrapping-as: prefer `<expr>.wrapping_as(T)` over single-expression `wrapping { <expr>.as(T) }` [auto-fix]",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S004",
-                "no-legacy-syntax: disallow legacy `@distinct`, infix `as`, prefix `await`, and procedural `size_of[T]()`/`align_of[T]()`/`offset_of[T, f]()`/`type_name[T]()` [partial auto-fix]",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S010",
-                "prefer-coalesce: prefer `<e> ?? <default>` over simple 2-arm `match <e> { Some(v) => v, None => <default> }` or `Option` `<e>.unwrap_or(<default>)` [auto-fix]",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S011",
-                "prefer-postfix-match: prefer `x.match(A | B | C)` over >= 3 chained `==` comparisons on the same receiver",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S012",
-                "prefer-try-propagate: prefer `<e>?` over simple `match <e> { Ok(v) => v, Err(e) => return Err(e) }`",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S020",
-                "no-oop-procedural-mirror: disallow procedural constructors/methods duplicating package `impl Type` blocks (via `OopStyleLinter`)",
-                diag.Severity.Error,
-            ),
-            LintRule.new(
-                "S040",
-                "no-redundant-invariant-check: compiler-delegated (`taut check --warn-redundant-checks` / `W0451`)",
-                diag.Severity.Warning,
-            ).with_enabled(false),
-            LintRule.new(
-                "S041",
-                f"no-legacy-strict-overflow-flag: disallow retired `{retired_ovf}` flags, `mutate <x> {{ ... }}`, and `@verify.induct` (Error); warn on legacy `@verify.pin` -> `@verify.lean` and `@verify.strict_match` -> `@deny(wildcard_match)`",
-                diag.Severity.Error,
-            ),
-            LintRule.new(
-                "S042",
-                "no-extern-bare-int-ptr: disallow bare `Int`/`Int32`/`Int64`/`UInt64` for pointer/handle parameters or returns in `extern \"C\" fn`",
-                diag.Severity.Error,
-            ),
-            LintRule.new(
-                "S043",
-                "prefer-cstr-and-cvoid: prefer `CStr` or `Ptr[CVoid]`/`MutPtr[CVoid]` over `Ptr[UInt8]`/`MutPtr[UInt8]` for C-string and opaque `void*` FFI signatures",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S044",
-                "prefer-usize-ffi-size: prefer `USize`/`ISize` over bare `Int` for size/length/count parameters in `extern \"C\" fn`",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S045",
-                "no-int-backed-ptr-type: prefer `Ptr[CVoid]`/`MutPtr[CVoid]` or `USize` over signed `Int` for nominal `*Ptr`/`*Handle`/`*Addr` types",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S046",
-                "no-pre-oop-procedural-record: disallow records without `impl` paired with >= 2 `<record_snake>_*` module-level functions taking/returning the record",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S047",
-                "prefer-ffi-repr-enum: prefer `@ffi.repr(UInt8|Int32)` unit enum over >= 5 consecutive shared-prefix integer tag `const` declarations (`D-60`)",
-                diag.Severity.Note,
-            ),
-            LintRule.new(
-                "S048",
-                "no-non-generic-nonneg: prefer parameterized `NonNegative[T]`/`Positive[T]`/`NonZero[T]` over bare non-generic refinement names (`D-80`)",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S049",
-                "wildcard-match: disallow unannotated `_ =>` wildcards on closed enum / compiler IR opcode matches (Error on soundness paths & `--strict`)",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S050",
-                "hardcoded-posix-path: disallow hardcoded POSIX path literals (`/tmp/`, `/bin/sh`, `/usr/include`, `/Library/Developer`) in non-test production code",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S051",
-                "silent-err-swallow: disallow silent `Err(_) => <bare default>` swallows and `panic(...)` in non-test production code",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S052",
-                "missing-resource-drop: require `impl ops.Drop` (or `@linear`) on records holding OS/FFI handle fields and defining `.close(...)`",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S053",
-                "loop-text-concat: disallow O(N^2) runtime `Text` `++` self-concatenation inside `while`/`for` loops (skips `@comptime` `quote` builders)",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S054",
-                "loop-linear-scan-or-clone: disallow O(N^2) linear `List` scans (`.contains`/`.index_of`/`.find`) and hot `.clone()` calls inside `while`/`for` loops",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S055",
-                "large-enum-variant: warn when an enum's largest payload variant is >= 256B, >= 4x smallest (or vs unit), and delta >= 192B",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S056",
-                "d85-legacy-formal-syntax: disallow hard-retired colon quantifiers & standalone `by { ... }` (Error, `E0459`); warn on transitional `forall/exists ... =>`, `assert { ... }`, and deprecated procedural `std.proof.pcm` shims (`D-85`)",
-                diag.Severity.Error,
-            ),
-            LintRule.new(
-                "S057",
-                "import-hygiene: remove redundant `import a.b.foo as foo` aliases, duplicate same-module imports, and unused imports [auto-fix]",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S058",
-                "prefer-method-push: prefer in-place `xs.push(v)` over legacy functional `xs = push(xs, v)` [auto-fix]",
-                diag.Severity.Warning,
-            ),
-            LintRule.new(
-                "S059",
-                "prefer-method-len: prefer OOP `xs.len()` over procedural `len(xs)` (Scheme A, Warning) [auto-fix]",
-                diag.Severity.Warning,
-            ),
-        ]
+        var out List[LintRule] = []
+        for _, r in sl_core_rules() { out.push(r) }
+        for _, r in sl_guardrail_and_modern_rules() { out.push(r) }
+        for _, r in sl_arch_bloat_rules() { out.push(r) }
+        out
     }
 
     pure fn lint_syntax_only(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding] {
@@ -696,6 +750,12 @@ impl StyleLinter {
         }
         if self.check_s059 {
             sl_check_s059(fid, src, toks, c_allows, r_allows, c_spans, findings)
+        }
+        if self.check_s060 && self.max_fn_loc > 0 {
+            sl_check_s060(fid, file_path, toks, self.max_fn_loc, self.strict, c_allows, r_allows, findings)
+        }
+        if self.check_s061 {
+            sl_check_s061(fid, file_path, src, self.strict, c_allows, findings)
         }
         findings
     }

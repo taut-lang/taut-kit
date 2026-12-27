@@ -56,6 +56,25 @@ impl KbcWireType {
         self == KbcWireType.Void
     }
 
+    pub pure fn is_v128(self) Bool {
+        self == KbcWireType.V128
+    }
+
+    pub pure fn is_ptr(self) Bool {
+        match self {
+            .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal => true
+            .Void | .I1 | .I8 | .I16 | .I32 | .I64 | .F16 | .Bf16 | .F32 | .F64 | .V128 => false
+        }
+    }
+
+    pub pure fn is_int(self) Bool {
+        match self {
+            .I1 | .I8 | .I16 | .I32 | .I64 => true
+            .Void | .F16 | .Bf16 | .F32 | .F64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal
+                | .V128 => false
+        }
+    }
+
     pub pure fn is_atomic_cas_ty(self) Bool {
         match self {
             .I8 | .I16 | .I32 | .I64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal => true
@@ -457,7 +476,7 @@ impl KbcOp {
     }
 }
 
-/// Complete `.kbc` v1 portable semantic intrinsic registry (`kova/ir/intrin.taut`, IDs `1..=103`).
+/// Complete `.kbc` v1 portable semantic intrinsic registry (`kova/ir/intrin.taut`, IDs `1..=120`).
 @ffi.repr(UInt8)
 @derive(FromRepr, Name)
 pub enum KbcIntrin {
@@ -558,9 +577,349 @@ pub enum KbcIntrin {
     Fminimum          = 101
     Fmaximum          = 102
     V128UsumU8I64     = 103
+    V128ExtractF64Lo  = 104
+    V128ExtractF64Hi  = 105
+    V128SplatF32      = 106
+    V128SubF32        = 107
+    V128DivF32        = 108
+    V128DivF64        = 109
+    V128ReduceAddF32  = 110
+    V128CmpeqF32      = 111
+    V128CmpgtF32      = 112
+    V128CmpgeF32      = 113
+    V128CmpeqF64      = 114
+    V128CmpgtF64      = 115
+    V128CmpgeF64      = 116
+    V128ExtractF320   = 117
+    V128ExtractF321   = 118
+    V128ExtractF322   = 119
+    V128ExtractF323   = 120
+}
+
+pure fn kbc_intrin_from_kir_name_v128(name Text) Option[KbcIntrin] {
+    match name {
+        "v128_load" => Some(KbcIntrin.V128Load)
+        "v128_store" => Some(KbcIntrin.V128Store)
+        "v128_sub_i32" => Some(KbcIntrin.V128SubI32)
+        "v128_and" => Some(KbcIntrin.V128And)
+        "v128_or" => Some(KbcIntrin.V128Or)
+        "v128_xor" => Some(KbcIntrin.V128Xor)
+        "v128_add_i64" => Some(KbcIntrin.V128AddI64)
+        "v128_add_f64" => Some(KbcIntrin.V128AddF64)
+        "v128_mul_f32" => Some(KbcIntrin.V128MulF32)
+        "v128_mul_f64" => Some(KbcIntrin.V128MulF64)
+        "v128_fma_f32" => Some(KbcIntrin.V128FmaF32)
+        "v128_sdot_i8" => Some(KbcIntrin.V128SdotI8)
+        "v128_shuffle" => Some(KbcIntrin.V128Shuffle)
+        "v128_cmpeq_mask16" => Some(KbcIntrin.V128CmpeqMask16)
+        "v128_splat_f64" => Some(KbcIntrin.V128SplatF64)
+        "v128_sub_f64" => Some(KbcIntrin.V128SubF64)
+        "v128_reduce_add_i32" => Some(KbcIntrin.V128ReduceAddI32)
+        "v128_reduce_add_f64" => Some(KbcIntrin.V128ReduceAddF64)
+        "v128_reduce_smin_i32" => Some(KbcIntrin.V128ReduceSminI32)
+        "v128_reduce_smax_i32" => Some(KbcIntrin.V128ReduceSmaxI32)
+        "v128_smin_i32" => Some(KbcIntrin.V128SminI32)
+        "v128_smax_i32" => Some(KbcIntrin.V128SmaxI32)
+        "v128_cmpgt_i32" => Some(KbcIntrin.V128CmpgtI32)
+        "v128_cmpeq_i32" => Some(KbcIntrin.V128CmpeqI32)
+        "v128_bitselect" => Some(KbcIntrin.V128Bitselect)
+        "v128_reduce_add_i64" => Some(KbcIntrin.V128ReduceAddI64)
+        "v128_splat_i8" => Some(KbcIntrin.V128SplatI8)
+        "v128_splat_i64" => Some(KbcIntrin.V128SplatI64)
+        "v128_fma_f64" => Some(KbcIntrin.V128FmaF64)
+        "v128_usum_u8_i64" => Some(KbcIntrin.V128UsumU8I64)
+        "v128_extract_f64_lo" => Some(KbcIntrin.V128ExtractF64Lo)
+        "v128_extract_f64_hi" => Some(KbcIntrin.V128ExtractF64Hi)
+        "v128_splat_f32" => Some(KbcIntrin.V128SplatF32)
+        "v128_sub_f32" => Some(KbcIntrin.V128SubF32)
+        "v128_div_f32" => Some(KbcIntrin.V128DivF32)
+        "v128_div_f64" => Some(KbcIntrin.V128DivF64)
+        "v128_reduce_add_f32" => Some(KbcIntrin.V128ReduceAddF32)
+        "v128_cmpeq_f32" => Some(KbcIntrin.V128CmpeqF32)
+        "v128_cmpgt_f32" => Some(KbcIntrin.V128CmpgtF32)
+        "v128_cmpge_f32" => Some(KbcIntrin.V128CmpgeF32)
+        "v128_cmpeq_f64" => Some(KbcIntrin.V128CmpeqF64)
+        "v128_cmpgt_f64" => Some(KbcIntrin.V128CmpgtF64)
+        "v128_cmpge_f64" => Some(KbcIntrin.V128CmpgeF64)
+        "v128_extract_f32_0" => Some(KbcIntrin.V128ExtractF320)
+        "v128_extract_f32_1" => Some(KbcIntrin.V128ExtractF321)
+        "v128_extract_f32_2" => Some(KbcIntrin.V128ExtractF322)
+        "v128_extract_f32_3" => Some(KbcIntrin.V128ExtractF323)
+        _ => None
+    }
+}
+
+pure fn kbc_intrin_kir_name_core(tag Int) Text {
+    match tag {
+        1 => "memcpy"
+        2 => "memmove"
+        3 => "memset"
+        4 => "memcmp"
+        5 => "prefetch"
+        10 => "clz"
+        11 => "ctz"
+        12 => "popcnt"
+        13 => "bitrev"
+        14 => "bswap"
+        15 => "rotl"
+        16 => "rotr"
+        17 => "umulh"
+        18 => "smulh"
+        19 => "smin"
+        20 => "smax"
+        21 => "umin"
+        22 => "umax"
+        23 => "abs"
+        24 => "sat_add_s"
+        25 => "sat_sub_s"
+        26 => "sat_add_u"
+        27 => "sat_sub_u"
+        30 => "fma"
+        31 => "fsqrt"
+        32 => "fabs"
+        33 => "fcopysign"
+        34 => "ffloor"
+        35 => "fceil"
+        36 => "ftrunc"
+        37 => "frint"
+        38 => "fmin"
+        39 => "fmax"
+        40 | 41 | 42 | 43 => "pinned_get"
+        44 | 45 | 46 | 47 => "pinned_set"
+        48 => "pause"
+        49 => "cycle_counter"
+        50 => "crc32_u8"
+        51 => "crc32_u32"
+        52 => "crc32_u64"
+        53 => "aes_enc"
+        54 => "aes_enc_last"
+        55 => "aes_dec"
+        56 => "aes_dec_last"
+        57 => "aes_imc"
+        58 => "clmul_lo"
+        59 => "clmul_hi"
+        60 => "sha256_rnd"
+        61 => "sha256_msg1"
+        62 => "sha256_msg2"
+        _ => "unknown"
+    }
+}
+
+pure fn kbc_intrin_kir_name_ext(tag Int) Text {
+    match tag {
+        63 => "v128_load"
+        64 => "v128_store"
+        65 => "v128_sub_i32"
+        66 => "v128_and"
+        67 => "v128_or"
+        68 => "v128_xor"
+        69 => "v128_add_i64"
+        70 => "v128_add_f64"
+        71 => "v128_mul_f32"
+        72 => "v128_mul_f64"
+        73 => "v128_fma_f32"
+        74 => "v128_sdot_i8"
+        75 => "v128_shuffle"
+        76 => "v128_cmpeq_mask16"
+        77 => "v128_splat_f64"
+        78 => "v128_sub_f64"
+        79 => "bf16_to_f32"
+        80 => "f32_to_bf16"
+        81 => "f16_to_f32"
+        82 => "f32_to_f16"
+        83 => "add128_carry"
+        84 => "sub128_borrow"
+        85 => "v128_reduce_add_i32"
+        86 => "v128_reduce_add_f64"
+        87 => "v128_reduce_smin_i32"
+        88 => "v128_reduce_smax_i32"
+        89 => "v128_smin_i32"
+        90 => "v128_smax_i32"
+        91 => "v128_cmpgt_i32"
+        92 => "v128_cmpeq_i32"
+        93 => "v128_bitselect"
+        94 => "asm_barrier"
+        95 => "asm_nop"
+        96 => "asm_word"
+        97 => "v128_reduce_add_i64"
+        98 => "v128_splat_i8"
+        99 => "v128_splat_i64"
+        100 => "v128_fma_f64"
+        101 => "fminimum"
+        102 => "fmaximum"
+        103 => "v128_usum_u8_i64"
+        104 => "v128_extract_f64_lo"
+        105 => "v128_extract_f64_hi"
+        106 => "v128_splat_f32"
+        107 => "v128_sub_f32"
+        108 => "v128_div_f32"
+        109 => "v128_div_f64"
+        110 => "v128_reduce_add_f32"
+        111 => "v128_cmpeq_f32"
+        112 => "v128_cmpgt_f32"
+        113 => "v128_cmpge_f32"
+        114 => "v128_cmpeq_f64"
+        115 => "v128_cmpgt_f64"
+        116 => "v128_cmpge_f64"
+        117 => "v128_extract_f32_0"
+        118 => "v128_extract_f32_1"
+        119 => "v128_extract_f32_2"
+        120 => "v128_extract_f32_3"
+        _ => "unknown"
+    }
 }
 
 impl KbcIntrin {
+    /// Resolves a canonical `.kir` intrinsic mnemonic into its `KbcIntrin` tag (`kova/ir/intrin.taut`).
+    pub pure fn from_kir_name(name Text) Option[KbcIntrin] {
+        match name {
+            "memcpy" => Some(KbcIntrin.Memcpy)
+            "memmove" => Some(KbcIntrin.Memmove)
+            "memset" => Some(KbcIntrin.Memset)
+            "memcmp" => Some(KbcIntrin.Memcmp)
+            "prefetch" => Some(KbcIntrin.Prefetch)
+            "clz" => Some(KbcIntrin.Clz)
+            "ctz" => Some(KbcIntrin.Ctz)
+            "popcnt" => Some(KbcIntrin.Popcnt)
+            "bitrev" => Some(KbcIntrin.Bitrev)
+            "bswap" => Some(KbcIntrin.Bswap)
+            "rotl" => Some(KbcIntrin.Rotl)
+            "rotr" => Some(KbcIntrin.Rotr)
+            "umulh" => Some(KbcIntrin.Umulh)
+            "smulh" => Some(KbcIntrin.Smulh)
+            "smin" => Some(KbcIntrin.Smin)
+            "smax" => Some(KbcIntrin.Smax)
+            "umin" => Some(KbcIntrin.Umin)
+            "umax" => Some(KbcIntrin.Umax)
+            "abs" => Some(KbcIntrin.Abs)
+            "sat_add_s" => Some(KbcIntrin.SatAddS)
+            "sat_sub_s" => Some(KbcIntrin.SatSubS)
+            "sat_add_u" => Some(KbcIntrin.SatAddU)
+            "sat_sub_u" => Some(KbcIntrin.SatSubU)
+            "fma" => Some(KbcIntrin.Fma)
+            "fsqrt" => Some(KbcIntrin.Fsqrt)
+            "fabs" => Some(KbcIntrin.Fabs)
+            "fcopysign" => Some(KbcIntrin.Fcopysign)
+            "ffloor" => Some(KbcIntrin.Ffloor)
+            "fceil" => Some(KbcIntrin.Fceil)
+            "ftrunc" => Some(KbcIntrin.Ftrunc)
+            "frint" => Some(KbcIntrin.Frint)
+            "fmin" => Some(KbcIntrin.Fmin)
+            "fmax" => Some(KbcIntrin.Fmax)
+            "pinned_get" => Some(KbcIntrin.PinnedGet0)
+            "pinned_set" => Some(KbcIntrin.PinnedSet0)
+            "pause" => Some(KbcIntrin.Pause)
+            "cycle_counter" => Some(KbcIntrin.CycleCounter)
+            "crc32_u8" => Some(KbcIntrin.Crc32U8)
+            "crc32_u32" => Some(KbcIntrin.Crc32U32)
+            "crc32_u64" => Some(KbcIntrin.Crc32U64)
+            "aes_enc" => Some(KbcIntrin.AesEnc)
+            "aes_enc_last" => Some(KbcIntrin.AesEncLast)
+            "aes_dec" => Some(KbcIntrin.AesDec)
+            "aes_dec_last" => Some(KbcIntrin.AesDecLast)
+            "aes_imc" => Some(KbcIntrin.AesImc)
+            "clmul_lo" => Some(KbcIntrin.ClmulLo)
+            "clmul_hi" => Some(KbcIntrin.ClmulHi)
+            "sha256_rnd" => Some(KbcIntrin.Sha256Rnd)
+            "sha256_msg1" => Some(KbcIntrin.Sha256Msg1)
+            "sha256_msg2" => Some(KbcIntrin.Sha256Msg2)
+            "bf16_to_f32" => Some(KbcIntrin.Bf16ToF32)
+            "f32_to_bf16" => Some(KbcIntrin.F32ToBf16)
+            "f16_to_f32" => Some(KbcIntrin.F16ToF32)
+            "f32_to_f16" => Some(KbcIntrin.F32ToF16)
+            "add128_carry" => Some(KbcIntrin.Add128Carry)
+            "sub128_borrow" => Some(KbcIntrin.Sub128Borrow)
+            "asm_barrier" => Some(KbcIntrin.AsmBarrier)
+            "asm_nop" => Some(KbcIntrin.AsmNop)
+            "asm_word" => Some(KbcIntrin.AsmWord)
+            "fminimum" => Some(KbcIntrin.Fminimum)
+            "fmaximum" => Some(KbcIntrin.Fmaximum)
+            _ => kbc_intrin_from_kir_name_v128(name)
+        }
+    }
+
+    /// Exact expected SSA operand count in `arg_pool[arg0..arg0+arg1]` (`kova/ir/intrin.taut::intrin_arity`).
+    /// Arms are chunked to `<= 12` variants per arm so Lean 4 `Decidable` elaboration stays shallow.
+    pub pure fn arity(self) Int
+        ensures result >= 0 && result <= 3
+    {
+        match self {
+            .Pause | .CycleCounter | .PinnedGet0 | .PinnedGet1 | .PinnedGet2 | .PinnedGet3 | .AsmBarrier
+                | .AsmNop => 0
+            .Prefetch | .Clz | .Ctz | .Popcnt | .Bitrev | .Bswap | .Abs | .Fsqrt | .Fabs | .Ffloor => 1
+            .Fceil | .Ftrunc | .Frint | .PinnedSet0 | .PinnedSet1 | .PinnedSet2 | .PinnedSet3 | .AesImc
+                | .V128Load | .V128SplatF64 => 1
+            .Bf16ToF32 | .F32ToBf16 | .F16ToF32 | .F32ToF16 | .V128ReduceAddI32 | .V128ReduceAddF64
+                | .V128ReduceSminI32 | .V128ReduceSmaxI32 | .V128ReduceAddI64 | .V128SplatI8 => 1
+            .V128SplatI64 | .V128ExtractF64Lo | .V128ExtractF64Hi | .V128SplatF32 | .V128ReduceAddF32
+                | .V128ExtractF320 | .V128ExtractF321 | .V128ExtractF322 | .V128ExtractF323 | .AsmWord => 1
+            .Rotl | .Rotr | .Umulh | .Smulh | .Smin | .Smax | .Umin | .Umax | .SatAddS | .SatSubS => 2
+            .SatAddU | .SatSubU | .Fcopysign | .Fmin | .Fmax | .Fminimum | .Fmaximum | .Crc32U8 | .Crc32U32
+                | .Crc32U64 => 2
+            .AesEnc | .AesEncLast | .AesDec | .AesDecLast | .ClmulLo | .ClmulHi | .Sha256Msg1 | .Sha256Msg2
+                | .V128Store | .V128SubI32 => 2
+            .V128And | .V128Or | .V128Xor | .V128AddI64 | .V128AddF64 | .V128MulF32 | .V128MulF64 | .V128SubF64
+                | .V128CmpeqMask16 | .V128SubF32 => 2
+            .V128DivF32 | .V128DivF64 | .V128CmpeqF32 | .V128CmpgtF32 | .V128CmpgeF32 | .V128CmpeqF64
+                | .V128CmpgtF64 | .V128CmpgeF64 | .Add128Carry | .Sub128Borrow => 2
+            .V128SminI32 | .V128SmaxI32 | .V128CmpgtI32 | .V128CmpeqI32 | .V128UsumU8I64 => 2
+            .Memcpy | .Memmove | .Memset | .Memcmp | .Fma | .Sha256Rnd | .V128FmaF32 | .V128FmaF64 | .V128SdotI8
+                | .V128Shuffle | .V128Bitselect => 3
+        }
+    }
+
+    /// Returns `true` iff this intrinsic has a `void` result (`kova/ir/intrin.taut::intrin_is_void`).
+    pub pure fn is_void(self) Bool {
+        match self {
+            .Memcpy | .Memmove | .Memset | .Prefetch | .PinnedSet0 | .PinnedSet1 | .PinnedSet2 => true
+            .PinnedSet3 | .Pause | .V128Store | .AsmBarrier | .AsmNop | .AsmWord => true
+            .Memcmp | .Clz | .Ctz | .Popcnt | .Bitrev | .Bswap | .Rotl | .Rotr | .Umulh | .Smulh => false
+            .Smin | .Smax | .Umin | .Umax | .Abs | .SatAddS | .SatSubS | .SatAddU | .SatSubU | .Fma => false
+            .Fsqrt | .Fabs | .Fcopysign | .Ffloor | .Fceil | .Ftrunc | .Frint | .Fmin | .Fmax | .PinnedGet0 => false
+            .PinnedGet1 | .PinnedGet2 | .PinnedGet3 | .CycleCounter | .Crc32U8 | .Crc32U32 | .Crc32U64 | .AesEnc
+                | .AesEncLast | .AesDec => false
+            .AesDecLast | .AesImc | .ClmulLo | .ClmulHi | .Sha256Rnd | .Sha256Msg1 | .Sha256Msg2 | .V128Load
+                | .V128SubI32 | .V128And => false
+            .V128Or | .V128Xor | .V128AddI64 | .V128AddF64 | .V128MulF32 | .V128MulF64 | .V128FmaF32 | .V128SdotI8
+                | .V128Shuffle | .V128CmpeqMask16 => false
+            .V128SplatF64 | .V128SubF64 | .Bf16ToF32 | .F32ToBf16 | .F16ToF32 | .F32ToF16 | .Add128Carry
+                | .Sub128Borrow | .V128ReduceAddI32 | .V128ReduceAddF64 => false
+            .V128ReduceSminI32 | .V128ReduceSmaxI32 | .V128SminI32 | .V128SmaxI32 | .V128CmpgtI32 | .V128CmpeqI32
+                | .V128Bitselect | .V128ReduceAddI64 | .V128SplatI8 | .V128SplatI64 => false
+            .V128FmaF64 | .Fminimum | .Fmaximum | .V128UsumU8I64 | .V128ExtractF64Lo | .V128ExtractF64Hi
+                | .V128SplatF32 | .V128SubF32 | .V128DivF32 | .V128DivF64 => false
+            .V128ReduceAddF32 | .V128CmpeqF32 | .V128CmpgtF32 | .V128CmpgeF32 | .V128CmpeqF64 | .V128CmpgtF64
+                | .V128CmpgeF64 | .V128ExtractF320 | .V128ExtractF321 | .V128ExtractF322 | .V128ExtractF323 => false
+        }
+    }
+
+    /// Returns the fixed result wire type for monomorphic intrinsics (`Some(ty)`), or `None` for width-polymorphic intrinsics.
+    pub pure fn fixed_ret_ty(self) Option[KbcWireType] {
+        match self {
+            .Memcpy | .Memmove | .Memset | .Prefetch | .PinnedSet0 | .PinnedSet1 | .PinnedSet2 => Some(KbcWireType.Void)
+            .PinnedSet3 | .Pause | .V128Store | .AsmBarrier | .AsmNop | .AsmWord => Some(KbcWireType.Void)
+            .Memcmp | .CycleCounter | .ClmulLo | .ClmulHi | .V128CmpeqMask16
+                | .V128ReduceAddI64 => Some(KbcWireType.I64)
+            .V128ReduceAddI32 | .V128ReduceSminI32 | .V128ReduceSmaxI32 => Some(KbcWireType.I32)
+            .V128ReduceAddF32 | .V128ExtractF320 | .V128ExtractF321 | .V128ExtractF322
+                | .V128ExtractF323 => Some(KbcWireType.F32)
+            .V128ReduceAddF64 | .V128ExtractF64Lo | .V128ExtractF64Hi => Some(KbcWireType.F64)
+            .AesEnc | .AesEncLast | .AesDec | .AesDecLast | .AesImc | .Sha256Rnd | .Sha256Msg1 | .Sha256Msg2
+                | .V128Load | .V128SubI32 => Some(KbcWireType.V128)
+            .V128And | .V128Or | .V128Xor | .V128AddI64 | .V128AddF64 | .V128MulF32 | .V128MulF64 | .V128FmaF32
+                | .V128SdotI8 | .V128Shuffle => Some(KbcWireType.V128)
+            .V128SplatF64 | .V128SubF64 | .V128SminI32 | .V128SmaxI32 | .V128CmpgtI32 | .V128CmpeqI32 | .V128Bitselect
+                | .V128SplatI8 | .V128SplatI64 | .V128FmaF64 => Some(KbcWireType.V128)
+            .V128UsumU8I64 | .V128SplatF32 | .V128SubF32 | .V128DivF32 | .V128DivF64 | .V128CmpeqF32 | .V128CmpgtF32
+                | .V128CmpgeF32 | .V128CmpeqF64 | .V128CmpgtF64 | .V128CmpgeF64 => Some(KbcWireType.V128)
+            .Clz | .Ctz | .Popcnt | .Bitrev | .Bswap | .Rotl | .Rotr | .Umulh | .Smulh | .Smin => None
+            .Smax | .Umin | .Umax | .Abs | .SatAddS | .SatSubS | .SatAddU | .SatSubU | .Fma | .Fsqrt => None
+            .Fabs | .Fcopysign | .Ffloor | .Fceil | .Ftrunc | .Frint | .Fmin | .Fmax | .PinnedGet0 | .PinnedGet1 => None
+            .PinnedGet2 | .PinnedGet3 | .Crc32U8 | .Crc32U32 | .Crc32U64 | .Bf16ToF32 | .F32ToBf16 | .F16ToF32
+                | .F32ToF16 | .Add128Carry | .Sub128Borrow | .Fminimum | .Fmaximum => None
+        }
+    }
+
     pub pure fn pinned_get_slot(self) Option[Int]
         ensures match result {
         Some(s) => s >= 0 && s <= 3
@@ -592,98 +951,11 @@ impl KbcIntrin {
     }
 
     pub pure fn kir_name(self) Text {
-        match self {
-            .Memcpy => "memcpy"
-            .Memmove => "memmove"
-            .Memset => "memset"
-            .Memcmp => "memcmp"
-            .Prefetch => "prefetch"
-            .Clz => "clz"
-            .Ctz => "ctz"
-            .Popcnt => "popcnt"
-            .Bitrev => "bitrev"
-            .Bswap => "bswap"
-            .Rotl => "rotl"
-            .Rotr => "rotr"
-            .Umulh => "umulh"
-            .Smulh => "smulh"
-            .Smin => "smin"
-            .Smax => "smax"
-            .Umin => "umin"
-            .Umax => "umax"
-            .Abs => "abs"
-            .SatAddS => "sat_add_s"
-            .SatSubS => "sat_sub_s"
-            .SatAddU => "sat_add_u"
-            .SatSubU => "sat_sub_u"
-            .Fma => "fma"
-            .Fsqrt => "fsqrt"
-            .Fabs => "fabs"
-            .Fcopysign => "fcopysign"
-            .Ffloor => "ffloor"
-            .Fceil => "fceil"
-            .Ftrunc => "ftrunc"
-            .Frint => "frint"
-            .Fmin => "fmin"
-            .Fmax => "fmax"
-            .PinnedGet0 | .PinnedGet1 | .PinnedGet2 | .PinnedGet3 => "pinned_get"
-            .PinnedSet0 | .PinnedSet1 | .PinnedSet2 | .PinnedSet3 => "pinned_set"
-            .Pause => "pause"
-            .CycleCounter => "cycle_counter"
-            .Crc32U8 => "crc32_u8"
-            .Crc32U32 => "crc32_u32"
-            .Crc32U64 => "crc32_u64"
-            .AesEnc => "aes_enc"
-            .AesEncLast => "aes_enc_last"
-            .AesDec => "aes_dec"
-            .AesDecLast => "aes_dec_last"
-            .AesImc => "aes_imc"
-            .ClmulLo => "clmul_lo"
-            .ClmulHi => "clmul_hi"
-            .Sha256Rnd => "sha256_rnd"
-            .Sha256Msg1 => "sha256_msg1"
-            .Sha256Msg2 => "sha256_msg2"
-            .V128Load => "v128_load"
-            .V128Store => "v128_store"
-            .V128SubI32 => "v128_sub_i32"
-            .V128And => "v128_and"
-            .V128Or => "v128_or"
-            .V128Xor => "v128_xor"
-            .V128AddI64 => "v128_add_i64"
-            .V128AddF64 => "v128_add_f64"
-            .V128MulF32 => "v128_mul_f32"
-            .V128MulF64 => "v128_mul_f64"
-            .V128FmaF32 => "v128_fma_f32"
-            .V128SdotI8 => "v128_sdot_i8"
-            .V128Shuffle => "v128_shuffle"
-            .V128CmpeqMask16 => "v128_cmpeq_mask16"
-            .V128SplatF64 => "v128_splat_f64"
-            .V128SubF64 => "v128_sub_f64"
-            .Bf16ToF32 => "bf16_to_f32"
-            .F32ToBf16 => "f32_to_bf16"
-            .F16ToF32 => "f16_to_f32"
-            .F32ToF16 => "f32_to_f16"
-            .Add128Carry => "add128_carry"
-            .Sub128Borrow => "sub128_borrow"
-            .V128ReduceAddI32 => "v128_reduce_add_i32"
-            .V128ReduceAddF64 => "v128_reduce_add_f64"
-            .V128ReduceSminI32 => "v128_reduce_smin_i32"
-            .V128ReduceSmaxI32 => "v128_reduce_smax_i32"
-            .V128SminI32 => "v128_smin_i32"
-            .V128SmaxI32 => "v128_smax_i32"
-            .V128CmpgtI32 => "v128_cmpgt_i32"
-            .V128CmpeqI32 => "v128_cmpeq_i32"
-            .V128Bitselect => "v128_bitselect"
-            .AsmBarrier => "asm_barrier"
-            .AsmNop => "asm_nop"
-            .AsmWord => "asm_word"
-            .V128ReduceAddI64 => "v128_reduce_add_i64"
-            .V128SplatI8 => "v128_splat_i8"
-            .V128SplatI64 => "v128_splat_i64"
-            .V128FmaF64 => "v128_fma_f64"
-            .Fminimum => "fminimum"
-            .Fmaximum => "fmaximum"
-            .V128UsumU8I64 => "v128_usum_u8_i64"
+        let t = self.tag().as(Int)
+        if t < 63 {
+            kbc_intrin_kir_name_core(t)
+        } else {
+            kbc_intrin_kir_name_ext(t)
         }
     }
 }

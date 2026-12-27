@@ -1,0 +1,420 @@
+// kova_sdk/kbc_simd_crypto.taut — Complete Canonical `V128` SIMD, `INTRIN3` & Hardware Crypto Builders on `KbcBuilder`.
+//
+// Converges all 5 compilers (`taut`, `carve`, `gantry`, `wasmvm`, `pivot`) onto ONE verified
+// `KbcBuilder` surface covering:
+//   - Fail-closed `try_emit_intrin` / `emit_intrin3` / `try_emit_intrin3` (validating intrinsic tag, arity, voidness, and fixed return width)
+//   - Complete `V128` SIMD (`f32x4`, `f64x2`, `i32x4`, `i64x2`, `i8x16`, FMA, bitselect, shuffle, sdot, cmpeq_mask16, horizontal reductions, lane extraction)
+//   - Complete hardware crypto (`AES_*`, `CLMUL_*`, `SHA256_*`, `CRC32_*`) matching `kova/ir/intrin.taut` byte-for-byte.
+
+/// Fail-closed validation of `K_OP_INTRIN` (`96`) intrinsic tag, arity, voidness, and fixed return wire type.
+pure fn validate_kbc_intrin_emit(
+    fn_name Text,
+    intrin_id Int,
+    ret_ty Int,
+    arg_count Int,
+) Result[KbcIntrin, Text] {
+    let intr = match KbcIntrin.from_int(intrin_id) {
+        Some(k) => k
+        None => {
+            return Err(f"KBC emit failed in `{fn_name}`: unknown intrinsic tag {intrin_id}")
+        }
+    }
+    let exp_arity = intr.arity()
+    if arg_count != exp_arity {
+        return Err(
+            f"KBC emit failed in `{fn_name}`: intrin.{intr.kir_name()} expects {exp_arity} operand(s), got {arg_count}"
+        )
+    }
+    let wire_ty = match KbcWireType.from_int(ret_ty) {
+        Some(t) => t
+        None => {
+            return Err(f"KBC emit failed in `{fn_name}`: invalid intrinsic result type tag {ret_ty}")
+        }
+    }
+    if intr.is_void() && !wire_ty.is_void() {
+        return Err(
+            f"KBC emit failed in `{fn_name}`: void intrinsic intrin.{intr.kir_name()} cannot return `{wire_ty.kir_name()}`"
+        )
+    }
+    if !intr.is_void() && wire_ty.is_void() {
+        return Err(
+            f"KBC emit failed in `{fn_name}`: value intrinsic intrin.{intr.kir_name()} requires a non-void result type"
+        )
+    }
+    match intr.fixed_ret_ty() {
+        Some(expected_ty) => {
+            if wire_ty != expected_ty {
+                return Err(
+                    f"KBC emit failed in `{fn_name}`: intrin.{intr.kir_name()} requires result type `{expected_ty.kir_name()}` (got `{wire_ty.kir_name()}`)"
+                )
+            }
+        }
+        None => {}
+    }
+    Ok(intr)
+}
+
+impl KbcBuilder {
+    /// Fail-closed general intrinsic emitter validating tag, operand arity, voidness, and fixed result type.
+    pub pure fn try_emit_intrin(
+        inout self,
+        intrin_id Int,
+        ret_ty Int,
+        args List[Int],
+    ) Result[Int, Text]
+        ensures match result {
+        Ok(vid) => vid >= 0
+        Err(_) => true
+    }
+    {
+        match validate_kbc_intrin_emit(self.fn_name, intrin_id, ret_ty, args.len()) {
+            Ok(_) => {}
+            Err(msg) => {
+                self.errors.push(msg)
+                return Err(msg)
+            }
+        }
+        let st = self.push_pool(args)
+        let vid = self.try_emit(K_OP_INTRIN, K_FLAG_NONE, ret_ty, intrin_id, st, args.len(), MK_POOL_A0_A1)?
+        Ok(vid)
+    }
+
+    /// Fail-closed 3-operand intrinsic emitter (`K_OP_INTRIN3` / `K_OP_INTRIN = 96`, `a1 = 3`) for
+    /// `MEMCPY`/`MEMMOVE`/`MEMSET`/`MEMCMP`/`FMA`/`SHA256_RND`/`V128_FMA_{F32,F64}`/`V128_SDOT_I8`/`V128_SHUFFLE`/`V128_BITSELECT`.
+    pub pure fn try_emit_intrin3(
+        inout self,
+        intrin_id Int,
+        ret_ty Int,
+        a0 Int,
+        a1 Int,
+        a2 Int,
+    ) Result[Int, Text]
+        ensures match result {
+        Ok(vid) => vid >= 0
+        Err(_) => true
+    }
+    {
+        let vid = self.try_emit_intrin(intrin_id, ret_ty, [a0, a1, a2])?
+        Ok(vid)
+    }
+
+    /// Convenience 3-operand intrinsic emitter forwarding to fail-closed `try_emit_intrin3`.
+    pub pure fn emit_intrin3(inout self, intrin_id Int, ret_ty Int, a0 Int, a1 Int, a2 Int) Int
+        ensures result >= -1
+    {
+        match self.try_emit_intrin3(intrin_id, ret_ty, a0, a1, a2) {
+            Ok(vid) => if vid >= 0 { vid } else { -1 }
+            // @allow(silent_err_swallow: try_emit_intrin3 records error on self.errors for fail-closed encode)
+            Err(_) => -1
+        }
+    }
+
+    // --- Core `OP_V128_ADD_F32` & Complete `V128` Float32x4 / Float64x2 Builders ---
+    pub pure fn emit_v128_add_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit(K_OP_V128_ADD_F32, K_FLAG_NONE, K_TY_V128, 0, a_vid, b_vid, MK_A0_A1_VID)
+    }
+
+    pub pure fn emit_v128_splat_f32(inout self, val_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SPLAT_F32, K_TY_V128, [val_vid])
+    }
+
+    pub pure fn emit_v128_sub_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SUB_F32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_mul_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_MUL_F32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_div_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_DIV_F32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_fma_f32(inout self, a_vid Int, b_vid Int, c_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin3(K_INTRIN_V128_FMA_F32, K_TY_V128, a_vid, b_vid, c_vid)
+    }
+
+    pub pure fn emit_v128_reduce_add_f32(inout self, vec_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_REDUCE_ADD_F32, K_TY_F32, [vec_vid])
+    }
+
+    pub pure fn emit_v128_extract_f32(inout self, vec_vid Int, lane Int) Int
+        ensures result >= -1
+    {
+        let iid = match lane {
+            0 => K_INTRIN_V128_EXTRACT_F32_0
+            1 => K_INTRIN_V128_EXTRACT_F32_1
+            2 => K_INTRIN_V128_EXTRACT_F32_2
+            3 => K_INTRIN_V128_EXTRACT_F32_3
+            _ => {
+                self.errors.push(f"KBC emit_v128_extract_f32 failed in `{self.fn_name}`: lane {lane} outside 0..=3")
+                return -1
+            }
+        }
+        self.emit_intrin(iid, K_TY_F32, [vec_vid])
+    }
+
+    pub pure fn emit_v128_div_f64(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_DIV_F64, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_extract_f64(inout self, vec_vid Int, lane Int) Int
+        ensures result >= -1
+    {
+        let iid = match lane {
+            0 => K_INTRIN_V128_EXTRACT_F64_LO
+            1 => K_INTRIN_V128_EXTRACT_F64_HI
+            _ => {
+                self.errors.push(f"KBC emit_v128_extract_f64 failed in `{self.fn_name}`: lane {lane} outside 0..=1")
+                return -1
+            }
+        }
+        self.emit_intrin(iid, K_TY_F64, [vec_vid])
+    }
+
+    // --- Complete `V128` Integer, Bitwise, Bitselect, Shuffle, Comparisons & Reductions ---
+    pub pure fn emit_v128_splat_i8(inout self, val_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SPLAT_I8, K_TY_V128, [val_vid])
+    }
+
+    pub pure fn emit_v128_splat_i64(inout self, val_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SPLAT_I64, K_TY_V128, [val_vid])
+    }
+
+    pub pure fn emit_v128_sub_i32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SUB_I32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_add_i64(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_ADD_I64, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_and(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_AND, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_or(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_OR, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_xor(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_XOR, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_bitselect(inout self, mask_vid Int, true_vid Int, false_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin3(K_INTRIN_V128_BITSELECT, K_TY_V128, mask_vid, true_vid, false_vid)
+    }
+
+    pub pure fn emit_v128_shuffle(inout self, a_vid Int, b_vid Int, mask_i64_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin3(K_INTRIN_V128_SHUFFLE, K_TY_V128, a_vid, b_vid, mask_i64_vid)
+    }
+
+    pub pure fn emit_v128_sdot_i8(inout self, acc_vid Int, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin3(K_INTRIN_V128_SDOT_I8, K_TY_V128, acc_vid, a_vid, b_vid)
+    }
+
+    pub pure fn emit_v128_cmpeq_mask16(inout self, ptr_vid Int, byte_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPEQ_MASK16, K_TY_I64, [ptr_vid, byte_vid])
+    }
+
+    pub pure fn emit_v128_smin_i32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SMIN_I32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_smax_i32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_SMAX_I32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpeq_i32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPEQ_I32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpgt_i32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPGT_I32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpeq_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPEQ_F32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpgt_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPGT_F32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpge_f32(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPGE_F32, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpeq_f64(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPEQ_F64, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpgt_f64(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPGT_F64, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_cmpge_f64(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_CMPGE_F64, K_TY_V128, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_v128_reduce_add_i32(inout self, vec_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_REDUCE_ADD_I32, K_TY_I32, [vec_vid])
+    }
+
+    pub pure fn emit_v128_reduce_smin_i32(inout self, vec_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_REDUCE_SMIN_I32, K_TY_I32, [vec_vid])
+    }
+
+    pub pure fn emit_v128_reduce_smax_i32(inout self, vec_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_REDUCE_SMAX_I32, K_TY_I32, [vec_vid])
+    }
+
+    pub pure fn emit_v128_reduce_add_i64(inout self, vec_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_V128_REDUCE_ADD_I64, K_TY_I64, [vec_vid])
+    }
+
+    // --- Hardware Crypto Builders (`CRC32C`, `AES-CE`/`AES-NI`, `CLMUL`/`PMULL`, `SHA256`) ---
+    pub pure fn emit_crc32_u8(inout self, ret_ty Int, crc_vid Int, byte_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_CRC32_U8, ret_ty, [crc_vid, byte_vid])
+    }
+
+    pub pure fn emit_crc32_u32(inout self, ret_ty Int, crc_vid Int, word_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_CRC32_U32, ret_ty, [crc_vid, word_vid])
+    }
+
+    pub pure fn emit_crc32_u64(inout self, ret_ty Int, crc_vid Int, qword_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_CRC32_U64, ret_ty, [crc_vid, qword_vid])
+    }
+
+    pub pure fn emit_aes_enc(inout self, state_vid Int, rkey_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_AES_ENC, K_TY_V128, [state_vid, rkey_vid])
+    }
+
+    pub pure fn emit_aes_enc_last(inout self, state_vid Int, rkey_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_AES_ENC_LAST, K_TY_V128, [state_vid, rkey_vid])
+    }
+
+    pub pure fn emit_aes_dec(inout self, state_vid Int, rkey_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_AES_DEC, K_TY_V128, [state_vid, rkey_vid])
+    }
+
+    pub pure fn emit_aes_dec_last(inout self, state_vid Int, rkey_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_AES_DEC_LAST, K_TY_V128, [state_vid, rkey_vid])
+    }
+
+    pub pure fn emit_aes_imc(inout self, key_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_AES_IMC, K_TY_V128, [key_vid])
+    }
+
+    pub pure fn emit_clmul_lo(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_CLMUL_LO, K_TY_I64, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_clmul_hi(inout self, a_vid Int, b_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_CLMUL_HI, K_TY_I64, [a_vid, b_vid])
+    }
+
+    pub pure fn emit_sha256_rnd(inout self, abcd_vid Int, efgh_vid Int, wk_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin3(K_INTRIN_SHA256_RND, K_TY_V128, abcd_vid, efgh_vid, wk_vid)
+    }
+
+    pub pure fn emit_sha256_msg1(inout self, w0_vid Int, w1_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_SHA256_MSG1, K_TY_V128, [w0_vid, w1_vid])
+    }
+
+    pub pure fn emit_sha256_msg2(inout self, w0_vid Int, w1_vid Int) Int
+        ensures result >= -1
+    {
+        self.emit_intrin(K_INTRIN_SHA256_MSG2, K_TY_V128, [w0_vid, w1_vid])
+    }
+}

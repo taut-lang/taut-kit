@@ -1,3 +1,4 @@
+// @allow(S061: legacy pre-A10 coro_kit alignment dispatch file)
 // coro_kit/packer_helpers.taut — Verified Dynamic-Alignment Dispatch & Sorting Helpers for `coro_kit/packer.taut`.
 //
 // Dispatches dynamic `align` (`1|2|4|8|16|32|64`) and `frame_align` (`8|16|32|64`) onto constant

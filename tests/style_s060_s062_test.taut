@@ -1,0 +1,226 @@
+// tests/style_s060_s062_test.taut — FTDD Positive & Negative-Control Unit Tests for
+// Architecture Right-Sizing Gates (`S060` max_fn_loc, `S061` no_overflow_filename, `S062` yellow_file_loc).
+
+import diag
+import fmt_lint
+import std.text
+
+pure fn make_fn_of_loc(header Text, name Text, total_loc Int) Text {
+    let tb = text.TextBuilder.new()
+    if !header.is_empty() {
+        tb.push(header)
+        tb.push("\n")
+    }
+    tb.push(f"pub pure fn {name}(x Int) Int {{\n")
+    let body_lines = if total_loc > 3 { total_loc - 3 } else { 0 }
+    var i = 0
+    while i < body_lines && i < 10000 {
+        tb.push(f"    let _v{i} = x + {i}\n")
+        i += 1
+    }
+    tb.push("    x\n")
+    tb.push("}\n")
+    tb.finish()
+}
+
+pure fn make_n_lines_file(n Int) Text {
+    let tb = text.TextBuilder.new()
+    var i = 0
+    while i < n && i < 10000 {
+        tb.push(f"const C_{i} Int = {i}\n")
+        i += 1
+    }
+    tb.finish()
+}
+
+@test
+fn test_style_s060_max_fn_loc_positive_negative_and_incremental() {
+    let fid = diag.FileId.from(0)
+    let linter = fmt_lint.StyleLinter.default().with_max_fn_loc(150)
+    let strict_linter = linter.with_strict(true)
+
+    // 1. Positive: 160-LOC non-test fn triggers `S060` with exact fn name, start line, actual LOC & cap
+    let fn_160 = make_fn_of_loc("", "oversized_kernel", 160)
+    let f160 = linter.lint_file_with_path(fid, "pkg/engine.taut", fn_160)
+    assert f160.len() == 1
+    assert f160[0].rule_id == "S060" && f160[0].severity == diag.Severity.Warning
+    assert f160[0].message.contains("oversized_kernel")
+    assert f160[0].message.contains("line 1")
+    assert f160[0].message.contains("160 lines")
+    assert f160[0].message.contains("--max-fn-loc 150")
+
+    let f160_strict = strict_linter.lint_file_with_path(fid, "pkg/engine.taut", fn_160)
+    assert f160_strict.len() == 1 && f160_strict[0].severity == diag.Severity.Error
+
+    // 2. Negative: 120-LOC fn and exact 150-LOC fn pass cleanly
+    let fn_120 = make_fn_of_loc("", "right_sized_fn", 120)
+    let fn_150 = make_fn_of_loc("", "exact_cap_fn", 150)
+    assert linter.lint_file_with_path(fid, "pkg/engine.taut", fn_120).len() == 0
+    assert linter.lint_file_with_path(fid, "pkg/engine.taut", fn_150).len() == 0
+
+    // 3. Negative: `@test` 180-LOC fn and `*_test.taut` / `tests/*.taut` files are ignored
+    let test_fn_180 = make_fn_of_loc("@test", "test_long_case", 180)
+    assert linter.lint_file_with_path(fid, "pkg/engine.taut", test_fn_180).len() == 0
+    assert linter.lint_file_with_path(fid, "pkg/engine_test.taut", fn_160).len() == 0
+    assert linter.lint_file_with_path(fid, "tests/engine.taut", fn_160).len() == 0
+
+    // 4. Suppression: `// @allow(S060: <reason>)`, `// @allow(max_fn_loc: <reason>)`, and `@allow(S060)` honor suppression;
+    //    empty reason `// @allow(S060:)` fails closed!
+    let sup_comment = make_fn_of_loc("// @allow(S060: table-driven decoder dispatch)", "allowed_decoder", 170)
+    let sup_slug = make_fn_of_loc("// @allow(max_fn_loc: generated state machine)", "allowed_fsm", 170)
+    let sup_attr = make_fn_of_loc("@allow(S060)", "allowed_attr_fn", 170)
+    let bad_empty_reason = make_fn_of_loc("// @allow(S060:)", "missing_reason_fn", 170)
+    assert linter.lint_file_with_path(fid, "pkg/engine.taut", sup_comment).len() == 0
+    assert linter.lint_file_with_path(fid, "pkg/engine.taut", sup_slug).len() == 0
+    assert linter.lint_file_with_path(fid, "pkg/engine.taut", sup_attr).len() == 0
+    let f_bad_allow = linter.lint_file_with_path(fid, "pkg/engine.taut", bad_empty_reason)
+    assert f_bad_allow.len() == 1 && f_bad_allow[0].rule_id == "S060"
+
+    // 5. `impl` method exceeding cap is also caught cleanly
+    let tb_impl = text.TextBuilder.new()
+    tb_impl.push("pub record Engine { pub x Int }\nimpl Engine {\n")
+    tb_impl.push("    pub pure fn run_big(self) Int {\n")
+    var li = 0
+    while li < 155 {
+        tb_impl.push(f"        let _a{li} = self.x + {li}\n")
+        li += 1
+    }
+    tb_impl.push("        self.x\n    }\n}\n")
+    let f_impl = fmt_lint.check_max_fn_loc(fid, "pkg/engine.taut", tb_impl.finish(), 150, true)
+    assert f_impl.len() == 1 && f_impl[0].rule_id == "S060" && f_impl[0].message.contains("run_big")
+
+    // 6. Incremental `--changed-since` scoping:
+    //    File contains legacy 170-LOC `legacy_untouched` (lines 1..170) + modified 160-LOC `edited_fn` (lines 171..330).
+    //    Diff modifies only line 250 inside `edited_fn` -> `legacy_untouched` is skipped (1), `edited_fn` triggers `S060`!
+    let combined = make_fn_of_loc("", "legacy_untouched", 170) ++ make_fn_of_loc("", "edited_fn", 160)
+    var inc = fmt_lint.IncrementalFilter.new()
+    inc.add_range("pkg/engine.taut", fmt_lint.LineRange.new(250, 252))
+    let (inc_findings, skipped) = fmt_lint.check_max_fn_loc_incremental(fid, "pkg/engine.taut", combined, 150, true, inc)
+    assert skipped == 1
+    assert inc_findings.len() == 1
+    assert inc_findings[0].rule_id == "S060" && inc_findings[0].severity == diag.Severity.Error
+    assert inc_findings[0].message.contains("edited_fn")
+    assert !inc_findings[0].message.contains("legacy_untouched")
+}
+
+@test
+fn test_style_s061_ban_mechanical_overflow_filenames() {
+    let fid = diag.FileId.from(0)
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = linter.with_strict(true)
+    let clean_src = "pub pure fn ok() Int { 1 }\n"
+
+    // 1. Positive: all mechanical overflow suffixes trigger `S061`
+    let bad_paths = [
+        "pkg/foo_helpers.taut",
+        "pkg/bar_ext.taut",
+        "pkg/baz_part2.taut",
+        "pkg/mod_extra.taut",
+        "pkg/mod_aux.taut",
+        "pkg/mod_more.taut",
+        "pkg/mod_part3.taut",
+        "pkg/mod_v2.taut",
+    ]
+    for _, bp in bad_paths {
+        assert fmt_lint.match_overflow_filename_suffix(bp).is_some()
+        let fs = linter.lint_file_with_path(fid, bp, clean_src)
+        assert fs.len() == 1 && fs[0].rule_id == "S061" && fs[0].severity == diag.Severity.Warning
+        let fs_s = strict_linter.lint_file_with_path(fid, bp, clean_src)
+        assert fs_s.len() == 1 && fs_s[0].severity == diag.Severity.Error
+    }
+
+    // 2. Negative: domain-named files pass cleanly
+    let good_paths = [
+        "pkg/foo_parser.taut",
+        "pkg/bar_verify.taut",
+        "fmt_lint/style_arch_bloat.taut",
+        "kova_sdk/kbc_schema.taut",
+        "kova_sdk/kbc_simd_crypto.taut",
+        "kova_sdk/kbc_disasm_inst.taut",
+    ]
+    for _, gp in good_paths {
+        assert fmt_lint.match_overflow_filename_suffix(gp).is_none()
+        assert linter.lint_file_with_path(fid, gp, clean_src).len() == 0
+    }
+
+    // 3. Negative: test files and file-header `// @allow(S061: <reason>)` pass cleanly
+    assert linter.lint_file_with_path(fid, "tests/foo_helpers.taut", clean_src).len() == 0
+    assert linter.lint_file_with_path(fid, "pkg/foo_helpers_test.taut", clean_src).len() == 0
+    let sup_src = "// @allow(S061: legacy pre-A10 module)\npub pure fn ok() Int { 1 }\n"
+    assert linter.lint_file_with_path(fid, "pkg/foo_helpers.taut", sup_src).len() == 0
+}
+
+@test
+fn test_style_s062_yellow_line_shrink_only_ratchet() {
+    let fid = diag.FileId.from(0)
+
+    // 1. Positive: 1,320-LOC base file grows to 1,330 LOC -> triggers `S062`!
+    match fmt_lint.check_yellow_line_ratchet(fid, "pkg/big.taut", 1320, 1330, 1300, false) {
+        Some(f) => {
+            assert f.rule_id == "S062" && f.severity == diag.Severity.Warning
+            assert f.message.contains("1320") && f.message.contains("1330") && f.message.contains("+10")
+            assert f.message.contains("1300")
+        }
+        None => { assert false }
+    }
+    match fmt_lint.check_yellow_line_ratchet(fid, "pkg/big.taut", 1320, 1330, 1300, true) {
+        Some(f) => { assert f.severity == diag.Severity.Error }
+        None => { assert false }
+    }
+
+    // 2. Negative: shrinking (1,320 -> 1,310) or unchanged (1,320 -> 1,320) passes cleanly!
+    assert fmt_lint.check_yellow_line_ratchet(fid, "pkg/big.taut", 1320, 1310, 1300, true).is_none()
+    assert fmt_lint.check_yellow_line_ratchet(fid, "pkg/big.taut", 1320, 1320, 1300, true).is_none()
+
+    // 3. Crossing yellow line from below (1,280 -> 1,305) triggers `S062`; staying below (1,280 -> 1,295) passes!
+    assert fmt_lint.check_yellow_line_ratchet(fid, "pkg/big.taut", 1280, 1305, 1300, true).is_some()
+    assert fmt_lint.check_yellow_line_ratchet(fid, "pkg/big.taut", 1280, 1295, 1300, true).is_none()
+
+    // 4. Test files skipped; source-based API honors `// @allow(S062: <reason>)`
+    assert fmt_lint.check_yellow_line_ratchet(fid, "tests/big_test.taut", 1320, 1350, 1300, true).is_none()
+    let base_1320 = make_n_lines_file(1320)
+    let cur_1330 = make_n_lines_file(1330)
+    let cur_1310 = make_n_lines_file(1310)
+    assert fmt_lint.check_yellow_line_ratchet_sources(fid, "pkg/big.taut", base_1320, cur_1330, 1300, true).is_some()
+    assert fmt_lint.check_yellow_line_ratchet_sources(fid, "pkg/big.taut", base_1320, cur_1310, 1300, true).is_none()
+    assert fmt_lint.check_yellow_line_ratchet_sources(fid, "pkg/big.taut", base_1320, base_1320, 1300, true).is_none()
+    let sup_1330 = "// @allow(S062: atomic security fix)\n" ++ cur_1330
+    assert fmt_lint.check_yellow_line_ratchet_sources(fid, "pkg/big.taut", base_1320, sup_1330, 1300, true).is_none()
+}
+
+@test
+fn test_style_s060_to_s062_rule_registry_and_filters() {
+    let fid = diag.FileId.from(0)
+    var saw_60 = false
+    var saw_61 = false
+    var saw_62 = false
+    for _, r in fmt_lint.StyleLinter.rules() {
+        if r.id == "S060" { saw_60 = true }
+        if r.id == "S061" { saw_61 = true }
+        if r.id == "S062" { saw_62 = true }
+    }
+    assert saw_60 && saw_61 && saw_62
+
+    // `from_rule_filter(["S060", "S061", "S062"])` enables S060 with default 150 cap + S061 + S062
+    match fmt_lint.StyleLinter.from_rule_filter(["S060", "S061", "S062"]) {
+        Ok(l) => {
+            assert l.check_s060 && l.max_fn_loc == 150 && l.check_s061 && l.check_s062
+            let long_src = make_fn_of_loc("", "too_long", 155)
+            let fs = l.lint_file_with_path(fid, "pkg/bad_helpers.taut", long_src)
+            assert fs.len() == 2
+        }
+        Err(_) => { assert false }
+    }
+
+    // `--allow` cleanly disables S060, S061, S062 by slug
+    match fmt_lint.StyleLinter.default().with_max_fn_loc(150).with_allow(
+        ["max_fn_loc", "no_overflow_filename", "yellow_file_loc"]
+    ) {
+        Ok(relaxed) => {
+            assert !relaxed.check_s060 && relaxed.max_fn_loc == 0 && !relaxed.check_s061 && !relaxed.check_s062
+            let long_src = make_fn_of_loc("", "too_long", 155)
+            assert relaxed.lint_file_with_path(fid, "pkg/bad_helpers.taut", long_src).len() == 0
+        }
+        Err(_) => { assert false }
+    }
+}

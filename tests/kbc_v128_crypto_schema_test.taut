@@ -1,0 +1,583 @@
+// tests/kbc_v128_crypto_schema_test.taut — Canonical `kova_kbc`/`kova_sdk` V128, INTRIN3, Crypto & Wire Schema Parity Tests.
+//
+// Proves single-source-of-truth KBC v1 wire convergence across `kova`, `taut`, `carve`, `gantry`,
+// `wasmvm`, and `pivot`:
+//   1. Exact lockstep tags (`K_TY_V128`, `OP_V128_*`, `K_OP_INTRIN3`, `INTRIN_AES_*`, `INTRIN_CLMUL_*`,
+//      `INTRIN_SHA256_*`, `INTRIN_CRC32_*`, `INTRIN_CMPEQ_MASK16`, `INTRIN_V128_*` `1..=120`) +
+//      deterministic `KBC_WIRE_SCHEMA_ID` & `kbc_schema_checksum()` parity & tamper rejection.
+//   2. Full encode -> decode -> `KbcDisasm` (+ live `kova check`) roundtrip for ALL `V128` ops,
+//      `INTRIN3` 3-operand intrinsics, and hardware crypto intrinsics (`0` unknown opcodes).
+//   3. Fail-closed negative controls at BOTH builder (`try_emit` / `try_emit_intrin`) and wire/disasm
+//      boundaries (truncated buffer, unknown opcode/intrin tag, wrong arity, invalid `V128` operand width).
+
+import kova_kbc
+import kova_sdk
+import std.os.env
+import std.os.fs
+import std.os.io
+import std.os.process
+
+fn v128_resolve_kova_cli() Option[Text] {
+    let from_env = env.Env.get("KOVA_BIN") ?? ""
+    if !from_env.is_empty() && fs.exists(from_env) {
+        return Some(from_env)
+    }
+    let home = env.Env.get("HOME") ?? (env.Env.get("USERPROFILE") ?? "")
+    if !home.is_empty() {
+        let local_bin = f"{home}/.local/bin/kova"
+        if fs.exists(local_bin) {
+            return Some(local_bin)
+        }
+        let local_exe = f"{home}/.local/bin/kova.exe"
+        if fs.exists(local_exe) {
+            return Some(local_exe)
+        }
+    }
+    None
+}
+
+fn v128_verify_kbc_live_kova(tag Text, kbc Bytes) {
+    match v128_resolve_kova_cli() {
+        Some(kova_bin) => {
+            let cwd = env.Env.cwd()
+            let tmp_dir = f"{cwd}/build/unit_kbc_v128_tmp"
+            assert fs.mkdir_all(tmp_dir)
+            let tmp_path = f"{tmp_dir}/{tag}.kbc"
+            assert fs.write_bytes(tmp_path, kbc).is_ok()
+            let out = process.Process.spawn_capture(kova_bin, ["check", tmp_path])
+            discard fs.remove_file(tmp_path)
+            discard fs.remove_dir_all(tmp_dir)
+            if out.exit_code != 0 {
+                io.eprintln(f"live kova check failed for `{tag}`: {out.stderr}")
+            }
+            assert out.exit_code == 0
+        }
+        None => {}
+    }
+}
+
+/// Builds a minimal raw 1-block `.kbc` v1 binary function with given param types, pool entries, and one body instruction.
+pure fn build_raw_wire_probe(
+    param_tys List[Int],
+    pool List[Int],
+    op Int,
+    ty Int,
+    extra Int,
+    a0 Int,
+    a1 Int,
+) Bytes
+    requires op >= 0 && op <= 65535 && ty >= 0 && ty <= 65535 && extra >= 0 && extra <= 65535
+{
+    var s = kova_sdk.KbcStreamBuf.new(256)
+    s.push_header(0, 1, "raw_probe")
+    s.push_text_lp("f")
+    s.push_u32_le(kova_sdk.K_CC_C)
+    s.push_u32_le(param_tys.len())
+    for _, pt in param_tys { s.push_u16_le(pt) }
+    s.push_u32_le(0)
+    s.push_u32_le(0)
+    s.push_u32_le(pool.len())
+    for _, pv in pool { s.push_u32_le(pv) }
+    let inst_count = param_tys.len() + 2
+    s.push_u32_le(1)
+    s.push_block_header(0, inst_count, param_tys.len(), 0)
+    s.push_u32_le(inst_count)
+    for pi, pt in param_tys {
+        let pt_u16 = if pt >= 0 && pt <= 65535 { pt } else { 0 }
+        s.push_inst_words(
+            kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0),
+            kova_sdk.kbc_pack_u16_pair(pt_u16, 0),
+            pi,
+            0,
+        )
+    }
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(op, 0),
+        kova_sdk.kbc_pack_u16_pair(ty, extra),
+        a0,
+        a1,
+    )
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_RET, 0),
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_VOID, 0),
+        0,
+        0,
+    )
+    s.push_u32_le(0)
+    s.finish()
+}
+
+pure fn build_v128_float_func() kova_sdk.KbcBuilder {
+    var fb = kova_sdk.KbcBuilder.new(
+        "v128_float_ops",
+        [kova_sdk.K_TY_F32, kova_sdk.K_TY_F64],
+        [kova_sdk.K_TY_F64],
+    )
+    let p_f32 = fb.param_vid(0)
+    let p_f64 = fb.param_vid(1)
+
+    let vf0 = fb.emit_v128_splat_f32(p_f32)
+    let vf1 = fb.emit_v128_add_f32(vf0, vf0)
+    let vf2 = fb.emit_v128_sub_f32(vf1, vf0)
+    let vf3 = fb.emit_v128_mul_f32(vf2, vf1)
+    let vf4 = fb.emit_v128_div_f32(vf3, vf1)
+    let vf5 = fb.emit_v128_fma_f32(vf4, vf2, vf1)
+    let _c1 = fb.emit_v128_cmpeq_f32(vf5, vf4)
+    let _c2 = fb.emit_v128_cmpgt_f32(vf5, vf4)
+    let _c3 = fb.emit_v128_cmpge_f32(vf5, vf4)
+    let _rf = fb.emit_v128_reduce_add_f32(vf5)
+    let _e0 = fb.emit_v128_extract_f32(vf5, 0)
+    let _e1 = fb.emit_v128_extract_f32(vf5, 1)
+    let _e2 = fb.emit_v128_extract_f32(vf5, 2)
+    let _e3 = fb.emit_v128_extract_f32(vf5, 3)
+
+    let vd0 = fb.emit_v128_splat_f64(p_f64)
+    let vd1 = fb.emit_v128_add_f64(vd0, vd0)
+    let vd2 = fb.emit_v128_sub_f64(vd1, vd0)
+    let vd3 = fb.emit_v128_mul_f64(vd2, vd1)
+    let vd4 = fb.emit_v128_div_f64(vd3, vd1)
+    let vd5 = fb.emit_v128_fma_f64(vd4, vd2, vd1)
+    let _d1 = fb.emit_v128_cmpeq_f64(vd5, vd4)
+    let _d2 = fb.emit_v128_cmpgt_f64(vd5, vd4)
+    let _d3 = fb.emit_v128_cmpge_f64(vd5, vd4)
+    let lo = fb.emit_v128_extract_f64(vd5, 0)
+    let hi = fb.emit_v128_extract_f64(vd5, 1)
+    let red = fb.emit_v128_reduce_add_f64(vd5)
+    let sum = fb.emit_binop(kova_sdk.K_OP_FADD, kova_sdk.K_TY_F64, lo, hi)
+    let out = fb.emit_binop(kova_sdk.K_OP_FADD, kova_sdk.K_TY_F64, sum, red)
+    fb.emit_ret1(out)
+    fb
+}
+
+pure fn build_v128_int_and_mem_func() kova_sdk.KbcBuilder {
+    var fb = kova_sdk.KbcBuilder.new(
+        "v128_int_mem_ops",
+        [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I32, kova_sdk.K_TY_I64, kova_sdk.K_TY_I8],
+        [kova_sdk.K_TY_I64],
+    )
+    let p_ptr = fb.param_vid(0)
+    let p_i32 = fb.param_vid(1)
+    let p_i64 = fb.param_vid(2)
+    let p_i8 = fb.param_vid(3)
+
+    let loaded = fb.emit_v128_load(p_ptr)
+    let vi0 = fb.emit_v128_splat_i32(p_i32)
+    let vi1 = fb.emit_v128_add_i32(vi0, loaded)
+    let vi2 = fb.emit_v128_mul_i32(vi1, vi0)
+    let vi3 = fb.emit_v128_sub_i32(vi2, vi1)
+    let vi4 = fb.emit_v128_smin_i32(vi3, vi2)
+    let vi5 = fb.emit_v128_smax_i32(vi4, vi1)
+    let cmp_eq = fb.emit_v128_cmpeq_i32(vi5, vi4)
+    let cmp_gt = fb.emit_v128_cmpgt_i32(vi5, vi4)
+    let v_and = fb.emit_v128_and(cmp_eq, vi5)
+    let v_or = fb.emit_v128_or(v_and, cmp_gt)
+    let v_xor = fb.emit_v128_xor(v_or, vi1)
+    let v_sel = fb.emit_v128_bitselect(cmp_eq, v_xor, vi0)
+    let v_shuf = fb.emit_v128_shuffle(v_sel, vi2, p_i64)
+    let v_b = fb.emit_v128_splat_i8(p_i8)
+    let v_dot = fb.emit_v128_sdot_i8(v_shuf, v_b, loaded)
+    let v_q = fb.emit_v128_splat_i64(p_i64)
+    let v_q2 = fb.emit_v128_add_i64(v_q, v_dot)
+    let v_usum = fb.emit_v128_usum_u8_i64(v_q2, v_b)
+    fb.emit_v128_store(p_ptr, v_usum)
+
+    let _lane0 = fb.emit_v128_extract_i32(v_dot, 0)
+    let _lane3 = fb.emit_v128_extract_i32(v_dot, 3)
+    let _r_add32 = fb.emit_v128_reduce_add_i32(v_dot)
+    let _r_min32 = fb.emit_v128_reduce_smin_i32(v_dot)
+    let _r_max32 = fb.emit_v128_reduce_smax_i32(v_dot)
+    let r_add64 = fb.emit_v128_reduce_add_i64(v_usum)
+    let mask16 = fb.emit_v128_cmpeq_mask16(p_ptr, p_i8)
+    let out = fb.emit_binop_flags(kova_sdk.K_OP_ADD, kova_sdk.K_FLAG_WRAP, kova_sdk.K_TY_I64, r_add64, mask16)
+    fb.emit_ret1(out)
+    fb
+}
+
+pure fn build_crypto_and_intrin3_func() kova_sdk.KbcBuilder {
+    var fb = kova_sdk.KbcBuilder.new(
+        "crypto_and_intrin3_ops",
+        [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I64, kova_sdk.K_TY_I32, kova_sdk.K_TY_I8, kova_sdk.K_TY_F64],
+        [kova_sdk.K_TY_I64],
+    )
+    let p_ptr = fb.param_vid(0)
+    let p_i64 = fb.param_vid(1)
+    let p_i32 = fb.param_vid(2)
+    let p_i8 = fb.param_vid(3)
+    let p_f64 = fb.param_vid(4)
+
+    let st0 = fb.emit_v128_load(p_ptr)
+    let rk0 = fb.emit_v128_splat_i64(p_i64)
+    let e1 = fb.emit_aes_enc(st0, rk0)
+    let e2 = fb.emit_aes_enc_last(e1, rk0)
+    let ik = fb.emit_aes_imc(rk0)
+    let d1 = fb.emit_aes_dec(e2, ik)
+    let d2 = fb.emit_aes_dec_last(d1, rk0)
+
+    let m1 = fb.emit_sha256_msg1(d2, rk0)
+    let m2 = fb.emit_sha256_msg2(m1, st0)
+    let rnd = fb.emit_sha256_rnd(d2, m1, m2)
+    fb.emit_v128_store(p_ptr, rnd)
+
+    let cl_lo = fb.emit_clmul_lo(p_i64, p_i64)
+    let cl_hi = fb.emit_clmul_hi(cl_lo, p_i64)
+    let c8 = fb.emit_crc32_u8(kova_sdk.K_TY_I32, p_i32, p_i8)
+    let c32 = fb.emit_crc32_u32(kova_sdk.K_TY_I32, c8, p_i32)
+    let c64 = fb.emit_crc32_u64(kova_sdk.K_TY_I64, cl_hi, p_i64)
+    let _c32_ext = fb.emit_unop(kova_sdk.K_OP_ZEXT, kova_sdk.K_TY_I64, c32)
+    let _fma_scalar = fb.emit_intrin3(kova_sdk.K_INTRIN_FMA, kova_sdk.K_TY_F64, p_f64, p_f64, p_f64)
+    fb.emit_ret1(c64)
+    fb
+}
+
+@test
+fn test_kbc_wire_schema_parity_and_lockstep_tags() {
+    // 1. Canonical schema ID, cardinality & deterministic SHA-256 checksum via BOTH `kova_sdk` and `kova_kbc`
+    assert kova_sdk.KBC_WIRE_SCHEMA_ID == "kbc-v1-wire-schema-2026-04-intrin120"
+    assert kova_kbc.KBC_WIRE_SCHEMA_ID == kova_sdk.KBC_WIRE_SCHEMA_ID
+    assert kova_sdk.kbc_schema_opcode_count() == kova_sdk.KBC_KNOWN_OPCODE_COUNT
+    assert kova_sdk.kbc_schema_intrin_count() == kova_sdk.KBC_KNOWN_INTRIN_COUNT
+    assert kova_sdk.KBC_KNOWN_OPCODE_COUNT == 74
+    assert kova_sdk.KBC_KNOWN_INTRIN_COUNT == 114
+
+    let csum1 = kova_sdk.kbc_schema_checksum()
+    let csum2 = kova_kbc.kbc_schema_checksum()
+    assert csum1.len() == 64
+    assert csum1 == csum2
+    assert csum1 == kova_sdk.KBC_WIRE_SCHEMA_SHA256
+    assert csum2 == kova_kbc.KBC_WIRE_SCHEMA_SHA256
+    assert kova_sdk.kbc_verify_schema_parity(kova_sdk.KBC_WIRE_SCHEMA_ID, kova_sdk.KBC_WIRE_SCHEMA_SHA256).is_ok()
+    assert kova_sdk.kbc_verify_schema_parity("wrong-schema-id", csum1).is_err()
+    assert kova_sdk.kbc_verify_schema_parity(
+        kova_sdk.KBC_WIRE_SCHEMA_ID,
+        "0000000000000000000000000000000000000000000000000000000000000000",
+    ).is_err()
+
+    // 2. Lockstep V128 / INTRIN3 / Hardware Crypto wire tags matching `kova/ir/{types,intrin,binary}.taut`
+    assert kova_kbc.K_TY_V128 == 16
+    assert kova_kbc.K_OP_INTRIN == 96 && kova_kbc.K_OP_INTRIN3 == 96
+    assert kova_kbc.K_OP_V128_SPLAT_I32 == 80 && kova_kbc.K_OP_V128_ADD_I32 == 81
+    assert kova_kbc.K_OP_V128_MUL_I32 == 82 && kova_kbc.K_OP_V128_ADD_F32 == 83
+    assert kova_kbc.K_OP_V128_EXTRACT_I32 == 84
+    assert kova_kbc.K_INTRIN_CRC32_U8 == 50 && kova_kbc.K_INTRIN_CRC32_U32 == 51 && kova_kbc.K_INTRIN_CRC32_U64 == 52
+    assert kova_kbc.K_INTRIN_AES_ENC == 53 && kova_kbc.K_INTRIN_AES_ENC_LAST == 54
+    assert kova_kbc.K_INTRIN_AES_DEC == 55 && kova_kbc.K_INTRIN_AES_DEC_LAST == 56 && kova_kbc.K_INTRIN_AES_IMC == 57
+    assert kova_kbc.K_INTRIN_CLMUL_LO == 58 && kova_kbc.K_INTRIN_CLMUL_HI == 59
+    assert kova_kbc.K_INTRIN_SHA256_RND == 60 && kova_kbc.K_INTRIN_SHA256_MSG1 == 61
+        && kova_kbc.K_INTRIN_SHA256_MSG2 == 62
+    assert kova_kbc.K_INTRIN_CMPEQ_MASK16 == 76 && kova_kbc.K_INTRIN_V128_CMPEQ_MASK16 == 76
+    assert kova_kbc.K_INTRIN_V128_EXTRACT_F64_LO == 104 && kova_kbc.K_INTRIN_V128_EXTRACT_F64_HI == 105
+    assert kova_kbc.K_INTRIN_V128_SPLAT_F32 == 106 && kova_kbc.K_INTRIN_V128_SUB_F32 == 107
+    assert kova_kbc.K_INTRIN_V128_DIV_F32 == 108 && kova_kbc.K_INTRIN_V128_DIV_F64 == 109
+    assert kova_kbc.K_INTRIN_V128_REDUCE_ADD_F32 == 110
+    assert kova_kbc.K_INTRIN_V128_CMPEQ_F32 == 111 && kova_kbc.K_INTRIN_V128_CMPGT_F32 == 112
+        && kova_kbc.K_INTRIN_V128_CMPGE_F32 == 113
+    assert kova_kbc.K_INTRIN_V128_CMPEQ_F64 == 114 && kova_kbc.K_INTRIN_V128_CMPGT_F64 == 115
+        && kova_kbc.K_INTRIN_V128_CMPGE_F64 == 116
+    assert kova_kbc.K_INTRIN_V128_EXTRACT_F32_0 == 117 && kova_kbc.K_INTRIN_V128_EXTRACT_F32_3 == 120
+
+    // 3. Roundtrip `KbcIntrin.from_int` <-> `kir_name` <-> `from_kir_name` for ALL 114 canonical intrinsics
+    var iid = 0
+    while iid <= kova_sdk.KBC_MAX_INTRIN_TAG {
+        match kova_sdk.KbcIntrin.from_int(iid) {
+            Some(intr) => {
+                assert intr.tag().as(Int) == iid
+                match kova_sdk.KbcIntrin.from_kir_name(intr.kir_name()) {
+                    Some(back) => {
+                        if intr.pinned_get_slot().is_some() || intr.pinned_set_slot().is_some() {
+                            assert back.kir_name() == intr.kir_name()
+                        } else {
+                            assert back == intr
+                        }
+                    }
+                    None => { assert false }
+                }
+            }
+            None => {}
+        }
+        iid += 1
+    }
+
+    // 4. `kbc_verify_wire_table_tags`: positive parity + fail-closed drift detection
+    assert kova_sdk.kbc_verify_wire_table_tags(
+        [
+            (kova_sdk.K_OP_V128_SPLAT_I32, "V128SplatI32"),
+            (kova_sdk.K_OP_V128_ADD_F32, "V128AddF32"),
+            (kova_sdk.K_OP_INTRIN3, "Intrin"),
+        ],
+        [
+            (kova_sdk.K_INTRIN_AES_ENC, "aes_enc", 2),
+            (kova_sdk.K_INTRIN_SHA256_RND, "sha256_rnd", 3),
+            (kova_sdk.K_INTRIN_V128_FMA_F32, "v128_fma_f32", 3),
+            (kova_sdk.K_INTRIN_V128_EXTRACT_F32_3, "v128_extract_f32_3", 1),
+        ],
+    ).is_ok()
+    assert kova_sdk.kbc_verify_wire_table_tags([(250, "Bogus")], []).is_err()
+    assert kova_sdk.kbc_verify_wire_table_tags([(81, "WrongName")], []).is_err()
+    assert kova_sdk.kbc_verify_wire_table_tags([], [(kova_sdk.K_INTRIN_AES_ENC, "aes_enc", 3)]).is_err()
+    assert kova_sdk.kbc_verify_wire_table_tags([], [(kova_sdk.K_INTRIN_AES_ENC, "aes_wrong", 2)]).is_err()
+    assert kova_sdk.kbc_verify_wire_table_tags([], [(121, "future_intrin", 1)]).is_err()
+}
+
+@test
+fn test_kbc_v128_full_encode_decode_disasm_roundtrip() {
+    var modb = kova_kbc.KbcModuleBuilder.new("v128_full_suite")
+    discard modb.add_func(build_v128_float_func())
+    discard modb.add_func(build_v128_int_and_mem_func())
+
+    let kbc = match modb.encode() {
+        Ok(bs) => bs
+        Err(msg) => {
+            io.eprintln(f"v128 encode failed: {msg}")
+            assert false
+            return
+        }
+    }
+    let decoded = match kova_sdk.KbcDecodedModule.decode(kbc) {
+        Ok(m) => m
+        Err(msg) => {
+            io.eprintln(f"v128 decode failed: {msg}")
+            assert false
+            return
+        }
+    }
+    assert decoded.funcs.len() == 2
+
+    let kir = match kova_sdk.KbcDisasm.disassemble_module(kbc) {
+        Ok(txt) => txt
+        Err(msg) => {
+            io.eprintln(f"v128 disasm failed: {msg}")
+            assert false
+            return
+        }
+    }
+    assert !kir.contains("unknown")
+    assert kir.contains("v128.splat.i32")
+    assert kir.contains("v128.add.i32")
+    assert kir.contains("v128.mul.i32")
+    assert kir.contains("v128.add.f32")
+    assert kir.contains("v128.extract.i32")
+    assert kir.contains("intrin.v128_splat_f32.v128")
+    assert kir.contains("intrin.v128_sub_f32.v128")
+    assert kir.contains("intrin.v128_div_f32.v128")
+    assert kir.contains("intrin.v128_fma_f32.v128")
+    assert kir.contains("intrin.v128_reduce_add_f32.f32")
+    assert kir.contains("intrin.v128_extract_f32_0.f32")
+    assert kir.contains("intrin.v128_extract_f32_3.f32")
+    assert kir.contains("intrin.v128_extract_f64_lo.f64")
+    assert kir.contains("intrin.v128_extract_f64_hi.f64")
+    assert kir.contains("intrin.v128_cmpeq_f32.v128")
+    assert kir.contains("intrin.v128_cmpge_f64.v128")
+    assert kir.contains("intrin.v128_bitselect.v128")
+    assert kir.contains("intrin.v128_shuffle.v128")
+    assert kir.contains("intrin.v128_sdot_i8.v128")
+    assert kir.contains("intrin.v128_cmpeq_mask16.i64")
+    assert kir.contains("intrin.v128_usum_u8_i64.v128")
+
+    // Live `kova check` on the `1..=103` V128 module (compatible with both released `kova 1.3.4` and newer `kova` HEAD).
+    var core_mod = kova_kbc.KbcModuleBuilder.new("v128_core_live_check")
+    discard core_mod.add_func(build_v128_int_and_mem_func())
+    match core_mod.encode() {
+        Ok(core_kbc) => { v128_verify_kbc_live_kova("v128_core_live_check", core_kbc) }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_kbc_crypto_and_intrin3_encode_decode_disasm_roundtrip() {
+    var modb = kova_kbc.KbcModuleBuilder.new("crypto_intrin3_suite")
+    discard modb.add_func(build_crypto_and_intrin3_func())
+
+    let kbc = match modb.encode() {
+        Ok(bs) => bs
+        Err(msg) => {
+            io.eprintln(f"crypto encode failed: {msg}")
+            assert false
+            return
+        }
+    }
+    let kir = match kova_sdk.KbcDisasm.disassemble_module(kbc) {
+        Ok(txt) => txt
+        Err(msg) => {
+            io.eprintln(f"crypto disasm failed: {msg}")
+            assert false
+            return
+        }
+    }
+    assert !kir.contains("unknown")
+    assert kir.contains("intrin.aes_enc.v128")
+    assert kir.contains("intrin.aes_enc_last.v128")
+    assert kir.contains("intrin.aes_dec.v128")
+    assert kir.contains("intrin.aes_dec_last.v128")
+    assert kir.contains("intrin.aes_imc.v128")
+    assert kir.contains("intrin.sha256_msg1.v128")
+    assert kir.contains("intrin.sha256_msg2.v128")
+    assert kir.contains("intrin.sha256_rnd.v128")
+    assert kir.contains("intrin.clmul_lo.i64")
+    assert kir.contains("intrin.clmul_hi.i64")
+    assert kir.contains("intrin.crc32_u8.i32")
+    assert kir.contains("intrin.crc32_u32.i32")
+    assert kir.contains("intrin.crc32_u64.i64")
+    assert kir.contains("intrin.fma.f64")
+
+    v128_verify_kbc_live_kova("crypto_intrin3_suite", kbc)
+}
+
+@test
+fn test_kbc_v128_crypto_negative_controls_fail_closed() {
+    // 1. Builder-level fail-closed rejections: unknown intrin, arity mismatch, bad fixed return type, bad V128 op result
+    var fb = kova_sdk.KbcBuilder.new("neg_builder", [kova_sdk.K_TY_I64, kova_sdk.K_TY_V128], [kova_sdk.K_TY_I64])
+    assert fb.try_emit_intrin(121, kova_sdk.K_TY_V128, [1]).is_err()
+    assert fb.try_emit_intrin(kova_sdk.K_INTRIN_V128_FMA_F32, kova_sdk.K_TY_V128, [1, 1]).is_err()
+    assert fb.try_emit_intrin(kova_sdk.K_INTRIN_AES_ENC, kova_sdk.K_TY_V128, [1]).is_err()
+    assert fb.try_emit_intrin(kova_sdk.K_INTRIN_AES_ENC, kova_sdk.K_TY_I64, [1, 1]).is_err()
+    assert fb.try_emit_intrin(kova_sdk.K_INTRIN_V128_STORE, kova_sdk.K_TY_V128, [0, 1]).is_err()
+    assert fb.try_emit_intrin3(kova_sdk.K_INTRIN_AES_ENC, kova_sdk.K_TY_V128, 1, 1, 1).is_err()
+    assert fb.try_emit(
+        kova_sdk.K_OP_V128_ADD_F32,
+        0,
+        kova_sdk.K_TY_F32,
+        0,
+        1,
+        1,
+        kova_sdk.MK_A0_A1_VID,
+    ).is_err()
+    assert fb.try_emit(
+        kova_sdk.K_OP_V128_EXTRACT_I32,
+        0,
+        kova_sdk.K_TY_I64,
+        0,
+        1,
+        0,
+        kova_sdk.MK_A0_VID,
+    ).is_err()
+    assert fb.try_emit(
+        kova_sdk.K_OP_V128_EXTRACT_I32,
+        0,
+        kova_sdk.K_TY_I32,
+        4,
+        1,
+        0,
+        kova_sdk.MK_A0_VID,
+    ).is_err()
+
+    // 2. Wire-level fail-closed rejections: truncated buffer, unknown opcode, unknown intrin, wrong arity
+    let valid_wire = build_raw_wire_probe(
+        [kova_sdk.K_TY_I32],
+        [],
+        kova_sdk.K_OP_V128_SPLAT_I32,
+        kova_sdk.K_TY_V128,
+        0,
+        0,
+        0
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(valid_wire).is_ok()
+    assert kova_sdk.KbcDisasm.disassemble_module(valid_wire[0..8]).is_err()
+    assert kova_sdk.KbcDisasm.disassemble_module(valid_wire[0..valid_wire.len() - 5]).is_err()
+
+    let bad_op = build_raw_wire_probe([kova_sdk.K_TY_I64], [], 250, kova_sdk.K_TY_I64, 0, 0, 0)
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_op).is_err()
+    let bad_iid = build_raw_wire_probe([kova_sdk.K_TY_V128], [0], kova_sdk.K_OP_INTRIN, kova_sdk.K_TY_V128, 121, 0, 1)
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_iid).is_err()
+    let bad_arity = build_raw_wire_probe(
+        [kova_sdk.K_TY_V128],
+        [0, 0],
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_TY_V128,
+        kova_sdk.K_INTRIN_V128_FMA_F32,
+        0,
+        2,
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_arity).is_err()
+
+    // 3. Wire-level fail-closed rejections: invalid V128 / Crypto operand widths
+    let bad_splat_w = build_raw_wire_probe(
+        [kova_sdk.K_TY_I64],
+        [],
+        kova_sdk.K_OP_V128_SPLAT_I32,
+        kova_sdk.K_TY_V128,
+        0,
+        0,
+        0
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_splat_w).is_err()
+    let bad_add_w = build_raw_wire_probe(
+        [kova_sdk.K_TY_I64],
+        [],
+        kova_sdk.K_OP_V128_ADD_I32,
+        kova_sdk.K_TY_V128,
+        0,
+        0,
+        0
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_add_w).is_err()
+    let bad_ext_w = build_raw_wire_probe(
+        [kova_sdk.K_TY_I64],
+        [],
+        kova_sdk.K_OP_V128_EXTRACT_I32,
+        kova_sdk.K_TY_I32,
+        0,
+        0,
+        0
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_ext_w).is_err()
+    let bad_ext_lane = build_raw_wire_probe(
+        [kova_sdk.K_TY_V128],
+        [],
+        kova_sdk.K_OP_V128_EXTRACT_I32,
+        kova_sdk.K_TY_I32,
+        4,
+        0,
+        0
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_ext_lane).is_err()
+    let bad_aes_w = build_raw_wire_probe(
+        [kova_sdk.K_TY_I64],
+        [0, 0],
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_TY_V128,
+        kova_sdk.K_INTRIN_AES_ENC,
+        0,
+        2,
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_aes_w).is_err()
+    let bad_sha_w = build_raw_wire_probe(
+        [kova_sdk.K_TY_V128, kova_sdk.K_TY_I64],
+        [0, 0, 1],
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_TY_V128,
+        kova_sdk.K_INTRIN_SHA256_RND,
+        0,
+        3,
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_sha_w).is_err()
+    let bad_shuf_mask = build_raw_wire_probe(
+        [kova_sdk.K_TY_V128, kova_sdk.K_TY_I32],
+        [0, 0, 1],
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_TY_V128,
+        kova_sdk.K_INTRIN_V128_SHUFFLE,
+        0,
+        3,
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_shuf_mask).is_err()
+    let bad_store_val = build_raw_wire_probe(
+        [kova_sdk.K_TY_PTR, kova_sdk.K_TY_I64],
+        [0, 1],
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_TY_VOID,
+        kova_sdk.K_INTRIN_V128_STORE,
+        0,
+        2,
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_store_val).is_err()
+    let bad_clmul_w = build_raw_wire_probe(
+        [kova_sdk.K_TY_V128],
+        [0, 0],
+        kova_sdk.K_OP_INTRIN,
+        kova_sdk.K_TY_I64,
+        kova_sdk.K_INTRIN_CLMUL_LO,
+        0,
+        2,
+    )
+    assert kova_sdk.KbcDisasm.disassemble_module(bad_clmul_w).is_err()
+}

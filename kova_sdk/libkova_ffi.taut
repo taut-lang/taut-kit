@@ -263,8 +263,6 @@ extern "C" fn dlclose(handle DlHandle) CInt
 extern "C" fn LoadLibraryA(name CStr) DlHandle
 @target(os = "windows")
 extern "C" fn GetProcAddress(hmod DlHandle, name CStr) NativeFnPtr
-@target(os = "windows")
-extern "C" fn FreeLibrary(hmod DlHandle) CInt
 
 @target(os = "macos")
 fn host_libkova_ext() Text { "dylib" }
@@ -341,7 +339,13 @@ fn os_dlclose(handle DlHandle) {
 
 @target(os = "windows")
 fn os_dlclose(handle DlHandle) {
-    if !handle.is_null() { unsafe { discard FreeLibrary(handle) } }
+    // DEF-292: `kova.dll` embeds `taut_rt` Windows FLS destructors (`FlsAlloc(ts_win_fls_dtor)`).
+    // Calling `FreeLibrary` unmaps `kova.dll` while its FLS callback remains registered in the OS
+    // FLS table, causing `ntdll!RtlProcessFlsData` to jump into unmapped memory (`0xc0000005`) at
+    // `ExitProcess`. Keep the loaded runtime DLL pinned for process lifetime (matching macOS dyld /
+    // `RTLD_NODELETE` semantics for runtime-bearing DSOs), while `LibKova.close()` and `ops.Drop`
+    // still atomically transition `open_state` to closed (`is_open() == false`).
+    discard handle
 }
 
 impl KovaTargetId {

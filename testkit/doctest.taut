@@ -3,7 +3,6 @@
 import std.core.{Display, TryFrom}
 import std.ffi
 import std.os.fs
-import std.os.io
 import std.os.process
 import std.text
 import verifykit
@@ -455,7 +454,6 @@ impl DocTestRunner {
                 }
                 Err(e) => {
                     let msg = f"DocTest error: cannot read `{p}`: {e.message()}"
-                    io.eprintln(msg)
                     read_failures.push(msg)
                 }
             }

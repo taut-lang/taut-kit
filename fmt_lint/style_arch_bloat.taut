@@ -1,0 +1,570 @@
+// fmt_lint/style_arch_bloat.taut — Architecture Right-Sizing & Anti-Bloat Gates (`S060`–`S062`).
+//
+// Enforces the three `A-10` right-sizing invariants in Pure Taut:
+//   - `S060` (`max_fn_loc`): caps production (non-`@test`, non-test-file) function lengths
+//     (default `150` LOC via `--max-fn-loc N`), supporting `// @allow(S060: <reason>)` and
+//     `--changed-since <ref>` function-range scoping so legacy functions stay non-breaking.
+//   - `S061` (`no_overflow_filename`): rejects mechanical domain-less overflow filenames
+//     (`_helpers`, `_ext`, `_extra`, `_aux`, `_more`, `_part2`, `_part3`, `_v2`), integrated with
+//     `--changed-since <ref>` (`--diff-filter=A`) to block new bloat while keeping legacy repos green.
+//   - `S062` (`yellow_file_loc`): shrink-only yellow-line file-LOC ratchet (default `1300` LOC via
+//     `--yellow-file-loc N`) blocking any strict line-count growth once a production file hits or
+//     crosses the yellow line in `--changed-since <ref>` mode.
+
+import diag
+import std.text
+
+/// Default production function LOC ceiling for `S060` (`--max-fn-loc`).
+pub const ARCH_DEFAULT_MAX_FN_LOC Int = 150
+
+/// Default shrink-only yellow-line file LOC threshold for `S062` (`--yellow-file-loc`).
+pub const ARCH_DEFAULT_YELLOW_FILE_LOC Int = 1300
+
+/// Parsed production function/method source span for `S060` length auditing.
+pub record FnSpanInfo {
+    pub name        Text
+    pub start_line  Int
+    pub end_line    Int
+    pub loc         Int
+    pub start_off   Int
+    pub end_off     Int
+    pub header_line Int
+} where start_line >= 1 && end_line >= start_line && loc >= 1
+
+impl FnSpanInfo {
+    pub pure fn exceeds(self, cap Int) Bool {
+        cap > 0 && self.loc > cap
+    }
+}
+
+pure fn sl_arch_ascii_lower(s Text) Text {
+    let tb = text.TextBuilder.new()
+    let n = s.len()
+    var i = 0
+    while i < n && i < 1000000 {
+        let b = s.byte_at(i)
+        if b >= 65 && b <= 90 {
+            tb.push_byte(b + 32)
+        } else {
+            tb.push_byte(b)
+        }
+        i += 1
+    }
+    tb.finish()
+}
+
+pure fn sl_arch_basename(file_path Text) Text {
+    let norm = sl_norm_path_slashes(file_path.trim())
+    let n = norm.len()
+    var last_slash = -1
+    var i = 0
+    while i < n && i < 1000000 {
+        if norm.byte_at(i) == 47 {
+            last_slash = i
+        }
+        i += 1
+    }
+    if last_slash >= 0 && last_slash + 1 <= n {
+        norm[(last_slash + 1)..n]
+    } else {
+        norm
+    }
+}
+
+pure fn sl_arch_file_header_suppressed(rule_id Text, comment_allows List[CommentAllow]) Bool {
+    let aliases = sl_rule_aliases(rule_id)
+    for _, ca in comment_allows {
+        if ca.line <= 5 && sl_rules_match(ca.rules, aliases) {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// 1. `S060` — Production Function Length Cap (`max_fn_loc`, `--max-fn-loc N`)
+// ---------------------------------------------------------------------------
+
+pure fn sl_fn_header_start_line(toks List[StyleToken], fn_idx Int) Int {
+    var first_line = toks[fn_idx].line
+    var k = fn_idx - 1
+    while k >= 0 {
+        let tk = toks[k].text
+        if tk.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline") {
+            first_line = toks[k].line
+            k -= 1
+            continue
+        }
+        if k >= 3 && tk == ")" && toks[k - 2].text == "(" && toks[k - 3].text == "pub" {
+            first_line = toks[k - 3].line
+            k -= 4
+            continue
+        }
+        break
+    }
+    while k >= 0 {
+        var name_end = k
+        if toks[k].text == ")" {
+            var d = 1
+            var q = k - 1
+            var lp = -1
+            while q >= 0 && d > 0 {
+                if toks[q].text == ")" {
+                    if d < 1000000 { d += 1 }
+                } else if toks[q].text == "(" {
+                    d -= 1
+                    if d == 0 {
+                        lp = q
+                        break
+                    }
+                }
+                q -= 1
+            }
+            if lp <= 0 {
+                break
+            }
+            name_end = lp - 1
+        }
+        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+            break
+        }
+        var cur = name_end - 1
+        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            cur -= 2
+        }
+        if cur < 0 || toks[cur].text != "@" {
+            break
+        }
+        first_line = toks[cur].line
+        k = cur - 1
+    }
+    first_line
+}
+
+pure fn sl_find_fn_body_brace(toks List[StyleToken], fn_idx Int) Int {
+    let nt = toks.len()
+    if fn_idx + 2 >= nt || toks[fn_idx + 1].kind != STK_IDENT {
+        return -1
+    }
+    var p = fn_idx + 2
+    // Skip optional generic type parameters `[T, U]`
+    if p < nt && toks[p].text == "[" {
+        let rb = sl_find_matching(toks, p, "[", "]")
+        if rb <= p {
+            return -1
+        }
+        p = rb + 1
+    }
+    if p >= nt || toks[p].text != "(" {
+        return -1
+    }
+    let rp = sl_find_matching(toks, p, "(", ")")
+    if rp <= p {
+        return -1
+    }
+    var scan = rp + 1
+    var pd = 0
+    var bd = 0
+    while scan < nt && scan < 1000000000 {
+        let tk = toks[scan].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 } else { return -1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 } else { return -1 }
+        } else if pd == 0 && bd == 0 {
+            if tk == "{" {
+                return scan
+            }
+            if tk.match(";" | "}") {
+                return -1
+            }
+            // Bodiless `extern "C" fn` or trait method signature followed directly by another declaration
+            if toks[scan].kind == STK_IDENT
+                && tk.match("fn" | "record" | "enum" | "impl" | "trait" | "union" | "const" | "type" | "alias" |
+                "import") {
+                return -1
+            }
+            if tk == "@" && toks[scan].line > toks[rp].line {
+                return -1
+            }
+        }
+        scan += 1
+    }
+    -1
+}
+
+pure fn sl_collect_fn_spans_from_tokens(
+    file_path Text,
+    toks List[StyleToken],
+) List[FnSpanInfo] {
+    var out List[FnSpanInfo] = []
+    if sl_is_test_file_path(file_path) {
+        return out
+    }
+    let test_spans = sl_collect_test_fn_spans(toks)
+    let nt = toks.len()
+    var depth = 0
+    var in_container_depth = -1
+    var i = 0
+    while i < nt && i < 1000000000 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk.match("impl" | "trait") {
+            var p = i + 1
+            var pd = 0
+            var bd = 0
+            while p < nt && p < 1000000000 {
+                let pt = toks[p].text
+                if pt == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if pt == ")" {
+                    if pd > 0 { pd -= 1 }
+                } else if pt == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if pt == "]" {
+                    if bd > 0 { bd -= 1 }
+                } else if pd == 0 && bd == 0 && pt == "{" {
+                    depth = 1
+                    in_container_depth = 1
+                    i = p + 1
+                    break
+                } else if pd == 0 && bd == 0 && pt == ";" {
+                    i = p + 1
+                    break
+                }
+                p += 1
+            }
+            if in_container_depth == 1 {
+                continue
+            }
+        }
+        if (depth == 0 || depth == in_container_depth) && toks[i].kind == STK_IDENT && tk == "fn" {
+            let prev_is_dot = i > 0 && toks[i - 1].text == "."
+            let prev_is_extern = i > 0 && (toks[i - 1].text == "extern" || (i > 1 && toks[i - 2].text == "extern"))
+            if !prev_is_dot && !prev_is_extern && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+                let lb = sl_find_fn_body_brace(toks, i)
+                if lb > i {
+                    let rb = sl_find_matching(toks, lb, "{", "}")
+                    if rb > lb {
+                        let name_tok = toks[i + 1]
+                        if !sl_span_in_pairs(toks[i].start, toks[rb].end, test_spans) {
+                            let sline = toks[i].line
+                            let eline = toks[rb].line
+                            if sline >= 1 && eline >= sline {
+                                let flen = eline - sline + 1
+                                let hline = sl_fn_header_start_line(toks, i)
+                                if flen >= 1 {
+                                    out.push(
+                                        FnSpanInfo {
+                                            name = name_tok.text,
+                                            start_line = sline,
+                                            end_line = eline,
+                                            loc = flen,
+                                            start_off = name_tok.start,
+                                            end_off = name_tok.end,
+                                            header_line = hline,
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        i = rb + 1
+                        continue
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+            if depth < in_container_depth {
+                in_container_depth = -1
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Collects all non-test production function & method spans from `src`.
+pub pure fn collect_production_fn_spans(file_path Text, src Text) List[FnSpanInfo] {
+    let lexed = sl_lex(src)
+    sl_collect_fn_spans_from_tokens(file_path, lexed.tokens)
+}
+
+pure fn sl_make_s060_finding(
+    fid Int,
+    fn_info FnSpanInfo,
+    max_lines Int,
+    strict Bool,
+) Option[LintFinding] {
+    if fid < 0 || fn_info.start_off < 0 || fn_info.end_off < fn_info.start_off {
+        return None
+    }
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    Some(
+        LintFinding.new(
+            "S060",
+            sev,
+            f"function `{fn_info.name}` at line {fn_info.start_line} is {fn_info.loc} lines (lines {fn_info.start_line}-{fn_info.end_line}), exceeding `--max-fn-loc {max_lines}` cap (decompose into cohesive domain sub-functions or annotate `// @allow(S060: <reason>)`)",
+            diag.Span.new(fid, fn_info.start_off, fn_info.end_off),
+            f"{fn_info.loc} > {max_lines} LOC",
+        )
+    )
+}
+
+pure fn sl_check_s060(
+    fid Int,
+    file_path Text,
+    toks List[StyleToken],
+    max_lines Int,
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if max_lines <= 0 || sl_is_test_file_path(file_path) {
+        return
+    }
+    let spans = sl_collect_fn_spans_from_tokens(file_path, toks)
+    for _, fi in spans {
+        if !fi.exceeds(max_lines) {
+            continue
+        }
+        let sup = sl_is_suppressed("S060", fi.start_off, fi.start_line, comment_allows, range_allows)
+            || sl_is_suppressed("S060", fi.start_off, fi.header_line, comment_allows, range_allows)
+        if sup {
+            continue
+        }
+        match sl_make_s060_finding(fid, fi, max_lines, strict) {
+            Some(finding) => { findings.push(finding) }
+            None => {}
+        }
+    }
+}
+
+/// Checks all production functions in `src` against the `S060` function length cap (`max_lines`).
+pub pure fn check_max_fn_loc(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    max_lines Int,
+    strict Bool,
+) List[LintFinding] {
+    var findings List[LintFinding] = []
+    if max_lines <= 0 || sl_is_test_file_path(file_path) {
+        return findings
+    }
+    let lexed = sl_lex(src)
+    let r_allows = sl_collect_attr_allows(lexed.tokens, src.len())
+    sl_check_s060(
+        file_id.raw(),
+        file_path,
+        lexed.tokens,
+        max_lines,
+        strict,
+        lexed.comment_allow,
+        r_allows,
+        findings,
+    )
+    findings
+}
+
+/// Checks `S060` incrementally: reports ONLY functions whose line span `[start_line, end_line]`
+/// intersects added/modified lines in `inc`, returning `(findings, pre_existing_skipped)`.
+pub pure fn check_max_fn_loc_incremental(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    max_lines Int,
+    strict Bool,
+    inc IncrementalFilter,
+) (List[LintFinding], Int) {
+    var findings List[LintFinding] = []
+    var skipped = 0
+    if max_lines <= 0 || sl_is_test_file_path(file_path) {
+        return (findings, skipped)
+    }
+    let lexed = sl_lex(src)
+    let r_allows = sl_collect_attr_allows(lexed.tokens, src.len())
+    let spans = sl_collect_fn_spans_from_tokens(file_path, lexed.tokens)
+    let fid = file_id.raw()
+    for _, fi in spans {
+        if !fi.exceeds(max_lines) {
+            continue
+        }
+        let sup = sl_is_suppressed("S060", fi.start_off, fi.start_line, lexed.comment_allow, r_allows)
+            || sl_is_suppressed("S060", fi.start_off, fi.header_line, lexed.comment_allow, r_allows)
+        if sup {
+            continue
+        }
+        if !inc.intersects_range(file_path, fi.start_line, fi.end_line) {
+            if skipped < 1000000000 { skipped += 1 }
+            continue
+        }
+        match sl_make_s060_finding(fid, fi, max_lines, strict) {
+            Some(finding) => { findings.push(finding) }
+            None => {}
+        }
+    }
+    (findings, skipped)
+}
+
+// ---------------------------------------------------------------------------
+// 2. `S061` — Ban New Mechanical Overflow Filenames (`no_overflow_filename`)
+// ---------------------------------------------------------------------------
+
+/// Returns `Some(suffix)` if `file_path` is a non-test `.taut` file whose stem ends with a
+/// domain-less overflow suffix (`_helpers`, `_ext`, `_extra`, `_aux`, `_more`, `_part2`, `_part3`, `_v2`).
+pub pure fn match_overflow_filename_suffix(file_path Text) Option[Text] {
+    if file_path.is_empty() || sl_is_test_file_path(file_path) {
+        return None
+    }
+    let base = sl_arch_ascii_lower(sl_arch_basename(file_path))
+    if !base.ends_with(".taut") || base.len() <= 5 {
+        return None
+    }
+    let stem = base[0..(base.len() - 5)]
+    let suffixes = ["_helpers", "_ext", "_extra", "_aux", "_more", "_part2", "_part3", "_v2"]
+    for _, sfx in suffixes {
+        if stem.ends_with(sfx) {
+            return Some(sfx)
+        }
+    }
+    None
+}
+
+pure fn sl_check_s061(
+    fid Int,
+    file_path Text,
+    src Text,
+    strict Bool,
+    comment_allows List[CommentAllow],
+    inout findings List[LintFinding],
+) {
+    let matched_sfx = match match_overflow_filename_suffix(file_path) {
+        Some(sfx) => sfx
+        None => { return }
+    }
+    if sl_arch_file_header_suppressed("S061", comment_allows) {
+        return
+    }
+    let end_off = if src.len() > 0 { 1 } else { 0 }
+    if fid < 0 || end_off < 0 {
+        return
+    }
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    findings.push(
+        LintFinding.new(
+            "S061",
+            sev,
+            f"mechanical overflow filename `{file_path}` (ends with `{matched_sfx}.taut`): decompose by domain responsibility or table-driven abstraction instead (e.g. `*_parser.taut`, `*_verify.taut`, `*_tables.taut`)",
+            diag.Span.new(fid, 0, end_off),
+            f"rename `{matched_sfx}.taut` to a domain-named module",
+        )
+    )
+}
+
+/// Checks a single production `.taut` file path against `S061` (`no_overflow_filename`).
+pub pure fn check_overflow_filename(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    strict Bool,
+) Option[LintFinding] {
+    let lexed = sl_lex(src)
+    var findings List[LintFinding] = []
+    sl_check_s061(file_id.raw(), file_path, src, strict, lexed.comment_allow, findings)
+    if findings.len() > 0 { Some(findings[0]) } else { None }
+}
+
+// ---------------------------------------------------------------------------
+// 3. `S062` — `>= 1,300 LOC` Shrink-Only Yellow-Line Ratchet (`yellow_file_loc`)
+// ---------------------------------------------------------------------------
+
+/// Evaluates the `S062` shrink-only yellow-line ratchet given base and current line counts.
+/// Fires when a non-test production file is `>= yellow_loc` lines AND strictly grew (`cur_lines > base_lines`).
+pub pure fn check_yellow_line_ratchet(
+    file_id diag.FileId,
+    file_path Text,
+    base_lines Int,
+    cur_lines Int,
+    yellow_loc Int,
+    strict Bool,
+) Option[LintFinding] {
+    if yellow_loc <= 0 || sl_is_test_file_path(file_path) {
+        return None
+    }
+    if cur_lines < yellow_loc || cur_lines <= base_lines {
+        return None
+    }
+    let fid = file_id.raw()
+    if fid < 0 {
+        return None
+    }
+    let delta = cur_lines - base_lines
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    let detail = if base_lines >= yellow_loc {
+        f"file `{file_path}` grew from {base_lines} to {cur_lines} lines (+{delta}) while above `--yellow-file-loc {yellow_loc}` shrink-only yellow line (extract a cohesive domain module instead of creeping toward 1,450 LOC)"
+    } else {
+        f"file `{file_path}` grew from {base_lines} to {cur_lines} lines (+{delta}), crossing `--yellow-file-loc {yellow_loc}` shrink-only yellow line (extract a cohesive domain module instead of creeping toward 1,450 LOC)"
+    }
+    Some(
+        LintFinding.new(
+            "S062",
+            sev,
+            detail,
+            diag.Span.new(fid, 0, 1),
+            f"{base_lines} -> {cur_lines} LOC (yellow line {yellow_loc})",
+        )
+    )
+}
+
+/// Evaluates `S062` directly on base and current source texts (honoring file-header `// @allow(S062: <reason>)`).
+pub pure fn check_yellow_line_ratchet_sources(
+    file_id diag.FileId,
+    file_path Text,
+    base_src Text,
+    cur_src Text,
+    yellow_loc Int,
+    strict Bool,
+) Option[LintFinding] {
+    if yellow_loc <= 0 || sl_is_test_file_path(file_path) {
+        return None
+    }
+    let base_lines = count_source_lines(base_src)
+    let cur_lines = count_source_lines(cur_src)
+    if cur_lines < yellow_loc || cur_lines <= base_lines {
+        return None
+    }
+    let lexed = sl_lex(cur_src)
+    if sl_arch_file_header_suppressed("S062", lexed.comment_allow) {
+        return None
+    }
+    check_yellow_line_ratchet(file_id, file_path, base_lines, cur_lines, yellow_loc, strict)
+}
+
+/// Rule catalog descriptors for `S060`–`S062`.
+pure fn sl_arch_bloat_rules() List[LintRule] {
+    [
+        LintRule.new(
+            "S060",
+            "max-fn-loc: cap production (non-@test) function length (`--max-fn-loc N`, default 150 when enabled; scoped to changed functions with `--changed-since`)",
+            diag.Severity.Warning,
+        ).with_enabled(false),
+        LintRule.new(
+            "S061",
+            "no-overflow-filename: disallow mechanical overflow filenames (`_helpers`, `_ext`, `_extra`, `_aux`, `_more`, `_part2`, `_part3`, `_v2`); newly added files only with `--changed-since`",
+            diag.Severity.Warning,
+        ),
+        LintRule.new(
+            "S062",
+            "yellow-file-loc: shrink-only yellow-line file LOC ratchet (`--yellow-file-loc N`, default 1300) blocking growth of >= 1,300 LOC production files in `--changed-since` mode",
+            diag.Severity.Warning,
+        ),
+    ]
+}
