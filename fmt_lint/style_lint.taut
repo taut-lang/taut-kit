@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S062`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S063`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -12,7 +12,7 @@
 //   - `style_loop_perf.taut`: `S054` (`loop_linear_scan_or_clone` O(N^2) `List` scan & hot `.clone()` loop detector)
 //   - `style_enum_layout.taut`: `S055` (`large_enum_variant` enum payload size imbalance detector)
 //   - `style_formal_d85.taut`: `S056` (`d85_legacy_formal_syntax` D-85 formal syntax & OOP `std.proof.pcm` guard)
-//   - `style_imports.taut`: `S057` (`import_hygiene`: redundant aliases, duplicate imports, unused imports)
+//   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
 //   - `style_arch_dag.taut`: `--max-file-loc` modular file-size ratchet & `--dag-config` 1-way module layering DAG guard
@@ -191,12 +191,13 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S054" => ["s054", "loop_linear_scan_or_clone", "all", "style"]
         "S055" => ["s055", "large_enum_variant", "all", "style"]
         "S056" => ["s056", "d85_legacy_formal_syntax", "d85", "legacy_formal_syntax", "e0459", "all", "style"]
-        "S057" => ["s057", "import_hygiene", "redundant_import_alias", "dup_same_mod_import", "unused_import", "all", "style"]
+        "S057" => ["s057", "import_hygiene", "dup_same_mod_import", "unused_import", "all", "style"]
         "S058" => ["s058", "prefer_method_push", "all", "style"]
         "S059" => ["s059", "prefer_method_len", "all", "style"]
         "S060" => ["s060", "max_fn_loc", "fn_length_cap", "long_function", "all", "style"]
         "S061" => ["s061", "no_overflow_filename", "overflow_filename", "mechanical_filename", "all", "style"]
         "S062" => ["s062", "yellow_file_loc", "yellow_line_ratchet", "shrink_only_ratchet", "all", "style"]
+        "S063" => ["s063", "redundant_import_alias", "same_leaf_import_alias", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -243,7 +244,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S062`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S063`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -275,6 +276,7 @@ pub record StyleLinter {
     pub max_fn_loc Int
     pub check_s061 Bool
     pub check_s062 Bool
+    pub check_s063 Bool
     pub strict     Bool
 }
 
@@ -408,7 +410,7 @@ pure fn sl_guardrail_and_modern_rules() List[LintRule] {
         ),
         LintRule.new(
             "S057",
-            "import-hygiene: remove redundant `import a.b.foo as foo` aliases, duplicate same-module imports, and unused imports [auto-fix]",
+            "import-hygiene: remove duplicate same-module imports and unused imports [auto-fix]",
             diag.Severity.Warning,
         ),
         LintRule.new(
@@ -457,6 +459,7 @@ impl StyleLinter {
             max_fn_loc = 0,
             check_s061 = true,
             check_s062 = true,
+            check_s063 = true,
             strict = false,
         }
     }
@@ -497,11 +500,12 @@ impl StyleLinter {
             max_fn_loc = 0,
             check_s061 = false,
             check_s062 = false,
+            check_s063 = false,
             strict = false,
         }
     }
 
-    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S062` Warning -> Error, `S047` Note -> Warning).
+    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S063` Warning -> Error, `S047` Note -> Warning).
     pub pure fn with_strict(self, strict Bool) StyleLinter {
         StyleLinter { ..self, strict }
     }
@@ -571,8 +575,7 @@ impl StyleLinter {
                 linter.check_s055 = false
             } else if norm.match("s056" | "d85_legacy_formal_syntax" | "d85" | "legacy_formal_syntax" | "e0459") {
                 linter.check_s056 = false
-            } else if norm.match("s057" | "import_hygiene" | "redundant_import_alias" | "dup_same_mod_import" |
-                "unused_import") {
+            } else if norm.match("s057" | "import_hygiene" | "dup_same_mod_import" | "unused_import") {
                 linter.check_s057 = false
             } else if norm == "s058" || norm == "prefer_method_push" {
                 linter.check_s058 = false
@@ -585,8 +588,10 @@ impl StyleLinter {
                 linter.check_s061 = false
             } else if norm.match("s062" | "yellow_file_loc" | "yellow_line_ratchet" | "shrink_only_ratchet") {
                 linter.check_s062 = false
+            } else if norm.match("s063" | "redundant_import_alias" | "same_leaf_import_alias") {
+                linter.check_s063 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063)")
             }
         }
         Ok(linter)
@@ -648,8 +653,7 @@ impl StyleLinter {
                 linter.check_s055 = true
             } else if norm.match("s056" | "d85_legacy_formal_syntax" | "d85" | "legacy_formal_syntax" | "e0459") {
                 linter.check_s056 = true
-            } else if norm.match("s057" | "import_hygiene" | "redundant_import_alias" | "dup_same_mod_import" |
-                "unused_import") {
+            } else if norm.match("s057" | "import_hygiene" | "dup_same_mod_import" | "unused_import") {
                 linter.check_s057 = true
             } else if norm == "s058" || norm == "prefer_method_push" {
                 linter.check_s058 = true
@@ -664,19 +668,28 @@ impl StyleLinter {
                 linter.check_s061 = true
             } else if norm.match("s062" | "yellow_file_loc" | "yellow_line_ratchet" | "shrink_only_ratchet") {
                 linter.check_s062 = true
+            } else if norm.match("s063" | "redundant_import_alias" | "same_leaf_import_alias") {
+                linter.check_s063 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063)")
             }
         }
         Ok(linter)
     }
 
-    /// Canonical rule catalog (`S001`–`S062`).
+    /// Canonical rule catalog (`S001`–`S063`).
     pub pure fn rules() List[LintRule] {
         var out List[LintRule] = []
         for _, r in sl_core_rules() { out.push(r) }
         for _, r in sl_guardrail_and_modern_rules() { out.push(r) }
         for _, r in sl_arch_bloat_rules() { out.push(r) }
+        out.push(
+            LintRule.new(
+                "S063",
+                "redundant-import-alias: disallow redundant same-leaf `import a.b.foo as foo` aliases; write `import a.b.foo` directly [auto-fix]",
+                diag.Severity.Warning,
+            )
+        )
         out
     }
 
@@ -756,6 +769,9 @@ impl StyleLinter {
         }
         if self.check_s061 {
             sl_check_s061(fid, file_path, src, self.strict, c_allows, findings)
+        }
+        if self.check_s063 {
+            sl_check_s063(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
         }
         findings
     }

@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   macos-arm64:
-    name: macOS ARM64 (Fmt, Verify 7 Pkgs + Shim, Pins 87/87, taut-lean 294 Thms, DocTests, Kova + AOT live=0)
+    name: macOS ARM64 (Fmt, Verify 7 Pkgs + Shim, Pins 95/95, taut-lean 333 Thms, DocTests, Kova + AOT live=0)
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -78,7 +78,7 @@ jobs:
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP, Idiomatic Style (S001–S062), Modular LOC & Arch DAG Gate
+      - name: OOP, Idiomatic Style (S001–S063), Modular LOC & Arch DAG Gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -94,7 +94,7 @@ jobs:
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
-      - name: Marmot Source Token-Hash Pins (87/87 + --self-test)
+      - name: Marmot Source Token-Hash Pins (95/95 + --self-test)
         run: |
           mkdir -p build
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
@@ -112,7 +112,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   linux-x86_64:
-    name: Linux x86_64 (Verify 7 Pkgs + Shim, Lean 4 v4.36.0 594 Thms, Pins 87/87, 4-Layer Coverage SARIF/LCOV)
+    name: Linux x86_64 (Verify 7 Pkgs + Shim, Lean 4 v4.36.0 640 Thms, Pins 95/95, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -189,7 +189,7 @@ jobs:
           taut check tests/style_s057_s059_test.taut
           taut check tests/style_s060_s062_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (300 Direct + 294 Metatheory = 594 Thms, 0 sorry) & Pins (87/87)
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (307 Direct + 333 Metatheory = 640 Thms, 0 sorry) & Pins (95/95)
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -228,7 +228,7 @@ jobs:
           cat build/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
 
   linux-arm64:
-    name: Linux AArch64 (Verify 7 Pkgs + Shim, Pins 87/87, taut-lean 294 Thms, Unit Tests, DocTests)
+    name: Linux AArch64 (Verify 7 Pkgs + Shim, Pins 95/95, taut-lean 333 Thms, Unit Tests, DocTests)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -293,7 +293,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   windows-x86_64:
-    name: Windows x86_64 (PE-COFF Verify 7 Pkgs + Shim, Pins 87/87 & Unit Tests)
+    name: Windows x86_64 (PE-COFF Verify 7 Pkgs + Shim, Pins 95/95 & Unit Tests)
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

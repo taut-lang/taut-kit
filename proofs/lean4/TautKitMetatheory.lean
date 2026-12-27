@@ -3018,7 +3018,7 @@ theorem fmt_s061_overflow_suffix_test_exempt (sfx : OverflowSuffixKind) :
     (sfx ≠ .domainNamed → s061Fires false sfx = true) := by
   cases sfx <;> simp [s061Fires]
 
-/-- Complete 30-rule `S001–S062` style lint catalog & severity totality (`fmt_lint/style_lint.taut`). -/
+/-- Complete 31-rule `S001–S063` style lint catalog & severity totality (`fmt_lint/style_lint.taut`). -/
 inductive DiagSevModel where
   | error | warning | note | help
   deriving DecidableEq
@@ -3030,14 +3030,14 @@ inductive StyleRuleId where
   | s001 | s003 | s004 | s010 | s011 | s012 | s020
   | s040 | s041 | s042 | s043 | s044 | s045 | s046 | s047 | s048 | s049
   | s050 | s051 | s052 | s053 | s054 | s055 | s056 | s057 | s058 | s059
-  | s060 | s061 | s062
+  | s060 | s061 | s062 | s063
   deriving DecidableEq
 
 def StyleRuleId.all : List StyleRuleId :=
   [.s001, .s003, .s004, .s010, .s011, .s012, .s020,
    .s040, .s041, .s042, .s043, .s044, .s045, .s046, .s047, .s048, .s049,
    .s050, .s051, .s052, .s053, .s054, .s055, .s056, .s057, .s058, .s059,
-   .s060, .s061, .s062]
+   .s060, .s061, .s062, .s063]
 
 def StyleRuleId.defaultSev : StyleRuleId → DiagSevModel
   | .s020 | .s041 | .s042 | .s056 => .error
@@ -3046,12 +3046,12 @@ def StyleRuleId.defaultSev : StyleRuleId → DiagSevModel
 
 def StyleRuleId.strictSev : StyleRuleId → DiagSevModel
   | .s020 | .s041 | .s042 | .s043 | .s044 | .s045 | .s046 | .s049
-  | .s050 | .s051 | .s052 | .s053 | .s054 | .s055 | .s056 | .s060 | .s061 | .s062 => .error
+  | .s050 | .s051 | .s052 | .s053 | .s054 | .s055 | .s056 | .s060 | .s061 | .s062 | .s063 => .error
   | .s047 => .warning
   | .s001 | .s003 | .s004 | .s010 | .s011 | .s012 | .s040 | .s048 | .s057 | .s058 | .s059 => .warning
 
-theorem fmt_style_catalog_has_30_rules :
-    StyleRuleId.all.length = 30 ∧ ∀ r : StyleRuleId, r ∈ StyleRuleId.all := by
+theorem fmt_style_catalog_has_31_rules :
+    StyleRuleId.all.length = 31 ∧ ∀ r : StyleRuleId, r ∈ StyleRuleId.all := by
   refine ⟨rfl, ?_⟩
   intro r
   cases r <;> simp [StyleRuleId.all]
@@ -3085,6 +3085,10 @@ theorem fmt_style_strict_severity_kernel_bounds (d : Nat) (hd1 : 1 ≤ d) (hd4 :
 
 theorem fmt_style_strict_promotes_s062_warning_to_error :
     StyleRuleId.s062.defaultSev = .warning ∧ StyleRuleId.s062.strictSev = .error := by
+  decide
+
+theorem fmt_style_strict_promotes_s063_warning_to_error :
+    StyleRuleId.s063.defaultSev = .warning ∧ StyleRuleId.s063.strictSev = .error := by
   decide
 
 def fmtFitsWidth (col seg maxW : Nat) : Bool := decide (col + seg ≤ maxW)
@@ -3274,12 +3278,13 @@ theorem fmt_fix_engine_multifile_scope_rejected (f1 f2 : Nat) (hne : f1 ≠ f2) 
 #print axioms fmt_s060_exceeds_iff
 #print axioms fmt_s060_fn_span_loc_pos
 #print axioms fmt_s061_overflow_suffix_test_exempt
-#print axioms fmt_style_catalog_has_30_rules
+#print axioms fmt_style_catalog_has_31_rules
 #print axioms fmt_style_strict_never_downgrades
 #print axioms fmt_style_always_error_rules_preserved
 #print axioms fmt_style_no_rule_is_help_severity
 #print axioms fmt_style_strict_severity_kernel_bounds
 #print axioms fmt_style_strict_promotes_s062_warning_to_error
+#print axioms fmt_style_strict_promotes_s063_warning_to_error
 #print axioms fmt_fits_width_monotone
 #print axioms fmt_edit_three_disjoint_len_exact
 #print axioms fmt_edit_overlapping_rejected_negative
@@ -4265,5 +4270,563 @@ theorem testkit_compile_fail_requires_attributed_diag
 #print axioms testkit_compile_fail_rejects_127_missing_bin
 #print axioms testkit_compile_fail_rejects_infra_io_errors
 #print axioms testkit_compile_fail_requires_attributed_diag
+
+-- =========================================================================
+-- 18. `fmt_lint` `S063` (`redundant_import_alias`) Soundness, Kernel Refinement,
+--     Disjoint Fix-Span Algebra, Indentation/Comment Preservation & Idempotence
+-- =========================================================================
+
+inductive ImportKindModel where
+  | plain
+  | selective
+  | wildcard
+  | stringPath
+  deriving DecidableEq
+
+def ImportKindModel.tag : ImportKindModel → Nat
+  | .plain      => 0
+  | .selective  => 1
+  | .wildcard   => 2
+  | .stringPath => 3
+
+def ImportKindModel.fromTag : Nat → Option ImportKindModel
+  | 0 => some .plain
+  | 1 => some .selective
+  | 2 => some .wildcard
+  | 3 => some .stringPath
+  | _ => none
+
+theorem fmt_s063_import_kind_tag_bijection (k : ImportKindModel) (n : Nat) (hn : n ≥ 4) :
+    ImportKindModel.fromTag k.tag = some k ∧ ImportKindModel.fromTag n = none := by
+  refine ⟨by cases k <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 | 3 => omega
+  | _ + 4 => rfl
+
+/-- Exact structural byte-sequence equality for Taut `Text` identifiers (`List Nat`). -/
+def s063IdentEq : List Nat → List Nat → Bool
+  | [], []           => true
+  | x :: xs, y :: ys => (x == y) && s063IdentEq xs ys
+  | _, _             => false
+
+/-- Non-empty identifier predicate (`!leaf.is_empty()`). -/
+def s063NonEmpty : List Nat → Bool
+  | []     => false
+  | _ :: _ => true
+
+/-- Byte-sequence model of `S063` redundant alias predicate (`alias == leaf && !leaf.is_empty()`). -/
+def s063AliasIsRedundant (leaf alias : List Nat) : Bool :=
+  s063NonEmpty leaf && s063IdentEq alias leaf
+
+/-- Exact model of `fmt_lint/kernels.taut::fmt_s063_alias_is_redundant`. -/
+def fmtS063AliasIsRedundantKernel
+    (hasAlias : Bool) (leafLen aliasLen : Nat) (aliasEqLeaf : Bool) : Bool :=
+  hasAlias && decide (0 < leafLen) && (aliasLen == leafLen) && aliasEqLeaf
+
+theorem fmt_s063_alias_is_redundant_iff (leaf alias : List Nat) :
+    s063AliasIsRedundant leaf alias = true ↔ (alias = leaf ∧ leaf ≠ []) := by
+  have heq_iff : ∀ a b : List Nat, s063IdentEq a b = true ↔ a = b := by
+    intro a
+    induction a with
+    | nil =>
+      intro b
+      cases b with
+      | nil => exact ⟨fun _ => rfl, fun _ => rfl⟩
+      | cons _ _ =>
+        exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
+    | cons x xs ih =>
+      intro b
+      cases b with
+      | nil =>
+        exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
+      | cons y ys =>
+        change ((x == y) && s063IdentEq xs ys) = true ↔ x :: xs = y :: ys
+        rw [Bool.and_eq_true, beq_iff_eq, ih ys]
+        constructor
+        · intro ⟨hxy, hxs⟩; rw [hxy, hxs]
+        · intro h; injection h with h1 h2; exact ⟨h1, h2⟩
+  unfold s063AliasIsRedundant
+  cases leaf with
+  | nil =>
+    change false = true ↔ alias = [] ∧ [] ≠ []
+    exact ⟨fun h => (by cases h), fun ⟨_, hne⟩ => False.elim (hne rfl)⟩
+  | cons hd tl =>
+    change s063IdentEq alias (hd :: tl) = true ↔ alias = hd :: tl ∧ hd :: tl ≠ []
+    rw [heq_iff alias (hd :: tl)]
+    exact ⟨fun h => ⟨h, fun hnil => (by cases hnil)⟩, fun ⟨h, _⟩ => h⟩
+
+theorem fmt_s063_kernel_exact_iff
+    (hasAlias : Bool) (leafLen aliasLen : Nat) (aliasEqLeaf : Bool) :
+    fmtS063AliasIsRedundantKernel hasAlias leafLen aliasLen aliasEqLeaf = true ↔
+      (hasAlias = true ∧ 0 < leafLen ∧ aliasLen = leafLen ∧ aliasEqLeaf = true) := by
+  unfold fmtS063AliasIsRedundantKernel
+  cases hasAlias <;> cases aliasEqLeaf <;> simp
+
+theorem fmt_s063_kernel_refines_byte_predicate (leaf alias : List Nat) :
+    fmtS063AliasIsRedundantKernel (s063NonEmpty alias) leaf.length alias.length (s063IdentEq alias leaf) =
+      s063AliasIsRedundant leaf alias := by
+  apply Bool.eq_iff_iff.mpr
+  rw [fmt_s063_kernel_exact_iff, fmt_s063_alias_is_redundant_iff]
+  have heq_iff : ∀ a b : List Nat, s063IdentEq a b = true ↔ a = b := by
+    intro a
+    induction a with
+    | nil =>
+      intro b
+      cases b with
+      | nil => exact ⟨fun _ => rfl, fun _ => rfl⟩
+      | cons _ _ => exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
+    | cons x xs ih =>
+      intro b
+      cases b with
+      | nil => exact ⟨fun h => (by cases h), fun h => (by cases h)⟩
+      | cons y ys =>
+        change ((x == y) && s063IdentEq xs ys) = true ↔ x :: xs = y :: ys
+        rw [Bool.and_eq_true, beq_iff_eq, ih ys]
+        constructor
+        · intro ⟨hxy, hxs⟩; rw [hxy, hxs]
+        · intro h; injection h with h1 h2; exact ⟨h1, h2⟩
+  rw [heq_iff]
+  constructor
+  · intro ⟨_, hpos, _, heq⟩
+    refine ⟨heq, ?_⟩
+    cases leaf with
+    | nil => simp at hpos
+    | cons _ _ => intro h; cases h
+  · intro ⟨heq, hne⟩
+    rw [heq]
+    cases leaf with
+    | nil => exact False.elim (hne rfl)
+    | cons _ tl =>
+      refine ⟨rfl, ?_, rfl, rfl⟩
+      simp only [List.length_cons]
+      omega
+
+theorem fmt_s063_empty_leaf_never_fires (alias : List Nat) :
+    s063AliasIsRedundant [] alias = false := by
+  rfl
+
+theorem fmt_s063_empty_alias_never_fires (leaf : List Nat) :
+    s063AliasIsRedundant leaf [] = false := by
+  cases leaf <;> rfl
+
+theorem fmt_s063_renaming_alias_never_fires (leaf alias : List Nat) (hne : alias ≠ leaf) :
+    s063AliasIsRedundant leaf alias = false := by
+  cases h : s063AliasIsRedundant leaf alias
+  · rfl
+  · exfalso
+    exact hne ((fmt_s063_alias_is_redundant_iff leaf alias).mp h).1
+
+theorem fmt_s063_same_nonempty_leaf_fires (leaf : List Nat) (hne : leaf ≠ []) :
+    s063AliasIsRedundant leaf leaf = true := by
+  exact (fmt_s063_alias_is_redundant_iff leaf leaf).mpr ⟨rfl, hne⟩
+
+theorem fmt_s063_reflexive_on_nonempty (x : List Nat) :
+    s063AliasIsRedundant x x = s063NonEmpty x := by
+  cases x with
+  | nil => rfl
+  | cons hd tl =>
+    exact fmt_s063_same_nonempty_leaf_fires (hd :: tl) (fun h => by cases h)
+
+theorem fmt_s063_symmetric (a b : List Nat) :
+    s063AliasIsRedundant a b = s063AliasIsRedundant b a := by
+  apply Bool.eq_iff_iff.mpr
+  rw [fmt_s063_alias_is_redundant_iff a b, fmt_s063_alias_is_redundant_iff b a]
+  constructor
+  · intro ⟨heq, hne⟩; exact ⟨heq.symm, by rw [heq]; exact hne⟩
+  · intro ⟨heq, hne⟩; exact ⟨heq.symm, by rw [heq]; exact hne⟩
+
+def lastSeg : List (List Nat) → List Nat
+  | []      => []
+  | [x]     => x
+  | _ :: xs => lastSeg xs
+
+theorem fmt_s063_last_seg_append_singleton (pref : List (List Nat)) (leaf : List Nat) :
+    lastSeg (pref ++ [leaf]) = leaf := by
+  induction pref with
+  | nil => rfl
+  | cons hd tl ih =>
+    cases tl with
+    | nil => rfl
+    | cons hd2 tl2 =>
+      change lastSeg (hd2 :: (tl2 ++ [leaf])) = leaf
+      exact ih
+
+structure S063ImportModel where
+  kind     : ImportKindModel
+  segments : List (List Nat)
+  aliasOpt : Option (List Nat)
+  inCode   : Bool
+  deriving DecidableEq
+
+def S063ImportModel.leaf (imp : S063ImportModel) : List Nat :=
+  lastSeg imp.segments
+
+def S063ImportModel.fires (imp : S063ImportModel) : Bool :=
+  match imp.kind, imp.aliasOpt with
+  | .plain, some al => imp.inCode && s063AliasIsRedundant imp.leaf al
+  | _, _            => false
+
+def S063ImportModel.applyFix (imp : S063ImportModel) : S063ImportModel :=
+  if imp.fires then { imp with aliasOpt := none } else imp
+
+structure S063SelectiveItemModel where
+  orig     : List Nat
+  aliasOpt : Option (List Nat)
+  deriving DecidableEq
+
+def S063SelectiveItemModel.fires (it : S063SelectiveItemModel) : Bool :=
+  match it.aliasOpt with
+  | some al => s063AliasIsRedundant it.orig al
+  | none    => false
+
+def S063SelectiveItemModel.applyFix (it : S063SelectiveItemModel) : S063SelectiveItemModel :=
+  if it.fires then { it with aliasOpt := none } else it
+
+theorem fmt_s063_selective_without_as_never_fires
+    (segs : List (List Nat)) (al : Option (List Nat)) (ic : Bool) (orig : List Nat) :
+    (S063ImportModel.mk .selective segs al ic).fires = false ∧
+    (S063SelectiveItemModel.mk orig none).fires = false := by
+  exact ⟨rfl, rfl⟩
+
+theorem fmt_s063_wildcard_and_string_path_never_fire
+    (segs : List (List Nat)) (al : Option (List Nat)) (ic : Bool) :
+    (S063ImportModel.mk .wildcard segs al ic).fires = false ∧
+    (S063ImportModel.mk .stringPath segs al ic).fires = false := by
+  exact ⟨rfl, rfl⟩
+
+theorem fmt_s063_unaliased_plain_never_fires (segs : List (List Nat)) (ic : Bool) :
+    (S063ImportModel.mk .plain segs none ic).fires = false := by
+  rfl
+
+theorem fmt_s063_comment_or_string_literal_never_fires
+    (k : ImportKindModel) (segs : List (List Nat)) (al : Option (List Nat)) :
+    (S063ImportModel.mk k segs al false).fires = false := by
+  cases k <;> cases al <;> rfl
+
+theorem fmt_s063_plain_fires_exact_iff (imp : S063ImportModel) :
+    imp.fires = true ↔
+      (imp.kind = .plain ∧ imp.inCode = true ∧ imp.leaf ≠ [] ∧ imp.aliasOpt = some imp.leaf) := by
+  rcases imp with ⟨k, segs, al, ic⟩
+  cases k <;> cases al <;> cases ic
+  all_goals (try simp [S063ImportModel.fires])
+  simp only [S063ImportModel.leaf]
+  rw [fmt_s063_alias_is_redundant_iff]
+  constructor
+  · intro ⟨heq, hne⟩; exact ⟨hne, by rw [heq]⟩
+  · intro ⟨hne, heq⟩; exact ⟨heq, hne⟩
+
+theorem fmt_s063_single_segment_leaf_fires (seg : List Nat) (hne : seg ≠ []) :
+    (S063ImportModel.mk .plain [seg] (some seg) true).fires = true := by
+  rw [fmt_s063_plain_fires_exact_iff]
+  exact ⟨rfl, rfl, hne, rfl⟩
+
+theorem fmt_s063_multi_segment_leaf_fires (pref : List (List Nat)) (leaf : List Nat) (hne : leaf ≠ []) :
+    (S063ImportModel.mk .plain (pref ++ [leaf]) (some leaf) true).fires = true := by
+  rw [fmt_s063_plain_fires_exact_iff]
+  have hl : (S063ImportModel.mk .plain (pref ++ [leaf]) (some leaf) true).leaf = leaf :=
+    fmt_s063_last_seg_append_singleton pref leaf
+  exact ⟨rfl, rfl, by rw [hl]; exact hne, by rw [hl]⟩
+
+theorem fmt_s063_renaming_plain_import_preserved
+    (segs : List (List Nat)) (al : List Nat) (ic : Bool) (hne : al ≠ lastSeg segs) :
+    let imp := S063ImportModel.mk .plain segs (some al) ic
+    imp.fires = false ∧ imp.applyFix = imp := by
+  dsimp only
+  have hf : (S063ImportModel.mk .plain segs (some al) ic).fires = false := by
+    simp only [S063ImportModel.fires, S063ImportModel.leaf]
+    rw [fmt_s063_renaming_alias_never_fires (lastSeg segs) al hne, Bool.and_false]
+  exact ⟨hf, by simp [S063ImportModel.applyFix, hf]⟩
+
+theorem fmt_s063_apply_fix_clears_finding (imp : S063ImportModel) :
+    imp.applyFix.fires = false := by
+  unfold S063ImportModel.applyFix
+  cases hf : imp.fires
+  · simp [hf]
+  · rcases imp with ⟨k, segs, al, ic⟩
+    cases k <;> rfl
+
+theorem fmt_s063_apply_fix_idempotent (imp : S063ImportModel) :
+    imp.applyFix.applyFix = imp.applyFix := by
+  have hc := fmt_s063_apply_fix_clears_finding imp
+  change (if imp.applyFix.fires then { imp.applyFix with aliasOpt := none } else imp.applyFix) = imp.applyFix
+  rw [hc]
+  rfl
+
+theorem fmt_s063_apply_fix_preserves_path_and_kind (imp : S063ImportModel) :
+    imp.applyFix.segments = imp.segments ∧
+    imp.applyFix.kind = imp.kind ∧
+    imp.applyFix.inCode = imp.inCode := by
+  unfold S063ImportModel.applyFix
+  cases imp.fires <;> exact ⟨rfl, rfl, rfl⟩
+
+theorem fmt_s063_selective_item_fires_iff (it : S063SelectiveItemModel) :
+    it.fires = true ↔ (it.orig ≠ [] ∧ it.aliasOpt = some it.orig) := by
+  rcases it with ⟨orig, al⟩
+  cases al with
+  | none => simp [S063SelectiveItemModel.fires]
+  | some a =>
+    simp only [S063SelectiveItemModel.fires]
+    rw [fmt_s063_alias_is_redundant_iff]
+    constructor
+    · intro ⟨heq, hne⟩; exact ⟨hne, by rw [heq]⟩
+    · intro ⟨hne, heq⟩; exact ⟨Option.some.inj heq, hne⟩
+
+theorem fmt_s063_selective_item_fix_clears_and_idempotent (it : S063SelectiveItemModel) :
+    it.applyFix.fires = false ∧ it.applyFix.applyFix = it.applyFix := by
+  have hc : it.applyFix.fires = false := by
+    unfold S063SelectiveItemModel.applyFix
+    cases hf : it.fires
+    · simp [hf]
+    · rfl
+  refine ⟨hc, ?_⟩
+  change (if it.applyFix.fires then { it.applyFix with aliasOpt := none } else it.applyFix) = it.applyFix
+  rw [hc]
+  rfl
+
+def s063FixFile (imps : List S063ImportModel) : List S063ImportModel :=
+  imps.map S063ImportModel.applyFix
+
+def s063CountFindings : List S063ImportModel → Nat
+  | []      => 0
+  | i :: is => (if i.fires then 1 else 0) + s063CountFindings is
+
+theorem fmt_s063_fix_file_zero_findings_after_pass1 (imps : List S063ImportModel) :
+    s063CountFindings (s063FixFile imps) = 0 := by
+  induction imps with
+  | nil => rfl
+  | cons hd tl ih =>
+    have hhd : hd.applyFix.fires = false := fmt_s063_apply_fix_clears_finding hd
+    change (if hd.applyFix.fires = true then 1 else 0) + s063CountFindings (s063FixFile tl) = 0
+    rw [hhd]
+    change 0 + s063CountFindings (s063FixFile tl) = 0
+    rw [Nat.zero_add]
+    exact ih
+
+theorem fmt_s063_fix_file_idempotent (imps : List S063ImportModel) :
+    s063FixFile (s063FixFile imps) = s063FixFile imps := by
+  induction imps with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [s063FixFile, List.map_cons, fmt_s063_apply_fix_idempotent]
+    exact congrArg (List.cons hd.applyFix) ih
+
+theorem fmt_s063_fix_file_preserves_count (imps : List S063ImportModel) :
+    (s063FixFile imps).length = imps.length := by
+  simp [s063FixFile]
+
+theorem fmt_s063_fix_file_noop_when_clean (imps : List S063ImportModel)
+    (hclean : s063CountFindings imps = 0) :
+    s063FixFile imps = imps := by
+  induction imps with
+  | nil => rfl
+  | cons hd tl ih =>
+    cases hf : hd.fires
+    · have htl : s063CountFindings tl = 0 := by
+        change (if hd.fires = true then 1 else 0) + s063CountFindings tl = 0 at hclean
+        rw [hf] at hclean
+        change 0 + s063CountFindings tl = 0 at hclean
+        omega
+      simp only [s063FixFile, List.map_cons, S063ImportModel.applyFix, hf]
+      exact congrArg (List.cons hd) (ih htl)
+    · exfalso
+      change (if hd.fires = true then 1 else 0) + s063CountFindings tl = 0 at hclean
+      rw [hf] at hclean
+      change 1 + s063CountFindings tl = 0 at hclean
+      omega
+
+/-- Exact models of `fmt_lint/kernels.taut::fmt_s063_fix_*` and `fmt_s063_severity_lsp`. -/
+def s063FixSpanValid (pathEnd aliasEnd docLen : Nat) : Bool :=
+  decide (pathEnd < aliasEnd) && decide (aliasEnd ≤ docLen)
+
+def s063FixAppliedLen (docLen pathEnd aliasEnd : Nat) : Nat :=
+  docLen - (aliasEnd - pathEnd)
+
+def s063FixEditsDisjoint (aliasEndA pathEndB : Nat) : Bool :=
+  decide (aliasEndA ≤ pathEndB)
+
+def s063SeverityLsp (strict : Bool) : Nat :=
+  if strict then 1 else 2
+
+theorem fmt_s063_fix_span_valid_iff (p a d : Nat) :
+    s063FixSpanValid p a d = true ↔ (p < a ∧ a ≤ d) := by
+  unfold s063FixSpanValid
+  simp
+
+theorem fmt_s063_fix_span_rejects_empty_or_oob_negative (p a d : Nat) :
+    s063FixSpanValid p p d = false ∧ (d < a → s063FixSpanValid p a d = false) := by
+  refine ⟨by simp [s063FixSpanValid], ?_⟩
+  intro hoob
+  unfold s063FixSpanValid
+  have hle : ¬ (a ≤ d) := by omega
+  simp [hle]
+
+theorem fmt_s063_fix_strictly_shrinks (d p a : Nat) (hpa : p < a) (had : a ≤ d) :
+    s063FixAppliedLen d p a < d ∧ s063FixAppliedLen d p a + (a - p) = d := by
+  unfold s063FixAppliedLen
+  omega
+
+theorem fmt_s063_fix_applied_len_matches_edit_applied_len (d p a : Nat) :
+    s063FixAppliedLen d p a = editAppliedLen d p a 0 := by
+  unfold s063FixAppliedLen editAppliedLen
+  omega
+
+theorem fmt_s063_fix_two_disjoint_edits_strictly_shrink
+    (d p1 a1 p2 a2 : Nat)
+    (h1 : p1 < a1) (hd : a1 ≤ p2) (h2 : p2 < a2) (hdoc : a2 ≤ d) :
+    let d1 := s063FixAppliedLen d p1 a1
+    let d2 := s063FixAppliedLen d1 p2 a2
+    d2 = d - (a1 - p1) - (a2 - p2) ∧ d2 < d1 ∧ d1 < d := by
+  dsimp only [s063FixAppliedLen]
+  omega
+
+theorem fmt_s063_fix_edits_disjoint_iff_and_overlap_rejected (a1 p2 : Nat) :
+    (s063FixEditsDisjoint a1 p2 = true ↔ a1 ≤ p2) ∧
+    (p2 < a1 → s063FixEditsDisjoint a1 p2 = false) := by
+  refine ⟨by simp [s063FixEditsDisjoint], ?_⟩
+  intro hov
+  unfold s063FixEditsDisjoint
+  have hle : ¬ (a1 ≤ p2) := by omega
+  simp [hle]
+
+def s063Take : Nat → List Nat → List Nat
+  | 0, _           => []
+  | _, []          => []
+  | n + 1, x :: xs => x :: s063Take n xs
+
+def s063Drop : Nat → List Nat → List Nat
+  | 0, xs          => xs
+  | _, []          => []
+  | n + 1, _ :: xs => s063Drop n xs
+
+def s063ApplyByteDelete (doc : List Nat) (pathEnd aliasEnd : Nat) : List Nat :=
+  s063Take pathEnd doc ++ s063Drop aliasEnd doc
+
+/-- Byte-exact preservation theorem: deleting `[pathEnd, aliasEnd)` (`" as <leaf>"`) from
+    `indentAndImportPath ++ redundantAlias ++ trailingComment` preserves indentation, module path,
+    trailing semicolon, and trailing comment byte-for-byte! -/
+theorem fmt_s063_byte_delete_preserves_indent_and_trailing_comment
+    (indentAndPath aliasSlice trailingComment : List Nat) :
+    s063ApplyByteDelete
+      (indentAndPath ++ aliasSlice ++ trailingComment)
+      indentAndPath.length
+      (indentAndPath.length + aliasSlice.length) =
+    indentAndPath ++ trailingComment := by
+  have htake_exact : ∀ (pref rest : List Nat), s063Take pref.length (pref ++ rest) = pref := by
+    intro pref rest
+    induction pref with
+    | nil => rfl
+    | cons hd tl ih =>
+      change hd :: s063Take tl.length (tl ++ rest) = hd :: tl
+      rw [ih]
+  have hdrop_exact : ∀ (pref rest : List Nat), s063Drop pref.length (pref ++ rest) = rest := by
+    intro pref rest
+    induction pref with
+    | nil => rfl
+    | cons _ tl ih =>
+      change s063Drop tl.length (tl ++ rest) = rest
+      exact ih
+  unfold s063ApplyByteDelete
+  have htake : s063Take indentAndPath.length (indentAndPath ++ aliasSlice ++ trailingComment) = indentAndPath := by
+    rw [List.append_assoc]
+    exact htake_exact indentAndPath (aliasSlice ++ trailingComment)
+  have hdrop :
+      s063Drop (indentAndPath.length + aliasSlice.length) (indentAndPath ++ aliasSlice ++ trailingComment) =
+        trailingComment := by
+    have hlen : (indentAndPath ++ aliasSlice).length = indentAndPath.length + aliasSlice.length := by
+      simp only [List.length_append]
+    rw [← hlen]
+    exact hdrop_exact (indentAndPath ++ aliasSlice) trailingComment
+  rw [htake, hdrop]
+
+theorem fmt_s063_byte_delete_strictly_shrinks_len
+    (doc : List Nat) (p a : Nat) (hpa : p < a) (had : a ≤ doc.length) :
+    (s063ApplyByteDelete doc p a).length = doc.length - (a - p) ∧
+    (s063ApplyByteDelete doc p a).length < doc.length := by
+  have hlen_take : ∀ (n : Nat) (xs : List Nat), n ≤ xs.length → (s063Take n xs).length = n := by
+    intro n
+    induction n with
+    | zero => intro xs _; rfl
+    | succ k ih =>
+      intro xs hle
+      cases xs with
+      | nil => simp only [List.length_nil] at hle; omega
+      | cons _ tl =>
+        simp only [List.length_cons] at hle
+        simp only [s063Take, List.length_cons]
+        have h := ih tl (by omega)
+        omega
+  have hlen_drop : ∀ (n : Nat) (xs : List Nat), (s063Drop n xs).length = xs.length - n := by
+    intro n
+    induction n with
+    | zero => intro xs; simp only [s063Drop]; omega
+    | succ k ih =>
+      intro xs
+      cases xs with
+      | nil => simp only [s063Drop, List.length_nil]; omega
+      | cons _ tl =>
+        simp only [s063Drop, List.length_cons]
+        have h := ih tl
+        omega
+  unfold s063ApplyByteDelete
+  have ht : (s063Take p doc).length = p := hlen_take p doc (by omega)
+  have hd : (s063Drop a doc).length = doc.length - a := hlen_drop a doc
+  simp only [List.length_append]
+  omega
+
+theorem fmt_s063_severity_lsp_exact_and_matches_kernel :
+    s063SeverityLsp false = 2 ∧
+    s063SeverityLsp true = 1 ∧
+    (∀ s : Bool, s063SeverityLsp s = fmtStyleStrictSeverity 2 true s) := by
+  refine ⟨rfl, rfl, ?_⟩
+  intro s
+  cases s <;> rfl
+
+theorem fmt_s063_concrete_positive_and_negative_controls :
+    (S063ImportModel.mk .plain [[115, 116, 100], [111, 115], [102, 115]] (some [102, 115]) true).fires = true ∧
+    (S063ImportModel.mk .plain [[115, 116, 100], [116, 105, 109, 101]] (some [116, 105, 109, 101]) true).fires = true ∧
+    (S063ImportModel.mk .plain [[115, 116, 100], [99, 111, 108]] (some [109, 97, 112]) true).fires = false ∧
+    (S063ImportModel.mk .selective [[115, 116, 100], [111, 115], [102, 115]] none true).fires = false ∧
+    (S063ImportModel.mk .plain [[115, 116, 100], [111, 115], [102, 115]] (some [102, 115]) false).fires = false := by
+  decide
+
+-- Axiom audits for Section 18 (`S063`)
+#print axioms fmt_s063_import_kind_tag_bijection
+#print axioms fmt_s063_alias_is_redundant_iff
+#print axioms fmt_s063_kernel_exact_iff
+#print axioms fmt_s063_kernel_refines_byte_predicate
+#print axioms fmt_s063_empty_leaf_never_fires
+#print axioms fmt_s063_empty_alias_never_fires
+#print axioms fmt_s063_renaming_alias_never_fires
+#print axioms fmt_s063_same_nonempty_leaf_fires
+#print axioms fmt_s063_reflexive_on_nonempty
+#print axioms fmt_s063_symmetric
+#print axioms fmt_s063_last_seg_append_singleton
+#print axioms fmt_s063_selective_without_as_never_fires
+#print axioms fmt_s063_wildcard_and_string_path_never_fire
+#print axioms fmt_s063_unaliased_plain_never_fires
+#print axioms fmt_s063_comment_or_string_literal_never_fires
+#print axioms fmt_s063_plain_fires_exact_iff
+#print axioms fmt_s063_single_segment_leaf_fires
+#print axioms fmt_s063_multi_segment_leaf_fires
+#print axioms fmt_s063_renaming_plain_import_preserved
+#print axioms fmt_s063_apply_fix_clears_finding
+#print axioms fmt_s063_apply_fix_idempotent
+#print axioms fmt_s063_apply_fix_preserves_path_and_kind
+#print axioms fmt_s063_selective_item_fires_iff
+#print axioms fmt_s063_selective_item_fix_clears_and_idempotent
+#print axioms fmt_s063_fix_file_zero_findings_after_pass1
+#print axioms fmt_s063_fix_file_idempotent
+#print axioms fmt_s063_fix_file_preserves_count
+#print axioms fmt_s063_fix_file_noop_when_clean
+#print axioms fmt_s063_fix_span_valid_iff
+#print axioms fmt_s063_fix_span_rejects_empty_or_oob_negative
+#print axioms fmt_s063_fix_strictly_shrinks
+#print axioms fmt_s063_fix_applied_len_matches_edit_applied_len
+#print axioms fmt_s063_fix_two_disjoint_edits_strictly_shrink
+#print axioms fmt_s063_fix_edits_disjoint_iff_and_overlap_rejected
+#print axioms fmt_s063_byte_delete_preserves_indent_and_trailing_comment
+#print axioms fmt_s063_byte_delete_strictly_shrinks_len
+#print axioms fmt_s063_severity_lsp_exact_and_matches_kernel
+#print axioms fmt_s063_concrete_positive_and_negative_controls
 
 end TautKitMetatheory

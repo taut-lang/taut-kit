@@ -1,4 +1,4 @@
-// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Arch Right-Sizing (`S060`–`S062`), Modular LOC & Arch DAG Gate CLI (`S001`–`S062`).
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Arch Right-Sizing (`S060`–`S062`), Redundant Import Alias (`S063`), Modular LOC & Arch DAG Gate CLI (`S001`–`S063`).
 //
 // Usage:
 //   lint_style [--fix] [--sarif] [--deny-warnings] [--strict] [--rules S001,S042,...] [--allow S042,...]
@@ -326,7 +326,7 @@ pure fn matches_any_target(file_path Text, targets List[Text]) Bool {
     false
 }
 
-const LINT_STYLE_VERSION Text = "0.9.0"
+const LINT_STYLE_VERSION Text = "0.10.0"
 
 record GitIncrementalInfo {
     filter      fmt_lint.IncrementalFilter
@@ -523,13 +523,13 @@ pure fn build_cli_app() cli_kit.CliApp {
     cli_kit.CliApp.new(
         "lint_style",
         LINT_STYLE_VERSION,
-        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails, Modernization & Architecture Right-Sizing Gates (S001-S062), Modular LOC & Arch DAG Linter",
+        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails, Modernization & Architecture Right-Sizing Gates (S001-S063), Modular LOC & Arch DAG Linter",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
-    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046, S049-S055, and S060-S062 warnings to errors and S047 notes to warnings"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S061,S062)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046, S049-S055, and S060-S063 warnings to errors and S047 notes to warnings"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S061,S062,S063)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("changed-files", "", "LIST", "Incremental gate: check listed .taut files (CSV or @list_file)"))

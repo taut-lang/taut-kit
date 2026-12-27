@@ -1643,12 +1643,12 @@ fn test_style_linter_s001_to_s041_and_fix_idempotence() {
     let linter = fmt_lint.StyleLinter.default()
     let fid = diag.FileId.from(0)
 
-    // 1. Rule catalog (S001..S062) & fail-closed rule filter
+    // 1. Rule catalog (S001..S063) & fail-closed rule filter
     let catalog = fmt_lint.StyleLinter.rules()
-    assert catalog.len() == 30
+    assert catalog.len() == 31
     assert fmt_lint.StyleLinter.from_rule_filter([
             "S001", "S003", "S040", "S042", "S048", "S049", "S052", "S053", "S054", "S055", "S056", "S057", "S058",
-            "S059", "S060", "S061", "S062",
+            "S059", "S060", "S061", "S062", "S063",
     ]).is_ok()
     match fmt_lint.StyleLinter.from_rule_filter(["S999"]) {
         Ok(_) => { assert false }
@@ -2848,6 +2848,167 @@ fn test_formal_hardening_kernels_and_negative_controls() {
     }
     match verifykit.PinManifest.verify_text([(pt, good_digest)], raw_tampered, "tampered_manifest") {
         Ok(rep) => { assert !rep.is_ok() && rep.mismatched == 1 }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_style_s063_redundant_import_alias_and_fix() {
+    let fid = diag.FileId.from(0)
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = linter.with_strict(true)
+
+    // 1. `@verify.checkfree` S063 kernels + string wrapper positive & negative controls
+    assert fmt_lint.fmt_s063_alias_is_redundant(true, 2, 2, true)
+    assert !fmt_lint.fmt_s063_alias_is_redundant(false, 2, 2, true) // selective / no `as`
+    assert !fmt_lint.fmt_s063_alias_is_redundant(true, 0, 0, true) // empty leaf
+    assert !fmt_lint.fmt_s063_alias_is_redundant(true, 2, 5, false) // renaming alias (`fs as os_fs`)
+    assert fmt_lint.s063_alias_matches_leaf("fs", "fs")
+    assert fmt_lint.s063_alias_matches_leaf("time", "time")
+    assert !fmt_lint.s063_alias_matches_leaf("collections", "map")
+    assert !fmt_lint.s063_alias_matches_leaf("fs", "os_fs")
+    assert !fmt_lint.s063_alias_matches_leaf("fs", "")
+    assert !fmt_lint.s063_alias_matches_leaf("", "")
+
+    assert fmt_lint.fmt_s063_fix_span_valid(16, 22, 40)
+    assert !fmt_lint.fmt_s063_fix_span_valid(16, 16, 40) // empty span rejected
+    assert !fmt_lint.fmt_s063_fix_span_valid(16, 41, 40) // out-of-bounds rejected
+    assert fmt_lint.fmt_s063_fix_applied_len(40, 16, 22) == 34
+    assert fmt_lint.fmt_s063_fix_edits_disjoint(22, 22)
+    assert fmt_lint.fmt_s063_fix_edits_disjoint(22, 30)
+    assert !fmt_lint.fmt_s063_fix_edits_disjoint(23, 22) // overlapping rejected
+    assert fmt_lint.fmt_s063_severity_lsp(false) == 2
+    assert fmt_lint.fmt_s063_severity_lsp(true) == 1
+
+    // 2. Positive: `import std.os.fs as fs`, `import std.time as time` (with trailing comment + indentation),
+    //    `import std.collections as collections`, `import foo.bar as bar`, single-segment `import baz as baz`,
+    //    trailing semicolon, and selective `{Foo as Foo}` — Warning by default, Error under `--strict`!
+    let dirty_src = """import std.os.fs as fs // keep fs comment
+    import std.time as time // keep indented comment
+import std.collections as collections
+import foo.bar as bar; // keep semi comment
+import baz as baz
+import my.pkg.{Foo as Foo, Bar}
+
+pub fn use_all(f Foo, b Bar) Bool {
+    discard f
+    discard b
+    discard collections.Set[Int].new()
+    discard bar.ok
+    discard baz.ok
+    discard time.monotonic_ns()
+    fs.exists("a")
+}
+"""
+    let expected_clean = """import std.os.fs // keep fs comment
+    import std.time // keep indented comment
+import std.collections
+import foo.bar; // keep semi comment
+import baz
+import my.pkg.{Foo, Bar}
+
+pub fn use_all(f Foo, b Bar) Bool {
+    discard f
+    discard b
+    discard collections.Set[Int].new()
+    discard bar.ok
+    discard baz.ok
+    discard time.monotonic_ns()
+    fs.exists("a")
+}
+"""
+    let f_warn = linter.lint_file(fid, dirty_src)
+    assert f_warn.len() == 6
+    for _, f in f_warn {
+        assert f.rule_id == "S063" && f.severity == diag.Severity.Warning
+        assert f.message.contains("redundant_import_alias")
+    }
+    let f_strict = strict_linter.lint_file(fid, dirty_src)
+    assert f_strict.len() == 6
+    for _, f in f_strict {
+        assert f.rule_id == "S063" && f.severity == diag.Severity.Error
+    }
+    let f_direct = fmt_lint.check_redundant_import_aliases(fid, dirty_src, true)
+    assert f_direct.len() == 6 && f_direct[0].rule_id == "S063" && f_direct[0].severity == diag.Severity.Error
+
+    // 3. `--fix` auto-rewrite + strict 2-pass idempotence (preserving indentation, `;`, & trailing comments!)
+    match linter.fix_file(fid, dirty_src) {
+        Ok(pass1) => {
+            assert pass1.patched_src == expected_clean
+            assert pass1.applied_fixes == 6
+            assert pass1.findings.len() == 0
+            match linter.fix_file(fid, pass1.patched_src) {
+                Ok(pass2) => {
+                    assert pass2.patched_src == expected_clean
+                    assert pass2.applied_fixes == 0
+                    assert pass2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 4. Negative controls (ZERO false positives!):
+    //    - legitimate renaming aliases `import std.collections as map`, `import std.os.fs as os_fs`
+    //    - selective braces without `as`: `import std.os.fs.{exists}` & renamed `{read_file as rf}`
+    //    - wildcard `import std.os.fs.*` & string-path `import "path/fs.taut" as fs`
+    //    - string literals (`"..."`, `"""..."""`, `r"..."`, `f"..."`) and comments (`// ...`, `/* ... */`)
+    let neg_src = """// import std.os.fs as fs
+/* import std.time as time */
+import std.collections as map
+import std.os.fs as os_fs
+import std.os.fs.{exists, read_file as rf}
+import std.os.io.*
+
+pub fn neg_check() Bool {
+    let s1 = "import std.os.fs as fs"
+    let s3 = r"import foo.bar as bar"
+    let s4 = f"import std.collections as collections {s1}"
+    discard s3
+    discard s4
+    discard map.Set[Int].new()
+    discard rf
+    os_fs.exists("a") && exists("b")
+}
+"""
+    assert strict_linter.lint_file(fid, neg_src).len() == 0
+    let triple_str_src = "pub pure fn f() Text {\n    \"\"\"import std.time as time\"\"\"\n}\n"
+    assert strict_linter.lint_file(fid, triple_str_src).len() == 0
+    assert fmt_lint.check_redundant_import_aliases(fid, "import \"path/fs.taut\" as fs\n", true).len() == 0
+
+    // 5. Inline comment inside `as` span still warns, WITHOUT destructive fix that would lose the comment!
+    let inline_cmt_src = "import std.os.fs /* keep */ as fs\n"
+    let f_icmt = fmt_lint.check_redundant_import_aliases(fid, inline_cmt_src, false)
+    assert f_icmt.len() == 1 && f_icmt[0].rule_id == "S063" && f_icmt[0].fix.match(None)
+
+    // 6. Suppressions (`// lint:allow(S063)`, `// @allow(S063: reason)`, fail-closed empty reason) & `--allow S063`
+    let sup_src = """import std.os.fs as fs // lint:allow(S063)
+// @allow(redundant_import_alias: deliberate doc sample)
+import std.time as time
+"""
+    assert fmt_lint.check_redundant_import_aliases(fid, sup_src, true).len() == 0
+    let bad_empty_sup = "// @allow(S063:)\nimport std.os.fs as fs\n"
+    assert fmt_lint.check_redundant_import_aliases(fid, bad_empty_sup, true).len() == 1
+
+    match strict_linter.with_allow(["S063"]) {
+        Ok(allowed) => {
+            assert allowed.lint_file(fid, dirty_src).len() == 0
+        }
+        Err(_) => { assert false }
+    }
+    match fmt_lint.StyleLinter.from_rule_filter(["S063"]) {
+        Ok(only_s063) => {
+            let bare = "import std.os.fs as fs // cmt\nimport std.time as time\n"
+            match only_s063.fix_file(fid, bare) {
+                Ok(res) => {
+                    assert res.applied_fixes == 2
+                    assert res.patched_src == "import std.os.fs // cmt\nimport std.time\n"
+                    assert res.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
         Err(_) => { assert false }
     }
 }

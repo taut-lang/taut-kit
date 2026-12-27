@@ -1,15 +1,20 @@
-// fmt_lint/style_imports.taut — Import Hygiene Style Rule (`S057`) with Safe Deterministic `--fix`.
+// fmt_lint/style_imports.taut — Import Hygiene (`S057`) & Redundant Import Alias (`S063`) with Safe Deterministic `--fix`.
 //
-// Detects and safely auto-fixes 3 classes of import hygiene issues:
-//   1. `redundant_import_alias`: `import a.b.foo as foo` -> `import a.b.foo` (and `{X as X}` -> `{X}`)
-//   2. `dup_same_mod_import`: duplicate imports of the exact same module path -> removes redundant
+// `S057` (`import_hygiene`):
+//   1. `dup_same_mod_import`: duplicate imports of the exact same module path -> removes redundant
 //      duplicates while preserving the actively used alias (warns without destructive delete when
 //      two distinct aliases of the same module are both actively referenced)
-//   3. `unused_import`: imported module/alias/selective symbol never referenced outside imports
+//   2. `unused_import`: imported module/alias/selective symbol never referenced outside imports
 //      (f-string interpolation-aware; skips `pub`/`pub(pkg)` re-exports, `.*` wildcards,
 //       `std.proof*`/`std.verify*`/`std.testing*`/`std.ffi*`/`std.mem*`/`std.layout*`/`std.comptime*`,
 //       extension-impl modules `std.text`/`std.collections`/`std.simd`/`std.core`, and `@derive`-backing
 //       encoding modules).
+//
+// `S063` (`redundant_import_alias`, promoted to Error under `--strict`):
+//   - Flags `import <prefix>.<leaf> as <alias>` / `import <leaf> as <alias>` whenever `<alias> == <leaf>`
+//     (and selective `{Name as Name}` item aliases), ignoring comments/strings and preserving legitimate
+//     renaming aliases (`<alias> != <leaf>`) and selective imports without `as`.
+//   - `--fix` rewrites `import <path> as <leaf>` -> `import <path>` preserving indentation, `;`, and trailing comments.
 
 import diag
 import std.collections
@@ -652,7 +657,7 @@ pure fn sl_check_s057(
             continue
         }
 
-        // Plain import: check unused first, then redundant alias.
+        // Plain import: check unused (`redundant_import_alias` is handled by dedicated rule `S063`).
         if imp.kind == ImportKind.Plain {
             let is_unused = !imp.is_pub
                 && !sl_s57_is_exempt_plain_unused(imp.mod_path, imp.alias, has_derive)
@@ -673,27 +678,6 @@ pure fn sl_check_s057(
                         None => {
                             findings.push(base)
                         }
-                    }
-                }
-                ii += 1
-                continue
-            }
-
-            // Redundant alias: `import a.b.foo as foo` -> `import a.b.foo` (preserves trailing `;` if present).
-            if !imp.alias.is_empty() && imp.alias == imp.leaf && imp.as_start >= 0 && imp.path_end >= 0
-                && imp.alias_end >= imp.path_end && imp.alias_end <= slen {
-                if !sup_line && fid >= 0 && imp.as_start <= imp.alias_end {
-                    let base = LintFinding.new(
-                        "S057",
-                        diag.Severity.Warning,
-                        f"S057 (redundant_import_alias): redundant alias `as {imp.alias}` matches module leaf `{imp.leaf}`; simplify to `import {imp.mod_path}`",
-                        diag.Span.new(fid, imp.as_start, imp.alias_end),
-                        f"remove redundant `as {imp.alias}`",
-                    )
-                    if sl_span_in_pairs(imp.path_end, imp.alias_end, comment_spans) {
-                        findings.push(base)
-                    } else {
-                        findings.push(base.with_fix(TextEdit.delete(imp.path_end, imp.alias_end)))
                     }
                 }
             }
@@ -784,29 +768,135 @@ pure fn sl_check_s057(
                 ii += 1
                 continue
             }
-
-            for _, it in kept_items {
-                if !it.alias_name.is_empty() && it.alias_name == it.orig_name
-                    && it.as_start >= 0 && it.orig_end >= 0 && it.end >= it.orig_end && it.end <= slen {
-                    if !sup_line && !sl_is_suppressed("S057", it.as_start, it.line, comment_allows, range_allows)
-                        && fid >= 0 && it.as_start <= it.end {
-                        let base = LintFinding.new(
-                            "S057",
-                            diag.Severity.Warning,
-                            f"S057 (redundant_import_alias): redundant item alias `{it.orig_name} as {it.alias_name}`; simplify to `{it.orig_name}`",
-                            diag.Span.new(fid, it.as_start, it.end),
-                            f"remove redundant `as {it.alias_name}`",
-                        )
-                        if sl_span_in_pairs(it.orig_end, it.end, comment_spans) {
-                            findings.push(base)
-                        } else {
-                            findings.push(base.with_fix(TextEdit.delete(it.orig_end, it.end)))
-                        }
-                    }
-                }
-            }
         }
 
         ii += 1
     }
+}
+
+/// Checks whether an import's explicit `as <alias>` redundantly matches `<leaf>`,
+/// delegating directly to the Lean 4-verified `@verify.checkfree` kernel `fmt_s063_alias_is_redundant`.
+pub pure fn s063_alias_matches_leaf(leaf Text, alias Text) Bool {
+    let has_alias = !alias.is_empty()
+    let leaf_len = leaf.len()
+    let alias_len = alias.len()
+    if leaf_len < 0 || leaf_len > 1073741824 || alias_len < 0 || alias_len > 1073741824 {
+        return false
+    }
+    fmt_s063_alias_is_redundant(has_alias, leaf_len, alias_len, alias == leaf)
+}
+
+pure fn sl_s063_make_delete_edit(
+    path_end Int,
+    alias_end Int,
+    slen Int,
+    comment_spans List[SpanPair],
+) Option[TextEdit] {
+    if path_end < 0 || path_end > 1073741824 || alias_end < 0 || alias_end > 1073741824
+        || slen < 0 || slen > 1073741824 {
+        return None
+    }
+    if !fmt_s063_fix_span_valid(path_end, alias_end, slen) {
+        return None
+    }
+    if sl_span_in_pairs(path_end, alias_end, comment_spans) {
+        return None
+    }
+    Some(TextEdit.delete(path_end, alias_end))
+}
+
+/// Checks `S063` (`redundant_import_alias`) over lexed tokens of a single `.taut` file.
+/// Uses the verified `@verify.checkfree` kernel `fmt_s063_alias_is_redundant` and emits
+/// indentation- and trailing-comment-preserving `TextEdit.delete` auto-fixes.
+pure fn sl_check_s063(
+    fid Int,
+    src Text,
+    toks List[StyleToken],
+    strict Bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let imports = sl_s57_parse_imports(toks)
+    if imports.len() == 0 {
+        return
+    }
+    let slen = src.len()
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    for _, imp in imports {
+        match imp.kind {
+            ImportKind.Plain => {
+                if s063_alias_matches_leaf(imp.leaf, imp.alias)
+                    && imp.as_start >= 0 && imp.path_end >= 0
+                    && imp.alias_end >= imp.path_end && imp.alias_end <= slen
+                    && fid >= 0 && imp.as_start <= imp.alias_end {
+                    let sup = sl_is_suppressed("S063", imp.as_start, imp.line, comment_allows, range_allows)
+                        || sl_is_suppressed("S063", imp.start, imp.line, comment_allows, range_allows)
+                    if !sup {
+                        let base = LintFinding.new(
+                            "S063",
+                            sev,
+                            f"S063 (redundant_import_alias): redundant import alias `as {imp.alias}` matches module leaf `{imp.leaf}`; write `import {imp.mod_path}` directly",
+                            diag.Span.new(fid, imp.as_start, imp.alias_end),
+                            f"remove redundant `as {imp.alias}`",
+                        )
+                        match sl_s063_make_delete_edit(imp.path_end, imp.alias_end, slen, comment_spans) {
+                            Some(ed) => { findings.push(base.with_fix(ed)) }
+                            None => { findings.push(base) }
+                        }
+                    }
+                }
+            }
+            ImportKind.Selective => {
+                let sup_imp = sl_is_suppressed("S063", imp.start, imp.line, comment_allows, range_allows)
+                for _, it in imp.items {
+                    if s063_alias_matches_leaf(it.orig_name, it.alias_name)
+                        && it.as_start >= 0 && it.orig_end >= 0
+                        && it.end >= it.orig_end && it.end <= slen
+                        && fid >= 0 && it.as_start <= it.end {
+                        let sup_item = sup_imp
+                            || sl_is_suppressed("S063", it.as_start, it.line, comment_allows, range_allows)
+                        if !sup_item {
+                            let base = LintFinding.new(
+                                "S063",
+                                sev,
+                                f"S063 (redundant_import_alias): redundant import alias `{it.orig_name} as {it.alias_name}` matches imported symbol `{it.orig_name}`; write `{it.orig_name}` directly",
+                                diag.Span.new(fid, it.as_start, it.end),
+                                f"remove redundant `as {it.alias_name}`",
+                            )
+                            match sl_s063_make_delete_edit(it.orig_end, it.end, slen, comment_spans) {
+                                Some(ed) => { findings.push(base.with_fix(ed)) }
+                                None => { findings.push(base) }
+                            }
+                        }
+                    }
+                }
+            }
+            ImportKind.Wildcard => {}
+            ImportKind.StringPath => {}
+        }
+    }
+}
+
+/// Checks a single `.taut` source directly for `S063` (`redundant_import_alias`) violations.
+pub pure fn check_redundant_import_aliases(
+    file_id diag.FileId,
+    src Text,
+    strict Bool,
+) List[LintFinding] {
+    let lexed = sl_lex(src)
+    let r_allows = sl_collect_attr_allows(lexed.tokens, src.len())
+    var findings List[LintFinding] = []
+    sl_check_s063(
+        file_id.raw(),
+        src,
+        lexed.tokens,
+        strict,
+        lexed.comment_allow,
+        r_allows,
+        lexed.comment_spans,
+        findings,
+    )
+    sl_sort_and_disjoint_fixes(findings)
 }

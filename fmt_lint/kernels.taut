@@ -130,3 +130,70 @@ pub pure fn fmt_style_strict_severity(default_lsp Int, promote_in_strict Bool, s
         default_lsp
     }
 }
+
+/// Pure `S063` redundant same-leaf import alias predicate (`fmt_lint/style_imports.taut`):
+/// fires iff the import carries an explicit `as` alias (`has_alias`), non-empty module/symbol leaf
+/// (`leaf_len > 0`), matching length (`alias_len == leaf_len`), and exact identifier match (`alias_eq_leaf`).
+/// Never fires on renaming aliases (`!alias_eq_leaf`), selective imports without `as` (`!has_alias`),
+/// or empty leaf (`leaf_len == 0`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_kernel_refines_byte_predicate`.
+@verify.checkfree
+pub pure fn fmt_s063_alias_is_redundant(
+    has_alias Bool,
+    leaf_len Int,
+    alias_len Int,
+    alias_eq_leaf Bool,
+) Bool
+    requires leaf_len >= 0 && leaf_len <= 1073741824
+    requires alias_len >= 0 && alias_len <= 1073741824
+    ensures result == (has_alias && leaf_len > 0 && alias_len == leaf_len && alias_eq_leaf)
+{
+    has_alias && leaf_len > 0 && alias_len == leaf_len && alias_eq_leaf
+}
+
+/// Pure `S063` redundant-alias deletion span validator (`[path_end, alias_end)` strictly non-empty within `[0, doc_len]`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_fix_span_valid_iff`.
+@verify.checkfree
+pub pure fn fmt_s063_fix_span_valid(path_end Int, alias_end Int, doc_len Int) Bool
+    requires path_end >= 0 && path_end <= 1073741824
+    requires alias_end >= 0 && alias_end <= 1073741824
+    requires doc_len >= 0 && doc_len <= 1073741824
+    ensures result == (path_end < alias_end && alias_end <= doc_len)
+{
+    path_end < alias_end && alias_end <= doc_len
+}
+
+/// Pure `S063` alias-deletion output length kernel: deleting `[path_end, alias_end)` strictly shrinks
+/// the document length (`0 <= result < doc_len`) by `alias_end - path_end >= 1` bytes.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_fix_strictly_shrinks`.
+@verify.checkfree
+pub pure fn fmt_s063_fix_applied_len(doc_len Int, path_end Int, alias_end Int) Int
+    requires doc_len >= 1 && doc_len <= 536870912
+    requires path_end >= 0 && path_end <= 536870912 && alias_end >= 0 && alias_end <= 536870912
+    requires path_end < alias_end && alias_end <= doc_len
+    ensures result == doc_len - (alias_end - path_end)
+    ensures result >= 0 && result < doc_len
+{
+    doc_len - (alias_end - path_end)
+}
+
+/// Pure `S063` consecutive alias-deletion disjointness predicate (`alias_end_a <= path_end_b`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_fix_edits_disjoint_iff_and_overlap_rejected`.
+@verify.checkfree
+pub pure fn fmt_s063_fix_edits_disjoint(alias_end_a Int, path_end_b Int) Bool
+    requires alias_end_a >= 0 && alias_end_a <= 1073741824
+    requires path_end_b >= 0 && path_end_b <= 1073741824
+    ensures result == (alias_end_a <= path_end_b)
+{
+    alias_end_a <= path_end_b
+}
+
+/// Pure `S063` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_severity_lsp_exact_and_matches_kernel`.
+@verify.checkfree
+pub pure fn fmt_s063_severity_lsp(strict Bool) Int
+    ensures result == (if strict { 1 } else { 2 })
+    ensures result >= 1 && result <= 2
+{
+    if strict { 1 } else { 2 }
+}

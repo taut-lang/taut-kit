@@ -10,7 +10,7 @@ fn test_style_s057_import_hygiene_and_fix() {
     let linter = fmt_lint.StyleLinter.default()
     let fid = diag.FileId.from(0)
 
-    // 1. Positive: redundant_import_alias (plain, trailing `;`, & selective) + safe `--fix` roundtrip
+    // 1. Positive: redundant_import_alias (`S063`: plain, trailing `;`, & selective) + safe `--fix` roundtrip
     let red_src = """import std.text as text
 import std.os.fs as fs;
 import my.pkg.{Foo as Foo, Bar}
@@ -24,8 +24,13 @@ pub fn use_all(f Foo, b Bar) Bool {
     let f_red = linter.lint_file(fid, red_src)
     assert f_red.len() == 3
     for _, f in f_red {
-        assert f.rule_id == "S057" && f.severity == diag.Severity.Warning
+        assert f.rule_id == "S063" && f.severity == diag.Severity.Warning
         assert f.message.contains("redundant_import_alias")
+    }
+    let f_red_strict = linter.with_strict(true).lint_file(fid, red_src)
+    assert f_red_strict.len() == 3
+    for _, f in f_red_strict {
+        assert f.rule_id == "S063" && f.severity == diag.Severity.Error
     }
     let red_exp = """import std.text
 import std.os.fs;
@@ -578,7 +583,14 @@ pub fn combo(xs_in List[UInt64], opt Option[UInt64]) UInt64 {
         }
         Err(_) => { assert false }
     }
-    match linter.with_allow(["import_hygiene", "prefer_method_push", "prefer_method_len", "prefer_coalesce", "S001"]) {
+    match linter.with_allow([
+            "import_hygiene",
+            "redundant_import_alias",
+            "prefer_method_push",
+            "prefer_method_len",
+            "prefer_coalesce",
+            "S001",
+    ]) {
         Ok(relaxed) => {
             assert relaxed.lint_file(fid, combined_dirty).len() == 0
         }

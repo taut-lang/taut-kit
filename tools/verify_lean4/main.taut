@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 300 direct-exported obligations and all 294 metatheory theorems.
+// with exact independent inventories for all 307 direct-exported obligations and all 333 metatheory theorems.
 
 import std.os.env
 import std.os.io
@@ -99,6 +99,13 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl_fmt_s060_fn_loc_exceeds_ensures_0",
         "taut_obl_fmt_arch_dag_edge_strictly_ranked_ensures_0",
         "taut_obl_fmt_style_strict_severity_ensures_0",
+        "taut_obl_fmt_s063_alias_is_redundant_ensures_0",
+        "taut_obl_fmt_s063_fix_span_valid_ensures_0",
+        "taut_obl_fmt_s063_fix_applied_len_ensures_0",
+        "taut_obl_fmt_s063_fix_applied_len_ensures_1",
+        "taut_obl_fmt_s063_fix_edits_disjoint_ensures_0",
+        "taut_obl_fmt_s063_severity_lsp_ensures_0",
+        "taut_obl_fmt_s063_severity_lsp_ensures_1",
         "taut_obl_FixEngine_add_edit_for_file_frame",
     ]
 }
@@ -561,16 +568,55 @@ pure fn metatheory_fmt_lint_theorems() List[Text] {
         "TautKitMetatheory.fmt_s060_exceeds_iff",
         "TautKitMetatheory.fmt_s060_fn_span_loc_pos",
         "TautKitMetatheory.fmt_s061_overflow_suffix_test_exempt",
-        "TautKitMetatheory.fmt_style_catalog_has_30_rules",
+        "TautKitMetatheory.fmt_style_catalog_has_31_rules",
         "TautKitMetatheory.fmt_style_strict_never_downgrades",
         "TautKitMetatheory.fmt_style_always_error_rules_preserved",
         "TautKitMetatheory.fmt_style_no_rule_is_help_severity",
         "TautKitMetatheory.fmt_style_strict_severity_kernel_bounds",
         "TautKitMetatheory.fmt_style_strict_promotes_s062_warning_to_error",
+        "TautKitMetatheory.fmt_style_strict_promotes_s063_warning_to_error",
         "TautKitMetatheory.fmt_fits_width_monotone",
         "TautKitMetatheory.fmt_edit_three_disjoint_len_exact",
         "TautKitMetatheory.fmt_edit_overlapping_rejected_negative",
         "TautKitMetatheory.fmt_fix_engine_multifile_scope_rejected",
+        "TautKitMetatheory.fmt_s063_import_kind_tag_bijection",
+        "TautKitMetatheory.fmt_s063_alias_is_redundant_iff",
+        "TautKitMetatheory.fmt_s063_kernel_exact_iff",
+        "TautKitMetatheory.fmt_s063_kernel_refines_byte_predicate",
+        "TautKitMetatheory.fmt_s063_empty_leaf_never_fires",
+        "TautKitMetatheory.fmt_s063_empty_alias_never_fires",
+        "TautKitMetatheory.fmt_s063_renaming_alias_never_fires",
+        "TautKitMetatheory.fmt_s063_same_nonempty_leaf_fires",
+        "TautKitMetatheory.fmt_s063_reflexive_on_nonempty",
+        "TautKitMetatheory.fmt_s063_symmetric",
+        "TautKitMetatheory.fmt_s063_last_seg_append_singleton",
+        "TautKitMetatheory.fmt_s063_selective_without_as_never_fires",
+        "TautKitMetatheory.fmt_s063_wildcard_and_string_path_never_fire",
+        "TautKitMetatheory.fmt_s063_unaliased_plain_never_fires",
+        "TautKitMetatheory.fmt_s063_comment_or_string_literal_never_fires",
+        "TautKitMetatheory.fmt_s063_plain_fires_exact_iff",
+        "TautKitMetatheory.fmt_s063_single_segment_leaf_fires",
+        "TautKitMetatheory.fmt_s063_multi_segment_leaf_fires",
+        "TautKitMetatheory.fmt_s063_renaming_plain_import_preserved",
+        "TautKitMetatheory.fmt_s063_apply_fix_clears_finding",
+        "TautKitMetatheory.fmt_s063_apply_fix_idempotent",
+        "TautKitMetatheory.fmt_s063_apply_fix_preserves_path_and_kind",
+        "TautKitMetatheory.fmt_s063_selective_item_fires_iff",
+        "TautKitMetatheory.fmt_s063_selective_item_fix_clears_and_idempotent",
+        "TautKitMetatheory.fmt_s063_fix_file_zero_findings_after_pass1",
+        "TautKitMetatheory.fmt_s063_fix_file_idempotent",
+        "TautKitMetatheory.fmt_s063_fix_file_preserves_count",
+        "TautKitMetatheory.fmt_s063_fix_file_noop_when_clean",
+        "TautKitMetatheory.fmt_s063_fix_span_valid_iff",
+        "TautKitMetatheory.fmt_s063_fix_span_rejects_empty_or_oob_negative",
+        "TautKitMetatheory.fmt_s063_fix_strictly_shrinks",
+        "TautKitMetatheory.fmt_s063_fix_applied_len_matches_edit_applied_len",
+        "TautKitMetatheory.fmt_s063_fix_two_disjoint_edits_strictly_shrink",
+        "TautKitMetatheory.fmt_s063_fix_edits_disjoint_iff_and_overlap_rejected",
+        "TautKitMetatheory.fmt_s063_byte_delete_preserves_indent_and_trailing_comment",
+        "TautKitMetatheory.fmt_s063_byte_delete_strictly_shrinks_len",
+        "TautKitMetatheory.fmt_s063_severity_lsp_exact_and_matches_kernel",
+        "TautKitMetatheory.fmt_s063_concrete_positive_and_negative_controls",
     ]
 }
 
@@ -673,8 +719,8 @@ pub fn main() Int {
         }
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 300
-    cfg.min_metatheory_thms = 294
+    cfg.min_exported_obligations = 307
+    cfg.min_metatheory_thms = 333
     cfg.require_all_declared_theorems = true
 
     match cfg.run() {
