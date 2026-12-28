@@ -1,0 +1,19 @@
+# A-12 Per-Package 100% Proof-Coverage Lock & Shrink-Only Allowlist Ratchet (`taut-kit`)
+# Format:
+#   LOCKED_100 <name> <path> ffi_max=<N>  — permanently locked at 100.0% safe coverage (0 non-FFI gaps, 0 W0466)
+#   ALLOWLIST <name> <fn_name>            — shrink-only allowlist (NEVER add entries, NEVER downgrade LOCKED_100, NEVER raise ffi_max)
+#
+# ALL 13/13 non-test targets in `taut-kit` are 100.0% safe certified (`0` ALLOWLIST entries; 19 audited FFI boundaries).
+LOCKED_100 diag diag ffi_max=0
+LOCKED_100 cli_kit cli_kit ffi_max=0
+LOCKED_100 coro_kit coro_kit ffi_max=0
+LOCKED_100 testkit testkit ffi_max=0
+LOCKED_100 fmt_lint fmt_lint ffi_max=0
+LOCKED_100 verifykit verifykit ffi_max=2
+LOCKED_100 kova_sdk kova_sdk ffi_max=17
+LOCKED_100 tools/check_pins tools/check_pins/main.taut ffi_max=0
+LOCKED_100 tools/doctest tools/doctest/main.taut ffi_max=0
+LOCKED_100 tools/verify_lean4 tools/verify_lean4/main.taut ffi_max=0
+LOCKED_100 tools/lint_oop tools/lint_oop/main.taut ffi_max=0
+LOCKED_100 tools/lint_style tools/lint_style/main.taut ffi_max=0
+LOCKED_100 tools/check_proof_coverage tools/check_proof_coverage/main.taut ffi_max=0

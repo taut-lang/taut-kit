@@ -94,11 +94,25 @@ jobs:
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
-      - name: Marmot Source Token-Hash Pins (95/95 + --self-test)
+      - name: Marmot Source Token-Hash Pins (142/142 + --self-test) & A-12 Proof-Coverage Ratchet Lock
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
+          set -euo pipefail
           mkdir -p build
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
+          taut build tools/check_proof_coverage/main.taut --backend kova --opt O2 -o build/check_proof_coverage
+          RATCHET_ARGS=(--self-test --manifest verify/proof_coverage_allowlist.txt)
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            if git cat-file -e "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" 2>/dev/null; then
+              git show "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" > build/base_proof_coverage_allowlist.txt
+              RATCHET_ARGS+=(--base-manifest build/base_proof_coverage_allowlist.txt)
+            fi
+          fi
+          ./build/check_proof_coverage "${RATCHET_ARGS[@]}"
 
       - name: Pure-Taut Unit Tests (7 Foundation Packages + KBC v1 Contract — Kova + LLVM AOT Perceus live=0)
         run: |
@@ -189,7 +203,7 @@ jobs:
           taut check tests/style_s057_s059_test.taut
           taut check tests/style_s060_s062_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (307 Direct + 333 Metatheory = 640 Thms, 0 sorry) & Pins (95/95)
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (333 Direct + 427 Metatheory = 760 Thms, 0 sorry), Pins (142/142) & A-12 Proof-Coverage Ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -200,11 +214,20 @@ jobs:
           ./build/verify_lean4
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
+          taut build tools/check_proof_coverage/main.taut --backend kova --opt O2 -o build/check_proof_coverage
+          RATCHET_ARGS=(--self-test --manifest verify/proof_coverage_allowlist.txt)
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            if git cat-file -e "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" 2>/dev/null; then
+              git show "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" > build/base_proof_coverage_allowlist.txt
+              RATCHET_ARGS+=(--base-manifest build/base_proof_coverage_allowlist.txt)
+            fi
+          fi
+          ./build/check_proof_coverage "${RATCHET_ARGS[@]}"
           taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
           ./build/lint_oop
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
             ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .

@@ -12,16 +12,163 @@
 import cli_kit
 import std.encoding.json
 import std.os.env
+import std.os.fs
 import std.os.io
 import std.os.process
 import verifykit
 
-const GATE_VERSION Text = "0.2.0"
+const GATE_VERSION Text = "0.3.0"
 
 record CoverageTarget {
     name           Text
     path           Text
     max_ffi_budget Int
+}
+
+record RatchetManifest {
+    targets   List[CoverageTarget]
+    allowlist List[Text]
+}
+
+pure fn parse_nonneg_budget(s Text) Int
+    ensures result >= -1 && result <= 1000000
+{
+    let t = s.trim()
+    let n = t.len()
+    if n == 0 || n > 7 {
+        return -1
+    }
+    var acc = 0
+    var i = 0
+    while i < n
+        invariant 0 <= i && i <= n && acc >= 0 && acc <= 1000000
+    {
+        let b = t.byte_at(i)
+        if b < 48 || b > 57 {
+            return -1
+        }
+        if acc > 100000 {
+            return -1
+        }
+        let next = acc * 10 + (b - 48)
+        if next > 1000000 {
+            return -1
+        }
+        acc = next
+        i += 1
+    }
+    acc
+}
+
+pure fn parse_ffi_max_field(tok Text) Int
+    ensures result >= -1 && result <= 1000000
+{
+    let n = tok.len()
+    if !tok.starts_with("ffi_max=") || n <= 8 {
+        return -1
+    }
+    parse_nonneg_budget(tok.slice(8, n))
+}
+
+pure fn parse_ratchet_manifest(raw Text) Result[RatchetManifest, Text] {
+    let lines = raw.replace_all("\r", "").split("\n")
+    var targets List[CoverageTarget] = []
+    var allowlist List[Text] = []
+    var i = 0
+    while i < lines.len()
+        invariant 0 <= i && i <= lines.len()
+    {
+        let ln = lines[i].trim()
+        if ln.len() > 0 && !ln.starts_with("#") {
+            let parts = ln.split(" ")
+            if parts.len() == 4 && parts[0] == "LOCKED_100" {
+                let fmax = parse_ffi_max_field(parts[3])
+                if fmax < 0 || parts[1].len() == 0 || parts[2].len() == 0 {
+                    return Err(f"malformed LOCKED_100 entry: `{ln}`")
+                }
+                targets.push(CoverageTarget.new(parts[1], parts[2], fmax))
+            } else if parts.len() == 3 && parts[0] == "ALLOWLIST" {
+                if parts[1].len() == 0 || parts[2].len() == 0 {
+                    return Err(f"malformed ALLOWLIST entry: `{ln}`")
+                }
+                allowlist.push(f"{parts[1]}::{parts[2]}")
+            } else {
+                return Err(f"unknown A-12 manifest directive: `{ln}`")
+            }
+        }
+        i += 1
+    }
+    Ok(RatchetManifest { targets = targets, allowlist = allowlist })
+}
+
+pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) Int
+    ensures result >= -1 && result <= 1000000
+{
+    var i = 0
+    while i < targets.len()
+        invariant 0 <= i && i <= targets.len()
+    {
+        if targets[i].name == name {
+            let b = targets[i].max_ffi_budget
+            if b >= 0 && b <= 1000000 {
+                return b
+            }
+            return 0
+        }
+        i += 1
+    }
+    -1
+}
+
+pure fn allowlist_contains(xs List[Text], key Text) Bool {
+    var i = 0
+    while i < xs.len()
+        invariant 0 <= i && i <= xs.len()
+    {
+        if xs[i] == key {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// A-12 Monotonic Shrink-Only Ratchet Validator (reusable across all 10 repos):
+///   - Every `LOCKED_100` target in `base` MUST remain `LOCKED_100` in `cur` with `cur.ffi_max <= base.ffi_max`.
+///   - Every `ALLOWLIST` entry in `cur` MUST already exist in `base` (ZERO new allowlist entries permitted!).
+pure fn check_ratchet_monotonic(base_raw Text, cur_raw Text) Result[Int, Text] {
+    let base = parse_ratchet_manifest(base_raw)?
+    let cur = parse_ratchet_manifest(cur_raw)?
+
+    var bi = 0
+    while bi < base.targets.len()
+        invariant 0 <= bi && bi <= base.targets.len()
+    {
+        let bt = base.targets[bi]
+        let cur_fmax = find_target_ffi_max(cur.targets, bt.name)
+        if cur_fmax < 0 {
+            return Err(f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` was removed or downgraded")
+        }
+        if cur_fmax > bt.max_ffi_budget {
+            return Err(
+                f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` raised ffi_max ({bt.max_ffi_budget} -> {cur_fmax})"
+            )
+        }
+        bi += 1
+    }
+
+    var ci = 0
+    while ci < cur.allowlist.len()
+        invariant 0 <= ci && ci <= cur.allowlist.len()
+    {
+        let entry = cur.allowlist[ci]
+        if !allowlist_contains(base.allowlist, entry) {
+            return Err(f"A-12 RATCHET VIOLATION: new ALLOWLIST entry `{entry}` forbidden (shrink-only!)")
+        }
+        ci += 1
+    }
+
+    Ok(cur.targets.len())
 }
 
 impl CoverageTarget {
@@ -197,9 +344,11 @@ pure fn build_cli_app() cli_kit.CliApp {
     cli_kit.CliApp.new(
         "check_proof_coverage",
         GATE_VERSION,
-        "Permanent 100.0% Safe Proof-Coverage Regression Gate for taut-kit",
+        "Permanent A-12 100.0% Safe Proof-Coverage Lock & Shrink-Only Ratchet Gate",
     )
-    .with_global_flag(cli_kit.FlagSpec.bool_flag("self-test", "", "Run deterministic kernel and JSON parser positive/negative self-tests"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("self-test", "", "Run deterministic kernel, parser & A-12 ratchet positive/negative self-tests"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("manifest", "", "PATH", "Path to A-12 verify/proof_coverage_allowlist.txt manifest"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("base-manifest", "", "PATH", "Base A-12 manifest from origin/main or HEAD for shrink-only ratchet check"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("tautc", "", "PATH", "Path to Stage-3 tautc binary (default: $TAUT_STAGE3_BIN)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("std", "", "DIR", "Path to stdlib directory (default: $TAUT_STD_DIR)"))
 }
@@ -280,7 +429,27 @@ pure fn run_self_test_core() Result[Int, Text] {
         Ok(_) => return Err("NEGATIVE CONTROL FAIL: inconsistent bucket sum accepted")
         Err(_) => {}
     }
-    Ok(13)
+
+    // 4. A-12 Monotonic Shrink-Only Ratchet positive & negative controls
+    let base_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=2\nALLOWLIST legacy old_fn\n"
+    let shrunk_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=1\nLOCKED_100 legacy legacy ffi_max=0\n"
+    let grown_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=2\nALLOWLIST legacy old_fn\nALLOWLIST legacy new_fn\n"
+    let downgraded_m = "LOCKED_100 verifykit verifykit ffi_max=2\nALLOWLIST diag regressed_fn\nALLOWLIST legacy old_fn\n"
+    let raised_ffi_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=3\nALLOWLIST legacy old_fn\n"
+    match check_ratchet_monotonic(base_m, shrunk_m) {
+        Ok(_) => {}
+        Err(e) => return Err(f"SELF-TEST FAIL: valid A-12 ratchet shrink rejected: {e}")
+    }
+    if check_ratchet_monotonic(base_m, grown_m).is_ok() {
+        return Err("NEGATIVE CONTROL FAIL: A-12 ratchet accepted newly added ALLOWLIST entry")
+    }
+    if check_ratchet_monotonic(base_m, downgraded_m).is_ok() {
+        return Err("NEGATIVE CONTROL FAIL: A-12 ratchet accepted LOCKED_100 downgrade")
+    }
+    if check_ratchet_monotonic(base_m, raised_ffi_m).is_ok() {
+        return Err("NEGATIVE CONTROL FAIL: A-12 ratchet accepted raised ffi_max budget")
+    }
+    Ok(17)
 }
 
 pure fn run_self_test() Result[Int, Text] {
@@ -340,11 +509,57 @@ pub fn main() Int
 
     match run_self_test() {
         Ok(checked) => {
-            io.println(f"PROOF-COVERAGE GATE SELF-TEST PASS: {checked} kernel & parser controls verified")
+            io.println(f"PROOF-COVERAGE GATE SELF-TEST PASS: {checked} kernel, parser & A-12 ratchet controls verified")
         }
         Err(msg) => {
             io.eprintln(msg)
             return 1
+        }
+    }
+
+    var targets = certified_targets()
+    let manifest_path = pa.get_value("manifest") ?? ""
+    if !manifest_path.is_empty() {
+        let cur_txt = match fs.read(manifest_path) {
+            Ok(s) => s
+            Err(e) => {
+                io.eprintln(f"error[A-12]: failed reading manifest `{manifest_path}`: {e.message()}")
+                return 1
+            }
+        }
+        let parsed_m = match parse_ratchet_manifest(cur_txt) {
+            Ok(m) => m
+            Err(msg) => {
+                io.eprintln(f"error[A-12]: invalid manifest `{manifest_path}`: {msg}")
+                return 1
+            }
+        }
+        if parsed_m.targets.len() == 0 {
+            io.eprintln(f"error[A-12]: manifest `{manifest_path}` has zero LOCKED_100 targets")
+            return 1
+        }
+        targets = parsed_m.targets
+        io.println(
+            f"A-12 MANIFEST LOADED: {manifest_path} ({parsed_m.targets.len()} LOCKED_100, {parsed_m.allowlist.len()} ALLOWLIST)"
+        )
+        let base_manifest_path = pa.get_value("base-manifest") ?? ""
+        if !base_manifest_path.is_empty() {
+            let base_txt = match fs.read(base_manifest_path) {
+                Ok(s) => s
+                Err(e) => {
+                    io.eprintln(f"error[A-12]: failed reading base manifest `{base_manifest_path}`: {e.message()}")
+                    return 1
+                }
+            }
+            match check_ratchet_monotonic(base_txt, cur_txt) {
+                Ok(n_locked) => {
+                    io.println(f"A-12 RATCHET PASS: shrink-only monotonicity verified ({n_locked} LOCKED_100)")
+                }
+                Err(msg) => {
+                    io.eprintln(msg)
+                    return 1
+                }
+            }
         }
     }
 
@@ -361,7 +576,6 @@ pub fn main() Int
     let std_dir = pa.get_value("std") ?? (env.Env.get("TAUT_STD_DIR") ?? "")
 
     let repo_root = env.Env.cwd()
-    let targets = certified_targets()
     var tbl = cli_kit.Table.new(["Target", "Safe Coverage", "All Fns", "Auto/Lean", "FFI/Max", "Status"])
     var total_fns_all = 0
     var total_proved_all = 0
