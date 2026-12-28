@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 307 direct-exported obligations and all 333 metatheory theorems.
+// with exact independent inventories for all 333 direct-exported obligations and all 427 metatheory theorems (760 total).
 
 import std.os.env
 import std.os.io
@@ -107,10 +107,25 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl_fmt_s063_severity_lsp_ensures_0",
         "taut_obl_fmt_s063_severity_lsp_ensures_1",
         "taut_obl_FixEngine_add_edit_for_file_frame",
+        "taut_obl_FixEngine_register_rule_frame",
+        "taut_obl_FixEngine_register_rule_ensures_0",
+        "taut_obl_FixEngine_add_edit_frame",
+        "taut_obl_FixEngine_add_edit_ensures_0",
+        "taut_obl_FixEngine_add_edit_for_file_ensures_0",
+        "taut_obl_FixEngine_add_edit_for_file_id_frame",
+        "taut_obl_FixEngine_add_edit_for_file_id_ensures_0",
+        "taut_obl_FixEngine_add_finding_frame",
+        "taut_obl_FixEngine_add_finding_ensures_0",
+        "taut_obl_FixEngine_edit_count_for_file_loop0_init",
+        "taut_obl_FixEngine_edit_count_for_file_loop0_pres",
+        "taut_obl_FixEngine_edit_count_for_file_ensures_0",
+        "taut_obl_FnSpanInfo_exceeds_ensures_0",
+        "taut_obl_DagAuditReport_is_ok_ensures_0",
+        "taut_obl_StyleLinter_with_strict_ensures_0",
     ]
 }
 
-/// All 132 `kova_sdk` obligations (including KBC v1 + v2 `FACT` + atomic_cas + ELF32/stack_slot + `KbcIntrin.arity`,
+/// All 135 `kova_sdk` obligations (including KBC v1 + v2 `FACT` + atomic_cas + ELF32/stack_slot + `KbcIntrin.arity`,
 /// `TargetCaps` OPT-06 / DEF-295 / DEF-296, `DEF-292`/`DEF-304` DSO pinning & close, KBC readers, KIR, and Tiered JIT).
 pure fn kova_sdk_obligations() List[Text] {
     [
@@ -246,6 +261,9 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_TieredJitPolicy_with_max_deopts_ensures_0",
         "taut_obl_TieredJitScheduler_register_fn_frame",
         "taut_obl_TieredJitScheduler_register_fn_ensures_0",
+        "taut_obl_KbcBuilder_clear_facts_frame",
+        "taut_obl_KbcBuilder_clear_facts_ensures_0",
+        "taut_obl_TargetCaps_to_opt_caps_ensures_0",
     ]
 }
 
@@ -331,6 +349,14 @@ pure fn verifykit_obligations() List[Text] {
         "taut_obl_SlowVerifyWatchdog_record_sample_frame",
         "taut_obl_SlowVerifyWatchdog_record_sample_ensures_0",
         "taut_obl_SlowVerifyWatchdog_clamp_top_limit_ensures_0",
+        "taut_obl_verifykit_proof_cov_counts_valid_ensures_0",
+        "taut_obl_verifykit_proof_cov_full_ensures_0",
+        "taut_obl_verifykit_proof_cov_safe_100pct_ensures_0",
+        "taut_obl_verifykit_proof_cov_ffi_within_budget_ensures_0",
+        "taut_obl_verifykit_proof_cov_vacuous_clean_ensures_0",
+        "taut_obl_verifykit_proof_cov_pct_x10_ensures_0",
+        "taut_obl_verifykit_proof_cov_monotone_ensures_0",
+        "taut_obl_verifykit_proof_cov_package_ok_ensures_0",
     ]
 }
 
@@ -697,6 +723,105 @@ pure fn metatheory_coro_diag_cli_testkit_theorems() List[Text] {
     ]
 }
 
+pure fn metatheory_proof_coverage_and_contracts_theorems() List[Text] {
+    [
+        "TautKitMetatheory.verifykit_proof_cov_counts_valid_iff",
+        "TautKitMetatheory.verifykit_proof_cov_counts_valid_bounds",
+        "TautKitMetatheory.verifykit_proof_cov_counts_valid_auto_only",
+        "TautKitMetatheory.verifykit_proof_cov_full_iff",
+        "TautKitMetatheory.verifykit_proof_cov_full_implies_counts_valid",
+        "TautKitMetatheory.verifykit_proof_cov_full_rejects_empty_target_negative",
+        "TautKitMetatheory.verifykit_proof_cov_full_rejects_any_uncovered_negative",
+        "TautKitMetatheory.verifykit_proof_cov_safe_100pct_iff",
+        "TautKitMetatheory.verifykit_proof_cov_safe_100pct_zero_ffi_eq_full",
+        "TautKitMetatheory.verifykit_proof_cov_safe_100pct_implies_positive_proved",
+        "TautKitMetatheory.verifykit_proof_cov_safe_100pct_rejects_non_ffi_gap_negative",
+        "TautKitMetatheory.verifykit_proof_cov_safe_100pct_rejects_all_ffi_empty_safe_negative",
+        "TautKitMetatheory.verifykit_proof_cov_ffi_budget_refl",
+        "TautKitMetatheory.verifykit_proof_cov_ffi_budget_trans",
+        "TautKitMetatheory.verifykit_proof_cov_ffi_budget_zero_forbids_any_ffi",
+        "TautKitMetatheory.verifykit_proof_cov_ffi_budget_overshoot_rejected_negative",
+        "TautKitMetatheory.verifykit_proof_cov_vacuous_clean_iff",
+        "TautKitMetatheory.verifykit_proof_cov_vacuous_nonzero_rejected_negative",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_zero_denom",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_zero_proved",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_full_eq_1000",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_bounds",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_monotone_num",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_strictly_lt_1000_if_gap",
+        "TautKitMetatheory.verifykit_proof_cov_monotone_refl",
+        "TautKitMetatheory.verifykit_proof_cov_monotone_trans",
+        "TautKitMetatheory.verifykit_proof_cov_package_ok_iff",
+        "TautKitMetatheory.verifykit_proof_cov_package_ok_soundness_and_negatives",
+        "TautKitMetatheory.fmt_line_range_contains_endpoints",
+        "TautKitMetatheory.fmt_line_range_contains_iff",
+        "TautKitMetatheory.fmt_line_range_nonempty_len_pos",
+        "TautKitMetatheory.fmt_line_range_disjoint_symm",
+        "TautKitMetatheory.fmt_line_range_merge_contains_both",
+        "TautKitMetatheory.fmt_line_range_merge_is_lub",
+        "TautKitMetatheory.fmt_line_range_single_line_contains_iff_eq",
+        "TautKitMetatheory.fmt_token_window_valid_bounds",
+        "TautKitMetatheory.fmt_token_match_result_bounds",
+        "TautKitMetatheory.fmt_token_match_strict_progress",
+        "TautKitMetatheory.fmt_token_back_match_strict_descent",
+        "TautKitMetatheory.fmt_linter_with_strict_preserves_max_fn_loc",
+        "TautKitMetatheory.fmt_linter_with_max_fn_loc_nonneg_and_flag",
+        "TautKitMetatheory.fmt_linter_none_disables_strict_and_cap",
+        "TautKitMetatheory.fmt_linter_default_enables_s001_and_non_strict",
+        "TautKitMetatheory.fmt_fix_engine_edit_count_monotone_on_add",
+        "TautKitMetatheory.fmt_fix_engine_finding_count_monotone_on_add",
+        "TautKitMetatheory.fmt_fix_engine_rule_count_monotone_on_register",
+        "TautKitMetatheory.fmt_oop_linter_default_matches_new",
+        "TautKitMetatheory.fmt_dag_report_ok_iff_zero_violations",
+        "TautKitMetatheory.kova_target_caps_ptr_bytes_valid_iff",
+        "TautKitMetatheory.kova_target_caps_ptr_bytes_32_or_64_satisfies_inv",
+        "TautKitMetatheory.kova_target_caps_vec_width_nonneg",
+        "TautKitMetatheory.kova_target_caps_autovec_bytes_bounded",
+        "TautKitMetatheory.kova_target_caps_all_8_targets_ptr_bytes_valid",
+        "TautKitMetatheory.kova_kbc_reader_pos_add_remaining_invariant",
+        "TautKitMetatheory.kova_kbc_reader_advance_strictly_reduces_remaining",
+        "TautKitMetatheory.kova_kbc_reader_eof_iff_pos_eq_len",
+        "TautKitMetatheory.kova_kbc_reader_two_advances_compose",
+        "TautKitMetatheory.kova_kbc_reader_read_u32_requires_4_bytes",
+        "TautKitMetatheory.kova_kbc_decode_version_range_equiv_disj",
+        "TautKitMetatheory.kova_kbc_decode_pinned_regs_bounded_4",
+        "TautKitMetatheory.kova_kbc_fact_equals_refl",
+        "TautKitMetatheory.kova_kbc_fact_equals_symm",
+        "TautKitMetatheory.kova_kbc_fact_equals_trans",
+        "TautKitMetatheory.kova_kbc_builder_clear_facts_resets_to_zero",
+        "TautKitMetatheory.kova_tiered_jit_register_fn_increments_count",
+        "TautKitMetatheory.kova_tiered_jit_tier_of_in_range",
+        "TautKitMetatheory.diag_span_new_nonneg_len",
+        "TautKitMetatheory.diag_span_len_sub_eq",
+        "TautKitMetatheory.diag_source_map_add_file_monotone_id",
+        "TautKitMetatheory.cli_parsed_args_positional_count_nonneg",
+        "TautKitMetatheory.cli_table_row_count_increments_on_add",
+        "TautKitMetatheory.testkit_doctest_summary_total_conservation",
+        "TautKitMetatheory.testkit_doctest_summary_ok_iff_zero_failed",
+        "TautKitMetatheory.testkit_doctest_summary_record_pass_preserves_ok",
+        "TautKitMetatheory.testkit_doctest_summary_record_fail_clears_ok",
+        "TautKitMetatheory.testkit_runner_empty_is_ok",
+        "TautKitMetatheory.coro_effect_needs_frame_iff_not_nosuspend",
+        "TautKitMetatheory.coro_frame_layout_header_le_total",
+        "TautKitMetatheory.coro_frame_layout_savings_nonneg_when_packed_le_naive",
+        "TautKitMetatheory.verifykit_watchdog_clamp_top_limit_bounds",
+        "TautKitMetatheory.verifykit_receipt_clean_implies_zero_unknown_and_zero_tb",
+        "TautKitMetatheory.verifykit_pin_self_test_whitespace_invariance_trans",
+        "TautKitMetatheory.verifykit_proof_cov_aggregate_partition_add",
+        "TautKitMetatheory.verifykit_proof_cov_aggregate_full_add",
+        "TautKitMetatheory.verifykit_proof_cov_aggregate_safe_100pct_add",
+        "TautKitMetatheory.verifykit_proof_cov_aggregate_ffi_budget_add",
+        "TautKitMetatheory.verifykit_proof_cov_aggregate_package_ok_add",
+        "TautKitMetatheory.verifykit_proof_cov_monotone_add",
+        "TautKitMetatheory.verifykit_proof_cov_safe_denom_eq_proved",
+        "TautKitMetatheory.verifykit_proof_cov_safe_100pct_implies_zero_non_ffi_gaps",
+        "TautKitMetatheory.verifykit_proof_cov_package_ok_implies_valid_counts",
+        "TautKitMetatheory.verifykit_proof_cov_package_ok_zero_budget_implies_full",
+        "TautKitMetatheory.verifykit_proof_cov_pct_x10_monotone_denom_anti",
+        "TautKitMetatheory.verifykit_proof_cov_vacuous_clean_add",
+    ]
+}
+
 pub fn main() Int {
     let cwd = env.Env.cwd()
     var cfg = verifykit.Lean4AuditConfig.new(cwd, "build/lean4_export")
@@ -712,6 +837,7 @@ pub fn main() Int {
         metatheory_verifykit_theorems(),
         metatheory_fmt_lint_theorems(),
         metatheory_coro_diag_cli_testkit_theorems(),
+        metatheory_proof_coverage_and_contracts_theorems(),
     ]
     for _, grp in groups {
         for _, thm in grp {
@@ -719,8 +845,8 @@ pub fn main() Int {
         }
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 307
-    cfg.min_metatheory_thms = 333
+    cfg.min_exported_obligations = 333
+    cfg.min_metatheory_thms = 427
     cfg.require_all_declared_theorems = true
 
     match cfg.run() {

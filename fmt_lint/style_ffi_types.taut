@@ -9,7 +9,7 @@ pure fn sl_ascii_lower(s Text) Text {
     let tb = text.TextBuilder.new()
     let n = s.len()
     var i = 0
-    while i < n && i < 1000000 {
+    while i < n && i < 1000000 invariant i >= 0 {
         let b = s.byte_at(i)
         if b >= 65 && b <= 90 {
             tb.push_byte(b + 32)
@@ -28,7 +28,7 @@ pure fn sl_compact_type_text(toks List[StyleToken], start Int, end Int) Text {
     }
     let tb = text.TextBuilder.new()
     var i = start
-    while i < end && i < 1000000 {
+    while i < end && i < 1000000 invariant i >= start {
         tb.push(toks[i].text)
         i += 1
     }
@@ -65,7 +65,7 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
     let nt = len(toks)
     var depth = 0
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
         let tk = toks[i].text
         if depth == 0 && toks[i].kind == STK_IDENT && tk == "extern" {
             var p = i + 1
@@ -74,9 +74,8 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                 is_c_abi = toks[p].text == "\"C\""
                 p += 1
             }
-            while p < nt && p < 1000000000
-                && toks[p].kind == STK_IDENT
-                && toks[p].text.match("unsafe" | "pure" | "inline") {
+            while p < nt && p < 1000000000 && toks[p].kind == STK_IDENT
+                && toks[p].text.match("unsafe" | "pure" | "inline") invariant p >= 0 {
                 p += 1
             }
             if is_c_abi && p + 2 < nt && toks[p].kind == STK_IDENT && toks[p].text == "fn"
@@ -85,21 +84,18 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                 var lp = p + 2
                 if lp < nt && toks[lp].text == "[" {
                     let rb = sl_find_matching(toks, lp, "[", "]")
-                    if rb > lp {
-                        lp = rb + 1
-                    }
+                    if rb > lp { lp = rb + 1 }
                 }
                 if lp < nt && toks[lp].text == "(" {
                     let rp = sl_find_matching(toks, lp, "(", ")")
                     if rp > lp {
                         var params List[ExternParam] = []
                         var cur = lp + 1
-                        while cur < rp && cur < 1000000000 {
-                            // Find comma at top-level of param list
+                        while cur < rp && cur < 1000000000 invariant cur >= 0 {
                             var end_p = cur
                             var pd = 0
                             var bd = 0
-                            while end_p < rp && end_p < 1000000000 {
+                            while end_p < rp && end_p < 1000000000 invariant end_p >= cur && pd >= 0 && bd >= 0 {
                                 let t = toks[end_p].text
                                 if t == "(" {
                                     if pd < 1000000 { pd += 1 }
@@ -123,11 +119,11 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                                     let pname = toks[ps].text
                                     var ty_s = ps + 1
                                     var ty_e = end_p
-                                    // Stop before `where` or `=` default value inside param
                                     var k = ty_s
                                     var kbd = 0
                                     var kpd = 0
-                                    while k < end_p && k < 1000000000 {
+                                    while k < end_p && k < nt && k < 1000000000 invariant k >= ty_s && kbd >= 0
+                                        && kpd >= 0 && ty_e <= end_p {
                                         let kt = toks[k].text
                                         if kt == "[" {
                                             if kbd < 1000000 { kbd += 1 }
@@ -143,7 +139,7 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                                         }
                                         k += 1
                                     }
-                                    if ty_e > ty_s {
+                                    if ty_e > ty_s && ty_e <= nt {
                                         let ty_str = sl_compact_type_text(toks, ty_s, ty_e)
                                         params.push(
                                             ExternParam {
@@ -159,8 +155,6 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                             }
                             cur = end_p + 1
                         }
-
-                        // Optional return type on same line as `)`
                         var ret_ty = ""
                         var ret_start = fn_tok.start
                         var ret_end = fn_tok.end
@@ -175,7 +169,7 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                             var re = rs
                             var rbd = 0
                             var rpd = 0
-                            while re < nt && re < 1000000000 {
+                            while re < nt && re < 1000000000 invariant re >= rs && re <= nt && rbd >= 0 && rpd >= 0 {
                                 let rt = toks[re].text
                                 if rbd == 0 && rpd == 0 {
                                     if toks[re].line != rp_line
@@ -465,15 +459,17 @@ pure fn sl_check_s042_s043_s044(
                     && (sl_is_ptr_like_param_name(prm.name)
                     || (idx == 0 && sl_is_known_handle_param_fn(ef.name) && plo != "fd"))
                 if sl_is_bare_int_ptr_ty(prm.ty) && ptr_param {
-                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
-                        && !sl_is_suppressed("S042", prm.ty_start, prm.line, comment_allows, range_allows)
+                    let st Int = prm.ty_start
+                    let ed Int = prm.ty_end
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S042", st, prm.line, comment_allows, range_allows)
                         && !sl_is_suppressed("S042", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
                         findings.push(
                             LintFinding.new(
                                 "S042",
                                 diag.Severity.Error,
                                 f"extern \"C\" fn `{ef.name}` types pointer/handle parameter `{prm.name}` as bare `{prm.ty}`; use `Ptr[T]`/`MutPtr[T]`/`Ptr[CVoid]`/`MutPtr[CVoid]`/`CStr` or a nominal handle `type`",
-                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                diag.Span.new(fid, st, ed),
                                 "use strong pointer/handle type",
                             )
                         )
@@ -482,15 +478,17 @@ pure fn sl_check_s042_s043_s044(
             }
             if !ef.ret_ty.is_empty() && sl_is_bare_int_ptr_ty(ef.ret_ty)
                 && (sl_is_known_ptr_ret_fn(ef.name) || sl_is_ptr_like_fn_name(ef.name)) {
-                if fid >= 0 && ef.ret_start >= 0 && ef.ret_end >= ef.ret_start
-                    && !sl_is_suppressed("S042", ef.ret_start, ef.ret_line, comment_allows, range_allows)
+                let rst Int = ef.ret_start
+                let red Int = ef.ret_end
+                if fid >= 0 && rst >= 0 && red >= rst
+                    && !sl_is_suppressed("S042", rst, ef.ret_line, comment_allows, range_allows)
                     && !sl_is_suppressed("S042", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
                     findings.push(
                         LintFinding.new(
                             "S042",
                             diag.Severity.Error,
                             f"extern \"C\" fn `{ef.name}` returns pointer/handle as bare `{ef.ret_ty}`; use `Ptr[CVoid]`/`MutPtr[CVoid]`/`Ptr[T]` or a nominal handle `type`",
-                            diag.Span.new(fid, ef.ret_start, ef.ret_end),
+                            diag.Span.new(fid, rst, red),
                             "use strong pointer/handle return type",
                         )
                     )
@@ -503,24 +501,26 @@ pure fn sl_check_s042_s043_s044(
             let is_byte_buf = sl_is_raw_byte_buf_fn(ef.name)
             let is_cvoid = sl_is_opaque_cvoid_fn(ef.name)
             for _, prm in ef.params {
+                let st Int = prm.ty_start
+                let ed Int = prm.ty_end
                 let flagged_cstr = !is_byte_buf && prm.ty == "Ptr[UInt8]" && sl_is_cstr_param_name(prm.name)
                 if flagged_cstr {
-                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
-                        && !sl_is_suppressed("S043", prm.ty_start, prm.line, comment_allows, range_allows)
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S043", st, prm.line, comment_allows, range_allows)
                         && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
                         findings.push(
                             LintFinding.new(
                                 "S043",
                                 warn_or_err,
                                 f"extern \"C\" fn `{ef.name}` uses `Ptr[UInt8]` for C-string parameter `{prm.name}`; prefer `CStr`",
-                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                diag.Span.new(fid, st, ed),
                                 "prefer `CStr`",
                             )
                         )
                     }
                 } else if is_cvoid && prm.ty.match("Ptr[UInt8]" | "MutPtr[UInt8]") {
-                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
-                        && !sl_is_suppressed("S043", prm.ty_start, prm.line, comment_allows, range_allows)
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S043", st, prm.line, comment_allows, range_allows)
                         && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
                         let repl = if prm.ty == "MutPtr[UInt8]" { "MutPtr[CVoid]" } else { "Ptr[CVoid]" }
                         findings.push(
@@ -528,7 +528,7 @@ pure fn sl_check_s042_s043_s044(
                                 "S043",
                                 warn_or_err,
                                 f"extern \"C\" fn `{ef.name}` uses `{prm.ty}` for opaque pointer parameter `{prm.name}`; prefer `{repl}` or a nominal handle `type`",
-                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                diag.Span.new(fid, st, ed),
                                 f"prefer `{repl}`",
                             )
                         )
@@ -536,8 +536,10 @@ pure fn sl_check_s042_s043_s044(
                 }
             }
             if is_cvoid && ef.ret_ty.match("Ptr[UInt8]" | "MutPtr[UInt8]") {
-                if fid >= 0 && ef.ret_start >= 0 && ef.ret_end >= ef.ret_start
-                    && !sl_is_suppressed("S043", ef.ret_start, ef.ret_line, comment_allows, range_allows)
+                let rst Int = ef.ret_start
+                let red Int = ef.ret_end
+                if fid >= 0 && rst >= 0 && red >= rst
+                    && !sl_is_suppressed("S043", rst, ef.ret_line, comment_allows, range_allows)
                     && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
                     let repl = if ef.ret_ty == "MutPtr[UInt8]" { "MutPtr[CVoid]" } else { "Ptr[CVoid]" }
                     findings.push(
@@ -545,7 +547,7 @@ pure fn sl_check_s042_s043_s044(
                             "S043",
                             warn_or_err,
                             f"extern \"C\" fn `{ef.name}` returns `{ef.ret_ty}` for opaque C pointer; prefer `{repl}` or a nominal handle `type`",
-                            diag.Span.new(fid, ef.ret_start, ef.ret_end),
+                            diag.Span.new(fid, rst, red),
                             f"prefer `{repl}`",
                         )
                     )
@@ -556,16 +558,18 @@ pure fn sl_check_s042_s043_s044(
         // S044: bare `Int` for size_t / length / count parameters in extern "C" fn
         if check_s044 {
             for _, prm in ef.params {
+                let st Int = prm.ty_start
+                let ed Int = prm.ty_end
                 if prm.ty == "Int" && sl_is_ffi_size_param_name(prm.name) {
-                    if fid >= 0 && prm.ty_start >= 0 && prm.ty_end >= prm.ty_start
-                        && !sl_is_suppressed("S044", prm.ty_start, prm.line, comment_allows, range_allows)
+                    if fid >= 0 && st >= 0 && ed >= st
+                        && !sl_is_suppressed("S044", st, prm.line, comment_allows, range_allows)
                         && !sl_is_suppressed("S044", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
                         findings.push(
                             LintFinding.new(
                                 "S044",
                                 warn_or_err,
                                 f"extern \"C\" fn `{ef.name}` types size/length parameter `{prm.name}` as bare `Int`; prefer `USize` (or `ISize`)",
-                                diag.Span.new(fid, prm.ty_start, prm.ty_end),
+                                diag.Span.new(fid, st, ed),
                                 "prefer `USize` / `ISize`",
                             )
                         )
@@ -588,7 +592,7 @@ pure fn sl_check_s045(
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
     var depth = 0
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
         let tk = toks[i].text
         if depth == 0 && toks[i].kind == STK_IDENT && tk == "type"
             && (i == 0 || toks[i - 1].text != ".")
@@ -649,9 +653,10 @@ record PreOopFreeFn {
 }
 
 pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
-    // Walk backwards from `record` past visibility modifiers and `@...` attributes.
+    let nt = len(toks)
+    if rec_idx <= 0 || rec_idx > nt { return false }
     var k = rec_idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
         if tk.match("pub" | "ghost" | "proof" | "linear") {
             k -= 1
@@ -663,15 +668,14 @@ pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
         }
         break
     }
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         var lp = -1
         var rp = -1
         var name_end = k
         if toks[k].text == ")" {
-            // Find matching `(` backward
             var d = 1
             var q = k - 1
-            while q >= 0 && d > 0 {
+            while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
                 if toks[q].text == ")" {
                     if d < 1000000 { d += 1 }
                 } else if toks[q].text == "(" {
@@ -687,31 +691,24 @@ pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
             rp = k
             name_end = lp - 1
         }
-        if name_end < 0 || toks[name_end].kind != STK_IDENT {
-            return false
-        }
+        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT { return false }
         let leaf = toks[name_end].text
         var cur = name_end - 1
         var ns = ""
-        if cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+        if cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
             ns = toks[cur - 1].text
             cur -= 2
-            while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT invariant cur >= -1
+                && cur < nt {
                 cur -= 2
             }
         }
-        if cur < 0 || toks[cur].text != "@" {
-            return false
-        }
-        if ns == "ffi" && leaf == "packed" {
-            return true
-        }
-        if ns == "ffi" && leaf == "repr" && lp >= 0 && rp > lp {
+        if cur < 0 || cur >= nt || toks[cur].text != "@" { return false }
+        if ns == "ffi" && leaf == "packed" { return true }
+        if ns == "ffi" && leaf == "repr" && lp >= 0 && rp > lp && rp < nt {
             var m = lp + 1
-            while m < rp && m < 1000000 {
-                if toks[m].text.match("C" | "packed" | "transparent") {
-                    return true
-                }
+            while m < rp && m < 1000000 invariant m >= 0 {
+                if toks[m].text.match("C" | "packed" | "transparent") { return true }
                 m += 1
             }
         }
@@ -721,8 +718,10 @@ pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
 }
 
 pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
+    let nt = len(toks)
+    if fn_idx <= 0 || fn_idx > nt { return false }
     var k = fn_idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
         if tk == "extern" { return true }
         if k >= 1 && toks[k].kind == STK_STR && toks[k - 1].text == "extern" { return true }
@@ -736,13 +735,13 @@ pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
         }
         break
     }
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         var name_end = k
         if toks[k].text == ")" {
             var d = 1
             var q = k - 1
             var lp = -1
-            while q >= 0 && d > 0 {
+            while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
                 if toks[q].text == ")" {
                     if d < 1000000 { d += 1 }
                 } else if toks[q].text == "(" {
@@ -757,22 +756,19 @@ pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
             if lp <= 0 { return false }
             name_end = lp - 1
         }
-        if name_end < 0 || toks[name_end].kind != STK_IDENT {
-            return false
-        }
+        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT { return false }
         let leaf = toks[name_end].text
         var cur = name_end - 1
         var ns = ""
-        if cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+        if cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
             ns = toks[cur - 1].text
             cur -= 2
-            while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+            while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT invariant cur >= -1
+                && cur < nt {
                 cur -= 2
             }
         }
-        if cur < 0 || toks[cur].text != "@" {
-            return false
-        }
+        if cur < 0 || cur >= nt || toks[cur].text != "@" { return false }
         if leaf == "test" && ns.is_empty() { return true }
         if ns == "ffi" && leaf == "export" { return true }
         if leaf == "model_check" && (ns == "verify" || ns.is_empty()) { return true }
@@ -783,6 +779,7 @@ pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
 
 pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp Int) Text {
     let nt = len(toks)
+    if lp < 0 || lp >= nt { return "" }
     var p = lp + 1
     if p >= nt || toks[p].text == ")" { return "" }
     if toks[p].text == "inout" { p += 1 }
@@ -790,7 +787,7 @@ pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp Int) Text {
     p += 1
     if p >= nt || toks[p].kind != STK_IDENT { return "" }
     var last = toks[p].text
-    while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT {
+    while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT invariant p >= 0 {
         p += 2
         last = toks[p].text
     }
@@ -800,15 +797,12 @@ pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp Int) Text {
 pure fn sl_extract_ret_type_idents(toks List[StyleToken], rp Int) List[Text] {
     var out List[Text] = []
     let nt = len(toks)
+    if rp < 0 || rp >= nt { return out }
     var p = rp + 1
-    while p < nt && p < 1000000000 {
+    while p < nt && p < 1000000000 invariant p >= 0 {
         let tk = toks[p].text
-        if tk.match("{" | ";" | "requires" | "ensures" | "where") {
-            break
-        }
-        if toks[p].kind == STK_IDENT {
-            out.push(tk)
-        }
+        if tk.match("{" | ";" | "requires" | "ensures" | "where") { break }
+        if toks[p].kind == STK_IDENT { out.push(tk) }
         p += 1
     }
     out
@@ -818,19 +812,17 @@ pure fn sl_collect_impl_target_names(toks List[StyleToken], inout impl_types col
     let nt = len(toks)
     var depth = 0
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
         let tk = toks[i].text
         if depth == 0 && toks[i].kind == STK_IDENT && tk == "impl" {
             var header List[Text] = []
             var p = i + 1
-            while p < nt && p < 1000000000 && toks[p].text != "{" {
+            while p < nt && p < 1000000000 && toks[p].text != "{" invariant p >= 0 {
                 header.push(toks[p].text)
                 p += 1
             }
             let target = oop_extract_impl_target(header)
-            if !target.is_empty() {
-                impl_types.insert(target)
-            }
+            if !target.is_empty() { impl_types.insert(target) }
             if p < nt && toks[p].text == "{" {
                 if depth < 1000000 { depth += 1 }
                 i = p + 1
@@ -860,24 +852,24 @@ pure fn sl_check_s046_package(
     var free_fns List[PreOopFreeFn] = []
     var all_lex List[LexOutput] = []
     var all_range_allows List[List[RangeAllow]] = []
-
+    var nn = n
+    if len(file_ids) < nn { nn = len(file_ids) }
+    if len(sources) < nn { nn = len(sources) }
     var fi = 0
-    while fi < n && fi < 1000000 {
+    while fi < nn && fi < len(file_ids) && fi < len(sources) && fi < 1000000 invariant fi >= 0 {
         let src = sources[fi]
         let lexed = sl_lex(src)
         let toks = lexed.tokens
         let r_allows = sl_collect_attr_allows(toks, src.len())
         all_lex.push(lexed)
         all_range_allows.push(r_allows)
-
         sl_collect_impl_target_names(toks, impl_types)
         let oop_toks = oop_tokenize_with_spans(src)
         oop_collect_model_check_callbacks(oop_toks, exempt_fns)
-
         let nt = len(toks)
         var depth = 0
         var i = 0
-        while i < nt && i < 1000000000 {
+        while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
             let tk = toks[i].text
             if depth == 0 && toks[i].kind == STK_IDENT && tk == "record" && i + 1 < nt
                 && toks[i + 1].kind == STK_IDENT {
@@ -951,18 +943,21 @@ pure fn sl_check_s046_package(
                 matched_names.push(ff.name)
             }
         }
-        if len(matched_names) >= 2 && rec.file_idx >= 0 && rec.file_idx < len(all_lex) {
-            let c_allows = all_lex[rec.file_idx].comment_allow
-            let r_allows = all_range_allows[rec.file_idx]
-            if rec.fid >= 0 && rec.start >= 0 && rec.end >= rec.start
-                && !sl_is_suppressed("S046", rec.start, rec.line, c_allows, r_allows) {
+        let rfidx Int = rec.file_idx
+        if len(matched_names) >= 2 && rfidx >= 0 && rfidx < len(all_lex) && rfidx < len(all_range_allows) {
+            let c_allows = all_lex[rfidx].comment_allow
+            let r_allows = all_range_allows[rfidx]
+            let rfid Int = rec.fid
+            let rst Int = rec.start
+            let red Int = rec.end
+            if rfid >= 0 && rst >= 0 && red >= rst && !sl_is_suppressed("S046", rst, rec.line, c_allows, r_allows) {
                 let sample = f"`{matched_names[0]}`, `{matched_names[1]}`"
                 findings.push(
                     LintFinding.new(
                         "S046",
                         sev,
                         f"record `{rec.name}` has no `impl {rec.name}` block yet has {len(matched_names)} module-level procedural functions ({sample}, ...); move methods/constructors into `impl {rec.name}`",
-                        diag.Span.new(rec.fid, rec.start, rec.end),
+                        diag.Span.new(rfid, rst, red),
                         f"add `impl {rec.name}`",
                     )
                 )
@@ -975,36 +970,27 @@ pure fn sl_const_prefix(name Text) Text {
     let n = name.len()
     var first_us = -1
     var i = 0
-    while i < n && i < 256 {
+    while i < n && i < 256 invariant i >= 0 && first_us >= -1 && first_us < n {
         if name.byte_at(i) == 95 {
             first_us = i
             break
         }
         i += 1
     }
-    if first_us <= 0 {
-        return ""
-    }
-    // For single-letter leading prefix like `K_OP_ADD` / `K_FLAG_WRAP`, include the second segment (`K_OP_`, `K_FLAG_`).
+    if first_us <= 0 { return "" }
     if first_us == 1 {
         var second_us = -1
         var j = first_us + 1
-        while j < n && j < 256 {
+        while j < n && j < 256 invariant j >= 0 && second_us >= -1 && second_us < n {
             if name.byte_at(j) == 95 {
                 second_us = j
                 break
             }
             j += 1
         }
-        if second_us > first_us && second_us + 1 <= n {
-            return name[0..(second_us + 1)]
-        }
+        if second_us > first_us && second_us + 1 <= n { return name[0..(second_us + 1)] }
     }
-    if first_us + 1 <= n {
-        name[0..(first_us + 1)]
-    } else {
-        ""
-    }
+    if first_us + 1 <= n { name[0..(first_us + 1)] } else { "" }
 }
 
 pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
@@ -1014,7 +1000,7 @@ pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
     if tok.kind == STK_DEC_INT {
         var acc = 0
         var i = 0
-        while i < n && i < 24 {
+        while i < n && i < 24 invariant i >= 0 && acc >= 0 {
             let b = raw.byte_at(i)
             if b == 95 {
                 i += 1
@@ -1023,10 +1009,7 @@ pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
             if b >= 48 && b <= 57 {
                 if acc > 100000000000000 { return None }
                 acc = acc * 10 + (b - 48)
-            } else {
-                // Reached type suffix like `u8`/`i32`
-                break
-            }
+            } else { break }
             i += 1
         }
         return Some(if neg { -acc } else { acc })
@@ -1034,7 +1017,7 @@ pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
     if tok.kind == STK_HEX_INT && n >= 3 {
         var acc = 0
         var i = 2
-        while i < n && i < 24 {
+        while i < n && i < 24 invariant i >= 2 && acc >= 0 {
             let b = raw.byte_at(i)
             if b == 95 {
                 i += 1
@@ -1161,14 +1144,14 @@ pure fn sl_check_s047(
     var cur_pfx = ""
     var cur_run List[ConstRunItem] = []
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
         let tk = toks[i].text
         if depth == 0 && toks[i].kind == STK_IDENT && tk == "const" && i + 2 < nt && toks[i + 1].kind == STK_IDENT {
             let name_tok = toks[i + 1]
             let cname = name_tok.text
-            // Scan to `=` on the same line
             var eq_idx = i + 2
-            while eq_idx < nt && eq_idx < 1000000000 && toks[eq_idx].line == name_tok.line && toks[eq_idx].text != "=" {
+            while eq_idx < nt && eq_idx < 1000000000 && toks[eq_idx].line == name_tok.line
+                && toks[eq_idx].text != "=" invariant eq_idx >= 0 {
                 eq_idx += 1
             }
             var parsed_val Option[Int] = None
@@ -1302,7 +1285,7 @@ pure fn sl_check_s048(
     var pending_enum = false
     var enum_body_depth = -1
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
         let tok = toks[i]
         let tk = tok.text
 

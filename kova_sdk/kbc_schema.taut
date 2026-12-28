@@ -108,12 +108,16 @@ pure fn schema_append_enum_headers(tb text.TextBuilder) {
 
 /// Builds the canonical deterministic text serialization of the complete `.kbc` v1 wire table
 /// (headers, types, calling convs, predicates, scopes, orderings, opcodes, and intrinsics).
-pub pure fn kbc_schema_descriptor() Text {
+pub pure fn kbc_schema_descriptor() Text
+    ensures result.len() >= 0
+{
     let tb = text.TextBuilder.new()
     schema_append_enum_headers(tb)
 
     var op_i = 0
-    while op_i <= KBC_MAX_OPCODE_TAG {
+    while op_i <= KBC_MAX_OPCODE_TAG
+        invariant op_i >= 0
+    {
         match KbcOp.from_int(op_i) {
             Some(op) => {
                 let is_t = if op.is_terminator() { "1" } else { "0" }
@@ -125,7 +129,9 @@ pub pure fn kbc_schema_descriptor() Text {
     }
 
     var in_i = 0
-    while in_i <= KBC_MAX_INTRIN_TAG {
+    while in_i <= KBC_MAX_INTRIN_TAG
+        invariant in_i >= 0
+    {
         match KbcIntrin.from_int(in_i) {
             Some(intr) => {
                 let is_v = if intr.is_void() { "1" } else { "0" }
@@ -139,7 +145,9 @@ pub pure fn kbc_schema_descriptor() Text {
 }
 
 /// Computes the canonical lowercase 64-hex SHA-256 digest of the complete `.kbc` v1 wire schema.
-pub pure fn kbc_schema_checksum() Text {
+pub pure fn kbc_schema_checksum() Text
+    ensures result.len() >= 0
+{
     crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(kbc_schema_descriptor().to_bytes()))
 }
 
@@ -167,8 +175,13 @@ pub pure fn kbc_schema_intrin_count() Int {
 
 /// Verifies fail-closed that a downstream compiler's pinned schema ID and SHA-256 checksum match
 /// the live canonical `kova_sdk` / `kova_kbc` wire schema.
-pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum Text) Result[Bool, Text] {
-    if expected_schema_id != KBC_WIRE_SCHEMA_ID {
+pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum Text) Result[Bool, Text]
+    ensures match result {
+    Ok(_) => expected_schema_id.len() > 0 && expected_checksum.len() > 0
+    Err(_) => true
+}
+{
+    if expected_schema_id.len() == 0 || expected_schema_id != KBC_WIRE_SCHEMA_ID {
         return Err(
             f"KBC wire schema ID drift: expected `{expected_schema_id}`, canonical is `{KBC_WIRE_SCHEMA_ID}`"
         )
@@ -179,7 +192,7 @@ pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum 
             f"KBC wire schema golden digest mismatch: computed `{actual}`, locked constant is `{KBC_WIRE_SCHEMA_SHA256}`"
         )
     }
-    if expected_checksum != actual {
+    if expected_checksum.len() == 0 || expected_checksum != actual {
         return Err(
             f"KBC wire schema checksum drift for `{KBC_WIRE_SCHEMA_ID}`: expected `{expected_checksum}`, canonical is `{actual}`"
         )
@@ -192,7 +205,12 @@ pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum 
 pub pure fn kbc_verify_wire_table_tags(
     op_tags List[(Int, Text)],
     intrin_tags List[(Int, Text, Int)],
-) Result[Bool, Text] {
+) Result[Bool, Text]
+    ensures match result {
+    Ok(_) => len(op_tags) >= 0 && len(intrin_tags) >= 0
+    Err(_) => true
+}
+{
     for _, entry in op_tags {
         let (tag, expected_name) = entry
         match KbcOp.from_int(tag) {

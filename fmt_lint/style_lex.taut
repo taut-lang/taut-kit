@@ -114,9 +114,14 @@ pure fn sl_parse_csv_rules(raw Text) List[Text] {
 
 pure fn sl_find_matching_comment_paren(comment Text, open_body Int) Int {
     let n = comment.len()
+    if open_body < 0 || open_body >= n {
+        return -1
+    }
     var j = open_body
     var depth = 1
-    while j < n && j < 1000000 {
+    while j < n && j < 1000000
+        invariant j >= 0 && depth >= 1
+    {
         let b = comment.byte_at(j)
         if b == 40 {
             if depth < 1000000 { depth += 1 }
@@ -155,7 +160,9 @@ pure fn sl_extract_comment_allows_for_needle(
         return
     }
     var i = 0
-    while i < n && i <= n - m && i < 1000000 {
+    while i < n && i <= n - m && i < 1000000
+        invariant i >= 0
+    {
         if comment[i..(i + m)] == needle {
             let body_start = i + m
             let close_idx = sl_find_matching_comment_paren(comment, body_start)
@@ -222,7 +229,9 @@ pure fn sl_lex(src Text) LexOutput {
     var line = 1
     var last_code_line = 0
 
-    while i < n && i < 1000000000 {
+    while i < n && i < 1000000000
+        invariant i >= 0 && line >= 1
+    {
         let b = src.byte_at(i)
 
         // Whitespace
@@ -240,7 +249,7 @@ pure fn sl_lex(src Text) LexOutput {
         if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
             let cs = i
             i += 2
-            while i < n && i < 1000000000 && src.byte_at(i) != 10 {
+            while i < n && i < 1000000000 && src.byte_at(i) != 10 invariant i >= 0 {
                 i += 1
             }
             if cs >= 0 && i >= cs && i <= n {
@@ -267,7 +276,9 @@ pure fn sl_lex(src Text) LexOutput {
             let cs = i
             let cline = line
             i += 2
-            while i < n && i < 1000000000 {
+            while i < n && i < 1000000000
+                invariant i >= 0 && line >= 1
+            {
                 let c0 = src.byte_at(i)
                 if c0 == 42 && i + 1 < n && src.byte_at(i + 1) == 47 {
                     i += 2
@@ -303,13 +314,15 @@ pure fn sl_lex(src Text) LexOutput {
             let sline = line
             var p = i + 1
             var hashes = 0
-            while p < n && p < 1000000000 && src.byte_at(p) == 35 {
+            while p < n && p < 1000000000 && src.byte_at(p) == 35 invariant p >= 0 && hashes >= 0 {
                 if hashes < 64 { hashes += 1 }
                 p += 1
             }
             if p < n && src.byte_at(p) == 34 {
                 i = p + 1
-                while i < n && i < 1000000000 {
+                while i < n && i < 1000000000
+                    invariant i >= 0 && line >= 1
+                {
                     let c = src.byte_at(i)
                     if c == 10 {
                         if line < 1000000000 { line += 1 }
@@ -317,7 +330,7 @@ pure fn sl_lex(src Text) LexOutput {
                     if c == 34 {
                         var h = 0
                         var q = i + 1
-                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == 35 {
+                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == 35 invariant h >= 0 && q >= 0 {
                             h += 1
                             q += 1
                         }
@@ -348,7 +361,9 @@ pure fn sl_lex(src Text) LexOutput {
             }
             var brace_depth = 0
             var in_expr_str = false
-            while i < n && i < 1000000000 {
+            while i < n && i < 1000000000
+                invariant i >= 0 && line >= 1
+            {
                 let c = src.byte_at(i)
                 if brace_depth > 0 {
                     if in_expr_str {
@@ -384,19 +399,22 @@ pure fn sl_lex(src Text) LexOutput {
                         && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
                         var rp = i + 1
                         var rhashes = 0
-                        while rp < n && rp < 1000000000 && src.byte_at(rp) == 35 {
+                        while rp < n && rp < 1000000000 && src.byte_at(rp) == 35 invariant rp >= 0 && rhashes >= 0 {
                             if rhashes < 64 { rhashes += 1 }
                             rp += 1
                         }
                         if rp < n && src.byte_at(rp) == 34 {
                             i = rp + 1
-                            while i < n && i < 1000000000 {
+                            while i < n && i < 1000000000
+                                invariant i >= 0 && line >= 1
+                            {
                                 let rc = src.byte_at(i)
                                 if rc == 10 && line < 1000000000 { line += 1 }
                                 if rc == 34 {
                                     var rh = 0
                                     var rq = i + 1
-                                    while rh < rhashes && rq < n && rq < 1000000000 && src.byte_at(rq) == 35 {
+                                    while rh < rhashes && rq < n && rq < 1000000000
+                                        && src.byte_at(rq) == 35 invariant rh >= 0 && rq >= 0 {
                                         rh += 1
                                         rq += 1
                                     }
@@ -464,7 +482,9 @@ pure fn sl_lex(src Text) LexOutput {
             let st = i
             let sline = line
             i += 2
-            while i < n && i < 1000000000 {
+            while i < n && i < 1000000000
+                invariant i >= 0 && line >= 1
+            {
                 let c = src.byte_at(i)
                 if c == 92 && i + 1 < n {
                     if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
@@ -515,7 +535,9 @@ pure fn sl_lex(src Text) LexOutput {
             let sline = line
             if i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
                 i += 3
-                while i < n && i < 1000000000 {
+                while i < n && i < 1000000000
+                    invariant i >= 0 && line >= 1
+                {
                     let c = src.byte_at(i)
                     if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
                         i += 3
@@ -526,7 +548,9 @@ pure fn sl_lex(src Text) LexOutput {
                 }
             } else {
                 i += 1
-                while i < n && i < 1000000000 {
+                while i < n && i < 1000000000
+                    invariant i >= 0 && line >= 1
+                {
                     let c = src.byte_at(i)
                     if c == 92 && i + 1 < n {
                         if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
@@ -559,7 +583,9 @@ pure fn sl_lex(src Text) LexOutput {
                     STK_OCT_INT
                 }
                 i += 2
-                while i < n && i < 1000000000 {
+                while i < n && i < 1000000000
+                    invariant i >= 0 && line >= 1
+                {
                     let c = src.byte_at(i)
                     let ok_digit = if c == 95 {
                         true
@@ -589,13 +615,15 @@ pure fn sl_lex(src Text) LexOutput {
             }
 
             var is_float = false
-            while i < n && i < 1000000000 && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) {
+            while i < n && i < 1000000000
+                && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) invariant i >= 0 {
                 i += 1
             }
             if i + 1 < n && src.byte_at(i) == 46 && sl_is_ascii_digit(src.byte_at(i + 1)) {
                 is_float = true
                 i += 1
-                while i < n && i < 1000000000 && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) {
+                while i < n && i < 1000000000
+                    && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) invariant i >= 0 {
                     i += 1
                 }
             }
@@ -607,7 +635,8 @@ pure fn sl_lex(src Text) LexOutput {
                 if look < n && sl_is_ascii_digit(src.byte_at(look)) {
                     is_float = true
                     i = look
-                    while i < n && i < 1000000000 && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) {
+                    while i < n && i < 1000000000
+                        && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) invariant i >= 0 {
                         i += 1
                     }
                 }
@@ -629,7 +658,7 @@ pure fn sl_lex(src Text) LexOutput {
         if sl_is_ident_start(b) {
             let st = i
             let sline = line
-            while i < n && i < 1000000000 && sl_is_ident_byte(src.byte_at(i)) {
+            while i < n && i < 1000000000 && sl_is_ident_byte(src.byte_at(i)) invariant i >= 0 {
                 i += 1
             }
             if st >= 0 && i >= st && i <= n {
@@ -644,7 +673,7 @@ pure fn sl_lex(src Text) LexOutput {
             let st = i
             let sline = line
             i += 1
-            while i < n && i < 1000000000 && sl_is_ident_byte(src.byte_at(i)) {
+            while i < n && i < 1000000000 && sl_is_ident_byte(src.byte_at(i)) invariant i >= 0 {
                 i += 1
             }
             if st >= 0 && i >= st && i <= n {
@@ -681,32 +710,40 @@ pure fn sl_lex(src Text) LexOutput {
     }
 
     // Propagate target line across consecutively stacked standalone `// lint:allow(...)` lines.
-    var ai = len(allows) - 2
-    while ai >= 0 {
-        let cur = allows[ai]
-        let nxt = allows[ai + 1]
-        if cur.standalone && nxt.standalone && nxt.line == cur.line + 1 {
-            allows[ai] = CommentAllow {
-                line = cur.line,
-                target_line = nxt.target_line,
-                standalone = cur.standalone,
-                rules = cur.rules,
+    if len(allows) >= 2 {
+        var ai = len(allows) - 2
+        while ai >= 0
+            invariant ai >= -1 && ai < len(allows) - 1
+        {
+            let cur = allows[ai]
+            let nxt = allows[ai + 1]
+            if cur.standalone && nxt.standalone && nxt.line == cur.line + 1 {
+                allows[ai] = CommentAllow {
+                    line = cur.line,
+                    target_line = nxt.target_line,
+                    standalone = cur.standalone,
+                    rules = cur.rules,
+                }
             }
+            ai -= 1
         }
-        ai -= 1
     }
 
     LexOutput { tokens = toks, comment_allow = allows, comment_spans = cspans }
 }
 
-pure fn sl_find_matching(toks List[StyleToken], open_idx Int, open_ch Text, close_ch Text) Int {
+pure fn sl_find_matching(toks List[StyleToken], open_idx Int, open_ch Text, close_ch Text) Int
+    ensures result >= -1 && result < len(toks)
+{
     let nt = len(toks)
     if open_idx < 0 || open_idx >= nt || toks[open_idx].text != open_ch {
         return -1
     }
     var depth = 1
     var k = open_idx + 1
-    while k < nt && k < 1000000000 {
+    while k < nt && k < 1000000000
+        invariant k >= 0 && k <= nt && depth >= 1
+    {
         let tk = toks[k].text
         if tk == open_ch {
             if depth < 1000000 { depth += 1 }

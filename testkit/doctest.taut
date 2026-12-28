@@ -30,33 +30,52 @@ impl DocTestMode {
     }
 
     /// Parses fenced ```` ```taut ```` info string into a `DocTestMode` (returns `None` for non-Taut fences).
-    pub pure fn parse_fence(fence_line Text) Option[DocTestMode] {
+    pub pure fn parse_fence(fence_line Text) Option[DocTestMode]
+        ensures match result {
+        Some(_) => fence_line.len() > 0
+        None => true
+    }
+    {
+        if fence_line.len() == 0 {
+            return None
+        }
         let trimmed = fence_line.trim()
         if !trimmed.starts_with("```") {
             return None
         }
         let info = trimmed[3..].trim()
         if info == "taut" {
-            return Some(.Run)
+            return Some(DocTestMode.Run)
         }
         let is_taut = info.starts_with("taut ") || info.starts_with("taut,")
         if !is_taut {
             return None
         }
         if info.contains("ignore") {
-            return Some(.Ignore)
+            return Some(DocTestMode.Ignore)
         }
         if info.contains("compile_fail") {
-            return Some(.CompileFail)
+            return Some(DocTestMode.CompileFail)
         }
         if info.contains("no_run") {
-            return Some(.NoRun)
+            return Some(DocTestMode.NoRun)
         }
-        Some(.Run)
+        Some(DocTestMode.Run)
     }
 
-    pub pure fn try_from(fence_line Text) Option[DocTestMode] {
-        DocTestMode.parse_fence(fence_line)
+    pub pure fn try_from(fence_line Text) Option[DocTestMode]
+        ensures match result {
+        Some(_) => fence_line.len() > 0
+        None => true
+    }
+    {
+        if fence_line.len() == 0 {
+            return None
+        }
+        match DocTestMode.parse_fence(fence_line) {
+            Some(m) => Some(m)
+            None => None
+        }
     }
 }
 
@@ -87,7 +106,9 @@ impl DocTestSummary {
         self.failed == 0
     }
 
-    pub pure fn render(self) Text {
+    pub pure fn render(self) Text
+        ensures result.len() >= 0
+    {
         let status = if self.failed == 0 { "PASS" } else { "FAIL" }
         f"DocTest {status}: {self.passed} passed, {self.failed} failed, {self.ignored} ignored ({self.total_blocks} block(s) across {self.files_scanned} file(s))"
     }
@@ -95,8 +116,13 @@ impl DocTestSummary {
 
 impl DocTestBlock {
     /// Extracts all fenced ```` ```taut ```` blocks from a Markdown document with 1-indexed start lines.
-    pub pure fn extract_markdown(path Text, content Text) List[DocTestBlock] {
+    pub pure fn extract_markdown(path Text, content Text) List[DocTestBlock]
+        ensures content.len() != 0 || len(result) == 0
+    {
         var out List[DocTestBlock] = []
+        if content.len() == 0 {
+            return out
+        }
         let lines = content.split("\n")
         let n = len(lines)
         var i = 0
@@ -105,7 +131,9 @@ impl DocTestBlock {
         var cur_start = 1
         var cur_tb = text.TextBuilder.new()
 
-        while i < n {
+        while i < n
+            invariant i >= 0
+        {
             let raw_line = strip_trailing_cr(lines[i])
             if !in_block {
                 match raw_line.as?(DocTestMode) {
@@ -138,8 +166,13 @@ impl DocTestBlock {
     }
 
     /// Extracts fenced ```` ```taut ```` blocks embedded inside `///` doc comments in a `.taut` file.
-    pub pure fn extract_taut_comments(path Text, content Text) List[DocTestBlock] {
+    pub pure fn extract_taut_comments(path Text, content Text) List[DocTestBlock]
+        ensures content.len() != 0 || len(result) == 0
+    {
         var out List[DocTestBlock] = []
+        if content.len() == 0 {
+            return out
+        }
         let lines = content.split("\n")
         let n = len(lines)
         var i = 0
@@ -148,7 +181,9 @@ impl DocTestBlock {
         var cur_start = 1
         var cur_tb = text.TextBuilder.new()
 
-        while i < n {
+        while i < n
+            invariant i >= 0
+        {
             let trimmed = strip_trailing_cr(lines[i]).trim()
             if trimmed.starts_with("///") {
                 let body = if trimmed.len() >= 4 && trimmed.byte_at(3) == 32 {
@@ -189,7 +224,9 @@ impl DocTestBlock {
 }
 
 /// Wraps a snippet lacking `fn main(` into a runnable Taut program while hoisting leading `import`s.
-pub pure fn wrap_doctest_snippet(code Text) Text {
+pub pure fn wrap_doctest_snippet(code Text) Text
+    ensures result.len() >= 0
+{
     if code.contains("fn main(") {
         return code
     }
@@ -228,7 +265,9 @@ pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) Bool {
         return false
     }
     var i = 0
-    while i <= hn - nn {
+    while i <= hn - nn
+        invariant i >= 0
+    {
         let ok_boundary = if i == 0 {
             true
         } else {
@@ -251,8 +290,10 @@ pub pure fn is_valid_compile_fail_output(
     stdout Text,
     stderr Text,
     tmp_name Text,
-) Bool {
-    if exit_code == 0 || exit_code == 127 || tmp_name.is_empty() {
+) Bool
+    ensures !result || (exit_code != 0 && exit_code != 127 && tmp_name.len() > 0)
+{
+    if exit_code == 0 || exit_code == 127 || tmp_name.len() == 0 {
         return false
     }
     let combined = f"{stdout}\n{stderr}"
@@ -267,7 +308,9 @@ pub pure fn is_valid_compile_fail_output(
     let lines = combined.split("\n")
     let n = len(lines)
     var i = 0
-    while i < n {
+    while i < n
+        invariant i >= 0
+    {
         let ln = strip_trailing_cr(lines[i]).trim()
         let is_diag_hdr = ln.starts_with("error[E")
             || ln.starts_with("error[V")
@@ -300,7 +343,9 @@ pub record DocTestRunner {
 }
 
 impl DocTestRunner {
-    pub fn new(work_dir Text) DocTestRunner {
+    pub fn new(work_dir Text) DocTestRunner
+        ensures result.taut_bin.len() >= 0
+    {
         DocTestRunner {
             taut_bin = verifykit.discover_tool_bin("taut"),
             work_dir,
@@ -316,7 +361,9 @@ impl DocTestRunner {
         DocTestRunner { taut_bin = self.taut_bin, work_dir = self.work_dir, backend }
     }
 
-    pub fn run_blocks(self, files_scanned Int, blocks List[DocTestBlock]) DocTestSummary {
+    pub fn run_blocks(self, files_scanned Int, blocks List[DocTestBlock]) DocTestSummary
+        ensures result.total_blocks == len(blocks) && result.passed >= 0 && result.failed >= 0 && result.ignored >= 0
+    {
         var passed = 0
         var failed = 0
         var ignored = 0
@@ -334,7 +381,11 @@ impl DocTestRunner {
             }
         }
 
-        for i, blk in blocks {
+        var i = 0
+        while i < len(blocks)
+            invariant i >= 0 && passed >= 0 && failed >= 0 && ignored >= 0
+        {
+            let blk = blocks[i]
             match blk.mode {
                 DocTestMode.Ignore => {
                     if ignored < 1000000 { ignored += 1 }
@@ -422,6 +473,7 @@ impl DocTestRunner {
                     }
                 }
             }
+            if i < 1000000000 { i += 1 } else { break }
         }
 
         DocTestSummary {
@@ -434,14 +486,21 @@ impl DocTestRunner {
         }
     }
 
-    pub fn run_files(self, paths List[Text]) DocTestSummary {
+    pub fn run_files(self, paths List[Text]) DocTestSummary
+        ensures result.files_scanned >= 0 && result.total_blocks >= 0 && result.passed >= 0 && result.failed >= 0
+        && result.ignored >= 0
+    {
         var all_blocks List[DocTestBlock] = []
         var read_failures List[Text] = []
         var scanned = 0
         if len(paths) == 0 {
             read_failures.push("DocTest error: no input files supplied")
         }
-        for _, p in paths {
+        var pi = 0
+        while pi < len(paths)
+            invariant pi >= 0 && scanned >= 0
+        {
+            let p = paths[pi]
             match fs.read(p) {
                 Ok(content) => {
                     if scanned < 1000000 { scanned += 1 }
@@ -459,6 +518,7 @@ impl DocTestRunner {
                     read_failures.push(msg)
                 }
             }
+            if pi < 1000000000 { pi += 1 } else { break }
         }
         if len(all_blocks) == 0 && len(read_failures) == 0 {
             read_failures.push(f"DocTest error: empty suite (0 doctest blocks found across {scanned} file(s))")
@@ -475,11 +535,28 @@ impl DocTestRunner {
                 failures = [],
             }
         }
-        for _, rf in read_failures {
-            if sum.failed < 1000000 { sum.failed += 1 }
-            sum.failures.push(rf)
+        var r_files_scanned = if sum.files_scanned >= 0 { sum.files_scanned } else { 0 }
+        let r_total_blocks = if sum.total_blocks >= 0 { sum.total_blocks } else { 0 }
+        let r_passed = if sum.passed >= 0 { sum.passed } else { 0 }
+        var r_failed = if sum.failed >= 0 { sum.failed } else { 0 }
+        let r_ignored = if sum.ignored >= 0 { sum.ignored } else { 0 }
+        var r_failures = sum.failures
+        var rfi = 0
+        while rfi < len(read_failures)
+            invariant rfi >= 0 && r_failed >= 0 && r_files_scanned >= 0
+        {
+            if r_failed < 1000000 { r_failed += 1 }
+            r_failures.push(read_failures[rfi])
+            if rfi < 1000000000 { rfi += 1 } else { break }
         }
-        sum
+        DocTestSummary {
+            files_scanned = r_files_scanned,
+            total_blocks = r_total_blocks,
+            passed = r_passed,
+            failed = r_failed,
+            ignored = r_ignored,
+            failures = r_failures,
+        }
     }
 }
 

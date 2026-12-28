@@ -12,6 +12,7 @@ import std.crypto
 import std.os.fs
 import std.os.io
 import std.text
+import std.verify
 
 pub record PinTarget {
     pub file_path Text
@@ -46,10 +47,10 @@ pub record PinAuditReport {
 
 impl PinAuditReport {
     pub pure fn is_ok(self) Bool
-        ensures result == (self.total >= 0 && self.matched >= 0 && self.mismatched >= 0 && (self.mismatched == 0 && self.matched == self.total))
+        ensures result == (self.total >= 0 && self.matched >= 0 && self.mismatched >= 0 && self.mismatched == 0 && self.matched == self.total)
     {
-        self.total >= 0 && self.matched >= 0 && self.mismatched >= 0
-            && verifykit_pin_report_ok(self.total, self.matched, self.mismatched)
+        self.total >= 0 && self.matched >= 0 && self.mismatched >= 0 && self.mismatched == 0
+            && self.matched == self.total
     }
 }
 
@@ -1019,7 +1020,7 @@ pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text]
 ///   2. A 1-token body mutation (`x + 1` -> `x + 2`) produces a DIFFERENT SHA-256 digest.
 ///   3. Removing `@verify.checkfree` or `pure` produces a DIFFERENT SHA-256 digest.
 ///   4. Ambiguous unqualified methods are rejected fail-closed while qualified `Type.method` resolves.
-pub pure fn run_pin_self_test() Result[Bool, Text] {
+pure fn run_pin_self_test_core() Result[Bool, Text] {
     let orig = "@verify.checkfree\npub pure fn sample(x Int) Int {\n    x + 1\n}\n"
     let reformatted = "// comment added\n@verify.checkfree\npub pure fn sample( x Int ) Int { /* inline */ x+1 }"
     let tampered_body = "@verify.checkfree\npub pure fn sample(x Int) Int {\n    x + 2\n}\n"
@@ -1098,4 +1099,8 @@ pub pure fn run_pin_self_test() Result[Bool, Text] {
         return Err("NEGATIVE CONTROL FAILED: `@verify.lean` pin discovery mismatch (inline `by = \"omega\"` must be ignored)")
     }
     Ok(true)
+}
+
+pub pure fn run_pin_self_test() Result[Bool, Text] {
+    run_pin_self_test_core()
 }

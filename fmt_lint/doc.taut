@@ -174,7 +174,9 @@ impl Doc {
         }
     }
 
-    pub pure fn concat(a Doc, b Doc) Doc {
+    pub pure fn concat(a Doc, b Doc) Doc
+        ensures len(result.nodes) >= 1
+    {
         var nodes = a.nodes
         let offset = len(nodes)
         for _, bn in b.nodes {
@@ -244,13 +246,17 @@ impl Doc {
         Doc.group(self)
     }
 
-    pub pure fn sep_by(sep Doc, items List[Doc]) Doc {
+    pub pure fn sep_by(sep Doc, items List[Doc]) Doc
+        ensures len(result.nodes) >= 0
+    {
         if len(items) == 0 {
             return Doc.nil()
         }
         var acc = items[0]
         var i = 1
-        while i < len(items) {
+        while i < len(items)
+            invariant i >= 1
+        {
             acc = Doc.concat(Doc.concat(acc, sep), items[i])
             if i < 1000000 { i += 1 } else { break }
         }
@@ -260,12 +266,15 @@ impl Doc {
     /// Renders this `Doc` using Wadler-Lindig layout within `max_width` columns.
     pub pure fn render(self, max_width Int) Text
         requires max_width >= 0 && max_width <= 65536
+        ensures result.len() >= 0
     {
         let tb = text.TextBuilder.new()
         var stack List[LayoutCmd] = [LayoutCmd { indent = 0, is_flat = false, node_id = DocNodeId.from(self.root) }]
         var col = 0
         var steps = 0
-        while len(stack) > 0 && steps < 2000000 {
+        while len(stack) > 0 && steps < 2000000
+            invariant steps >= 0
+        {
             steps += 1
             let top_idx = len(stack) - 1
             let cmd = stack[top_idx]

@@ -16,6 +16,7 @@ import std.os.fs
 import std.os.io
 import std.os.process
 import std.text
+import std.verify
 
 @ffi.repr(UInt8)
 pub enum LakeCheckStatus {
@@ -591,6 +592,105 @@ impl Lean4AuditConfig {
     }
 }
 
+pure fn parse_cert_report_json_core(
+    raw Text,
+    expected_manifest_count Int,
+    label Text,
+) Result[VerifyProofsCertReport, Text] {
+    let doc = match json.JsonValue.parse(raw) {
+        Err(e) => {
+            return Err(f"FAIL: malformed verify-proofs JSON report `{label}` at byte {e.pos}: {e.message}")
+        }
+        Ok(v) => v
+    }
+    let top_ok = match doc.get("ok") {
+        Some(v) => v.as_bool() ?? false
+        None => false
+    }
+    if !top_ok {
+        return Err(f"FAIL: verify-proofs JSON report `{label}` top-level `ok` is not true")
+    }
+    let layers = match doc.get("layers") {
+        Some(v) => v
+        None => {
+            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers`")
+        }
+    }
+    let certs = match layers.get("proof_certificates") {
+        Some(v) => v
+        None => {
+            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers.proof_certificates`")
+        }
+    }
+    let cert_ok = match certs.get("ok") {
+        Some(v) => v.as_bool() ?? false
+        None => false
+    }
+    if !cert_ok {
+        return Err(f"FAIL: verify-proofs JSON report `{label}` `proof_certificates.ok` is not true")
+    }
+    let solver = match certs.get_str("solver") {
+        Some(s) => s
+        None => {
+            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `solver`")
+        }
+    }
+    if solver != "lean4-kernel" {
+        return Err(
+            f"FAIL: verify-proofs report `{label}` used solver `{solver}` instead of required `lean4-kernel` (static-only fallback rejected fail-closed)"
+        )
+    }
+    let failed_val = match certs.get("failed") {
+        Some(v) => v
+        None => {
+            return Err(f"FAIL: verify-proofs JSON report `{label}` missing `failed` array")
+        }
+    }
+    match failed_val {
+        json.JsonValue.JArr(fs) => {
+            if len(fs) != 0 {
+                return Err(f"FAIL: verify-proofs report `{label}` has {len(fs)} failed certificate(s)")
+            }
+        }
+        // @allow(wildcard_match: fail-closed rejection of all non-array JsonValue variants)
+        _ => {
+            return Err(f"FAIL: verify-proofs report `{label}` `failed` is not an array")
+        }
+    }
+    let total = match certs.get("total") {
+        Some(v) => v.as_int() ?? -1
+        None => -1
+    }
+    let verified = match certs.get("verified") {
+        Some(v) => v.as_int() ?? -1
+        None => -1
+    }
+    if total < 0 {
+        return Err(
+            f"FAIL: verify-proofs report `{label}` negative total count (total={total})"
+        )
+    }
+    if verified < 0 {
+        return Err(
+            f"FAIL: verify-proofs report `{label}` negative verified count (verified={verified})"
+        )
+    }
+    if verified != total || total != expected_manifest_count
+        || !verifykit_cert_counts_consistent(total, verified, expected_manifest_count, 0) {
+        return Err(
+            f"FAIL: verify-proofs report `{label}` count mismatch (verified={verified}, total={total}, manifest={expected_manifest_count})"
+        )
+    }
+    let total_ok Int = if total >= 0 { total } else { 0 }
+    let verified_ok Int = if verified >= 0 { verified } else { 0 }
+    Ok(VerifyProofsCertReport {
+            solver,
+            total = total_ok,
+            verified = verified_ok,
+            ok = true,
+    })
+}
+
 impl VerifyProofsCertReport {
     /// Validates a `taut verify-proofs --solver lean4 --report-json` output fail-closed:
     ///   - Requires top-level `ok == true` and `layers.proof_certificates.ok == true`.
@@ -600,92 +700,8 @@ impl VerifyProofsCertReport {
         raw Text,
         expected_manifest_count Int,
         label Text,
-    ) Result[VerifyProofsCertReport, Text]
-        ensures match result {
-        Ok(r) => r.total >= 0 && r.verified >= 0
-        Err(_) => true
-    }
-    {
-        let doc = match json.JsonValue.parse(raw) {
-            Err(e) => {
-                return Err(f"FAIL: malformed verify-proofs JSON report `{label}` at byte {e.pos}: {e.message}")
-            }
-            Ok(v) => v
-        }
-        let top_ok = match doc.get("ok") {
-            Some(v) => v.as_bool() ?? false
-            None => false
-        }
-        if !top_ok {
-            return Err(f"FAIL: verify-proofs JSON report `{label}` top-level `ok` is not true")
-        }
-        let layers = match doc.get("layers") {
-            Some(v) => v
-            None => {
-                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers`")
-            }
-        }
-        let certs = match layers.get("proof_certificates") {
-            Some(v) => v
-            None => {
-                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `layers.proof_certificates`")
-            }
-        }
-        let cert_ok = match certs.get("ok") {
-            Some(v) => v.as_bool() ?? false
-            None => false
-        }
-        if !cert_ok {
-            return Err(f"FAIL: verify-proofs JSON report `{label}` `proof_certificates.ok` is not true")
-        }
-        let solver = match certs.get_str("solver") {
-            Some(s) => s
-            None => {
-                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `solver`")
-            }
-        }
-        if solver != "lean4-kernel" {
-            return Err(
-                f"FAIL: verify-proofs report `{label}` used solver `{solver}` instead of required `lean4-kernel` (static-only fallback rejected fail-closed)"
-            )
-        }
-        let failed_val = match certs.get("failed") {
-            Some(v) => v
-            None => {
-                return Err(f"FAIL: verify-proofs JSON report `{label}` missing `failed` array")
-            }
-        }
-        match failed_val {
-            json.JsonValue.JArr(fs) => {
-                if len(fs) != 0 {
-                    return Err(f"FAIL: verify-proofs report `{label}` has {len(fs)} failed certificate(s)")
-                }
-            }
-            // @allow(wildcard_match: fail-closed rejection of all non-array JsonValue variants)
-            _ => {
-                return Err(f"FAIL: verify-proofs report `{label}` `failed` is not an array")
-            }
-        }
-        let total = match certs.get("total") {
-            Some(v) => v.as_int() ?? -1
-            None => -1
-        }
-        let verified = match certs.get("verified") {
-            Some(v) => v.as_int() ?? -1
-            None => -1
-        }
-        if total < 0 || verified < 0 || verified != total || total != expected_manifest_count
-            || !verifykit_cert_counts_consistent(total, verified, expected_manifest_count, 0) {
-            return Err(
-                f"FAIL: verify-proofs report `{label}` count mismatch (verified={verified}, total={total}, manifest={expected_manifest_count})"
-            )
-        }
-        Ok(VerifyProofsCertReport {
-                solver,
-                total,
-                verified,
-                ok = true,
-        })
+    ) Result[VerifyProofsCertReport, Text] {
+        parse_cert_report_json_core(raw, expected_manifest_count, label)
     }
 }
 

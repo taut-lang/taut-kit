@@ -436,7 +436,7 @@ impl CoroMirFn {
         }
         for bi, seg in self.segments {
             for _, succ_id in seg.succs {
-                let succ_idx = match seg_map.get(succ_id) {
+                let succ_idx Int = match seg_map.get(succ_id) {
                     Some(si) => si
                     None => {
                         return Err(
@@ -444,10 +444,8 @@ impl CoroMirFn {
                         )
                     }
                 }
-                if succ_idx >= 0 {
-                    if succ_idx < len(preds) {
-                        preds[succ_idx].push(bi)
-                    }
+                if succ_idx >= 0 && succ_idx < len(preds) {
+                    preds[succ_idx].push(bi)
                 }
             }
         }
@@ -477,7 +475,7 @@ impl CoroMirFn {
 
             // Seed worklist with every use segment `u_idx != def_idx`.
             for _, u_id in v.use_segs {
-                let u_idx = match seg_map.get(u_id) {
+                let u_idx Int = match seg_map.get(u_id) {
                     Some(ui) => ui
                     None => {
                         return Err(
@@ -485,12 +483,10 @@ impl CoroMirFn {
                         )
                     }
                 }
-                if u_idx >= 0 {
-                    if u_idx < len(live_in) {
-                        if u_idx != def_idx && !live_in[u_idx] {
-                            live_in[u_idx] = true
-                            worklist.push(u_idx)
-                        }
+                if u_idx >= 0 && u_idx < len(live_in) {
+                    if u_idx != def_idx && !live_in[u_idx] {
+                        live_in[u_idx] = true
+                        worklist.push(u_idx)
                     }
                 }
             }
@@ -511,15 +507,14 @@ impl CoroMirFn {
                 if cur >= 0 && cur < len(preds) {
                     let cur_preds = preds[cur]
                     for _, pred_idx in cur_preds {
-                        if pred_idx >= 0 {
-                            if pred_idx < len(live_out) {
-                                live_out[pred_idx] = true
-                            }
-                            if pred_idx < len(live_in) {
-                                if pred_idx != def_idx && !live_in[pred_idx] {
-                                    live_in[pred_idx] = true
-                                    worklist.push(pred_idx)
-                                }
+                        let pidx Int = pred_idx
+                        if pidx >= 0 && pidx < len(live_out) {
+                            live_out[pidx] = true
+                        }
+                        if pidx >= 0 && pidx < len(live_in) {
+                            if pidx != def_idx && !live_in[pidx] {
+                                live_in[pidx] = true
+                                worklist.push(pidx)
                             }
                         }
                     }

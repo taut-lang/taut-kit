@@ -159,6 +159,8 @@ pub pure fn kova_abi_compatible(actual_abi Int, min_abi Int) Bool
 
 /// Packs two 16-bit unsigned fields `(lo, hi)` into a 32-bit `.kbc` v1 instruction header word.
 @verify.checkfree
+@codegen.used
+@verify.lean("proofs/lean4/TautKitMetatheory.lean#kbc_pack_u16_roundtrip")
 pub pure fn kbc_pack_u16_pair(lo Int, hi Int) Int
     requires lo >= 0 && lo <= 65535
     requires hi >= 0 && hi <= 65535
@@ -292,6 +294,8 @@ pub pure fn kjit_meta_header_valid(
 ///   - Any other version (`ver < 1 || ver > 2`) fails closed.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_kbc_v2_versioned_header_sound` (pinned in `verify/pins.txt`).
 @verify.checkfree
+@codegen.used
+@verify.lean("proofs/lean4/TautKitMetatheory.lean#a11_kbc_v2_versioned_header_sound")
 pub pure fn kbc_header_valid_versioned(ver Int, flags Int) Bool
     ensures result == (
     (ver == 1 && flags >= 0 && flags <= 127 && (((flags / 32) % 2) == 0 || (flags % 2) == 1))

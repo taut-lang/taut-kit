@@ -5,6 +5,7 @@
 // `kova/ir/types.taut`, `kova/ir/intrin.taut`, and `kova/ir/cabi.taut`.
 
 import std.ffi
+import std.verify
 
 /// Complete `.kbc` v1 wire type tags (`0..=16`) matching `kova/ir/types.taut`.
 @ffi.repr(UInt8)
@@ -83,6 +84,8 @@ impl KbcWireType {
         }
     }
 
+    @codegen.used
+    @verify.lean("proofs/lean4/TautKitMetatheory.lean#kbc_wire_type_int_width_pos_iff_is_int")
     pub pure fn int_bit_width(self) Int
         ensures result == 0 || result == 1 || result == 8 || result == 16 || result == 32 || result == 64 // lint:allow(S011)
     {

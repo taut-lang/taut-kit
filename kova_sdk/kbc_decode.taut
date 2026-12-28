@@ -7,6 +7,8 @@
 //   - Uses closed `@ffi.repr(UInt8) @derive(FromRepr, Name)` enums from `kbc_wire_enums.taut`.
 //   - Bounds-checked `KbcReader` cursor (zero overflow, zero panics, trailing garbage rejected).
 
+import std.verify
+
 /// Decoded 16-byte `.kbc` v1 SSA instruction record with validated `KbcOp` and `KbcWireType`.
 pub record KbcDecodedInst {
     pub op    KbcOp
@@ -252,7 +254,7 @@ impl KbcReader {
         Ok(v)
     }
 
-    pub pure fn read_u16_le(inout self) Result[Int, Text]
+    pure fn next_u16_le(inout self) Result[Int, Text]
         ensures match result {
         Ok(v) => v >= 0 && v <= 65535
         Err(_) => true
@@ -271,7 +273,20 @@ impl KbcReader {
         Ok(v)
     }
 
-    pub pure fn read_u32_le(inout self) Result[Int, Text]
+    pub pure fn read_u16_le(inout self) Result[Int, Text]
+        ensures match result {
+        Ok(v) => v >= 0 && v <= 65535
+        Err(_) => true
+    }
+    {
+        let v Int = self.next_u16_le()?
+        if v < 0 || v > 65535 {
+            return Err("u16 out of range")
+        }
+        Ok(v)
+    }
+
+    pure fn next_u32_le(inout self) Result[Int, Text]
         ensures match result {
         Ok(v) => v >= 0
         Err(_) => true
@@ -290,7 +305,20 @@ impl KbcReader {
         Ok(v)
     }
 
-    pub pure fn read_i32_le(inout self) Result[Int, Text]
+    pub pure fn read_u32_le(inout self) Result[Int, Text]
+        ensures match result {
+        Ok(v) => v >= 0
+        Err(_) => true
+    }
+    {
+        let v Int = self.next_u32_le()?
+        if v < 0 {
+            return Err("u32 out of range")
+        }
+        Ok(v)
+    }
+
+    pure fn next_i32_le(inout self) Result[Int, Text]
         ensures match result {
         Ok(v) => v >= -2147483648 && v <= 2147483647
         Err(_) => true
@@ -310,7 +338,20 @@ impl KbcReader {
         Ok(v)
     }
 
-    pub pure fn read_i64_le(inout self) Result[Int, Text]
+    pub pure fn read_i32_le(inout self) Result[Int, Text]
+        ensures match result {
+        Ok(v) => v >= -2147483648 && v <= 2147483647
+        Err(_) => true
+    }
+    {
+        let v Int = self.next_i32_le()?
+        if v < -2147483648 || v > 2147483647 {
+            return Err("i32 out of range")
+        }
+        Ok(v)
+    }
+
+    pure fn next_i64_le(inout self) Result[Int, Text]
         ensures match result {
         Ok(_) => len(self.data) >= 8
         Err(_) => true
@@ -328,6 +369,19 @@ impl KbcReader {
         }
         let u64v = (lo.wrapping_as(UInt64) & 0xFFFFFFFFu64) | ((hi.wrapping_as(UInt64) & 0xFFFFFFFFu64) << 32u64)
         Ok(u64v.wrapping_as(Int))
+    }
+
+    pub pure fn read_i64_le(inout self) Result[Int, Text]
+        ensures match result {
+        Ok(_) => len(self.data) >= 8
+        Err(_) => true
+    }
+    {
+        let v Int = self.next_i64_le()?
+        if len(self.data) < 8 {
+            return Err("unexpected EOF reading i64")
+        }
+        Ok(v)
     }
 
     pub pure fn read_bytes_slice(inout self, count Int) Result[Bytes, Text]
@@ -365,7 +419,7 @@ impl KbcReader {
         Err(_) => true
     }
     {
-        let slen = self.read_u32_le()?
+        let slen = self.next_u32_le()?
         if slen < 0 || slen > 1048576 {
             return Err(f"invalid .kbc string length {slen}")
         }
@@ -476,7 +530,7 @@ pure fn decode_validate_func_cfg(
 
 pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc, Text] {
     let fname = r.read_text_lp()?
-    let cc_word = r.read_u32_le()?
+    let cc_word = r.next_u32_le()?
     let cc_raw = cc_word & 65535
     let is_extern = (cc_word & 65536) != 0
     if (cc_word & (~131071)) != 0 {
@@ -487,7 +541,7 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
         None => { return Err(f"unknown calling convention {cc_raw} in fn #{fn_idx} `@{fname}`") }
     }
 
-    let n_params = r.read_u32_le()?
+    let n_params = r.next_u32_le()?
     if n_params < 0 || n_params > 65535 || n_params * 2 > r.remaining() {
         return Err(f"invalid param_tys count {n_params} in `@{fname}`")
     }
@@ -496,12 +550,12 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
     while pi < n_params
         invariant pi >= 0 && pi <= n_params
     {
-        let raw_pt = r.read_u16_le()?
+        let raw_pt = r.next_u16_le()?
         param_tys.push(decode_nonvoid_type(raw_pt, f"fn `@{fname}` param[{pi}]")?)
         pi += 1
     }
 
-    let n_rets = r.read_u32_le()?
+    let n_rets = r.next_u32_le()?
     if n_rets < 0 || n_rets > 65535 || n_rets * 2 > r.remaining() {
         return Err(f"invalid ret_tys count {n_rets} in `@{fname}`")
     }
@@ -510,12 +564,12 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
     while ri < n_rets
         invariant ri >= 0 && ri <= n_rets
     {
-        let raw_rt = r.read_u16_le()?
+        let raw_rt = r.next_u16_le()?
         ret_tys.push(decode_nonvoid_type(raw_rt, f"fn `@{fname}` ret[{ri}]")?)
         ri += 1
     }
 
-    let n_consts = r.read_u32_le()?
+    let n_consts = r.next_u32_le()?
     if n_consts < 0 || n_consts > 1048576 || n_consts * 8 > r.remaining() {
         return Err(f"invalid const pool count {n_consts} in `@{fname}`")
     }
@@ -524,11 +578,11 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
     while ci < n_consts
         invariant ci >= 0 && ci <= n_consts
     {
-        consts.push(r.read_i64_le()?)
+        consts.push(r.next_i64_le()?)
         ci += 1
     }
 
-    let n_pool = r.read_u32_le()?
+    let n_pool = r.next_u32_le()?
     if n_pool < 0 || n_pool > 4194304 || n_pool * 4 > r.remaining() {
         return Err(f"invalid arg_pool count {n_pool} in `@{fname}`")
     }
@@ -537,11 +591,11 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
     while api < n_pool
         invariant api >= 0 && api <= n_pool
     {
-        arg_pool.push(r.read_i32_le()?)
+        arg_pool.push(r.next_i32_le()?)
         api += 1
     }
 
-    let n_blocks = r.read_u32_le()?
+    let n_blocks = r.next_u32_le()?
     if n_blocks < 0 || n_blocks > 65535 || n_blocks * 16 > r.remaining() {
         return Err(f"invalid block count {n_blocks} in `@{fname}`")
     }
@@ -550,10 +604,10 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
     while bi < n_blocks
         invariant bi >= 0 && bi <= n_blocks
     {
-        let st = r.read_i32_le()?
-        let ic = r.read_i32_le()?
-        let pc = r.read_i32_le()?
-        let fl = r.read_i32_le()?
+        let st = r.next_i32_le()?
+        let ic = r.next_i32_le()?
+        let pc = r.next_i32_le()?
+        let fl = r.next_i32_le()?
         if st < 0 || ic <= 0 || pc < 0 || pc > ic {
             return Err(f"invalid block header bb{bi} in `@{fname}` (start={st}, count={ic}, params={pc})")
         }
@@ -561,7 +615,7 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
         bi += 1
     }
 
-    let n_insts = r.read_u32_le()?
+    let n_insts = r.next_u32_le()?
     if n_insts < 0 || n_insts > 4194304 || n_insts * 16 > r.remaining() {
         return Err(f"invalid instruction count {n_insts} in `@{fname}`")
     }
@@ -570,10 +624,10 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
     while ii < n_insts
         invariant ii >= 0 && ii <= n_insts
     {
-        let op_flags = r.read_u32_le()?
-        let ty_extra = r.read_u32_le()?
-        let a0 = r.read_i32_le()?
-        let a1 = r.read_i32_le()?
+        let op_flags = r.next_u32_le()?
+        let ty_extra = r.next_u32_le()?
+        let a0 = r.next_i32_le()?
+        let a1 = r.next_i32_le()?
         let op_raw = op_flags & 65535
         let fl = (op_flags >> 16) & 65535
         let ty_raw = ty_extra & 65535
@@ -612,7 +666,7 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
 }
 
 pure fn decode_data_blobs_section(inout r KbcReader) Result[List[KbcDecodedDataBlob], Text] {
-    let n_blobs = r.read_u32_le()?
+    let n_blobs = r.next_u32_le()?
     if n_blobs < 0 || n_blobs > 65535 {
         return Err(f"invalid .kbc data blob count {n_blobs}")
     }
@@ -622,7 +676,7 @@ pure fn decode_data_blobs_section(inout r KbcReader) Result[List[KbcDecodedDataB
         invariant di >= 0 && di <= n_blobs
     {
         let dname = r.read_text_lp()?
-        let kind_align = r.read_u32_le()?
+        let kind_align = r.next_u32_le()?
         let dkind_raw = (kind_align >> 16) & 255
         let dalign = kind_align & 65535
         if dalign < 1 || dalign > 65535 {
@@ -632,7 +686,7 @@ pure fn decode_data_blobs_section(inout r KbcReader) Result[List[KbcDecodedDataB
             Some(k) => k
             None => { return Err(f"unknown data blob kind {dkind_raw} on `@{dname}`") }
         }
-        let dlen = r.read_u32_le()?
+        let dlen = r.next_u32_le()?
         match dkind {
             .Bss => {
                 if dlen <= 0 {
@@ -673,7 +727,7 @@ pure fn decode_ext_meta_trailer(
     inout funcs List[KbcDecodedFunc],
     inout blobs List[KbcDecodedDataBlob],
 ) Result[KbcExtMetaDecoded, Text] {
-    let pinned = r.read_u32_le()?
+    let pinned = r.next_u32_le()?
     if pinned < 0 || pinned > 4 {
         return Err(f"invalid .kbc pinned_reg_count {pinned} (expected 0..=4)")
     }
@@ -682,9 +736,9 @@ pure fn decode_ext_meta_trailer(
         invariant fi >= 0 && fi <= len(funcs)
     {
         var f = funcs[fi]
-        f.sym_flags = r.read_u32_le()?
-        f.fixed_param_count = r.read_i32_le()?
-        let npa = r.read_u32_le()?
+        f.sym_flags = r.next_u32_le()?
+        f.fixed_param_count = r.next_i32_le()?
+        let npa = r.next_u32_le()?
         if npa < 0 || npa > 65535 || npa * 4 > r.remaining() {
             return Err(f"invalid param_attrs count {npa} in `@{f.name}`")
         }
@@ -693,11 +747,11 @@ pure fn decode_ext_meta_trailer(
         while pi < npa
             invariant pi >= 0 && pi <= npa
         {
-            pa.push(r.read_i32_le()?)
+            pa.push(r.next_i32_le()?)
             pi += 1
         }
         f.param_attrs = pa
-        let nra = r.read_u32_le()?
+        let nra = r.next_u32_le()?
         if nra < 0 || nra > 65535 || nra * 4 > r.remaining() {
             return Err(f"invalid ret_attrs count {nra} in `@{f.name}`")
         }
@@ -706,7 +760,7 @@ pure fn decode_ext_meta_trailer(
         while ri < nra
             invariant ri >= 0 && ri <= nra
         {
-            ra.push(r.read_i32_le()?)
+            ra.push(r.next_i32_le()?)
             ri += 1
         }
         f.ret_attrs = ra
@@ -718,7 +772,7 @@ pure fn decode_ext_meta_trailer(
         invariant di >= 0 && di <= len(blobs)
     {
         var db = blobs[di]
-        let nr = r.read_u32_le()?
+        let nr = r.next_u32_le()?
         if nr < 0 || nr > 65535 {
             return Err(f"invalid reloc count {nr} on data blob `@{db.name}`")
         }
@@ -727,9 +781,12 @@ pure fn decode_ext_meta_trailer(
         while rj < nr
             invariant rj >= 0 && rj <= nr
         {
-            let roff = r.read_u32_le()?
+            let roff = r.next_u32_le()?
             let rsym = r.read_text_lp()?
-            let radd = r.read_i64_le()?
+            let radd = r.next_i64_le()?
+            if roff < 0 {
+                return Err(f"invalid negative reloc offset {roff} on data blob `@{db.name}`")
+            }
             rels.push(KbcDataReloc.abs64(roff, rsym, radd))
             rj += 1
         }
@@ -739,7 +796,7 @@ pure fn decode_ext_meta_trailer(
     }
     var top_names List[Text] = []
     if r.remaining() > 0 {
-        let ntops = r.read_u32_le()?
+        let ntops = r.next_u32_le()?
         if ntops < 0 || ntops > 65535 {
             return Err(f"invalid target_op_names count {ntops}")
         }
@@ -756,7 +813,7 @@ pure fn decode_ext_meta_trailer(
 
 pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
     var cabi_structs List[KbcDecodedCabiStruct] = []
-    let ncs = r.read_u32_le()?
+    let ncs = r.next_u32_le()?
     if ncs < 0 || ncs > 65535 {
         return Err(f"invalid cabi_structs count {ncs}")
     }
@@ -765,7 +822,7 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         invariant csi >= 0 && csi <= ncs
     {
         let sname = r.read_text_lp()?
-        let nfl = r.read_u32_le()?
+        let nfl = r.next_u32_le()?
         if nfl < 0 || nfl > 65535 {
             return Err(f"invalid cabi_struct field count {nfl} in `@{sname}`")
         }
@@ -779,7 +836,7 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
                 Some(k) => k
                 None => { return Err(f"unknown cabi field kind {fk_raw} in `@{sname}`") }
             }
-            let sid = r.read_i32_le()?
+            let sid = r.next_i32_le()?
             fields.push(KbcDecodedCabiField { kind = fk, struct_id = sid })
             fli += 1
         }
@@ -787,7 +844,7 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         csi += 1
     }
     var cabi_sigs List[KbcDecodedCabiSig] = []
-    let nsg = r.read_u32_le()?
+    let nsg = r.next_u32_le()?
     if nsg < 0 || nsg > 65535 {
         return Err(f"invalid cabi_sigs count {nsg}")
     }
@@ -796,13 +853,13 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         invariant csg >= 0 && csg <= nsg
     {
         let gname = r.read_text_lp()?
-        let gcc_raw = r.read_u32_le()?
+        let gcc_raw = r.next_u32_le()?
         let gcc = match KbcCallConv.from_int(gcc_raw) {
             Some(c) => c
             None => { return Err(f"unknown cabi_sig calling convention {gcc_raw} in `@{gname}`") }
         }
-        let gfix = r.read_i32_le()?
-        let npt = r.read_u32_le()?
+        let gfix = r.next_i32_le()?
+        let npt = r.next_u32_le()?
         if npt < 0 || npt > 65535 || npt * 2 > r.remaining() {
             return Err(f"invalid cabi_sig param_tys count {npt} in `@{gname}`")
         }
@@ -811,11 +868,11 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         while pi < npt
             invariant pi >= 0 && pi <= npt
         {
-            let raw_pt = r.read_u16_le()?
+            let raw_pt = r.next_u16_le()?
             ptys.push(decode_nonvoid_type(raw_pt, f"cabi_sig `@{gname}` param[{pi}]")?)
             pi += 1
         }
-        let npa = r.read_u32_le()?
+        let npa = r.next_u32_le()?
         if npa < 0 || npa > 65535 || npa * 4 > r.remaining() {
             return Err(f"invalid cabi_sig param_attrs count {npa} in `@{gname}`")
         }
@@ -824,10 +881,10 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         while pai < npa
             invariant pai >= 0 && pai <= npa
         {
-            pattrs.push(r.read_i32_le()?)
+            pattrs.push(r.next_i32_le()?)
             pai += 1
         }
-        let nrt = r.read_u32_le()?
+        let nrt = r.next_u32_le()?
         if nrt < 0 || nrt > 65535 || nrt * 2 > r.remaining() {
             return Err(f"invalid cabi_sig ret_tys count {nrt} in `@{gname}`")
         }
@@ -836,11 +893,11 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         while ri < nrt
             invariant ri >= 0 && ri <= nrt
         {
-            let raw_rt = r.read_u16_le()?
+            let raw_rt = r.next_u16_le()?
             rtys.push(decode_nonvoid_type(raw_rt, f"cabi_sig `@{gname}` ret[{ri}]")?)
             ri += 1
         }
-        let nra = r.read_u32_le()?
+        let nra = r.next_u32_le()?
         if nra < 0 || nra > 65535 || nra * 4 > r.remaining() {
             return Err(f"invalid cabi_sig ret_attrs count {nra} in `@{gname}`")
         }
@@ -849,7 +906,7 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
         while rai < nra
             invariant rai >= 0 && rai <= nra
         {
-            rattrs.push(r.read_i32_le()?)
+            rattrs.push(r.next_i32_le()?)
             rai += 1
         }
         cabi_sigs.push(KbcDecodedCabiSig {
@@ -878,7 +935,7 @@ pure fn decode_optional_trailers(
             invariant di >= 0 && di <= len(blobs)
         {
             var db = blobs[di]
-            db.sym_flags = r.read_u32_le()?
+            db.sym_flags = r.next_u32_le()?
             blobs[di] = db
             di += 1
         }
@@ -901,7 +958,7 @@ pure fn decode_optional_trailers(
         {
             var f = funcs[fi]
             f.section_name = r.read_text_lp()?
-            let ndv = r.read_u32_le()?
+            let ndv = r.next_u32_le()?
             if ndv < 0 || ndv > 65535 {
                 return Err(f"invalid dbg_vars count {ndv} in `@{f.name}`")
             }
@@ -911,11 +968,11 @@ pure fn decode_optional_trailers(
                 invariant dvi >= 0 && dvi <= ndv
             {
                 let dnm = r.read_text_lp()?
-                let dty_raw = r.read_i32_le()?
+                let dty_raw = r.next_i32_le()?
                 let dty = decode_wire_type(dty_raw, f"dbg.var `{dnm}`")?
-                let dvid = r.read_i32_le()?
+                let dvid = r.next_i32_le()?
                 let dpar = r.read_u8()? != 0
-                let dline = r.read_i32_le()?
+                let dline = r.next_i32_le()?
                 dvs.push(KbcDecodedDbgVar { name = dnm, ty = dty, val_id = dvid, is_param = dpar, line = dline })
                 dvi += 1
             }
@@ -939,7 +996,7 @@ pure fn decode_optional_trailers(
             invariant fi >= 0 && fi <= len(funcs)
         {
             var f = funcs[fi]
-            let nts = r.read_u32_le()?
+            let nts = r.next_u32_le()?
             if nts < 0 || nts > 65535 {
                 return Err(f"invalid eh_type_syms count {nts} in `@{f.name}`")
             }
@@ -951,7 +1008,7 @@ pure fn decode_optional_trailers(
                 tsy.push(r.read_text_lp()?)
                 tsi += 1
             }
-            let ncp = r.read_u32_le()?
+            let ncp = r.next_u32_le()?
             if ncp < 0 || ncp > 65535 || ncp * 4 > r.remaining() {
                 return Err(f"invalid eh_clause_pool count {ncp} in `@{f.name}`")
             }
@@ -960,7 +1017,7 @@ pure fn decode_optional_trailers(
             while cpi < ncp
                 invariant cpi >= 0 && cpi <= ncp
             {
-                cpl.push(r.read_i32_le()?)
+                cpl.push(r.next_i32_le()?)
                 cpi += 1
             }
             f.eh_type_syms = tsy
@@ -1020,7 +1077,7 @@ impl KbcDecodedModule {
     /// malformed or tampered v2 `FACT` records, or trailing bytes.
     pub pure fn decode(buf Bytes) Result[KbcDecodedModule, Text]
         ensures match result {
-        Ok(m) => (m.version == 1 || m.version == 2) && m.pinned_reg_count >= 0 && m.pinned_reg_count <= 4
+        Ok(m) => m.version >= 1 && m.version <= 2 && m.pinned_reg_count >= 0 && m.pinned_reg_count <= 4
         Err(_) => true
     }
     {
@@ -1028,15 +1085,15 @@ impl KbcDecodedModule {
             return Err(f".kbc buffer length {len(buf)} exceeds 1 GB limit")
         }
         var r = KbcReader.new(buf)
-        let magic = r.read_u32_le()?
+        let magic = r.next_u32_le()?
         if magic != KBC_MAGIC_VAL {
             return Err(f"invalid .kbc magic 0x{magic} (expected KBC\\0)")
         }
-        let ver = r.read_u32_le()?
+        let ver = r.next_u32_le()?
         if ver != KBC_VER_VAL && ver != KBC_VER_V2_VAL {
             return Err(f"unsupported .kbc version {ver} (expected 1 or 2)")
         }
-        let flags = r.read_u32_le()?
+        let flags = r.next_u32_le()?
         if !kbc_header_valid_versioned(ver, flags) {
             let max_mask = if ver == KBC_VER_V2_VAL { KBC_FLAG_KNOWN_MASK_V2 } else { KBC_FLAG_KNOWN_MASK }
             if flags < 0 || (flags & (~max_mask)) != 0 {
@@ -1046,7 +1103,7 @@ impl KbcDecodedModule {
                 f"unsupported .kbc header flags {flags} (KBC_FLAG_DATA_RELOC_EXT requires KBC_FLAG_EXT_META)"
             )
         }
-        let fn_count = r.read_u32_le()?
+        let fn_count = r.next_u32_le()?
         if fn_count < 0 || fn_count > 65535 {
             return Err(f"invalid .kbc function count {fn_count}")
         }
@@ -1082,11 +1139,13 @@ impl KbcDecodedModule {
             return Err(f"trailing {r.remaining()} byte(s) at end of .kbc stream")
         }
 
+        let ver_ok Int = if ver == 1 || ver == 2 { ver } else { 1 }
+        let prc_ok Int = if pinned_reg_count >= 0 && pinned_reg_count <= 4 { pinned_reg_count } else { 0 }
         Ok(KbcDecodedModule {
                 name = mod_name,
-                version = ver,
+                version = ver_ok,
                 flags,
-                pinned_reg_count,
+                pinned_reg_count = prc_ok,
                 funcs,
                 data_blobs = blobs,
                 target_op_names,

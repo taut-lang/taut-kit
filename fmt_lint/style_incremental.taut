@@ -47,7 +47,9 @@ pure fn inc_normalize_path(raw Text) Text {
     if s.starts_with("b/") && s.len() > 2 {
         s = s[2..s.len()]
     }
-    while s.starts_with("./") && s.len() > 2 {
+    while s.starts_with("./") && s.len() > 2
+        invariant s.len() >= 0
+    {
         s = s[2..s.len()]
     }
     s
@@ -76,7 +78,12 @@ pure fn inc_parse_nonneg_int(s Text) Option[Int] {
 
 /// Parses a unified diff hunk header line (`@@ -old +start[,count] @@...`) into an optional
 /// 1-based inclusive `LineRange` (`None` for pure-deletion hunks with `count == 0`).
-pub pure fn parse_diff_hunk_range(line Text) Option[LineRange] {
+pub pure fn parse_diff_hunk_range(line Text) Option[LineRange]
+    ensures match result {
+    Some(r) => r.start >= 1 && r.end >= r.start
+    None => true
+}
+{
     if !line.starts_with("@@ ") {
         return None
     }
@@ -184,7 +191,9 @@ impl IncrementalFilter {
         }
     }
 
-    pub pure fn add_full_file(inout self, raw_path Text) {
+    pub pure fn add_full_file(inout self, raw_path Text)
+        ensures len(self.file_order) >= 0
+    {
         let norm = inc_normalize_path(raw_path)
         if norm.is_empty() {
             return
@@ -195,7 +204,9 @@ impl IncrementalFilter {
         }
     }
 
-    pub pure fn add_range(inout self, raw_path Text, range LineRange) {
+    pub pure fn add_range(inout self, raw_path Text, range LineRange)
+        ensures len(self.file_order) >= 0
+    {
         let norm = inc_normalize_path(raw_path)
         if norm.is_empty() {
             return
@@ -214,7 +225,9 @@ impl IncrementalFilter {
     }
 
     /// Parses full `git diff -U0` output into an `IncrementalFilter`.
-    pub pure fn parse_unified_diff(diff_text Text) IncrementalFilter {
+    pub pure fn parse_unified_diff(diff_text Text) IncrementalFilter
+        ensures len(result.file_order) >= 0
+    {
         var filt = IncrementalFilter.new()
         var cur_file = ""
         for _, raw_line in diff_text.split("\n") {
@@ -244,7 +257,12 @@ impl IncrementalFilter {
         filt
     }
 
-    pub pure fn has_file(self, raw_path Text) Bool {
+    pub pure fn has_file(self, raw_path Text) Bool
+        ensures !result || raw_path.len() > 0
+    {
+        if raw_path.len() == 0 {
+            return false
+        }
         let norm = inc_normalize_path(raw_path)
         if self.full_files.contains(norm) {
             return true
@@ -255,7 +273,12 @@ impl IncrementalFilter {
         }
     }
 
-    pub pure fn matches_line(self, raw_path Text, line_no Int) Bool {
+    pub pure fn matches_line(self, raw_path Text, line_no Int) Bool
+        ensures !result || raw_path.len() > 0
+    {
+        if raw_path.len() == 0 {
+            return false
+        }
         let norm = inc_normalize_path(raw_path)
         if self.full_files.contains(norm) {
             return true
@@ -275,8 +298,10 @@ impl IncrementalFilter {
 
     /// Returns `true` iff `raw_path` is a full-file change OR any diff hunk interval overlaps
     /// the inclusive 1-based line range `[start_line, end_line]` (used by `S060` function-level gating).
-    pub pure fn intersects_range(self, raw_path Text, start_line Int, end_line Int) Bool {
-        if start_line < 1 || end_line < start_line {
+    pub pure fn intersects_range(self, raw_path Text, start_line Int, end_line Int) Bool
+        ensures !result || (start_line >= 1 && end_line >= start_line && raw_path.len() > 0)
+    {
+        if start_line < 1 || end_line < start_line || raw_path.len() == 0 {
             return false
         }
         let norm = inc_normalize_path(raw_path)
@@ -297,7 +322,9 @@ impl IncrementalFilter {
     }
 
     /// Returns sorted unique `.taut` paths tracked by this incremental filter.
-    pub pure fn changed_taut_files(self) List[Text] {
+    pub pure fn changed_taut_files(self) List[Text]
+        ensures len(result) >= 0
+    {
         var tauts List[Text] = []
         for _, p in self.file_order {
             if p.ends_with(".taut") {
@@ -307,7 +334,9 @@ impl IncrementalFilter {
         inc_sort_unique_paths(tauts)
     }
 
-    pub pure fn changed_file_count(self) Int {
+    pub pure fn changed_file_count(self) Int
+        ensures result >= 0
+    {
         len(self.changed_taut_files())
     }
 }

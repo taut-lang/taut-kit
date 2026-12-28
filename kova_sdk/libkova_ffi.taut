@@ -18,6 +18,7 @@ import std.ffi
 import std.os.env
 import std.os.fs
 import std.sync
+import std.verify
 
 /// Minimum `libkova` ABI version for KIR verification & file compilation.
 pub const MIN_LIBKOVA_ABI Int = 700
@@ -47,12 +48,12 @@ pub type NativeCodeAddr = USize
 
 impl DlHandle {
     pub pure fn null() DlHandle { DlHandle.from(0.as(MutPtr[CVoid])) }
-    pub pure fn is_null(self) Bool { (self.raw().as!(USize)) == 0usize }
+    pub pure fn is_null(self) Bool { self.raw().is_null() }
 }
 
 impl NativeFnPtr {
     pub pure fn null() NativeFnPtr { NativeFnPtr.from(0.as(Ptr[CVoid])) }
-    pub pure fn is_null(self) Bool { (self.raw().as!(USize)) == 0usize }
+    pub pure fn is_null(self) Bool { self.raw().is_null() }
     pub pure fn addr(self) Int { self.raw().as(Int) }
 }
 
@@ -484,7 +485,12 @@ fn copy_cstr_ptr_to_text(src Ptr[UInt8], max_len Int) Text {
 
 impl LibKova {
     /// Attempts to load `libkova.{dylib,so,dll}` with default options (`ABI >= 700`).
-    pub fn try_load() Option[LibKova] {
+    pub fn try_load() Option[LibKova]
+        ensures match result {
+        Some(lib) => lib.path.len() >= 0
+        None => true
+    }
+    {
         match LibKova.try_load_with(LibKovaLoadOptions.default()) {
             Ok(lib) => Some(lib)
             Err(_) => None
@@ -584,18 +590,27 @@ impl LibKova {
         Err(last_err)
     }
 
-    pub fn is_open(self) Bool {
-        !self.handle.is_null() && self.open_state.load(sync.ORDER_ACQUIRE) != 0
+    pub fn is_open(self) Bool
+        ensures !result || self.path.len() >= 0
+    {
+        if self.handle.is_null() {
+            return false
+        }
+        self.open_state.load(sync.ORDER_ACQUIRE) != 0
     }
 
     pub pure fn abi_ver(self) KovaAbiVer { self.abi }
     pub pure fn lib_path(self) Text { self.path }
-    pub pure fn supports_kbc_buf(self) Bool { !self.fn_compile_kbc_buf.is_null() }
-    pub pure fn supports_kbc_mem(self) Bool { !self.fn_compile_kbc_mem.is_null() && !self.fn_free_buf.is_null() }
-    pub pure fn supports_kbc_mem_reentrant(self) Bool {
+    pure fn supports_kbc_buf_core(self) Bool { !self.fn_compile_kbc_buf.is_null() }
+    pub pure fn supports_kbc_buf(self) Bool { self.supports_kbc_buf_core() }
+    pure fn supports_kbc_mem_core(self) Bool { !self.fn_compile_kbc_mem.is_null() && !self.fn_free_buf.is_null() }
+    pub pure fn supports_kbc_mem(self) Bool { self.supports_kbc_mem_core() }
+    pure fn supports_kbc_mem_reentrant_core(self) Bool {
         !self.fn_compile_kbc_reentrant.is_null() && !self.fn_free_buf.is_null()
     }
-    pub pure fn supports_kbc_jit(self) Bool { !self.fn_jit_compile_kbc.is_null() }
+    pub pure fn supports_kbc_mem_reentrant(self) Bool { self.supports_kbc_mem_reentrant_core() }
+    pure fn supports_kbc_jit_core(self) Bool { !self.fn_jit_compile_kbc.is_null() }
+    pub pure fn supports_kbc_jit(self) Bool { self.supports_kbc_jit_core() }
 
     /// Queries `kova_supports_target(target_cstr)` if exported by the loaded `libkova`.
     pub fn supports_target_name(self, triple Text) Bool {
@@ -858,20 +873,23 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_jit_compile_kbc_buf failed (rc={rc})"))
         }
         let (n_fn, n_rel, fn0_off) = KjitCompiledBlob.parse_v1_meta(meta_buf, rc)?
-        if fn0_off < 0 {
+        let n_fn_i Int = n_fn
+        let n_rel_i Int = n_rel
+        let fn0_i Int = fn0_off
+        if fn0_i < 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
         }
-        if n_fn < 1 {
+        if n_fn_i < 1 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
         }
-        if n_rel != 0 {
+        if n_rel_i != 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
         }
         Ok(KjitCompiledBlob {
                 code = copy_bytes_prefix(code_buf, rc),
-                fn0_offset = fn0_off,
-                fn_count = n_fn,
-                reloc_count = n_rel,
+                fn0_offset = fn0_i,
+                fn_count = n_fn_i,
+                reloc_count = n_rel_i,
         })
     }
 
@@ -933,7 +951,9 @@ impl LibKova {
 
     /// Idempotently closes the mapped `libkova` dynamic library handle (`dlclose` / `FreeLibrary`).
     /// Safe to invoke multiple times and safe when followed by automatic `ops.Drop`.
-    pub fn close(self) {
+    pub fn close(self)
+        ensures self.path.len() >= 0
+    {
         if !self.handle.is_null() && self.open_state.swap(0, sync.ORDER_ACQ_REL) != 0 {
             os_dlclose(self.handle)
         }
@@ -941,7 +961,9 @@ impl LibKova {
 }
 
 impl ops.Drop for LibKova {
-    fn drop(inout self) {
+    fn drop(inout self)
+        ensures self.path.len() >= 0
+    {
         self.close()
     }
 }

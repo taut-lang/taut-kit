@@ -23,7 +23,7 @@ pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
     var out List[LoopRange] = []
     let nt = len(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         if tok.kind == STK_IDENT && (tok.text == "while" || tok.text == "for") {
             let prev_blocks = i > 0
@@ -34,7 +34,7 @@ pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
                 var pd = 0
                 var bd = 0
                 var saw_in = false
-                while k < nt && k < 1000000000 {
+                while k < nt && k < 1000000000 invariant k >= 0 && pd >= 0 && bd >= 0 {
                     let tk = toks[k].text
                     if tk == "(" {
                         if pd < 1000000 { pd += 1 }
@@ -69,7 +69,8 @@ pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
 }
 
 pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
-    if brace_idx <= 0 || brace_idx >= len(toks) {
+    let nt = len(toks)
+    if brace_idx <= 0 || brace_idx >= nt {
         return false
     }
     var p = brace_idx - 1
@@ -77,7 +78,7 @@ pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
     if toks[p].text == "]" {
         var bd = 1
         p -= 1
-        while p >= 0 && bd > 0 {
+        while p >= 0 && p < nt && bd > 0 invariant p >= -1 && p < nt && bd >= 0 {
             if toks[p].text == "]" {
                 if bd < 1000000 { bd += 1 }
             } else if toks[p].text == "[" {
@@ -93,12 +94,13 @@ pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
         }
         p -= 1
     }
-    if p < 0 || toks[p].kind != STK_IDENT || !sl_is_pascal_ident(toks[p].text) {
+    if p < 0 || p >= nt || toks[p].kind != STK_IDENT || !sl_is_pascal_ident(toks[p].text) {
         return false
     }
     // Walk past optional `pkg.Type` prefix
     var head = p
-    while head >= 2 && toks[head - 1].text == "." && toks[head - 2].kind == STK_IDENT {
+    while head >= 2 && head < nt && toks[head - 1].text == "." && toks[head - 2].kind == STK_IDENT
+        invariant head >= 0 && head < nt {
         head -= 2
     }
     if head > 0 && toks[head - 1].kind == STK_IDENT
@@ -110,12 +112,18 @@ pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
 
 // Walks backward from `idx` to find the innermost enclosing `{` at balanced `()`/`[]` depth.
 // Returns `-1` if `idx` is inside `(...)` or `[...]` (e.g. function call arguments or list literal).
-pure fn sl_find_enclosing_open_brace(toks List[StyleToken], idx Int) Int {
+pure fn sl_find_enclosing_open_brace(toks List[StyleToken], idx Int) Int
+    ensures result >= -1 && result < len(toks)
+{
+    let nt = len(toks)
+    if idx <= 0 || idx > nt {
+        return -1
+    }
     var cd = 0
     var pd = 0
     var bd = 0
     var k = idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt && cd >= 0 && pd >= 0 && bd >= 0 {
         let tk = toks[k].text
         if tk == ")" {
             if pd < 1000000 { pd += 1 }
@@ -155,12 +163,13 @@ pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx Int, var_nam
     var fn_lb = 0
     var fn_rb = nt - 1
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && fn_lb >= 0 && fn_rb >= 0 && fn_rb < nt {
         if toks[i].kind == STK_IDENT && toks[i].text == "fn" {
             var p = i + 1
             var pd = 0
             var bd = 0
-            while p < nt && p < 1000000000 {
+            while p < nt && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 && fn_lb >= 0 && fn_rb >= 0
+                && fn_rb < nt {
                 let tk = toks[p].text
                 if tk == "(" {
                     if pd < 1000000 { pd += 1 }
@@ -187,7 +196,7 @@ pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx Int, var_nam
     }
 
     var k = fn_lb
-    while k < fn_rb && k < nt && k < 1000000000 {
+    while k < fn_rb && k < nt && k < 1000000000 invariant k >= fn_lb {
         if toks[k].kind == STK_IDENT && toks[k].text == var_name {
             // `var x = quote ...`
             if k > fn_lb && toks[k - 1].kind == STK_IDENT && toks[k - 1].text.match("var" | "let")
@@ -215,14 +224,19 @@ pure fn sl_tok_is_rhs_cont_prev(tk Text) Bool {
         ">=" | "|")
 }
 
-pure fn sl_find_assign_rhs_end(toks List[StyleToken], rhs_start Int, limit_rb Int) Int {
+pure fn sl_find_assign_rhs_end(toks List[StyleToken], rhs_start Int, limit_rb Int) Int
+    ensures result >= 0 && result <= len(toks)
+{
     let nt = len(toks)
     let lim = if limit_rb < nt { limit_rb } else { nt }
+    if rhs_start < 0 || rhs_start >= lim {
+        return if rhs_start >= 0 && rhs_start <= nt { rhs_start } else { 0 }
+    }
     var pd = 0
     var bd = 0
     var cd = 0
     var r = rhs_start
-    while r < lim && r < 1000000000 {
+    while r < lim && r < 1000000000 invariant r >= rhs_start && r <= lim && pd >= 0 && bd >= 0 && cd >= 0 {
         let tok = toks[r]
         let tk = tok.text
         if pd == 0 && bd == 0 && cd == 0 && r > rhs_start {
@@ -263,11 +277,17 @@ pure fn sl_operand_matches_target(
     lhs_recv Text,
     lhs_name Text,
 ) Bool {
+    let nt = len(toks)
+    if start < 0 || end <= start || end > nt {
+        return false
+    }
     var s = start
     var e = end
     // Unwrap balanced outer `(...)`
     var guard = 0
-    while e - s >= 2 && toks[s].text == "(" && toks[e - 1].text == ")" && guard < 16 {
+    while e - s >= 2 && s >= 0 && s < nt && s < 1000000000 && e > 0 && e <= nt && e < 1000000000
+        && toks[s].text == "(" && toks[e - 1].text == ")" && guard < 16
+        invariant s >= 0 && e >= 0 && guard >= 0 {
         let mp = sl_find_matching(toks, s, "(", ")")
         if mp == e - 1 {
             s += 1
@@ -277,10 +297,13 @@ pure fn sl_operand_matches_target(
             break
         }
     }
+    if s < 0 || s >= nt || e <= s || e > nt {
+        return false
+    }
     if lhs_recv.is_empty() {
         return e - s == 1 && toks[s].kind == STK_IDENT && toks[s].text == lhs_name
     }
-    e - s == 3
+    e - s == 3 && s + 2 < nt
         && toks[s].kind == STK_IDENT && toks[s].text == lhs_recv
         && toks[s + 1].text == "."
         && toks[s + 2].kind == STK_IDENT && toks[s + 2].text == lhs_name
@@ -309,9 +332,11 @@ pure fn sl_rhs_self_concat_kind(
     var has_quote_op = false
 
     var k = rhs_start
-    while k <= rhs_end && k < 1000000000 {
+    while k <= rhs_end && k < 1000000000
+        invariant k >= rhs_start && seg_start >= rhs_start && seg_start <= rhs_end + 1 && concat_ops >= 0 && pd >= 0
+        && bd >= 0 && cd >= 0 {
         let at_end = k == rhs_end
-        let is_split = if at_end {
+        let is_split = if at_end || k >= rhs_end {
             true
         } else {
             pd == 0 && bd == 0 && cd == 0 && toks[k].text == "++"
@@ -331,6 +356,9 @@ pure fn sl_rhs_self_concat_kind(
             seg_start = k + 1
             k += 1
             continue
+        }
+        if k >= rhs_end {
+            break
         }
         let tk = toks[k].text
         if tk == "(" {
@@ -379,7 +407,7 @@ pure fn sl_check_s053(
     let nt = len(toks)
 
     var i = 1
-    while i + 1 < nt && i < 1000000000 {
+    while i + 1 < nt && i < 1000000000 invariant i >= 1 {
         if toks[i].kind != STK_PUNCT || toks[i].text != "=" {
             i += 1
             continue
@@ -393,7 +421,8 @@ pure fn sl_check_s053(
                 if inner_rb < 0 || lp.rb < inner_rb {
                     inner_rb = lp.rb
                 }
-                if sl_is_suppressed("S053", toks[lp.kw_idx].start, lp.kw_line, comment_allows, range_allows) {
+                if lp.kw_idx >= 0 && lp.kw_idx < nt
+                    && sl_is_suppressed("S053", toks[lp.kw_idx].start, lp.kw_line, comment_allows, range_allows) {
                     any_loop_suppressed = true
                 }
             }

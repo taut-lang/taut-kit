@@ -75,7 +75,10 @@ impl KbcBuilder {
             }
         }
         let st = self.push_pool(args)
-        let vid = self.try_emit(K_OP_INTRIN, K_FLAG_NONE, ret_ty, intrin_id, st, args.len(), MK_POOL_A0_A1)?
+        let vid Int = self.try_emit(K_OP_INTRIN, K_FLAG_NONE, ret_ty, intrin_id, st, args.len(), MK_POOL_A0_A1)?
+        if vid < 0 {
+            return Err(f"KBC emit failed in `{self.fn_name}`: negative vreg id {vid}")
+        }
         Ok(vid)
     }
 
@@ -94,7 +97,10 @@ impl KbcBuilder {
         Err(_) => true
     }
     {
-        let vid = self.try_emit_intrin(intrin_id, ret_ty, [a0, a1, a2])?
+        let vid Int = self.try_emit_intrin(intrin_id, ret_ty, [a0, a1, a2])?
+        if vid < 0 {
+            return Err(f"KBC emit failed in `{self.fn_name}`: negative vreg id {vid}")
+        }
         Ok(vid)
     }
 

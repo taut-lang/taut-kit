@@ -5,6 +5,7 @@
 import std.collections
 import std.core.{Display}
 import std.ffi
+import std.verify
 
 pub const CORO_MAX_HEADER_BYTES   Int = 1000000
 pub const CORO_MAX_FRAME_BYTES    Int = 1000000000
@@ -272,9 +273,9 @@ pure fn pack_partition(
                 return Err(f"coroutine `{fn_name}` 2D packing received negative mask for `{v.name}`")
             }
             // Single O(M) exact first-fit scan over offset-sorted `placed` intervals.
-            let nonneg_mask = mask
+            let nonneg_mask Int = mask
             for _, p in placed {
-                let pm = p.state_mask
+                let pm Int = p.state_mask
                 let conflict = if pm >= 0 && nonneg_mask >= 0 {
                     !coro_slots_disjoint(pm, nonneg_mask)
                 } else {
@@ -831,6 +832,8 @@ impl CoroMirFn {
     /// verified Stage 3 & Stage 4 `CoroFrameLayout` with lower-bound witness & 5-state optimality
     /// certificate. When `liveness.fallback_sequential == true` (`> 60` suspend states), falls back
     /// cleanly to conservative sequential non-overlapping slots with `OptimalityState.Unknown`.
+    @codegen.used
+    @verify.lean("proofs/lean4/TautKitMetatheory.lean#coro_clamping_valid_iff_and_savings")
     pure fn pack_frame_aligned_ordered(
         self,
         liveness LivenessResult,
@@ -942,14 +945,12 @@ impl CoroMirFn {
 
         let vals = f.vals
         for _, vid in liveness.spilled_val_ids {
-            if vid < 0 {
-                return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds")
+            let vid_i Int = vid
+            if vid_i < 0 || vid_i >= len(vals) {
+                return Err(f"coroutine `{f.name}` spilled value index {vid_i} out of bounds")
             }
-            if vid >= len(vals) {
-                return Err(f"coroutine `{f.name}` spilled value index {vid} out of bounds")
-            }
-            let v = vals[vid]
-            let mask = liveness.mask_of(vid)
+            let v = vals[vid_i]
+            let mask = liveness.mask_of(vid_i)
             if liveness.fallback_sequential {
                 if mask != CORO_FALLBACK_STATE_MASK {
                     return Err(f"coroutine `{f.name}` spilled value `{v.name}` has invalid fallback mask={mask}")
@@ -975,9 +976,9 @@ impl CoroMirFn {
                 any_self_ref = true
             }
             if v.is_gc_ptr {
-                ptr_vals.push((vid, v, mask))
+                ptr_vals.push((vid_i, v, mask))
             } else {
-                nonptr_vals.push((vid, v, mask))
+                nonptr_vals.push((vid_i, v, mask))
             }
         }
 
@@ -1137,14 +1138,8 @@ impl CoroMirFn {
                 st += 1
             }
 
-            if lb_overflow
-                || safe_hdr < 0
-                || safe_hdr > CORO_MAX_HEADER_BYTES
-                || max_ptr_sum < 0
-                || max_ptr_sum > 400000000
-                || max_np_sum < 0
-                || max_np_sum > 400000000
-                || max_tot_sum < 0
+            if lb_overflow || safe_hdr < 0 || safe_hdr > CORO_MAX_HEADER_BYTES || max_ptr_sum < 0
+                || max_ptr_sum > 400000000 || max_np_sum < 0 || max_np_sum > 400000000 || max_tot_sum < 0
                 || max_tot_sum > 800000000
             {
                 cert = FrameOptimalityCert.unknown(

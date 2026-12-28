@@ -77,8 +77,7 @@ pub record EffectAnalysis {
 }
 
 impl EffectAnalysis {
-    /// Returns the inferred suspension effect for `fn_id`, failing safe to `MaySuspend` if out of bounds.
-    pub pure fn effect_of(self, fn_id Int) SuspendEffect {
+    pure fn effect_of_core(self, fn_id Int) SuspendEffect {
         if fn_id < 0 || fn_id >= len(self.effects) {
             return SuspendEffect.MaySuspend
         }
@@ -92,13 +91,21 @@ impl EffectAnalysis {
         }
     }
 
+    /// Returns the inferred suspension effect for `fn_id`, failing safe to `MaySuspend` if out of bounds.
+    pub pure fn effect_of(self, fn_id Int) SuspendEffect {
+        self.effect_of_core(fn_id)
+    }
+
+    pure fn needs_frame_core(self, fn_id Int) Bool {
+        if fn_id < 0 || fn_id >= len(self.effects) {
+            return true
+        }
+        self.effects[fn_id] == 2
+    }
+
     /// Returns `true` iff `fn_id` may suspend (or is out-of-bounds/unknown) and requires a state frame.
     pub pure fn needs_frame(self, fn_id Int) Bool {
-        if fn_id >= 0 && fn_id < len(self.effects) {
-            self.effects[fn_id] == 2
-        } else {
-            true
-        }
+        self.needs_frame_core(fn_id)
     }
 
     pub pure fn plain_count(self) Int

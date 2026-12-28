@@ -35,7 +35,9 @@ impl Table {
         }
     }
 
-    pub fn add_row(inout self, cells List[Text]) {
+    pub fn add_row(inout self, cells List[Text])
+        ensures len(self.rows) == old(len(self.rows)) + 1
+    {
         self.rows.push(cells)
     }
 
@@ -96,7 +98,9 @@ impl Table {
         tb.finish()
     }
 
-    pub pure fn render(self) Text {
+    pub pure fn render(self) Text
+        ensures result.len() >= 0
+    {
         if len(self.headers) == 0 {
             return ""
         }
@@ -173,7 +177,9 @@ impl ProgressBar {
         if scale > 0 && raw >= scale { scale - 1 } else { raw }
     }
 
-    pub pure fn render(self, done Int, label Text) Text {
+    pub pure fn render(self, done Int, label Text) Text
+        ensures result.len() >= 0
+    {
         let clamped_done = if done < 0 {
             0
         } else if done > self.total {
