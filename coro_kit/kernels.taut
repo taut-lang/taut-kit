@@ -18,8 +18,10 @@ pub pure fn coro_is_pow2_align(align Int) Bool
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_align_up_divisible` (pinned in `verify/pins.txt`).
 /// Note: explicit deterministic equality keeps `@verify.unique_result` in pure congruence closure across all Z3 versions,
 /// alongside the LIA bounds/divisibility postconditions relied on by callers (`@allow(redundant_clause)`).
+@codegen.used
 @verify.checkfree
 @verify.unique_result
+@verify.lean("proofs/lean4/TautKitMetatheory.lean#coro_align_up_divisible")
 @allow(redundant_clause)
 pub pure fn coro_align_up(
     off Int where 0 <= self && self <= 1000000000,
@@ -28,7 +30,8 @@ pub pure fn coro_align_up(
     requires off >= 0 && off <= 1000000000 && align >= 1 && align <= 64
     requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 // lint:allow(S011)
     ensures result >= off && result < off + align && (result % align) == 0
-    && result == (if (off % align) == 0 { off } else { off + (align - (off % align)) })
+    && ((off % align) != 0 || result == off)
+    && ((off % align) == 0 || result == off + (align - (off % align)))
 {
     if align == 1 {
         off
@@ -92,7 +95,8 @@ pub pure fn coro_nonptr_offset(ptrdata_bytes Int, rel_off Int) Int
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_disjoint_mask_symm` (pinned in `verify/pins.txt`).
 @verify.checkfree
 pub pure fn coro_slots_disjoint(mask_a Int, mask_b Int) Bool
-    requires mask_a >= 0 && mask_b >= 0
+    requires mask_a >= 0
+    requires mask_b >= 0
     ensures result == ((mask_a & mask_b) == 0)
 {
     (mask_a & mask_b) == 0
@@ -281,8 +285,10 @@ pub pure fn coro_2d_pair_safe(
 /// Partitioned `ptrdata`-prefix clique lower bound:
 ///   `L_part = alignUp(alignUp(alignUp(header_bytes, 8) + ptr_live_bytes, 8) + nonptr_live_bytes, frame_align)`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_partitioned_frame_ge_clique` (pinned in `verify/pins.txt`).
+@codegen.used
 @verify.checkfree
 @verify.unique_result
+@verify.lean("proofs/lean4/TautKitMetatheory.lean#coro_partitioned_frame_ge_clique")
 pub pure fn coro_partitioned_lower_bound(
     header_bytes Int where 0 <= self && self <= 1000000,
     ptr_live_bytes Int where 0 <= self && self <= 400000000,
@@ -304,8 +310,10 @@ pub pure fn coro_partitioned_lower_bound(
 /// Unpartitioned (relaxed) single-state clique lower bound:
 ///   `L_rel = alignUp(alignUp(header_bytes, 8) + total_live_bytes, frame_align)`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_frame_ge_max_state_clique` (pinned in `verify/pins.txt`).
+@codegen.used
 @verify.checkfree
 @verify.unique_result
+@verify.lean("proofs/lean4/TautKitMetatheory.lean#coro_frame_ge_max_state_clique")
 pub pure fn coro_relaxed_lower_bound(
     header_bytes Int where 0 <= self && self <= 1000000,
     total_live_bytes Int where 0 <= self && self <= 800000000,
@@ -325,4 +333,57 @@ pub pure fn coro_clamping_valid(lower_bound Int, total_bytes Int, naive_bytes In
     ensures result == (lower_bound >= 0 && lower_bound <= total_bytes && total_bytes <= naive_bytes)
 {
     lower_bound >= 0 && lower_bound <= total_bytes && total_bytes <= naive_bytes
+}
+
+/// Checks whether a suspend state ID fits within the 60-bit mask capacity (`0 <= state_id < 60`);
+/// states `>= 60` trigger fail-closed sequential fallback without bitmask truncation.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_state_bit_capacity_60`.
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_state_id_in_bitmask_limit(state_id Int) Bool
+    ensures result == (state_id >= 0 && state_id < 60)
+{
+    state_id >= 0 && state_id < 60
+}
+
+/// Unclipped cost-witness verdict kernel (`0 = OptimalWithinZero`, `1 = ProvenImprovement`,
+/// `2 = BoundedGap`, `3 = Unknown`, `4 = Contradiction`): NEVER clips `l_raw > u_actual`!
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#coro_cost_verdict_no_clipping`.
+@verify.checkfree
+@verify.unique_result
+pub pure fn coro_cost_verdict_tag(
+    l_raw Int,
+    u_actual Int,
+    naive Int,
+    is_fallback Bool,
+    is_exact_opt Bool,
+) Int
+    requires l_raw >= -1 && l_raw <= 1000000000
+    requires u_actual >= 0 && u_actual <= 1000000000
+    requires naive >= 0 && naive <= 1000000000
+    ensures result == (
+    if l_raw >= 0 && l_raw > u_actual {
+        4
+    } else if is_fallback || l_raw < 0 {
+        3
+    } else if l_raw == u_actual && is_exact_opt {
+        0
+    } else if u_actual < naive {
+        1
+    } else {
+        2
+    }
+)
+{
+    if l_raw >= 0 && l_raw > u_actual {
+        4
+    } else if is_fallback || l_raw < 0 {
+        3
+    } else if l_raw == u_actual && is_exact_opt {
+        0
+    } else if u_actual < naive {
+        1
+    } else {
+        2
+    }
 }

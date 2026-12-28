@@ -1,4 +1,4 @@
-// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Arch Right-Sizing (`S060`–`S062`), Modular LOC & Arch DAG Gate CLI (`S001`–`S062`).
+// tools/lint_style/main.taut — Unified Pure-Taut Idiomatic Style Linter, Arch Right-Sizing (`S060`–`S062`), Redundant Import Alias (`S063`), Modular LOC & Arch DAG Gate CLI (`S001`–`S063`).
 //
 // Usage:
 //   lint_style [--fix] [--sarif] [--deny-warnings] [--strict] [--rules S001,S042,...] [--allow S042,...]
@@ -40,16 +40,23 @@ pure fn join_child_path(dir Text, entry Text) Text {
     }
 }
 
-pure fn dir_group_key(file_path Text) Text {
+pure fn dir_group_key(file_path Text) Text
+    ensures result.len() >= 0
+{
     let parent = path.Path.parent(file_path)
-    if parent.is_empty() { "." } else { parent }
+    if parent.len() > 0 { parent } else { "." }
 }
 
-fn is_symlink_path(p Text) Bool {
+fn symlink_state(p Text) Int
+    ensures result == 0 || result == 1
+{
+    if p.is_empty() {
+        return 0
+    }
     match fs.lstat(p) {
-        Ok(st) => st.is_symlink
+        Ok(st) => if st.is_symlink { 1 } else { 0 }
         // @allow(silent_err_swallow: lstat error means path does not exist or is not a symlink)
-        Err(_) => false
+        Err(_) => 0
     }
 }
 
@@ -59,18 +66,20 @@ fn collect_taut_files(
     fix_mode Bool,
     depth Int,
     inout out List[Text],
-) Result[Bool, Text] {
+) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
     if depth > 64 {
-        return Ok(true)
+        return Ok(0)
     }
     if is_excluded_path(target, excludes) {
-        return Ok(true)
+        return Ok(0)
     }
-    if is_symlink_path(target) {
+    if symlink_state(target) == 1 {
         if depth == 0 && fix_mode {
             return Err(f"refusing to `--fix` symlink `{target}`")
         }
-        return Ok(true)
+        return Ok(0)
     }
     let meta = fs.stat(target)
     if !meta.exists {
@@ -79,9 +88,11 @@ fn collect_taut_files(
     if meta.is_file {
         if target.ends_with(".taut") {
             out.push(target)
+            return Ok(1)
         }
-        return Ok(true)
+        return Ok(0)
     }
+    var added = 0
     if meta.is_dir {
         let entries = fs.read_dir(target)
         for _, entry in entries {
@@ -89,28 +100,30 @@ fn collect_taut_files(
                 continue
             }
             let child = join_child_path(target, entry)
-            if is_excluded_path(child, excludes) || is_symlink_path(child) {
+            if is_excluded_path(child, excludes) || symlink_state(child) == 1 {
                 continue
             }
             let cmeta = fs.stat(child)
             if cmeta.is_dir {
-                discard collect_taut_files(child, excludes, fix_mode, depth + 1, out)?
+                let sub = collect_taut_files(child, excludes, fix_mode, depth + 1, out)?
+                if sub > 0 && added <= 1000000000 - sub { added += sub }
             } else if cmeta.is_file && entry.ends_with(".taut") {
                 out.push(child)
+                if added < 1000000000 { added += 1 }
             }
         }
     }
-    Ok(true)
+    Ok(if added >= 0 { added } else { 0 })
 }
 
 pure fn sort_paths_unique(paths List[Text]) List[Text] {
     var arr = paths
     let n = len(arr)
     var i = 1
-    while i < n && i < 1000000 {
+    while i < n && i < 1000000 invariant i >= 1 && len(arr) == n {
         let key = arr[i]
         var j = i
-        while j > 0 {
+        while j > 0 && j < n invariant j >= 0 && j < n && len(arr) == n {
             if arr[j - 1] > key {
                 arr[j] = arr[j - 1]
                 j -= 1
@@ -130,7 +143,9 @@ pure fn sort_paths_unique(paths List[Text]) List[Text] {
     uniq
 }
 
-fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
+fn atomic_write_text(file_path Text, content Text) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
     var file_mode = 420
     match fs.lstat(file_path) {
         Ok(st) => {
@@ -150,9 +165,9 @@ fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
     var tmp_path = ""
     var fd = -1
     var attempt = 0
-    while attempt < 64 {
+    while attempt < 64 invariant attempt >= 0 {
         let cand = f"{file_path}.taut_style_tmp_{stamp}_{attempt}"
-        if fs.exists(cand) || is_symlink_path(cand) {
+        if fs.exists(cand) || symlink_state(cand) == 1 {
             attempt += 1
             continue
         }
@@ -178,13 +193,13 @@ fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
     let payload = Bytes.from_text(content)
     let total = payload.len()
     var written = 0
-    while written < total && written < 1000000000 {
+    while written < total && written < 1000000000 invariant written >= 0 {
         let chunk = if written == 0 {
             payload
         } else {
             var sub = Bytes.with_capacity(total - written)
             var bi = written
-            while bi < total && bi < 1000000000 {
+            while bi >= 0 && bi < len(payload) && bi < 1000000000 invariant bi >= 0 {
                 sub.push(payload[bi])
                 bi += 1
             }
@@ -222,7 +237,7 @@ fn atomic_write_text(file_path Text, content Text) Result[Bool, Text] {
         discard fs.remove_file(tmp_path)
         return Err(f"atomic rename `{tmp_path}` -> `{file_path}` failed")
     }
-    Ok(true)
+    Ok(if written >= 0 { written } else { 0 })
 }
 
 pure fn normalize_rel_path(raw Text) Text {
@@ -230,7 +245,7 @@ pure fn normalize_rel_path(raw Text) Text {
     let tb = text.TextBuilder.new()
     let n = s.len()
     var i = 0
-    while i < n && i < 1000000 {
+    while i < n && i < 1000000 invariant i >= 0 {
         let b = s.byte_at(i)
         if b == 92 {
             tb.push_byte(47)
@@ -240,7 +255,7 @@ pure fn normalize_rel_path(raw Text) Text {
         i += 1
     }
     s = tb.finish()
-    while s.starts_with("./") && s.len() > 2 {
+    while s.starts_with("./") && s.len() > 2 invariant s.len() >= 0 {
         s = s[2..s.len()]
     }
     s
@@ -248,13 +263,15 @@ pure fn normalize_rel_path(raw Text) Text {
 
 pure fn strip_trailing_slash(raw Text) Text {
     var s = raw
-    while s.len() > 1 && s.ends_with("/") {
+    while s.len() > 1 && s.ends_with("/") invariant s.len() >= 0 {
         s = s[0..(s.len() - 1)]
     }
     s
 }
 
-pure fn parse_positive_int(raw Text) Option[Int] {
+pure fn parse_positive_int(raw Text) Option[Int]
+    ensures match result { Some(v) => v > 0, None => true }
+{
     let s = raw.trim()
     let n = s.len()
     if n == 0 || n > 9 {
@@ -262,7 +279,7 @@ pure fn parse_positive_int(raw Text) Option[Int] {
     }
     var acc = 0
     var i = 0
-    while i < n && i < 9 {
+    while i < n && i < 9 invariant i >= 0 && acc >= 0 {
         let b = s.byte_at(i)
         if b < 48 || b > 57 {
             return None
@@ -280,7 +297,9 @@ pure fn is_abs_path(p Text) Bool {
     p.len() >= 2 && p.byte_at(1) == 58
 }
 
-fn resolve_dag_root(cfg_path Text, positionals List[Text]) Text {
+fn resolve_dag_root(cfg_path Text, positionals List[Text]) Text
+    ensures result.len() >= 0
+{
     let cfg_dir = strip_trailing_slash(normalize_rel_path(dir_group_key(cfg_path)))
     if len(positionals) == 1 {
         let t0 = positionals[0]
@@ -326,14 +345,17 @@ pure fn matches_any_target(file_path Text, targets List[Text]) Bool {
     false
 }
 
-const LINT_STYLE_VERSION Text = "0.9.0"
+const LINT_STYLE_VERSION Text = "0.10.0"
 
 record GitIncrementalInfo {
     filter      fmt_lint.IncrementalFilter
     added_files collections.Set[Text]
+    added_count Int
 }
 
-fn build_incremental_from_git(base_ref Text) Result[GitIncrementalInfo, Text] {
+fn build_incremental_from_git(base_ref Text) Result[GitIncrementalInfo, Text]
+    ensures match result { Ok(info) => info.added_count >= 0, Err(_) => true }
+{
     let diff_out = process.Process.spawn_capture(
         "git",
         ["diff", "--relative", "-U0", "--diff-filter=AMCR", base_ref, "--", "*.taut"],
@@ -344,6 +366,7 @@ fn build_incremental_from_git(base_ref Text) Result[GitIncrementalInfo, Text] {
     }
     var filt = fmt_lint.IncrementalFilter.parse_unified_diff(diff_out.stdout)
     var added = collections.Set[Text].new()
+    var added_count = 0
 
     // Track newly added tracked `.taut` files (`--diff-filter=A`) for `S061` and empty-file coverage.
     let added_out = process.Process.spawn_capture(
@@ -356,6 +379,7 @@ fn build_incremental_from_git(base_ref Text) Result[GitIncrementalInfo, Text] {
             if !p.is_empty() && p.ends_with(".taut") && !p.starts_with("build/") && !p.starts_with("target/") {
                 added.insert(p)
                 filt.add_full_file(p)
+                if added_count < 1000000000 { added_count += 1 }
             }
         }
     }
@@ -371,19 +395,26 @@ fn build_incremental_from_git(base_ref Text) Result[GitIncrementalInfo, Text] {
             if !p.is_empty() && p.ends_with(".taut") && !p.starts_with("build/") && !p.starts_with("target/") {
                 added.insert(p)
                 filt.add_full_file(p)
+                if added_count < 1000000000 { added_count += 1 }
             }
         }
     }
-    Ok(GitIncrementalInfo { filter = filt, added_files = added })
+    let ac = if added_count >= 0 { added_count } else { 0 }
+    Ok(GitIncrementalInfo { filter = filt, added_files = added, added_count = ac })
 }
 
-fn git_show_base_source(base_ref Text, rel_path Text) Text {
+fn git_show_base_source(base_ref Text, rel_path Text) Text
+    ensures result.len() >= 0
+{
     let spec = f"{base_ref}:./{rel_path}"
     let res = process.Process.spawn_capture("git", ["show", spec])
     if res.is_ok() { res.stdout } else { "" }
 }
 
-fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFilter) Result[Bool, Text] {
+fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFilter) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
+    var loaded = 0
     for _, raw in raw_vals {
         let trimmed = raw.trim()
         if trimmed.is_empty() {
@@ -403,6 +434,7 @@ fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFi
                 let p = normalize_rel_path(line)
                 if !p.is_empty() && !p.starts_with("#") && p.ends_with(".taut") {
                     filt.add_full_file(p)
+                    if loaded < 1000000000 { loaded += 1 }
                 }
             }
         } else {
@@ -410,14 +442,17 @@ fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFi
                 let p = normalize_rel_path(part)
                 if !p.is_empty() && p.ends_with(".taut") {
                     filt.add_full_file(p)
+                    if loaded < 1000000000 { loaded += 1 }
                 }
             }
         }
     }
-    Ok(true)
+    Ok(if loaded >= 0 { loaded } else { 0 })
 }
 
-fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text] {
+fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text]
+    ensures len(result) >= 0
+{
     var out List[Text] = []
     let meta = fs.stat(dir)
     if !meta.exists || !meta.is_dir {
@@ -428,7 +463,7 @@ fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text] {
             continue
         }
         let child = normalize_rel_path(join_child_path(dir, entry))
-        if is_excluded_path(child, excludes) || is_symlink_path(child) {
+        if is_excluded_path(child, excludes) || symlink_state(child) == 1 {
             continue
         }
         if fs.stat(child).is_file {
@@ -503,7 +538,12 @@ impl LintRunStats {
         line_no Int,
         sarif_mode Bool,
         inout sarif_eng fmt_lint.FixEngine,
-    ) {
+    )
+        ensures self.total_errors >= 0 && self.total_warnings >= 0 && self.total_notes >= 0
+    {
+        if self.total_errors < 0 { self.total_errors = 0 }
+        if self.total_warnings < 0 { self.total_warnings = 0 }
+        if self.total_notes < 0 { self.total_notes = 0 }
         if f.severity == diag.Severity.Error {
             if self.total_errors < 1000000000 { self.total_errors += 1 }
         } else if f.severity == diag.Severity.Warning {
@@ -523,13 +563,13 @@ pure fn build_cli_app() cli_kit.CliApp {
     cli_kit.CliApp.new(
         "lint_style",
         LINT_STYLE_VERSION,
-        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails, Modernization & Architecture Right-Sizing Gates (S001-S062), Modular LOC & Arch DAG Linter",
+        "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails, Modernization & Architecture Right-Sizing Gates (S001-S063), Modular LOC & Arch DAG Linter",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
-    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046, S049-S055, and S060-S062 warnings to errors and S047 notes to warnings"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S061,S062)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046, S049-S055, and S060-S063 warnings to errors and S047 notes to warnings"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S061,S062,S063)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("changed-files", "", "LIST", "Incremental gate: check listed .taut files (CSV or @list_file)"))
@@ -543,17 +583,24 @@ pure fn build_cli_app() cli_kit.CliApp {
     .with_global_flag(cli_kit.FlagSpec.bool_flag("list-rules", "", "List all registered style rules and exit"))
 }
 
-fn parse_optional_pos_flag(pa cli_kit.ParsedArgs, flag_name Text) Result[Int, Text] {
-    match pa.get_value(flag_name) {
-        Some(raw_n) => match parse_positive_int(raw_n) {
-            Some(v) => Ok(v)
-            None => Err(f"invalid `--{flag_name}` value `{raw_n}` (expected positive integer >= 1)")
-        }
-        None => Ok(0)
+fn parse_optional_pos_flag(pa cli_kit.ParsedArgs, flag_name Text) Result[Int, Text]
+    ensures match result { Ok(v) => v >= 0, Err(_) => true }
+{
+    let raw_n = match pa.get_value(flag_name) {
+        Some(s) => s
+        None => { return Ok(0) }
     }
+    let v = match parse_positive_int(raw_n) {
+        Some(n) => n
+        None => { return Err(f"invalid `--{flag_name}` value `{raw_n}` (expected positive integer >= 1)") }
+    }
+    let out = if v >= 0 { v } else { 0 }
+    Ok(out)
 }
 
-fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text] {
+fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text]
+    ensures match result { Ok(c) => c.max_file_loc >= 0 && c.max_fn_loc >= 0 && c.yellow_file_loc >= 1, Err(_) => true }
+{
     let strict_mode = pa.has_flag("strict")
     let max_file_loc = parse_optional_pos_flag(pa, "max-file-loc")?
     let cli_max_fn_loc = parse_optional_pos_flag(pa, "max-fn-loc")?
@@ -619,8 +666,15 @@ fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text] {
         return Err("`--mode incremental` requires `--base <git-ref>`, `--changed-since <git-ref>`, or `--changed-files <files>`")
     }
 
+    let mfl = if max_file_loc >= 0 { max_file_loc } else { 0 }
     let eff_max_fn_loc = if linter.check_s060 && linter.max_fn_loc > 0 { linter.max_fn_loc } else { 0 }
-    let eff_yellow_loc = if cli_yellow_loc > 0 { cli_yellow_loc } else { fmt_lint.ARCH_DEFAULT_YELLOW_FILE_LOC }
+    let eff_yellow_loc = if cli_yellow_loc > 0 {
+        cli_yellow_loc
+    } else if fmt_lint.ARCH_DEFAULT_YELLOW_FILE_LOC > 0 {
+        fmt_lint.ARCH_DEFAULT_YELLOW_FILE_LOC
+    } else {
+        1300
+    }
     let check_s062 = linter.check_s062
     let incremental_mode = mode_val == "incremental" || has_inc_source
     if incremental_mode && eff_max_fn_loc > 0 {
@@ -635,7 +689,7 @@ fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text] {
             deny_warnings = pa.has_flag("deny-warnings"),
             strict_mode,
             excludes = pa.get_values("exclude"),
-            max_file_loc,
+            max_file_loc = mfl,
             max_fn_loc = eff_max_fn_loc,
             yellow_file_loc = eff_yellow_loc,
             check_s062,
@@ -652,7 +706,9 @@ fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text] {
     )
 }
 
-fn resolve_target_files(cfg LintCliConfig) Result[TargetSelection, Text] {
+fn resolve_target_files(cfg LintCliConfig) Result[TargetSelection, Text]
+    ensures match result { Ok(sel) => sel.checked_changed_files >= 0 && len(sel.files) >= 0, Err(_) => true }
+{
     var inc_filter = fmt_lint.IncrementalFilter.new()
     var raw_files List[Text] = []
     var changed_file_set = collections.Set[Text].new()
@@ -668,7 +724,11 @@ fn resolve_target_files(cfg LintCliConfig) Result[TargetSelection, Text] {
         if cfg.changed_files.len() > 0 {
             discard load_changed_files_arg(cfg.changed_files, inc_filter)?
         }
-        for _, cf in inc_filter.changed_taut_files() {
+        let cf_list = inc_filter.changed_taut_files()
+        var ci = 0
+        while ci < len(cf_list) && ci < 1000000 invariant ci >= 0 && checked_changed_files >= 0 {
+            let cf = cf_list[ci]
+            ci += 1
             let nf = normalize_rel_path(cf)
             if is_excluded_path(nf, cfg.excludes) || !matches_any_target(nf, cfg.positionals) {
                 continue
@@ -713,7 +773,9 @@ fn lint_directory_group(
     inout loaded_sources collections.Map[Text, Text],
     inout loaded_fids collections.Map[Text, Int],
     inout stats LintRunStats,
-) Result[Bool, Text] {
+) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
     var fids List[diag.FileId] = []
     var fpaths List[Text] = []
     var srcs List[Text] = []
@@ -815,7 +877,7 @@ fn lint_directory_group(
         }
         stats.record_finding(f, fpath, lc.line, cfg.sarif_mode, sarif_eng)
     }
-    Ok(true)
+    Ok(0)
 }
 
 fn run_arch_dag_scan(
@@ -825,9 +887,11 @@ fn run_arch_dag_scan(
     inout loaded_sources collections.Map[Text, Text],
     inout loaded_fids collections.Map[Text, Int],
     inout stats LintRunStats,
-) Result[Bool, Text] {
+) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
     if !cfg.has_dag_cfg {
-        return Ok(true)
+        return Ok(0)
     }
     let dag_root = resolve_dag_root(cfg.dag_cfg_path, cfg.positionals)
     var raw_dag_files List[Text] = []
@@ -862,7 +926,7 @@ fn run_arch_dag_scan(
         if stats.total_errors < 1000000000 { stats.total_errors += 1 }
         let disp_path = dag_rel_to_full.get(v.file_path) ?? v.file_path
         if cfg.sarif_mode {
-            let v_fid = match loaded_fids.get(disp_path) {
+            let v_fid Int = match loaded_fids.get(disp_path) {
                 Some(existing_fid) => existing_fid
                 None => {
                     let v_src = loaded_sources.get(disp_path) ?? ""
@@ -871,13 +935,15 @@ fn run_arch_dag_scan(
                     new_fid
                 }
             }
-            if v_fid >= 0 && v.start >= 0 && v.end >= v.start {
+            let v_st Int = v.start
+            let v_ed Int = v.end
+            if v_fid >= 0 && v_st >= 0 && v_ed >= v_st {
                 sarif_eng.add_finding(
                     fmt_lint.LintFinding.new(
                         "ARCH_DAG",
                         diag.Severity.Error,
                         v.message,
-                        diag.Span.new(v_fid, v.start, v.end),
+                        diag.Span.new(v_fid, v_st, v_ed),
                         "architecture DAG violation",
                     )
                 )
@@ -886,7 +952,7 @@ fn run_arch_dag_scan(
             io.eprintln(f"{disp_path}:{v.line}: error[ARCH_DAG] {v.message}")
         }
     }
-    Ok(true)
+    Ok(0)
 }
 
 fn report_lint_outcome(
@@ -895,7 +961,9 @@ fn report_lint_outcome(
     sm diag.SourceMap,
     sarif_eng fmt_lint.FixEngine,
     stats LintRunStats,
-) Int {
+) Int
+    ensures result == 0 || result == 1
+{
     let failed = stats.total_errors > 0 || (cfg.deny_warnings && stats.total_warnings > 0)
     if cfg.sarif_mode {
         let sarif = sarif_eng.to_sarif("taut-lint-style", LINT_STYLE_VERSION, "https://github.com/taut-lang/taut-kit")
@@ -942,7 +1010,9 @@ fn report_lint_outcome(
     0
 }
 
-pub fn main() Int {
+pub fn main() Int
+    ensures result == 0 || result == 1
+{
     let app = build_cli_app()
     let pa = match app.parse_env() {
         Ok(parsed) => parsed

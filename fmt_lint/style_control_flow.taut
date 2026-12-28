@@ -64,14 +64,20 @@ pure fn sl_parse_variant_pat_exact(toks List[StyleToken], start Int, end Int) Pa
     fail
 }
 
-pure fn sl_find_arm2_pat_start(toks List[StyleToken], body1_start Int, arrow2 Int) Int {
+pure fn sl_find_arm2_pat_start(toks List[StyleToken], body1_start Int, arrow2 Int) Int
+    ensures result >= -1 && result < len(toks)
+{
+    let nt = len(toks)
+    if arrow2 <= 0 || arrow2 > nt {
+        return -1
+    }
     // Try candidate pattern lengths (1..=6 tokens) ending right before `arrow2`.
     // Largest valid match wins (e.g., `Option.Some(v)` is 6 tokens, `.Some(v)` is 5, `Some(v)` is 4,
     // `Option.None` is 3, `.None` is 2, `None` is 1).
     var cand_len = 6
-    while cand_len >= 1 {
+    while cand_len >= 1 invariant cand_len >= 0 && cand_len <= 6 {
         let pstart = arrow2 - cand_len
-        if pstart > body1_start {
+        if pstart > body1_start && pstart > 0 && pstart < nt {
             let res = sl_parse_variant_pat_exact(toks, pstart, arrow2)
             if res.matched {
                 let prev = toks[pstart - 1]
@@ -114,7 +120,7 @@ pure fn sl_body_is_simple_default_expr(toks List[StyleToken], start Int, end Int
     var pd = 0
     var bd = 0
     var k = start
-    while k < end && k < 1000000000 {
+    while k < end && k < 1000000000 invariant k >= start && pd >= 0 && bd >= 0 {
         let tk = toks[k].text
         if tk == "(" {
             if pd < 1000000 { pd += 1 }
@@ -177,7 +183,7 @@ pure fn sl_has_top_level_coalesce(toks List[StyleToken], start Int, end Int) Boo
     var bd = 0
     var cd = 0
     var k = start
-    while k < end && k < 1000000000 {
+    while k < end && k < 1000000000 invariant k >= start && pd >= 0 && bd >= 0 && cd >= 0 {
         let tk = toks[k].text
         if tk == "(" {
             if pd < 1000000 { pd += 1 }
@@ -208,7 +214,7 @@ pure fn sl_has_top_level_low_prec_for_coalesce(toks List[StyleToken], start Int,
     var bd = 0
     var cd = 0
     var k = start
-    while k < end && k < 1000000000 {
+    while k < end && k < 1000000000 invariant k >= start && pd >= 0 && bd >= 0 && cd >= 0 {
         let tk = toks[k].text
         if tk == "(" {
             if pd < 1000000 { pd += 1 }
@@ -232,14 +238,14 @@ pure fn sl_has_top_level_low_prec_for_coalesce(toks List[StyleToken], start Int,
 
 pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx Int, close_idx Int) Bool {
     let nt = toks.len()
-    if match_idx > 0 {
+    if match_idx > 0 && match_idx <= nt {
         let prev = toks[match_idx - 1].text
         if prev.match("+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" | "!=" | "<" | "<=" | ">" |
             ">=" | "&&" | "||" | "++" | "!" | "~" | "??") {
             return true
         }
     }
-    if close_idx + 1 < nt {
+    if close_idx >= 0 && close_idx + 1 < nt {
         let nxt_tok = toks[close_idx + 1]
         let next = nxt_tok.text
         let same_line = nxt_tok.line == toks[close_idx].line
@@ -293,7 +299,7 @@ pure fn sl_s010_collect_type_ctx(toks List[StyleToken]) S010TypeContext {
     var option_fns = collections.Set[Text].new()
     let nt = toks.len()
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         // 1. Function return types: `fn <name>[...](...) Result[...]` / `Option[...]`
         if tok.kind == STK_IDENT && tok.text == "fn" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
@@ -348,13 +354,16 @@ pure fn sl_s010_collect_type_ctx(toks List[StyleToken]) S010TypeContext {
     S010TypeContext { result_vars, option_vars, result_fns, option_fns }
 }
 
-pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int {
-    if dot_idx <= 0 || dot_idx >= toks.len() {
+pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int
+    ensures result >= -1 && result < len(toks)
+{
+    let nt = len(toks)
+    if dot_idx <= 0 || dot_idx >= nt {
         return -1
     }
     var p = dot_idx - 1
     var steps = 0
-    while p >= 0 && steps < 1000000 {
+    while p >= 0 && p < nt && steps < 1000000 invariant p >= -1 && p < nt && steps >= 0 {
         steps += 1
         let tk = toks[p].text
         if tk == ")" {
@@ -414,7 +423,11 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int {
                 continue
             }
             if p >= 1 && toks[p - 1].text == "." {
-                return p - 1
+                let r = p - 1
+                if r >= 0 && r < nt {
+                    return r
+                }
+                return -1
             }
             return p
         }
@@ -437,7 +450,8 @@ pure fn sl_s010_recv_is_result(
     dot_idx Int,
     ctx S010TypeContext,
 ) Bool {
-    if recv_start < 0 || dot_idx <= recv_start || dot_idx > toks.len() {
+    let nt = toks.len()
+    if recv_start < 0 || dot_idx <= recv_start || dot_idx > nt {
         return true
     }
     let last = dot_idx - 1
@@ -450,7 +464,7 @@ pure fn sl_s010_recv_is_result(
         return ctx.result_vars.contains(nm) && !ctx.option_vars.contains(nm)
     }
     // Field receiver: `obj.res.unwrap_or(...)`
-    if toks[last].kind == STK_IDENT && last >= recv_start + 2 && toks[last - 1].text == "." {
+    if toks[last].kind == STK_IDENT && last >= 2 && last >= recv_start + 2 && toks[last - 1].text == "." {
         let fname = toks[last].text
         if ctx.result_vars.contains(fname) && !ctx.option_vars.contains(fname) {
             return true
@@ -471,15 +485,18 @@ pure fn sl_s010_recv_is_result(
             }
             cidx = lb - 1
         }
+        if cidx < 0 || cidx >= nt {
+            return false
+        }
         // `.as?(T)` always returns `Option[T]`
-        if toks[cidx].text == "?" && cidx >= recv_start + 2 && toks[cidx - 1].text == "as"
+        if toks[cidx].text == "?" && cidx >= 2 && cidx >= recv_start + 2 && toks[cidx - 1].text == "as"
             && toks[cidx - 2].text == "." {
             return false
         }
         if toks[cidx].kind == STK_IDENT {
             let callee = toks[cidx].text
-            let is_method = cidx > recv_start && toks[cidx - 1].text == "."
-            let qual = if is_method && cidx >= recv_start + 2 && toks[cidx - 2].kind == STK_IDENT {
+            let is_method = cidx >= 1 && cidx > recv_start && toks[cidx - 1].text == "."
+            let qual = if is_method && cidx >= 2 && cidx >= recv_start + 2 && toks[cidx - 2].kind == STK_IDENT {
                 toks[cidx - 2].text
             } else {
                 ""
@@ -520,11 +537,11 @@ pure fn sl_check_s010_unwrap_or(
     let slen = src.len()
     let ctx = sl_s010_collect_type_ctx(toks)
     var i = 1
-    while i + 2 < nt && i < 1000000000 {
+    while i + 2 < nt && i < 1000000000 invariant i >= 1 {
         if toks[i].text == "." && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "unwrap_or"
             && toks[i + 2].text == "(" && toks[i].line == toks[i + 1].line {
             let rp = sl_find_matching(toks, i + 2, "(", ")")
-            if rp > i + 3 && rp < nt {
+            if rp >= 0 && rp > i + 3 && rp < nt {
                 let arg_start = i + 3
                 let arg_end = rp
                 // Require strictly 1 argument (zero depth-0 commas).
@@ -533,7 +550,7 @@ pure fn sl_check_s010_unwrap_or(
                 var bd = 0
                 var cd = 0
                 var k = arg_start
-                while k < arg_end && k < 1000000000 {
+                while k < arg_end && k < 1000000000 invariant k >= arg_start && pd >= 0 && bd >= 0 && cd >= 0 {
                     let tk = toks[k].text
                     if tk == "(" {
                         if pd < 1000000 { pd += 1 }
@@ -617,7 +634,7 @@ pure fn sl_check_s010_s012(
     let nt = len(toks)
     let slen = src.len()
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         if toks[i].kind == STK_IDENT && toks[i].text == "match" && (i == 0 || toks[i - 1].text != ".") {
             // Find opening `{` of match body
             var p = i + 1
@@ -625,7 +642,7 @@ pure fn sl_check_s010_s012(
             var bd = 0
             var lb = -1
             var scrut_ok = true
-            while p < nt && p < 1000000000 {
+            while p < nt && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 && lb >= -1 && lb < nt {
                 let tk = toks[p].text
                 if tk == "(" {
                     if pd < 1000000 { pd += 1 }
@@ -656,7 +673,7 @@ pure fn sl_check_s010_s012(
                 p += 1
             }
 
-            if scrut_ok && lb > i + 1 && lb < nt && toks[i + 1].line == toks[lb - 1].line {
+            if scrut_ok && lb >= 2 && lb > i + 1 && lb < nt && toks[i + 1].line == toks[lb - 1].line {
                 let rb = sl_find_matching(toks, lb, "{", "}")
                 if rb > lb + 1 && rb < nt {
                     // Collect top-level `=>` positions inside `{ ... }`
@@ -665,7 +682,7 @@ pure fn sl_check_s010_s012(
                     var d_brack = 0
                     var d_brace = 0
                     var k = lb + 1
-                    while k < rb && k < 1000000000 {
+                    while k < rb && k < 1000000000 invariant k >= 0 && d_paren >= 0 && d_brack >= 0 && d_brace >= 0 {
                         let tk = toks[k].text
                         if tk == "(" {
                             if d_paren < 1000000 { d_paren += 1 }
@@ -686,115 +703,118 @@ pure fn sl_check_s010_s012(
                     }
 
                     if len(arrows) == 2 {
-                        let a1 = arrows[0]
-                        let a2 = arrows[1]
-                        let p1 = sl_parse_variant_pat_exact(toks, lb + 1, a1)
-                        if p1.matched {
-                            let pat2_start = sl_find_arm2_pat_start(toks, a1 + 1, a2)
-                            if pat2_start > a1 + 1 {
-                                let p2 = sl_parse_variant_pat_exact(toks, pat2_start, a2)
-                                if p2.matched {
-                                    let b1_start = a1 + 1
-                                    let b1_end = if toks[pat2_start - 1].text == "," { pat2_start - 1 } else { pat2_start }
-                                    let b2_start = a2 + 1
-                                    let b2_end = if rb - 1 >= b2_start
-                                        && toks[rb - 1].text == "," { rb - 1 } else { rb }
-                                    let scrut_s = toks[i + 1].start
-                                    let scrut_e = toks[lb - 1].end
-                                    let st = toks[i].start
-                                    let ed = toks[rb].end
+                        let a1 Int = arrows[0]
+                        let a2 Int = arrows[1]
+                        if a1 > lb && a1 < rb && a2 > a1 && a2 < rb {
+                            let p1 = sl_parse_variant_pat_exact(toks, lb + 1, a1)
+                            if p1.matched {
+                                let pat2_start = sl_find_arm2_pat_start(toks, a1 + 1, a2)
+                                if pat2_start > a1 + 1 && pat2_start < a2 {
+                                    let p2 = sl_parse_variant_pat_exact(toks, pat2_start, a2)
+                                    if p2.matched {
+                                        let b1_start = a1 + 1
+                                        let b1_end = if toks[pat2_start - 1].text == "," { pat2_start - 1 } else { pat2_start }
+                                        let b2_start = a2 + 1
+                                        let b2_end = if rb - 1 >= b2_start
+                                            && toks[rb - 1].text == "," { rb - 1 } else { rb }
+                                        let scrut_s = toks[i + 1].start
+                                        let scrut_e = toks[lb - 1].end
+                                        let st = toks[i].start
+                                        let ed = toks[rb].end
 
-                                    if fid >= 0 && st >= 0 && ed >= st && scrut_s >= 0 && scrut_e >= scrut_s
-                                        && scrut_e <= slen {
-                                        let scrut_src = src[scrut_s..scrut_e].trim()
+                                        if fid >= 0 && st >= 0 && ed >= st && scrut_s >= 0 && scrut_e >= scrut_s
+                                            && scrut_e <= slen {
+                                            let scrut_src = src[scrut_s..scrut_e].trim()
 
-                                        // S010: `Some(v) => v` + `None => <simple_default>`
-                                        if check_s010
-                                            && ((p1.kind == PAT_SOME && p2.kind == PAT_NONE) || (p1.kind == PAT_NONE && p2.kind == PAT_SOME)) {
-                                            let some_bind = if p1.kind == PAT_SOME { p1.binding } else { p2.binding }
-                                            let some_ok = if p1.kind == PAT_SOME {
-                                                sl_body_is_single_ident(toks, b1_start, b1_end, some_bind, false)
-                                            } else {
-                                                sl_body_is_single_ident(toks, b2_start, b2_end, some_bind, false)
+                                            // S010: `Some(v) => v` + `None => <simple_default>`
+                                            if check_s010
+                                                && ((p1.kind == PAT_SOME && p2.kind == PAT_NONE) || (p1.kind == PAT_NONE && p2.kind == PAT_SOME)) {
+                                                let some_bind = if p1.kind == PAT_SOME { p1.binding } else { p2.binding }
+                                                let some_ok = if p1.kind == PAT_SOME {
+                                                    sl_body_is_single_ident(toks, b1_start, b1_end, some_bind, false)
+                                                } else {
+                                                    sl_body_is_single_ident(toks, b2_start, b2_end, some_bind, false)
+                                                }
+                                                let ns = if p1.kind == PAT_NONE { b1_start } else { b2_start }
+                                                let ne = if p1.kind == PAT_NONE { b1_end } else { b2_end }
+                                                if some_ok && ns >= 0 && ne > ns && ne <= nt
+                                                    && sl_body_is_simple_default_expr(toks, ns, ne) {
+                                                    let ds = toks[ns].start
+                                                    let de = toks[ne - 1].end
+                                                    if ds >= 0 && de >= ds && de <= slen
+                                                        && !sl_is_suppressed(
+                                                        "S010",
+                                                        st,
+                                                        toks[i].line,
+                                                        comment_allows,
+                                                        range_allows
+                                                    ) {
+                                                        let def_src = src[ds..de].trim()
+                                                        let lhs_src = if sl_has_top_level_coalesce(toks, i + 1, lb) {
+                                                            f"({scrut_src})"
+                                                        } else {
+                                                            scrut_src
+                                                        }
+                                                        let rhs_src = if sl_has_top_level_coalesce(toks, ns, ne) {
+                                                            f"({def_src})"
+                                                        } else {
+                                                            def_src
+                                                        }
+                                                        let raw_repl = f"{lhs_src} ?? {rhs_src}"
+                                                        let repl = if sl_match_needs_coalesce_parens(toks, i, rb) {
+                                                            f"({raw_repl})"
+                                                        } else {
+                                                            raw_repl
+                                                        }
+                                                        let base_finding = LintFinding.new(
+                                                            "S010",
+                                                            diag.Severity.Warning,
+                                                            f"prefer null-coalescing `{repl}` over verbose `match` on `Option`",
+                                                            diag.Span.new(fid, st, ed),
+                                                            f"replace with `{repl}`",
+                                                        )
+                                                        if sl_span_in_pairs(st, ed, comment_spans) {
+                                                            findings.push(base_finding)
+                                                        } else {
+                                                            findings.push(base_finding.with_fix(TextEdit.new(st, ed, repl)))
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            let ns = if p1.kind == PAT_NONE { b1_start } else { b2_start }
-                                            let ne = if p1.kind == PAT_NONE { b1_end } else { b2_end }
-                                            if some_ok && sl_body_is_simple_default_expr(toks, ns, ne) {
-                                                let ds = toks[ns].start
-                                                let de = toks[ne - 1].end
-                                                if ds >= 0 && de >= ds && de <= slen
+
+                                            // S012: `Ok(v) => v` + `Err(e) => return Err(e)`
+                                            if check_s012
+                                                && ((p1.kind == PAT_OK && p2.kind == PAT_ERR) || (p1.kind == PAT_ERR && p2.kind == PAT_OK)) {
+                                                let ok_bind = if p1.kind == PAT_OK { p1.binding } else { p2.binding }
+                                                let err_bind = if p1.kind == PAT_ERR { p1.binding } else { p2.binding }
+                                                let ok_ok = if p1.kind == PAT_OK {
+                                                    sl_body_is_single_ident(toks, b1_start, b1_end, ok_bind, true)
+                                                } else {
+                                                    sl_body_is_single_ident(toks, b2_start, b2_end, ok_bind, true)
+                                                }
+                                                let err_ok = if p1.kind == PAT_ERR {
+                                                    sl_body_is_return_err(toks, b1_start, b1_end, err_bind)
+                                                } else {
+                                                    sl_body_is_return_err(toks, b2_start, b2_end, err_bind)
+                                                }
+                                                if ok_ok && err_ok
                                                     && !sl_is_suppressed(
-                                                    "S010",
+                                                    "S012",
                                                     st,
                                                     toks[i].line,
                                                     comment_allows,
                                                     range_allows
                                                 ) {
-                                                    let def_src = src[ds..de].trim()
-                                                    let lhs_src = if sl_has_top_level_coalesce(toks, i + 1, lb) {
-                                                        f"({scrut_src})"
-                                                    } else {
-                                                        scrut_src
-                                                    }
-                                                    let rhs_src = if sl_has_top_level_coalesce(toks, ns, ne) {
-                                                        f"({def_src})"
-                                                    } else {
-                                                        def_src
-                                                    }
-                                                    let raw_repl = f"{lhs_src} ?? {rhs_src}"
-                                                    let repl = if sl_match_needs_coalesce_parens(toks, i, rb) {
-                                                        f"({raw_repl})"
-                                                    } else {
-                                                        raw_repl
-                                                    }
-                                                    let base_finding = LintFinding.new(
-                                                        "S010",
-                                                        diag.Severity.Warning,
-                                                        f"prefer null-coalescing `{repl}` over verbose `match` on `Option`",
-                                                        diag.Span.new(fid, st, ed),
-                                                        f"replace with `{repl}`",
+                                                    findings.push(
+                                                        LintFinding.new(
+                                                            "S012",
+                                                            diag.Severity.Warning,
+                                                            f"prefer `{scrut_src}?` over verbose `match` error propagation",
+                                                            diag.Span.new(fid, st, ed),
+                                                            f"use `{scrut_src}?`",
+                                                        )
                                                     )
-                                                    if sl_span_in_pairs(st, ed, comment_spans) {
-                                                        findings.push(base_finding)
-                                                    } else {
-                                                        findings.push(base_finding.with_fix(TextEdit.new(st, ed, repl)))
-                                                    }
                                                 }
-                                            }
-                                        }
-
-                                        // S012: `Ok(v) => v` + `Err(e) => return Err(e)`
-                                        if check_s012
-                                            && ((p1.kind == PAT_OK && p2.kind == PAT_ERR) || (p1.kind == PAT_ERR && p2.kind == PAT_OK)) {
-                                            let ok_bind = if p1.kind == PAT_OK { p1.binding } else { p2.binding }
-                                            let err_bind = if p1.kind == PAT_ERR { p1.binding } else { p2.binding }
-                                            let ok_ok = if p1.kind == PAT_OK {
-                                                sl_body_is_single_ident(toks, b1_start, b1_end, ok_bind, true)
-                                            } else {
-                                                sl_body_is_single_ident(toks, b2_start, b2_end, ok_bind, true)
-                                            }
-                                            let err_ok = if p1.kind == PAT_ERR {
-                                                sl_body_is_return_err(toks, b1_start, b1_end, err_bind)
-                                            } else {
-                                                sl_body_is_return_err(toks, b2_start, b2_end, err_bind)
-                                            }
-                                            if ok_ok && err_ok
-                                                && !sl_is_suppressed(
-                                                "S012",
-                                                st,
-                                                toks[i].line,
-                                                comment_allows,
-                                                range_allows
-                                            ) {
-                                                findings.push(
-                                                    LintFinding.new(
-                                                        "S012",
-                                                        diag.Severity.Warning,
-                                                        f"prefer `{scrut_src}?` over verbose `match` error propagation",
-                                                        diag.Span.new(fid, st, ed),
-                                                        f"use `{scrut_src}?`",
-                                                    )
-                                                )
                                             }
                                         }
                                     }
@@ -812,7 +832,9 @@ pure fn sl_check_s010_s012(
     }
 }
 
-pure fn sl_parse_simple_recv(toks List[StyleToken], pos Int) Int {
+pure fn sl_parse_simple_recv(toks List[StyleToken], pos Int) Int
+    ensures result >= -1 && result <= len(toks)
+{
     let nt = len(toks)
     if pos < 0 || pos >= nt || toks[pos].kind != STK_IDENT {
         return -1
@@ -825,13 +847,16 @@ pure fn sl_parse_simple_recv(toks List[StyleToken], pos Int) Int {
         return -1
     }
     var p = pos + 1
-    while p + 1 < nt && p < 1000000000 && toks[p].text == "." && toks[p + 1].kind == STK_IDENT {
+    while p + 1 < nt && p < 1000000000 && toks[p].text == "." && toks[p + 1].kind == STK_IDENT
+        invariant p >= pos && p <= nt {
         p += 2
     }
     p
 }
 
-pure fn sl_parse_match_pat_rhs(toks List[StyleToken], pos Int) Int {
+pure fn sl_parse_match_pat_rhs(toks List[StyleToken], pos Int) Int
+    ensures result >= -1 && result <= len(toks)
+{
     let nt = len(toks)
     if pos < 0 || pos >= nt {
         return -1
@@ -851,7 +876,8 @@ pure fn sl_parse_match_pat_rhs(toks List[StyleToken], pos Int) Int {
     } else if tok.kind == STK_IDENT && tok.text.len() > 0 {
         var p = pos
         var last_ident = tok.text
-        while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT {
+        while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT
+            invariant p >= pos && p < nt {
             p += 2
             last_ident = toks[p].text
         }
@@ -859,7 +885,7 @@ pure fn sl_parse_match_pat_rhs(toks List[StyleToken], pos Int) Int {
             end = p + 1
         }
     }
-    if end <= pos {
+    if end <= pos || end > nt {
         return -1
     }
     if end < nt {
@@ -878,7 +904,7 @@ pure fn sl_collect_contract_spans(toks List[StyleToken]) List[SpanPair] {
     var spans List[SpanPair] = []
     let nt = len(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         let prev_blocks = i > 0 && toks[i - 1].text.match("." | "let" | "var" | "fn")
         if tok.kind == STK_IDENT && !prev_blocks && tok.text.match("requires" | "ensures" | "invariant" | "where") {
@@ -888,7 +914,7 @@ pure fn sl_collect_contract_spans(toks List[StyleToken]) List[SpanPair] {
             var pd = 0
             var bd = 0
             var saw_branch_kw = false
-            while p < nt && p < 1000000000 {
+            while p < nt && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 {
                 let tk = toks[p].text
                 if pd == 0 && bd == 0 {
                     if tk == ";" || tk == "}" {
@@ -952,7 +978,7 @@ pure fn sl_check_s011(
     let nt = len(toks)
     let contract_spans = sl_collect_contract_spans(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let prev_blocks = i > 0 && toks[i - 1].text.match(
             "&&" | "." | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "++"
         )
@@ -964,7 +990,8 @@ pure fn sl_check_s011(
                     let recv_txt = sl_slice_tokens_text(src, toks, i, r1_end)
                     var pats List[Text] = [sl_slice_tokens_text(src, toks, r1_end + 1, p1_end)]
                     var cur_end = p1_end
-                    while cur_end < nt && cur_end < 1000000000 && toks[cur_end].text == "||" {
+                    while cur_end < nt && cur_end < 1000000000 && toks[cur_end].text == "||"
+                        invariant cur_end >= 0 && cur_end <= nt {
                         let rk_start = cur_end + 1
                         let rk_end = sl_parse_simple_recv(toks, rk_start)
                         if rk_end <= rk_start || rk_end + 1 >= nt || toks[rk_end].text != "==" {

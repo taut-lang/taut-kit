@@ -1,0 +1,58 @@
+// tests/proof_coverage_gate_test.taut — FTDD Positive & Negative Controls for `verifykit` Proof-Coverage Gate Kernels.
+
+import verifykit
+
+@test
+fn test_proof_cov_counts_valid_and_full() {
+    assert verifykit.verifykit_proof_cov_counts_valid(54, 54, 0, 0)
+    assert verifykit.verifykit_proof_cov_counts_valid(694, 674, 3, 17)
+    // Negative control: sum mismatch fails closed
+    assert !verifykit.verifykit_proof_cov_counts_valid(54, 53, 0, 0)
+    assert !verifykit.verifykit_proof_cov_counts_valid(10, 5, 6, 0)
+
+    assert verifykit.verifykit_proof_cov_full(361, 361, 0, 0)
+    assert verifykit.verifykit_proof_cov_full(116, 112, 4, 0)
+    // Negative controls: empty target or non-zero needs_proof rejected
+    assert !verifykit.verifykit_proof_cov_full(0, 0, 0, 0)
+    assert !verifykit.verifykit_proof_cov_full(361, 360, 0, 1)
+}
+
+@test
+fn test_proof_cov_safe_100pct_and_ffi_budget() {
+    assert verifykit.verifykit_proof_cov_safe_100pct(198, 196, 0, 2, 2)
+    assert verifykit.verifykit_proof_cov_safe_100pct(694, 674, 3, 17, 17)
+    // Negative controls: non-FFI uncovered fn or all-FFI empty safe denominator rejected
+    assert !verifykit.verifykit_proof_cov_safe_100pct(198, 195, 0, 3, 2)
+    assert !verifykit.verifykit_proof_cov_safe_100pct(2, 0, 0, 2, 2)
+
+    assert verifykit.verifykit_proof_cov_ffi_within_budget(0, 0)
+    assert verifykit.verifykit_proof_cov_ffi_within_budget(2, 2)
+    assert verifykit.verifykit_proof_cov_ffi_within_budget(17, 17)
+    assert !verifykit.verifykit_proof_cov_ffi_within_budget(1, 0)
+    assert !verifykit.verifykit_proof_cov_ffi_within_budget(18, 17)
+}
+
+@test
+fn test_proof_cov_vacuous_pct_monotone_and_package_ok() {
+    assert verifykit.verifykit_proof_cov_vacuous_clean(0)
+    assert !verifykit.verifykit_proof_cov_vacuous_clean(1)
+
+    assert verifykit.verifykit_proof_cov_pct_x10(0, 100) == 0
+    assert verifykit.verifykit_proof_cov_pct_x10(196, 196) == 1000
+    assert verifykit.verifykit_proof_cov_pct_x10(196, 198) == 989
+    assert verifykit.verifykit_proof_cov_pct_x10(677, 694) == 975
+
+    assert verifykit.verifykit_proof_cov_monotone(1176, 305, 1490, 19)
+    assert verifykit.verifykit_proof_cov_monotone(1490, 19, 1490, 19)
+    // Negative controls: proved drop or needs increase fails closed
+    assert !verifykit.verifykit_proof_cov_monotone(1490, 19, 1489, 19)
+    assert !verifykit.verifykit_proof_cov_monotone(1490, 19, 1490, 20)
+
+    assert verifykit.verifykit_proof_cov_package_ok(361, 361, 0, 0, 0, 0, 0)
+    assert verifykit.verifykit_proof_cov_package_ok(198, 196, 0, 2, 2, 2, 0)
+    assert verifykit.verifykit_proof_cov_package_ok(694, 674, 3, 17, 17, 17, 0)
+    // Negative controls: any single violated invariant fails closed
+    assert !verifykit.verifykit_proof_cov_package_ok(361, 360, 0, 1, 0, 0, 0)
+    assert !verifykit.verifykit_proof_cov_package_ok(199, 196, 0, 3, 3, 2, 0)
+    assert !verifykit.verifykit_proof_cov_package_ok(361, 361, 0, 0, 0, 0, 1)
+}

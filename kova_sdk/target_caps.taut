@@ -10,6 +10,7 @@
 //      vs source `FLAG_CONTRACT` vs value property `FiniteOnly` vs explicit `ErrorBound`.
 
 import std.ffi
+import std.verify
 
 // Exact 128-bit Kova ISA feature bits (`feat_lo`, `0..=34`) matching `kova/target/pack.taut` verbatim.
 // lint_style:allow(S047)
@@ -151,8 +152,18 @@ impl LoweringPath {
         self == LoweringPath.Native
     }
 
+    pure fn from_plan_code_core(code Int) LoweringPath {
+        if code == 0 {
+            LoweringPath.Native
+        } else if code == 1 {
+            LoweringPath.LegalizeKir
+        } else {
+            LoweringPath.RejectUnsupported
+        }
+    }
+
     pub pure fn from_plan_code(code Int) LoweringPath {
-        LoweringPath.from_int(code) ?? LoweringPath.RejectUnsupported
+        LoweringPath.from_plan_code_core(code)
     }
 }
 
@@ -251,43 +262,77 @@ impl TargetFeatureFlags {
         TargetFeatureFlags { feat_lo, feat_hi }
     }
 
-    pub pure fn has(self, mask Int) Bool {
-        mask != 0 && (self.feat_lo & mask) == mask
+    pure fn has_core(self, mask Int) Bool {
+        if mask == 0 { return false }
+        (self.feat_lo & mask) == mask
     }
 
-    pub pure fn has_any(self, mask Int) Bool {
+    pub pure fn has(self, mask Int) Bool {
+        self.has_core(mask)
+    }
+
+    pure fn has_any_core(self, mask Int) Bool {
+        if mask == 0 { return false }
         (self.feat_lo & mask) != 0
     }
 
-    pub pure fn has_hi(self, mask Int) Bool {
-        mask != 0 && (self.feat_hi & mask) == mask
+    pub pure fn has_any(self, mask Int) Bool {
+        self.has_any_core(mask)
     }
 
-    pub pure fn with_feat(self, mask Int) TargetFeatureFlags {
+    pure fn has_hi_core(self, mask Int) Bool {
+        if mask == 0 { return false }
+        (self.feat_hi & mask) == mask
+    }
+
+    pub pure fn has_hi(self, mask Int) Bool {
+        self.has_hi_core(mask)
+    }
+
+    pure fn with_feat_core(self, mask Int) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = self.feat_lo | mask, feat_hi = self.feat_hi }
     }
 
-    pub pure fn without_feat(self, mask Int) TargetFeatureFlags {
+    pub pure fn with_feat(self, mask Int) TargetFeatureFlags {
+        self.with_feat_core(mask)
+    }
+
+    pure fn without_feat_core(self, mask Int) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = self.feat_lo & (~mask), feat_hi = self.feat_hi }
     }
 
-    pub pure fn merge(self, other TargetFeatureFlags) TargetFeatureFlags {
+    pub pure fn without_feat(self, mask Int) TargetFeatureFlags {
+        self.without_feat_core(mask)
+    }
+
+    pure fn merge_core(self, other TargetFeatureFlags) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = self.feat_lo | other.feat_lo, feat_hi = self.feat_hi | other.feat_hi }
     }
 
-    pub pure fn intersect(self, other TargetFeatureFlags) TargetFeatureFlags {
+    pub pure fn merge(self, other TargetFeatureFlags) TargetFeatureFlags {
+        self.merge_core(other)
+    }
+
+    pure fn intersect_core(self, other TargetFeatureFlags) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = self.feat_lo & other.feat_lo, feat_hi = self.feat_hi & other.feat_hi }
     }
 
+    pub pure fn intersect(self, other TargetFeatureFlags) TargetFeatureFlags {
+        self.intersect_core(other)
+    }
+
     // Explicit DEF-296 independent x86-64 bitmanip accessors
-    pub pure fn has_popcnt(self) Bool { (self.feat_lo & FEAT_POPCNT) != 0 }
-    pub pure fn has_bmi1(self) Bool { (self.feat_lo & FEAT_BMI1) != 0 }
-    pub pure fn has_lzcnt(self) Bool { (self.feat_lo & FEAT_LZCNT) != 0 }
-    pub pure fn has_fma(self) Bool { (self.feat_lo & FEAT_FMA) != 0 }
-    pub pure fn has_simd128(self) Bool { (self.feat_lo & FEAT_SIMD128) != 0 }
-    pub pure fn has_avx2(self) Bool { (self.feat_lo & FEAT_AVX2) != 0 }
-    pub pure fn has_sse42(self) Bool { (self.feat_lo & FEAT_SSE42) != 0 }
-    pub pure fn has_zbb(self) Bool { (self.feat_lo & FEAT_ZBB) != 0 }
+    pure fn has_bit_lo_core(self, bit Int) Bool {
+        if self.feat_lo == 0 { false } else { (self.feat_lo & bit) != 0 }
+    }
+    pub pure fn has_popcnt(self) Bool { self.has_bit_lo_core(FEAT_POPCNT) }
+    pub pure fn has_bmi1(self) Bool { self.has_bit_lo_core(FEAT_BMI1) }
+    pub pure fn has_lzcnt(self) Bool { self.has_bit_lo_core(FEAT_LZCNT) }
+    pub pure fn has_fma(self) Bool { self.has_bit_lo_core(FEAT_FMA) }
+    pub pure fn has_simd128(self) Bool { self.has_bit_lo_core(FEAT_SIMD128) }
+    pub pure fn has_avx2(self) Bool { self.has_bit_lo_core(FEAT_AVX2) }
+    pub pure fn has_sse42(self) Bool { self.has_bit_lo_core(FEAT_SSE42) }
+    pub pure fn has_zbb(self) Bool { self.has_bit_lo_core(FEAT_ZBB) }
 }
 
 /// Microarchitectural latency & code-size cost estimate for a lowered intrinsic (Axis 3 of `TargetCaps`).
@@ -443,14 +488,18 @@ impl TargetOptCaps {
         target_caps_fma_contract_allowed(self.has_scalar_fma, inst_flags)
     }
 
-    pub pure fn can_contract_v128_fma(self, inst_flags Int) Bool {
-        if inst_flags < 0 || inst_flags > 65535 {
+    pure fn can_contract_v128_fma_core(self, inst_flags Int) Bool {
+        if inst_flags < 0 || inst_flags > 65535 || self.simd_bytes < 16 {
             return false
         }
-        target_caps_fma_contract_allowed(self.simd_bytes >= 16 && self.has_v128_fma, inst_flags)
+        target_caps_fma_contract_allowed(self.has_v128_fma, inst_flags)
     }
 
-    pub pure fn has_feature(self, feat CapFeatureKind) Bool {
+    pub pure fn can_contract_v128_fma(self, inst_flags Int) Bool {
+        self.can_contract_v128_fma_core(inst_flags)
+    }
+
+    pure fn has_feature_core(self, feat CapFeatureKind) Bool {
         match feat {
             .Vec128 => self.simd_bytes >= 16
             .Vec128F32 => self.simd_bytes >= 16 && self.has_v128_f32x4
@@ -474,6 +523,10 @@ impl TargetOptCaps {
             .HwSha256 => self.has_hw_sha256
             .HwClmul => self.has_hw_clmul
         }
+    }
+
+    pub pure fn has_feature(self, feat CapFeatureKind) Bool {
+        self.has_feature_core(feat)
     }
 }
 
@@ -533,7 +586,7 @@ pub record TargetCaps {
     pub fpr_count                 Int
     pub is_in_order               Bool
     pub has_sse42_x64             Bool
-}
+} where ptr_bytes >= 4 && ptr_bytes <= 8 && vec_width_bytes >= 0
 
 pure fn caps_tier_for_width(vec_width_bytes Int) TargetCapTier {
     if vec_width_bytes >= 32 {
@@ -553,7 +606,9 @@ pure fn base_target_caps(
     features TargetFeatureFlags,
     gpr_count Int,
     fpr_count Int,
-) TargetCaps {
+) TargetCaps
+    requires ptr_bytes >= 4 && ptr_bytes <= 8
+{
     TargetCaps {
         arch_id,
         ptr_bytes,
@@ -615,6 +670,8 @@ pure fn build_a64_target_caps(features TargetFeatureFlags) TargetCaps {
     let base = base_target_caps(KOVA_ARCH_AARCH64, 8, 4, 31, features, 26, 30)
     TargetCaps {
         ..base,
+        arch_id = KOVA_ARCH_AARCH64,
+        ptr_bytes = 8,
         tier = caps_tier_for_width(vw),
         has_v128 = v128,
         vec_width_bytes = vw,
@@ -667,6 +724,8 @@ pure fn build_x64_target_caps(features TargetFeatureFlags) TargetCaps {
     let base = base_target_caps(KOVA_ARCH_X86_64, 8, 1, 31, features, 12, 14)
     TargetCaps {
         ..base,
+        arch_id = KOVA_ARCH_X86_64,
+        ptr_bytes = 8,
         tier = caps_tier_for_width(vw),
         has_v128 = v128,
         vec_width_bytes = vw,
@@ -710,6 +769,8 @@ pure fn build_x86_32_target_caps(features TargetFeatureFlags) TargetCaps {
     let base = base_target_caps(KOVA_ARCH_X86_32, 4, 1, 15, features, 4, 6)
     TargetCaps {
         ..base,
+        arch_id = KOVA_ARCH_X86_32,
+        ptr_bytes = 4,
         tier = caps_tier_for_width(vw),
         has_v128 = v128,
         vec_width_bytes = vw,
@@ -736,9 +797,10 @@ pure fn build_x86_32_target_caps(features TargetFeatureFlags) TargetCaps {
 pure fn build_rv_target_caps(arch_id Int, features TargetFeatureFlags) TargetCaps {
     let is64 = arch_id == KOVA_ARCH_RISCV64
     let zbb = features.has_zbb()
+    let pb = if is64 { 8 } else { 4 }
     let base = base_target_caps(
         arch_id,
-        if is64 { 8 } else { 4 },
+        pb,
         if is64 && features.has(FEAT_RVC) { 2 } else { 4 },
         if is64 { 31 } else { 15 },
         features,
@@ -747,6 +809,9 @@ pure fn build_rv_target_caps(arch_id Int, features TargetFeatureFlags) TargetCap
     )
     TargetCaps {
         ..base,
+        arch_id = arch_id,
+        ptr_bytes = pb,
+        vec_width_bytes = 0,
         has_hw_f32 = true,
         has_hw_f64 = is64,
         has_hw_fcmp = true,
@@ -779,6 +844,9 @@ pure fn build_scalar_mcu_target_caps(arch_id Int, features TargetFeatureFlags) T
     let base = base_target_caps(arch_id, 4, min_b, 15, features, if is_arm32 { 10 } else { 11 }, 0)
     TargetCaps {
         ..base,
+        arch_id = arch_id,
+        ptr_bytes = 4,
+        vec_width_bytes = 0,
         has_hw_f32 = is_xt,
         has_hw_clz = is_arm32,
         has_hw_ctz = is_arm32,
@@ -797,6 +865,8 @@ pure fn build_wasm32_target_caps(features TargetFeatureFlags) TargetCaps {
     let base = base_target_caps(KOVA_ARCH_WASM32, 4, 1, 31, features, 16, 16)
     TargetCaps {
         ..base,
+        arch_id = KOVA_ARCH_WASM32,
+        ptr_bytes = 4,
         tier = caps_tier_for_width(vw),
         has_v128 = enable_simd128,
         vec_width_bytes = vw,
@@ -904,371 +974,5 @@ pure fn target_caps_estimate_cost(is_in_order Bool, path LoweringPath, iid Int, 
             CostEstimate.new(lat, lat * 4, is_in_order)
         }
         .RejectUnsupported => CostEstimate.unsupported(is_in_order)
-    }
-}
-
-impl TargetCaps {
-    /// Builds canonical `TargetCaps` from a Kova architecture ID (`1..=8`) and explicit `TargetFeatureFlags`.
-    pub pure fn for_arch_features(arch_id Int, features TargetFeatureFlags) TargetCaps {
-        match TargetCapArch.from_int(arch_id) {
-            Some(.AArch64) => build_a64_target_caps(features)
-            Some(.X86_64) => build_x64_target_caps(features)
-            Some(.X86_32) => build_x86_32_target_caps(features)
-            Some(.Riscv64) | Some(.Riscv32) => build_rv_target_caps(arch_id, features)
-            Some(.Wasm32) => build_wasm32_target_caps(features)
-            Some(.Arm32) | Some(.Xtensa) | None => build_scalar_mcu_target_caps(arch_id, features)
-        }
-    }
-
-    pub pure fn aarch64() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_FMA | FEAT_SIMD128
-            | FEAT_LSE | FEAT_CRC32 | FEAT_AES | FEAT_CLMUL | FEAT_SHA256 | FEAT_DOTPROD
-        )
-        build_a64_target_caps(f)
-    }
-
-    /// Default Kova `x86_64-sysv` / `x86_64-macos` / `x86_64-win64` capability profile.
-    pub pure fn x86_64() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128 | FEAT_SSE42
-            | FEAT_BMI1 | FEAT_POPCNT | FEAT_LZCNT | FEAT_CRC32 | FEAT_AES | FEAT_CLMUL
-        )
-        build_x64_target_caps(f)
-    }
-
-    /// Strict x86-64-v1 baseline (SSE2 only — no SSE4.2, POPCNT, BMI1, LZCNT, AVX2, or FMA).
-    pub pure fn x86_64_v1() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128
-        )
-        build_x64_target_caps(f)
-    }
-
-    /// Strict x86-64-v2 psABI (SSE4.2 + POPCNT + CRC32 — WITHOUT BMI1, LZCNT, AVX2, or FMA; `DEF-296`).
-    pub pure fn x86_64_v2() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128 | FEAT_SSE42
-            | FEAT_POPCNT | FEAT_CRC32
-        )
-        build_x64_target_caps(f)
-    }
-
-    /// Strict x86-64-v3 psABI (SSE4.2 + POPCNT + BMI1 + BMI2 + LZCNT + AVX2 + FMA + CRC32).
-    pub pure fn x86_64_v3() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128 | FEAT_SSE42
-            | FEAT_POPCNT | FEAT_BMI1 | FEAT_BMI2 | FEAT_LZCNT | FEAT_AVX2 | FEAT_FMA | FEAT_CRC32
-        )
-        build_x64_target_caps(f)
-    }
-
-    pub pure fn x86_32() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128
-        )
-        build_x86_32_target_caps(f)
-    }
-
-    pub pure fn riscv64() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_BARRIER | FEAT_RVC | FEAT_IN_ORDER)
-        build_rv_target_caps(KOVA_ARCH_RISCV64, f)
-    }
-
-    /// RISC-V 64GC + Zbb (`cpop`/`clz`/`ctz`/`rev8`/`rol`/`ror`/`min`/`max`).
-    pub pure fn riscv64_zbb() TargetCaps {
-        TargetCaps.riscv64().with_feature(FEAT_ZBB)
-    }
-
-    pub pure fn riscv32() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(FEAT_BARRIER | FEAT_IN_ORDER)
-        build_rv_target_caps(KOVA_ARCH_RISCV32, f)
-    }
-
-    pub pure fn arm32() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_BARRIER | FEAT_IN_ORDER)
-        build_scalar_mcu_target_caps(KOVA_ARCH_ARM32, f)
-    }
-
-    pub pure fn xtensa() TargetCaps {
-        let f = TargetFeatureFlags.from_lo(FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_BARRIER | FEAT_IN_ORDER)
-        build_scalar_mcu_target_caps(KOVA_ARCH_XTENSA, f)
-    }
-
-    pub pure fn wasm32(enable_simd128 Bool) TargetCaps {
-        let lo = if enable_simd128 {
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_REM | FEAT_SIMD128
-        } else {
-            FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_REM
-        }
-        build_wasm32_target_caps(TargetFeatureFlags.from_lo(lo))
-    }
-
-    /// Canonical OOP factory from `kova_sdk.TargetArch` (`Arm64`/`X86_64`/`Riscv64`/`Wasm32`/`Riscv32`/`Arm32`).
-    pub pure fn for_target(arch TargetArch) TargetCaps {
-        match arch {
-            .Arm64 => TargetCaps.aarch64()
-            .X86_64 => TargetCaps.x86_64()
-            .Riscv64 => TargetCaps.riscv64()
-            .Wasm32 => TargetCaps.wasm32(true)
-            .Riscv32 => TargetCaps.riscv32()
-            .Arm32 => TargetCaps.arm32()
-        }
-    }
-
-    /// Canonical OOP factory from `kova_sdk.KbcTarget` (including `Xtensa`).
-    pub pure fn for_kbc_target(t KbcTarget) TargetCaps {
-        TargetCaps.for_cap_arch(TargetCapArch.from_kbc_target(t))
-    }
-
-    /// Canonical OOP factory from `TargetCapArch` (all 8 Kova targets).
-    pub pure fn for_cap_arch(arch TargetCapArch) TargetCaps {
-        match arch {
-            .AArch64 => TargetCaps.aarch64()
-            .Riscv32 => TargetCaps.riscv32()
-            .Xtensa => TargetCaps.xtensa()
-            .X86_64 => TargetCaps.x86_64()
-            .Riscv64 => TargetCaps.riscv64()
-            .Arm32 => TargetCaps.arm32()
-            .X86_32 => TargetCaps.x86_32()
-            .Wasm32 => TargetCaps.wasm32(true)
-        }
-    }
-
-    /// Returns a new `TargetCaps` with ISA feature mask `feat_mask` enabled and all derived flags synced.
-    pub pure fn with_feature(self, feat_mask Int) TargetCaps {
-        TargetCaps.for_arch_features(self.arch_id, self.features.with_feat(feat_mask))
-    }
-
-    /// Returns a new `TargetCaps` with ISA feature mask `feat_mask` cleared and all derived flags synced.
-    pub pure fn without_feature(self, feat_mask Int) TargetCaps {
-        TargetCaps.for_arch_features(self.arch_id, self.features.without_feat(feat_mask))
-    }
-
-    /// Checks whether all bits in `feat_mask` (`FEAT_*`) are enabled on this target.
-    pub pure fn has_feature(self, feat_mask Int) Bool {
-        self.features.has(feat_mask)
-    }
-
-    /// Checks whether a high-level optimizer capability (`CapFeatureKind`) is available.
-    pub pure fn has_cap_feature(self, feat CapFeatureKind) Bool {
-        self.to_opt_caps().has_feature(feat)
-    }
-
-    /// Explicit `DEF-295` guarantee: `K_INTRIN_FMA` ALWAYS mandates strict IEEE-754 single rounding
-    /// (native HW FMA or exact Boldo-Melquiond/Dekker software FMA — NEVER double-rounded `FMUL+FADD`!).
-    pub pure fn requires_single_rounding_fma(self) Bool
-        ensures result
-    {
-        discard self.arch_id
-        true
-    }
-
-    /// Strict IEEE-754 dual-gate for contracting `FMUL + FADD -> FMA` (`kova/target/caps.taut`).
-    pub pure fn can_contract_fma(self, is_vec Bool, inst_flags Int) Bool {
-        if inst_flags < 0 || inst_flags > 65535 {
-            return false
-        }
-        let hw = if is_vec { self.has_v128 && self.has_v128_fma } else { self.has_hw_fma }
-        target_caps_fma_contract_allowed(hw, inst_flags)
-    }
-
-    /// Strict 4-way `DEF-295` FMA contraction gate taking an explicit `FpContractMode`.
-    pub pure fn can_contract_fma_mode(self, mode FpContractMode, is_vec Bool) Bool {
-        let hw = if is_vec { self.has_v128 && self.has_v128_fma } else { self.has_hw_fma }
-        mode.allows_fma_contraction(hw)
-    }
-
-    /// Required ISA feature bitmask (`FEAT_*`) for native lowering of `iid` (`0` = base ISA).
-    pub pure fn intrin_req_feat_lo(self, iid Int) Int {
-        if self.arch_id == KOVA_ARCH_X86_64 {
-            match iid {
-                K_INTRIN_CLZ => FEAT_LZCNT
-                K_INTRIN_CTZ => FEAT_BMI1
-                K_INTRIN_POPCNT => FEAT_POPCNT
-                K_INTRIN_FFLOOR | K_INTRIN_FCEIL | K_INTRIN_FTRUNC | K_INTRIN_FRINT => FEAT_SSE42
-                K_INTRIN_FMA | K_INTRIN_V128_FMA_F32 | K_INTRIN_V128_FMA_F64 => FEAT_FMA
-                K_INTRIN_CRC32_U8 | K_INTRIN_CRC32_U32 | K_INTRIN_CRC32_U64 => FEAT_CRC32
-                K_INTRIN_AES_ENC | K_INTRIN_AES_ENC_LAST | K_INTRIN_AES_DEC | K_INTRIN_AES_DEC_LAST
-                    | K_INTRIN_AES_IMC => FEAT_AES
-                K_INTRIN_CLMUL_LO | K_INTRIN_CLMUL_HI => FEAT_CLMUL
-                K_INTRIN_SHA256_RND | K_INTRIN_SHA256_MSG1 | K_INTRIN_SHA256_MSG2 => FEAT_SHA256
-                // @allow(wildcard_match: remaining x86_64 intrinsics require no optional ISA feature bit)
-                _ => 0
-            }
-        } else if self.arch_id == KOVA_ARCH_RISCV64 || self.arch_id == KOVA_ARCH_RISCV32 {
-            match iid {
-                K_INTRIN_CLZ | K_INTRIN_CTZ | K_INTRIN_POPCNT | K_INTRIN_BSWAP | K_INTRIN_ROTL | K_INTRIN_ROTR
-                    | K_INTRIN_SMIN | K_INTRIN_SMAX | K_INTRIN_UMIN | K_INTRIN_UMAX => FEAT_ZBB
-                K_INTRIN_UMULH | K_INTRIN_SMULH => FEAT_MUL
-                K_INTRIN_CLMUL_LO | K_INTRIN_CLMUL_HI => FEAT_CLMUL
-                K_INTRIN_AES_ENC | K_INTRIN_AES_ENC_LAST | K_INTRIN_AES_DEC | K_INTRIN_AES_DEC_LAST
-                    | K_INTRIN_AES_IMC => FEAT_AES
-                // @allow(wildcard_match: remaining RV intrinsics require no optional ISA feature bit)
-                _ => 0
-            }
-        } else if self.arch_id == KOVA_ARCH_AARCH64 {
-            match iid {
-                K_INTRIN_FMA | K_INTRIN_V128_FMA_F32 | K_INTRIN_V128_FMA_F64 => FEAT_FMA
-                K_INTRIN_POPCNT | K_INTRIN_V128_BITSELECT => FEAT_SIMD128
-                K_INTRIN_V128_SDOT_I8 => FEAT_DOTPROD
-                K_INTRIN_CRC32_U8 | K_INTRIN_CRC32_U32 | K_INTRIN_CRC32_U64 => FEAT_CRC32
-                K_INTRIN_AES_ENC | K_INTRIN_AES_ENC_LAST | K_INTRIN_AES_DEC | K_INTRIN_AES_DEC_LAST
-                    | K_INTRIN_AES_IMC => FEAT_AES
-                K_INTRIN_CLMUL_LO | K_INTRIN_CLMUL_HI => FEAT_CLMUL
-                K_INTRIN_SHA256_RND | K_INTRIN_SHA256_MSG1 | K_INTRIN_SHA256_MSG2 => FEAT_SHA256
-                // @allow(wildcard_match: remaining AArch64 intrinsics require no optional ISA feature bit)
-                _ => 0
-            }
-        } else {
-            0
-        }
-    }
-
-    /// Native ISA emitter support for intrinsic `iid` at bitwidth `bw` matching `kova/target/caps.taut`.
-    pub pure fn supports_native_intrin(self, iid Int, bw Int) Bool {
-        if (iid >= K_INTRIN_PINNED_GET && iid <= K_INTRIN_PINNED_GET_3)
-            || (iid >= K_INTRIN_PINNED_SET && iid <= K_INTRIN_PINNED_SET_3)
-        {
-            return true
-        }
-        match iid {
-            K_INTRIN_MEMCPY | K_INTRIN_MEMMOVE | K_INTRIN_MEMSET | K_INTRIN_MEMCMP | K_INTRIN_PREFETCH
-                | K_INTRIN_PAUSE | K_INTRIN_CYCLE_COUNTER | K_INTRIN_ASM_BARRIER | K_INTRIN_ASM_NOP => return true
-            K_INTRIN_ASM_WORD => {
-                return self.arch_id.match(KOVA_ARCH_AARCH64 | KOVA_ARCH_RISCV64 | KOVA_ARCH_RISCV32 | KOVA_ARCH_ARM32)
-            }
-            // @allow(wildcard_match: non-universal intrinsics continue to V128/crypto and scalar tables below)
-            _ => {}
-        }
-        match target_caps_supports_v128_or_crypto(self, iid) {
-            Some(v) => return v
-            None => {}
-        }
-        let fp_bw_ok = if bw >= 64 { self.has_hw_f64 } else { self.has_hw_f32 }
-        match iid {
-            K_INTRIN_FSQRT => fp_bw_ok && self.has_hw_fsqrt
-            K_INTRIN_FABS => fp_bw_ok && self.has_hw_fabs
-            K_INTRIN_FCOPYSIGN => fp_bw_ok && self.has_hw_fcopysign
-            K_INTRIN_FFLOOR | K_INTRIN_FCEIL | K_INTRIN_FTRUNC | K_INTRIN_FRINT => fp_bw_ok && self.has_hw_fround
-            K_INTRIN_FMIN | K_INTRIN_FMAX => fp_bw_ok && self.has_hw_fminmax
-            K_INTRIN_FMINIMUM | K_INTRIN_FMAXIMUM => fp_bw_ok && self.has_hw_fminmax
-                && self.arch_id != KOVA_ARCH_RISCV32
-            K_INTRIN_FMA => fp_bw_ok && self.has_hw_fma
-            K_INTRIN_CLZ => self.has_hw_clz && (self.supports_narrow_bitops_hw || bw >= 32)
-            K_INTRIN_CTZ => self.has_hw_ctz && (self.supports_narrow_bitops_hw || bw >= 32)
-            K_INTRIN_POPCNT => self.has_hw_popcnt && (self.supports_narrow_bitops_hw || bw >= 32)
-            K_INTRIN_BITREV => self.has_hw_bitrev && (self.supports_narrow_bitops_hw || bw >= 32)
-            K_INTRIN_BSWAP => self.has_hw_bswap && (self.supports_narrow_bitops_hw || bw >= 32)
-            K_INTRIN_ROTL | K_INTRIN_ROTR => self.has_hw_rot && (self.supports_narrow_bitops_hw || bw >= 32)
-            K_INTRIN_UMULH | K_INTRIN_SMULH => self.has_hw_mulh && (!self.is_soft64 || bw == 32)
-            K_INTRIN_SMIN | K_INTRIN_SMAX | K_INTRIN_UMIN | K_INTRIN_UMAX => self.has_hw_int_minmax
-                && (self.supports_narrow_bitops_hw || bw >= 32)
-            // @allow(wildcard_match: unknown or unsupported intrinsic IDs fail closed as non-native)
-            _ => false
-        }
-    }
-
-    /// Whether Kova's `legalize_intrin` can lower `iid` at width `bw` into pure legal KIR (`DEF-295` exact FMA included).
-    pub pure fn can_legalize_intrin_kir(self, iid Int, bw Int) Bool {
-        match iid {
-            K_INTRIN_SMIN | K_INTRIN_SMAX | K_INTRIN_UMIN | K_INTRIN_UMAX | K_INTRIN_ABS | K_INTRIN_ROTL
-                | K_INTRIN_ROTR | K_INTRIN_SAT_ADD_U | K_INTRIN_SAT_SUB_U | K_INTRIN_SAT_ADD_S | K_INTRIN_SAT_SUB_S
-                | K_INTRIN_BSWAP | K_INTRIN_BITREV | K_INTRIN_POPCNT | K_INTRIN_CTZ | K_INTRIN_CLZ
-                | K_INTRIN_BF16_TO_F32 | K_INTRIN_F32_TO_BF16 | K_INTRIN_F16_TO_F32 | K_INTRIN_F32_TO_F16
-                | K_INTRIN_UMULH | K_INTRIN_SMULH | K_INTRIN_ADD128_CARRY | K_INTRIN_SUB128_BORROW => {
-                !self.is_soft64 || bw <= 32
-            }
-            K_INTRIN_FABS | K_INTRIN_FCOPYSIGN => !self.is_soft64 || bw <= 32
-            K_INTRIN_FMA => {
-                let fp_ok = if bw >= 64 { self.has_hw_f64 } else { self.has_hw_f32 }
-                fp_ok && self.has_hw_fcmp
-            }
-            K_INTRIN_FMIN | K_INTRIN_FMAX | K_INTRIN_FMINIMUM | K_INTRIN_FMAXIMUM | K_INTRIN_FFLOOR | K_INTRIN_FCEIL
-                | K_INTRIN_FTRUNC | K_INTRIN_FRINT => {
-                let fp_ok = if bw >= 64 { self.has_hw_f64 && !self.is_soft64 } else { self.has_hw_f32 }
-                fp_ok && self.has_hw_fcmp
-            }
-            // @allow(wildcard_match: remaining/unknown intrinsic IDs fail closed as non-legalizable in pure KIR)
-            _ => false
-        }
-    }
-
-    /// Explicit 3-axis capability query (ISA feature × backend `LoweringPath` × `CostEstimate`).
-    pub pure fn query_intrin(self, iid Int, bw Int) IntrinCapQuery {
-        let req_feat = self.intrin_req_feat_lo(iid)
-        let native_ok = self.supports_native_intrin(iid, bw)
-        let kir_ok = self.can_legalize_intrin_kir(iid, bw)
-        let has_isa = native_ok || (req_feat == 0 && kir_ok)
-        let has_path = native_ok
-        let path_code = target_caps_select_lowering_path(has_isa, has_path, kir_ok)
-        let path = LoweringPath.from_plan_code(path_code)
-        let cost = target_caps_estimate_cost(self.is_in_order, path, iid, bw)
-        IntrinCapQuery {
-            req_feat_lo = req_feat,
-            has_isa_feat = has_isa,
-            has_backend_path = has_path,
-            kir_legalizable = kir_ok,
-            cost,
-            path,
-        }
-    }
-
-    /// Returns the lowering path (`Native`, `LegalizeKir`, or `RejectUnsupported`) for `(iid, bw)`.
-    pub pure fn lowering_path(self, iid Int, bw Int) LoweringPath {
-        self.query_intrin(iid, bw).path
-    }
-
-    /// Returns `true` iff `op` can be lowered (either `Native` or `LegalizeKir`) at native target scalar width.
-    pub pure fn can_lower_intrin(self, op KbcIntrin) Bool {
-        let default_bw = if self.is_soft64 { 32 } else { 64 }
-        self.can_lower_intrin_bw(op, default_bw)
-    }
-
-    /// Returns `true` iff `op` can be lowered at explicit bit-width `bw` (`8`/`16`/`32`/`64`).
-    pub pure fn can_lower_intrin_bw(self, op KbcIntrin, bw Int) Bool {
-        self.query_intrin(op.tag().as(Int), bw).is_supported()
-    }
-
-    /// Derives the target-independent `TargetOptCaps` view (`kova/ir/opt_caps.taut`).
-    pub pure fn to_opt_caps(self) TargetOptCaps {
-        let av = self.autovec_enabled && self.has_v128
-        let av_bytes = if av { self.vec_width_bytes } else { 0 }
-        TargetOptCaps {
-            simd_bytes = av_bytes,
-            has_v128_f64x2 = av && self.has_v128_f64,
-            has_v128_f32x4 = av && self.has_v128_f32,
-            has_v128_i32x4 = av,
-            has_v128_i64x2 = av,
-            has_v128_u8x16 = av && self.arch_id != KOVA_ARCH_WASM32,
-            has_v128_fma = av && self.has_v128_fma,
-            has_v128_fma_elem = av && self.has_v128_fma_elem,
-            has_scalar_fma = self.has_hw_fma,
-            has_bswap32 = self.has_hw_bswap,
-            has_unaligned_load32 = self.has_unaligned_load32,
-            has_ror32 = self.has_hw_rot || self.arch_id == KOVA_ARCH_ARM32,
-            has_shifted_alu = self.has_shifted_alu,
-            has_sext_idx_mem = self.has_sext_idx_mem,
-            has_post_index_mem = self.has_post_index_mem,
-            preferred_unroll_factor = self.preferred_unroll_factor,
-            gpr_count = self.gpr_count,
-            fpr_count = self.fpr_count,
-            is_in_order = self.is_in_order,
-            has_v128_bitselect = av && self.has_v128_bitselect,
-            has_v128_sdot = av && self.has_v128_sdot,
-            has_v128_cmpeq_mask16 = self.has_v128_cmpeq_mask16,
-            has_hw_fsqrt = self.has_hw_fsqrt,
-            has_hw_fabs = self.has_hw_fabs,
-            has_hw_fround = self.has_hw_fround,
-            has_hw_fminmax = self.has_hw_fminmax,
-            has_hw_popcnt = self.has_hw_popcnt,
-            has_hw_clz = self.has_hw_clz,
-            has_hw_ctz = self.has_hw_ctz,
-            has_hw_clz_ctz = self.has_hw_clz_ctz,
-            has_hw_crc32c = self.has_hw_crc32c,
-            has_hw_aes = self.has_hw_aes,
-            has_hw_sha256 = self.has_hw_sha256,
-            has_hw_clmul = self.has_hw_clmul,
-        }
     }
 }

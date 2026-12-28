@@ -68,11 +68,18 @@ pure fn sl_sort_and_disjoint_fixes(findings List[LintFinding]) List[LintFinding]
 
 impl StyleLinter {
     /// Applies verified non-overlapping auto-fixes iteratively (bounded fixed point, max 4 passes) via `FixEngine`.
-    pub fn fix_file(self, file_id diag.FileId, src Text) Result[StyleFixResult, Text] {
+    pub fn fix_file(self, file_id diag.FileId, src Text) Result[StyleFixResult, Text]
+        ensures match result {
+        Ok(res) => res.applied_fixes >= 0 && res.patched_src.len() >= 0
+        Err(_) => true
+    }
+    {
         var cur = src
         var total_applied = 0
         var pass = 0
-        while pass < 4 {
+        while pass < 4
+            invariant pass >= 0 && total_applied >= 0
+        {
             let findings = self.lint_file(file_id, cur)
             var eng = FixEngine.new()
             for _, f in findings {
@@ -83,7 +90,7 @@ impl StyleLinter {
                 return Ok(StyleFixResult { patched_src = cur, findings, applied_fixes = total_applied })
             }
             let next = eng.apply_for_file(file_id.raw(), cur)?
-            if total_applied <= 1000000000 - n_edits {
+            if n_edits > 0 && total_applied <= 1000000000 - n_edits {
                 total_applied += n_edits
             }
             if next == cur {

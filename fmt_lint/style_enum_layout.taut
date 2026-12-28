@@ -108,7 +108,7 @@ pure fn sl_s55_join_type_tokens(toks List[StyleToken], start Int, end Int) Text 
     }
     let tb = text.TextBuilder.new()
     var i = start
-    while i < end && i < 1000000 {
+    while i < end && i < 1000000 invariant i >= start {
         if i > start {
             let prev = toks[i - 1]
             let cur = toks[i]
@@ -133,7 +133,7 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[Int] {
     // Strip optional integer suffix (`u8`, `i32`, `usize`, etc.)
     var end = n
     var si = n - 1
-    while si >= 0 {
+    while si >= 0 && si < n invariant si >= -1 && si < n && end >= 0 && end <= n {
         let b = s.byte_at(si)
         if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) {
             end = si
@@ -147,7 +147,7 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[Int] {
         var acc = 0
         var i = 2
         var saw_digit = false
-        while i < n && i < 64 {
+        while i < n && i < 64 invariant i >= 2 && acc >= 0 {
             let b = s.byte_at(i)
             if b == 95 {
                 i += 1
@@ -179,7 +179,7 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[Int] {
     var acc = 0
     var saw_digit = false
     var i = 0
-    while i < end && i < 64 {
+    while i < end && i < 64 invariant i >= 0 && acc >= 0 {
         let b = s.byte_at(i)
         if b == 95 {
             i += 1
@@ -216,7 +216,7 @@ pure fn sl_s55_eval_array_len(raw Text, const_ints collections.Map[Text, Int]) O
     let n = s.len()
     var star = -1
     var i = 0
-    while i < n && i < 256 {
+    while i < n && i < 256 invariant i >= 0 && star >= -1 && star < n {
         if s.byte_at(i) == 42 {
             star = i
             break
@@ -242,7 +242,7 @@ pure fn sl_s55_split_top_level(s Text, sep_byte Int) List[Text] {
     var pd = 0
     var start = 0
     var i = 0
-    while i < n && i < 1000000 {
+    while i < n && i < 1000000 invariant i >= 0 && start >= 0 && start <= n && bd >= 0 && pd >= 0 {
         let b = s.byte_at(i)
         if b == 91 {
             if bd < 1000000 { bd += 1 }
@@ -272,12 +272,14 @@ pure fn sl_s55_split_top_level(s Text, sep_byte Int) List[Text] {
     out
 }
 
-pure fn sl_s55_find_top_level_byte(s Text, target_byte Int) Int {
+pure fn sl_s55_find_top_level_byte(s Text, target_byte Int) Int
+    ensures result >= -1 && result < s.len()
+{
     let n = s.len()
     var bd = 0
     var pd = 0
     var i = 0
-    while i < n && i < 1000000 {
+    while i < n && i < 1000000 invariant i >= 0 && bd >= 0 && pd >= 0 {
         let b = s.byte_at(i)
         if b == 91 {
             if bd < 1000000 { bd += 1 }
@@ -384,7 +386,7 @@ pure fn sl_s55_estimate_type(
     let sn = stripped.len()
     var lb = -1
     var bi = 0
-    while bi < sn && bi < 1000000 {
+    while bi < sn && bi < 1000000 invariant bi >= 0 && lb >= -1 && lb < sn {
         if stripped.byte_at(bi) == 91 {
             lb = bi
             break
@@ -544,9 +546,13 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool,
     var is_packed = false
     var has_ffi_repr = false
     var ffi_repr_ty = ""
+    let nt = len(toks)
+    if decl_idx <= 0 || decl_idx > nt {
+        return (is_ghost, is_packed, has_ffi_repr, ffi_repr_ty)
+    }
 
     var k = decl_idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
         if tk == "ghost" {
             is_ghost = true
@@ -564,14 +570,15 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool,
         break
     }
 
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         var name_end = k
         var arg_lp = -1
         var arg_rp = -1
         if toks[k].text == ")" {
             var d = 1
             var q = k - 1
-            while q >= 0 && d > 0 {
+            while q >= 0 && q < nt && d > 0
+                invariant q >= -1 && q < nt && d >= 0 && arg_lp >= -1 && arg_lp < nt && arg_rp >= -1 && arg_rp < nt {
                 if toks[q].text == ")" {
                     if d < 1000000 { d += 1 }
                 } else if toks[q].text == "(" {
@@ -589,17 +596,18 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool,
             }
             name_end = arg_lp - 1
         }
-        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT {
             break
         }
         let leaf = toks[name_end].text
         var cur = name_end - 1
         var prefix = ""
-        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+        while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT
+            invariant cur >= -1 && cur < nt {
             prefix = toks[cur - 1].text
             cur -= 2
         }
-        if cur < 0 || toks[cur].text != "@" {
+        if cur < 0 || cur >= nt || toks[cur].text != "@" {
             break
         }
         if leaf == "ghost" {
@@ -619,11 +627,15 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool,
 
 pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[Text] {
     var out List[Text] = []
+    let nt = len(toks)
+    if lb < 0 || rb <= lb || rb > nt {
+        return out
+    }
     var k = lb + 1
-    while k < rb && k < 1000000000 {
+    while k < rb && k < 1000000000 invariant k >= 0 {
         if toks[k].text == "@" {
             k += 1
-            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") {
+            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") invariant k >= 0 {
                 k += 1
             }
             if k < rb && toks[k].text == "(" {
@@ -640,7 +652,7 @@ pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[T
             break
         }
         var is_ghost_field = false
-        while k < rb && k < 1000000000 {
+        while k < rb && k < 1000000000 invariant k >= 0 {
             if toks[k].kind == STK_IDENT && toks[k].text == "pub" {
                 k += 1
                 if k + 2 < rb && toks[k].text == "(" && toks[k + 2].text == ")" {
@@ -661,7 +673,7 @@ pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[T
             var ty_e = ty_s
             var bd = 0
             var pd = 0
-            while ty_e < rb && ty_e < 1000000000 {
+            while ty_e < rb && ty_e < 1000000000 invariant ty_e >= ty_s && bd >= 0 && pd >= 0 {
                 let tt = toks[ty_e].text
                 if bd == 0 && pd == 0 && (toks[ty_e].line != fline || tt.match("," | ";" | "=" | "where" | ":")) {
                     break
@@ -685,7 +697,7 @@ pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[T
             var skip_bd = 0
             var skip_pd = 0
             var skip_cd = 0
-            while k < rb && k < 1000000000 {
+            while k < rb && k < 1000000000 invariant k >= 0 && skip_bd >= 0 && skip_pd >= 0 && skip_cd >= 0 {
                 let st = toks[k].text
                 if skip_bd == 0 && skip_pd == 0 && skip_cd == 0 {
                     if st.match("," | ";") {
@@ -720,11 +732,15 @@ pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[T
 
 pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb Int, rb Int) List[S55VariantDecl] {
     var out List[S55VariantDecl] = []
+    let nt = len(toks)
+    if lb < 0 || rb <= lb || rb > nt {
+        return out
+    }
     var k = lb + 1
-    while k < rb && k < 1000000000 {
+    while k < rb && k < 1000000000 invariant k >= 0 {
         if toks[k].text == "@" {
             k += 1
-            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") {
+            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") invariant k >= 0 {
                 k += 1
             }
             if k < rb && toks[k].text == "(" {
@@ -737,7 +753,7 @@ pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb Int, rb Int) List[S
             k += 1
             continue
         }
-        if toks[k].kind == STK_IDENT && sl_is_ascii_upper(toks[k].text.byte_at(0)) {
+        if toks[k].kind == STK_IDENT && toks[k].text.len() > 0 && sl_is_ascii_upper(toks[k].text.byte_at(0)) {
             let vtok = toks[k]
             var end_off = vtok.end
             var ptys List[Text] = []
@@ -763,7 +779,7 @@ pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb Int, rb Int) List[S
                 k += 1
                 var pd = 0
                 var bd = 0
-                while k < rb && k < 1000000000 {
+                while k < rb && k < 1000000000 invariant k >= 0 && pd >= 0 && bd >= 0 {
                     let dt = toks[k].text
                     if pd == 0 && bd == 0 && (dt.match("," | ";") || toks[k].line != eq_line) {
                         break
@@ -808,7 +824,7 @@ pure fn sl_s55_collect_file_decls(
     let nt = len(toks)
     var depth = 0
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
         let tk = toks[i].text
         if depth == 0 && toks[i].kind == STK_IDENT {
             // `const NAME [Type] = <int_lit>`
@@ -816,12 +832,13 @@ pure fn sl_s55_collect_file_decls(
                 let cname = toks[i + 1].text
                 let cline = toks[i + 1].line
                 var eq = i + 2
-                while eq < nt && eq < 1000000000 && toks[eq].line == cline && toks[eq].text != "=" {
+                while eq < nt && eq < 1000000000 && toks[eq].line == cline && toks[eq].text != "=" invariant eq >= 0 {
                     eq += 1
                 }
                 if eq + 1 < nt && toks[eq].text == "=" && toks[eq + 1].line == cline {
                     var val_e = eq + 1
-                    while val_e < nt && val_e < 1000000000 && toks[val_e].line == cline && toks[val_e].text != ";" {
+                    while val_e < nt && val_e < 1000000000 && toks[val_e].line == cline && toks[val_e].text != ";"
+                        invariant val_e >= 0 {
                         val_e += 1
                     }
                     let val_s = sl_s55_join_type_tokens(toks, eq + 1, val_e)
@@ -846,7 +863,7 @@ pure fn sl_s55_collect_file_decls(
                     var rhs_e = rhs_s
                     var bd = 0
                     var pd = 0
-                    while rhs_e < nt && rhs_e < 1000000000 {
+                    while rhs_e < nt && rhs_e < 1000000000 invariant rhs_e >= rhs_s && bd >= 0 && pd >= 0 {
                         let rt = toks[rhs_e].text
                         if bd == 0 && pd == 0 && (toks[rhs_e].line != rhs_line || rt.match("where" | ";")) {
                             break
@@ -873,7 +890,7 @@ pure fn sl_s55_collect_file_decls(
                 let rname = toks[i + 1].text
                 let (is_ghost, is_packed, _, _) = sl_s55_decl_attrs_info(toks, i)
                 var lb = i + 2
-                while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" {
+                while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" invariant lb >= 0 {
                     lb += 1
                 }
                 if lb < nt && toks[lb].text == "{" {
@@ -895,7 +912,7 @@ pure fn sl_s55_collect_file_decls(
                 let etok = toks[i + 1]
                 let (is_ghost, _, has_ffi_repr, ffi_repr_ty) = sl_s55_decl_attrs_info(toks, i)
                 var lb = i + 2
-                while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" {
+                while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" invariant lb >= 0 {
                     lb += 1
                 }
                 if lb < nt && toks[lb].text == "{" {
@@ -952,9 +969,12 @@ pure fn sl_check_s055_package(
     var enum_list List[S55EnumDecl] = []
     var all_lex List[LexOutput] = []
     var all_range_allows List[List[RangeAllow]] = []
+    var nn = n
+    if len(file_ids) < nn { nn = len(file_ids) }
+    if len(sources) < nn { nn = len(sources) }
 
     var fi = 0
-    while fi < n && fi < 1000000 {
+    while fi < nn && fi < len(file_ids) && fi < len(sources) && fi < 1000000 invariant fi >= 0 {
         let fpath = if fi < len(file_paths) { file_paths[fi] } else { "" }
         let src = sources[fi]
         let lexed = sl_lex(src)
@@ -987,7 +1007,7 @@ pure fn sl_check_s055_package(
         var min_bytes = S55_MAX_SIZE
         var max_v_idx = 0
         var vi = 0
-        while vi < len(en.variants) && vi < 1000000 {
+        while vi < len(en.variants) && vi < 1000000 invariant vi >= 0 && max_bytes >= 0 && max_v_idx >= 0 {
             let v = en.variants[vi]
             var vbytes = 0
             if len(v.payload_tys) > 0 {
@@ -1012,21 +1032,25 @@ pure fn sl_check_s055_package(
         let delta = max_bytes - min_bytes
         let ratio_bad = min_bytes == 0 || (min_bytes <= S55_MAX_SIZE / 4 && max_bytes >= 4 * min_bytes)
         if max_bytes >= 256 && ratio_bad && delta >= 192 {
-            if en.file_idx >= 0 && en.file_idx < len(all_lex) && en.file_idx < len(all_range_allows)
+            let e_fidx Int = en.file_idx
+            if e_fidx >= 0 && e_fidx < len(all_lex) && e_fidx < len(all_range_allows)
                 && max_v_idx >= 0 && max_v_idx < len(en.variants) {
                 let max_v = en.variants[max_v_idx]
-                let c_allows = all_lex[en.file_idx].comment_allow
-                let r_allows = all_range_allows[en.file_idx]
+                let c_allows = all_lex[e_fidx].comment_allow
+                let r_allows = all_range_allows[e_fidx]
                 let sup = sl_is_suppressed("S055", en.start, en.line, c_allows, r_allows)
                     || sl_is_suppressed("S055", en.start, en.decl_line, c_allows, r_allows)
                     || sl_is_suppressed("S055", max_v.start, max_v.line, c_allows, r_allows)
-                if !sup && en.fid >= 0 && max_v.start >= 0 && max_v.end >= max_v.start {
+                let e_fid Int = en.fid
+                let mv_st Int = max_v.start
+                let mv_ed Int = max_v.end
+                if !sup && e_fid >= 0 && mv_st >= 0 && mv_ed >= mv_st {
                     findings.push(
                         LintFinding.new(
                             "S055",
                             sev,
                             f"S055: enum `{en.name}` variant `{max_v.name}` is ~{max_bytes}B vs smallest variant ~{min_bytes}B (delta {delta}B >= 192B); box large payload or store arena ID, or add // @allow(large_enum_variant: <reason>)",
-                            diag.Span.new(en.fid, max_v.start, max_v.end),
+                            diag.Span.new(e_fid, mv_st, mv_ed),
                             f"large enum variant `{max_v.name}` (~{max_bytes}B vs ~{min_bytes}B)",
                         )
                     )

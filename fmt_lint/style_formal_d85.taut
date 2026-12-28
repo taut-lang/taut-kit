@@ -80,7 +80,9 @@ pure fn sl_s56_is_builtin_scalar_type(s Text) Bool {
 
 /// Skips a Taut type expression starting at `pos`, returning the token index immediately after it,
 /// or `-1` if `toks[pos]` cannot begin a type expression.
-pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int {
+pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int
+    ensures result >= -1 && result <= len(toks)
+{
     let nt = len(toks)
     if pos < 0 || pos >= nt {
         return -1
@@ -88,11 +90,23 @@ pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int {
     let tk = toks[pos].text
     if tk == "(" {
         let rp = sl_find_matching(toks, pos, "(", ")")
-        return if rp > pos { rp + 1 } else { -1 }
+        if rp >= 0 && rp > pos && rp < 1000000000 {
+            let next_p = rp + 1
+            if next_p >= 0 && next_p <= len(toks) {
+                return next_p
+            }
+        }
+        return -1
     }
     if tk == "[" {
         let rb = sl_find_matching(toks, pos, "[", "]")
-        return if rb > pos { rb + 1 } else { -1 }
+        if rb >= 0 && rb > pos && rb < 1000000000 {
+            let next_p = rb + 1
+            if next_p >= 0 && next_p <= len(toks) {
+                return next_p
+            }
+        }
+        return -1
     }
     if toks[pos].kind != STK_IDENT {
         return -1
@@ -106,41 +120,47 @@ pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int {
     }
     if toks[p].text == "fn" && p + 1 < nt && toks[p + 1].text == "(" {
         let rp = sl_find_matching(toks, p + 1, "(", ")")
-        if rp <= p + 1 {
+        if rp < 0 || rp <= p + 1 || rp >= nt {
             return -1
         }
         p = rp + 1
         if p < nt && toks[p].line == toks[rp].line {
             let ret_end = sl_s56_skip_type(toks, p)
-            if ret_end > p {
+            if ret_end > p && ret_end <= nt {
                 p = ret_end
             }
         }
-        return p
+        return if p >= 0 && p <= len(toks) { p } else { -1 }
     }
     p += 1
-    while p + 1 < nt && p < 1000000000 && toks[p].text == "." && toks[p + 1].kind == STK_IDENT {
+    while p + 1 < nt && p < 1000000000 && toks[p].text == "." && toks[p + 1].kind == STK_IDENT
+        invariant p >= 0 && p <= nt {
         p += 2
     }
     if p < nt && toks[p].text == "[" {
         let rb = sl_find_matching(toks, p, "[", "]")
-        if rb <= p {
+        if rb < 0 || rb <= p || rb >= nt {
             return -1
         }
         p = rb + 1
     }
-    p
+    if p >= 0 && p <= nt { p } else { -1 }
 }
 
 /// Skips a quantifier range expression after `in` (`0..n`, `lo..=hi`, `0..len(xs)`), stopping at
 /// depth-0 `,`, `@`, `:`, `=>`, `{`, `;`, `)`, `]`, `}`, or a contract clause keyword on a new line.
-pure fn sl_s56_skip_range_dom(toks List[StyleToken], start Int) Int {
+pure fn sl_s56_skip_range_dom(toks List[StyleToken], start Int) Int
+    ensures result >= -1 && result <= len(toks)
+{
     let nt = len(toks)
+    if start < 0 || start >= nt {
+        return -1
+    }
     var p = start
     var pd = 0
     var bd = 0
     var cd = 0
-    while p < nt && p < 1000000000 {
+    while p < nt && p < 1000000000 invariant p >= start && p <= nt && pd >= 0 && bd >= 0 && cd >= 0 {
         let tk = toks[p].text
         if tk == "(" {
             if pd < 1000000 { pd += 1 }
@@ -171,24 +191,27 @@ pure fn sl_s56_skip_range_dom(toks List[StyleToken], start Int) Int {
     if p > start { p } else { -1 }
 }
 
-pure fn sl_s56_skip_quant_triggers(toks List[StyleToken], start Int) Int {
+pure fn sl_s56_skip_quant_triggers(toks List[StyleToken], start Int) Int
+    ensures result >= 0 && result <= len(toks)
+{
     let nt = len(toks)
-    var p = start
-    while p < nt && p < 1000000000 && toks[p].text == "@" {
+    var p = if start < 0 { 0 } else if start > nt { nt } else { start }
+    while p < nt && p < 1000000000 && toks[p].text == "@" invariant p >= 0 {
         p += 1
-        while p < nt && p < 1000000000 && (toks[p].kind == STK_IDENT || toks[p].text == ".") {
+        while p < nt && p < 1000000000 && (toks[p].kind == STK_IDENT || toks[p].text == ".")
+            invariant p >= 0 {
             p += 1
         }
         if p < nt && toks[p].text == "(" {
             let rp = sl_find_matching(toks, p, "(", ")")
-            if rp > p {
+            if rp >= 0 && rp > p && rp < nt && rp < 1000000000 {
                 p = rp + 1
             } else {
                 break
             }
         }
     }
-    p
+    if p >= 0 && p <= len(toks) { p } else { 0 }
 }
 
 /// Checks a quantifier candidate starting at `kw_idx` (`forall` or `exists`).
@@ -200,7 +223,9 @@ pure fn sl_s56_check_quantifier(
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
-) Int {
+) Int
+    ensures result >= -1 && result <= len(toks)
+{
     let nt = len(toks)
     if kw_idx < 0 || kw_idx + 2 >= nt {
         return -1
@@ -219,7 +244,8 @@ pure fn sl_s56_check_quantifier(
     var colon_binder_idxs List[Int] = []
     var colon_binder_vars List[Text] = []
 
-    while p < nt && p < 1000000000 {
+    while p >= 0 && p < nt && p < 1000000000
+        invariant p >= 0 && p <= nt && binder_count >= 0 && len(colon_binder_idxs) == len(colon_binder_vars) {
         let vtok = toks[p]
         if vtok.kind != STK_IDENT || sl_s56_is_quant_var_disallowed(vtok.text)
             || sl_s56_is_builtin_scalar_type(vtok.text) {
@@ -237,13 +263,13 @@ pure fn sl_s56_check_quantifier(
         }
         if next_tok.kind == STK_IDENT && next_tok.text == "in" {
             let dom_end = sl_s56_skip_range_dom(toks, p + 2)
-            if dom_end <= p + 2 {
+            if dom_end < 0 || dom_end <= p + 2 || dom_end > nt {
                 return -1
             }
             p = dom_end
         } else if next_tok.text == ":" {
             let ty_end = sl_s56_skip_type(toks, p + 2)
-            if ty_end <= p + 2 {
+            if ty_end < 0 || ty_end <= p + 2 || ty_end > nt {
                 return -1
             }
             colon_binder_idxs.push(p)
@@ -251,13 +277,13 @@ pure fn sl_s56_check_quantifier(
             p = ty_end
         } else {
             let ty_end = sl_s56_skip_type(toks, p + 1)
-            if ty_end <= p + 1 {
+            if ty_end < 0 || ty_end <= p + 1 || ty_end > nt {
                 return -1
             }
             p = ty_end
         }
         binder_count += 1
-        if p < nt && toks[p].text == "," {
+        if p >= 0 && p < nt && toks[p].text == "," {
             p += 1
             continue
         }
@@ -268,7 +294,7 @@ pure fn sl_s56_check_quantifier(
         return -1
     }
     p = sl_s56_skip_quant_triggers(toks, p)
-    if p >= nt {
+    if p < 0 || p >= nt {
         return -1
     }
     let delim = toks[p]
@@ -277,25 +303,30 @@ pure fn sl_s56_check_quantifier(
     }
 
     // Confirmed quantifier! Report hard-retired colon binders (Error, `E0459`).
-    for ci, bidx in colon_binder_idxs {
-        let vtok = toks[bidx]
-        let ctok = toks[bidx + 1]
-        let vname = colon_binder_vars[ci]
-        let st = vtok.start
-        let ed = ctok.end
-        let sup = sl_is_suppressed("S056", st, vtok.line, comment_allows, range_allows)
-            || sl_is_suppressed("S056", kw_tok.start, kw_tok.line, comment_allows, range_allows)
-        if !sup && fid >= 0 && st >= 0 && ed >= st {
-            findings.push(
-                LintFinding.new(
-                    "S056",
-                    diag.Severity.Error,
-                    f"S056: quantifier colon binder `{vname}: Type` is hard-retired (`D-85` / `E0459`); use `{kw} {vname} Type {{ ... }}` instead",
-                    diag.Span.new(fid, st, ed),
-                    f"use `{kw} {vname} Type {{ ... }}`",
+    var ci = 0
+    while ci < len(colon_binder_idxs) && ci < len(colon_binder_vars) && ci < 1000000 invariant ci >= 0 {
+        let bidx Int = colon_binder_idxs[ci]
+        if bidx >= 0 && bidx + 1 < nt {
+            let vtok = toks[bidx]
+            let ctok = toks[bidx + 1]
+            let vname = colon_binder_vars[ci]
+            let st = vtok.start
+            let ed = ctok.end
+            let sup = sl_is_suppressed("S056", st, vtok.line, comment_allows, range_allows)
+                || sl_is_suppressed("S056", kw_tok.start, kw_tok.line, comment_allows, range_allows)
+            if !sup && fid >= 0 && st >= 0 && ed >= st {
+                findings.push(
+                    LintFinding.new(
+                        "S056",
+                        diag.Severity.Error,
+                        f"S056: quantifier colon binder `{vname}: Type` is hard-retired (`D-85` / `E0459`); use `{kw} {vname} Type {{ ... }}` instead",
+                        diag.Span.new(fid, st, ed),
+                        f"use `{kw} {vname} Type {{ ... }}`",
+                    )
                 )
-            )
+            }
         }
+        ci += 1
     }
 
     // Report hard-retired colon body (`: expr`) or transitional `=> expr` body.
@@ -333,7 +364,12 @@ pure fn sl_s56_check_quantifier(
         }
     }
 
-    p + 1
+    if p >= 0 && p < nt && p < 1000000000 {
+        let next_p = p + 1
+        if next_p >= 0 && next_p <= len(toks) { next_p } else { -1 }
+    } else {
+        -1
+    }
 }
 
 pure fn sl_s56_is_line_cont_before(tk Text) Bool {
@@ -397,13 +433,16 @@ pure fn sl_s56_is_line_cont_after(tk Text) Bool {
     )
 }
 
-pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx Int, open_ch Text, close_ch Text) Int {
-    if close_idx <= 0 || close_idx >= len(toks) || toks[close_idx].text != close_ch {
+pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx Int, open_ch Text, close_ch Text) Int
+    ensures result >= -1 && result < len(toks)
+{
+    let nt = len(toks)
+    if close_idx <= 0 || close_idx >= nt || toks[close_idx].text != close_ch {
         return -1
     }
     var depth = 1
     var k = close_idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt && depth >= 1 {
         let tk = toks[k].text
         if tk == close_ch {
             if depth < 1000000 { depth += 1 }
@@ -421,7 +460,8 @@ pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx Int, ope
 /// Returns `true` iff `toks[by_idx]` (`by` followed by `{`) is a hard-retired standalone `by { ... }`
 /// statement (NOT an `assert <expr> by { ... }` proof-hint clause and NOT a boolean expression `by`).
 pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx Int) Bool {
-    if by_idx < 0 || by_idx + 1 >= len(toks) || toks[by_idx + 1].text != "{" {
+    let nt = len(toks)
+    if by_idx < 0 || by_idx + 1 >= nt || toks[by_idx + 1].text != "{" {
         return false
     }
     if by_idx == 0 {
@@ -452,7 +492,7 @@ pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx Int) Bool {
     // Walk backward across a single logical expression looking for `assert <expr>` before `by { ... }`.
     var k = by_idx - 1
     var right_tok = toks[by_idx]
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let cur = toks[k]
         let tk = cur.text
 
@@ -553,7 +593,7 @@ pure fn sl_check_s056(
 ) {
     let nt = len(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         let tk = tok.text
 

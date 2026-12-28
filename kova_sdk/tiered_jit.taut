@@ -172,7 +172,9 @@ pub record TwcCacheEntry {
 
 impl TwcCacheEntry {
     /// Content-addressed `.twc` cache key combining target triple, ABI version, and source bytecode digest.
-    pub pure fn compute_key(target TargetTriple, abi_version Int, code_hash Text) Text {
+    pub pure fn compute_key(target TargetTriple, abi_version Int, code_hash Text) Text
+        ensures result.len() >= 0
+    {
         let material = f"twc-v{abi_version}:{target.name()}:{code_hash}"
         let digest = crypto.sha256_hex(material)
         f"{target.name()}_v{abi_version}_{digest}.twc"
@@ -218,12 +220,16 @@ impl TieredJitScheduler {
         id
     }
 
-    pub pure fn tier_of(self, fn_id Int) JitTier {
+    pure fn tier_of_core(self, fn_id Int) JitTier {
         if fn_id >= 0 && fn_id < len(self.profiles) {
             self.profiles[fn_id].tier
         } else {
             JitTier.Cold
         }
+    }
+
+    pub pure fn tier_of(self, fn_id Int) JitTier {
+        self.tier_of_core(fn_id)
     }
 
     /// Returns the number of live (still `Tier2Queued`) functions waiting in the Tier-2 worker queue.

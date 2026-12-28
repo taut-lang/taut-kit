@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   macos-arm64:
-    name: macOS ARM64 (Fmt, Verify 7 Pkgs + Shim, Pins 61/61, DocTests, Kova + AOT live=0)
+    name: macOS ARM64 (Fmt, Verify 7 Pkgs + Shim, Pins 95/95, taut-lean 333 Thms, DocTests, Kova + AOT live=0)
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -46,6 +46,7 @@ jobs:
           grep -Fq '"id": 1, "ok": true' <<< "$OUT"
           grep -Fq '"shutdown": true' <<< "$OUT"
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
 
       - name: Check Taut Formatting
         run: taut fmt --check diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
@@ -77,7 +78,7 @@ jobs:
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP, Idiomatic Style (S001–S062), Modular LOC & Arch DAG Gate
+      - name: OOP, Idiomatic Style (S001–S063), Modular LOC & Arch DAG Gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -93,11 +94,25 @@ jobs:
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
-      - name: Marmot Source Token-Hash Pins (61/61 + --self-test)
+      - name: Marmot Source Token-Hash Pins (142/142 + --self-test) & A-12 Proof-Coverage Ratchet Lock
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
+          set -euo pipefail
           mkdir -p build
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
+          taut build tools/check_proof_coverage/main.taut --backend kova --opt O2 -o build/check_proof_coverage
+          RATCHET_ARGS=(--self-test --manifest verify/proof_coverage_allowlist.txt)
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            if git cat-file -e "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" 2>/dev/null; then
+              git show "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" > build/base_proof_coverage_allowlist.txt
+              RATCHET_ARGS+=(--base-manifest build/base_proof_coverage_allowlist.txt)
+            fi
+          fi
+          ./build/check_proof_coverage "${RATCHET_ARGS[@]}"
 
       - name: Pure-Taut Unit Tests (7 Foundation Packages + KBC v1 Contract — Kova + LLVM AOT Perceus live=0)
         run: |
@@ -111,7 +126,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   linux-x86_64:
-    name: Linux x86_64 (Verify 7 Pkgs + Shim, Lean 4 v4.36.0 348 Thms, 4-Layer Coverage SARIF/LCOV)
+    name: Linux x86_64 (Verify 7 Pkgs + Shim, Lean 4 v4.36.0 640 Thms, Pins 95/95, 4-Layer Coverage SARIF/LCOV)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -145,6 +160,7 @@ jobs:
           grep -Fq '"id": 1, "ok": true' <<< "$OUT"
           grep -Fq '"shutdown": true' <<< "$OUT"
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
 
       - name: Restore cached Lean 4 v4.36.0 (`elan`) toolchain
         id: elan_cache
@@ -187,7 +203,7 @@ jobs:
           taut check tests/style_s057_s059_test.taut
           taut check tests/style_s060_s062_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (284 Direct + 64 Metatheory = 348 Thms, 0 sorry) & Pins (61/61)
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (333 Direct + 427 Metatheory = 760 Thms, 0 sorry), Pins (142/142) & A-12 Proof-Coverage Ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -198,11 +214,20 @@ jobs:
           ./build/verify_lean4
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins --self-test
+          taut build tools/check_proof_coverage/main.taut --backend kova --opt O2 -o build/check_proof_coverage
+          RATCHET_ARGS=(--self-test --manifest verify/proof_coverage_allowlist.txt)
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            if git cat-file -e "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" 2>/dev/null; then
+              git show "origin/${BASE_REF}:verify/proof_coverage_allowlist.txt" > build/base_proof_coverage_allowlist.txt
+              RATCHET_ARGS+=(--base-manifest build/base_proof_coverage_allowlist.txt)
+            fi
+          fi
+          ./build/check_proof_coverage "${RATCHET_ARGS[@]}"
           taut build tools/lint_oop/main.taut --backend kova --opt O2 -o build/lint_oop
           ./build/lint_oop
           taut build tools/lint_style/main.taut --backend kova --opt O2 -o build/lint_style
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
             ./build/lint_style --changed-since "origin/${BASE_REF}" --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
@@ -226,7 +251,7 @@ jobs:
           cat build/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
 
   linux-arm64:
-    name: Linux AArch64 (Verify 7 Pkgs + Shim, Pins 61/61, Unit Tests, DocTests)
+    name: Linux AArch64 (Verify 7 Pkgs + Shim, Pins 95/95, taut-lean 333 Thms, Unit Tests, DocTests)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -260,6 +285,7 @@ jobs:
           grep -Fq '"id": 1, "ok": true' <<< "$OUT"
           grep -Fq '"shutdown": true' <<< "$OUT"
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
 
       - name: Verify, Pins, Unit Tests & DocTests
         run: |
@@ -290,7 +316,7 @@ jobs:
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
   windows-x86_64:
-    name: Windows x86_64 (PE-COFF Verify 7 Pkgs + Shim, Pins 61/61 & Unit Tests)
+    name: Windows x86_64 (PE-COFF Verify 7 Pkgs + Shim, Pins 95/95 & Unit Tests)
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

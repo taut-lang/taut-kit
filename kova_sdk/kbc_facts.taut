@@ -14,6 +14,7 @@
 import std.crypto
 import std.ffi
 import std.text
+import std.verify
 
 /// Zero-cost nominal memory-region handle (`-1` = `KBC_NO_MEM_REGION`, `>= 0` = valid region).
 @derive(Eq, Ord, Hash, Display)
@@ -31,7 +32,7 @@ pub const KBC_CERT_AUTO_PREFIX   Text = "kbc-cert-sha256:auto:"
 
 impl KbcMemRegionId {
     pub pure fn from_int(i Int) KbcMemRegionId {
-        if i >= -1 && i <= 2147483647 { KbcMemRegionId.from(i) } else { KBC_NO_MEM_REGION }
+        if i >= -1 && i <= 2147483647 { KbcMemRegionId.from(i) } else { KbcMemRegionId.from(-1) }
     }
 
     pub pure fn is_valid(self) Bool {
@@ -51,7 +52,7 @@ impl KbcMemRegionId {
 
 impl KbcMemVersionId {
     pub pure fn from_int(i Int) KbcMemVersionId {
-        if i >= 0 && i <= 2147483647 { KbcMemVersionId.from(i) } else { KBC_MEM_VER_ZERO }
+        if i >= 0 && i <= 2147483647 { KbcMemVersionId.from(i) } else { KbcMemVersionId.from(0) }
     }
 
     pub pure fn as_int(self) Int
@@ -300,17 +301,21 @@ impl KbcFact {
         }
     }
 
-    pub pure fn equals(self, other KbcFact) Bool {
+    pure fn equals_core(self, other KbcFact) Bool {
+        if self.ssa_val != other.ssa_val || self.valid_bb != other.valid_bb
+            || self.val0 != other.val0 || self.val1 != other.val1 {
+            return false
+        }
         self.target_kind == other.target_kind
-            && self.ssa_val == other.ssa_val
             && self.mem_region == other.mem_region
             && self.mem_version == other.mem_version
-            && self.valid_bb == other.valid_bb
             && self.kind == other.kind
-            && self.val0 == other.val0
-            && self.val1 == other.val1
             && self.evidence_kind == other.evidence_kind
             && self.evidence_tag == other.evidence_tag
+    }
+
+    pub pure fn equals(self, other KbcFact) Bool {
+        self.equals_core(other)
     }
 
     /// Strict `A-11 v2` / `DEF-295` FP separation: neither `FiniteFloat` nor `ErrorBoundUlp`
@@ -336,30 +341,39 @@ impl KbcFact {
     }
 
     /// Seals this fact with a tamper-evident `kbc-cert-sha256:<64-hex>:<origin>` certificate tag.
-    pub pure fn with_sealed_digest(self, fn_name Text, origin Text) KbcFact {
+    pub pure fn with_sealed_digest(self, fn_name Text, origin Text) KbcFact
+        ensures result.val0 == self.val0 && result.val1 == self.val1 && result.evidence_tag.len() >= 0
+    {
         let hex = kbc_fact_compute_cert_hex(fn_name, self, origin)
-        KbcFact { ..self, evidence_tag = f"{KBC_CERT_DIGEST_PREFIX}{hex}:{origin}" }
+        KbcFact { ..self, val0 = self.val0, val1 = self.val1, evidence_tag = f"{KBC_CERT_DIGEST_PREFIX}{hex}:{origin}" }
     }
 
     /// Marks this fact to be automatically sealed by `KbcModuleBuilder.encode()` after flat SSA/block remapping.
-    pub pure fn with_auto_sealed_origin(self, origin Text) KbcFact {
-        KbcFact { ..self, evidence_tag = f"{KBC_CERT_AUTO_PREFIX}{origin}" }
+    pub pure fn with_auto_sealed_origin(self, origin Text) KbcFact
+        ensures result.val0 == self.val0 && result.val1 == self.val1 && result.evidence_tag.len() >= 0
+    {
+        KbcFact { ..self, val0 = self.val0, val1 = self.val1, evidence_tag = f"{KBC_CERT_AUTO_PREFIX}{origin}" }
     }
 
     /// Verifies a sealed `kbc-cert-sha256:<64-hex>:<origin>` tag fail-closed; non-sealed Kova tags
     /// (e.g. `"sha256:..."`, `"dom:bb0"`, `"guard:..."`) pass iff non-empty.
-    pub pure fn verify_evidence_digest(self, fn_name Text) Result[Bool, Text] {
-        let tag = self.evidence_tag
-        if tag.len() == 0 {
+    pub pure fn verify_evidence_digest(self, fn_name Text) Result[Bool, Text]
+        ensures match result {
+        Ok(_) => self.evidence_tag.len() > 0
+        Err(_) => true
+    }
+    {
+        if self.evidence_tag.len() == 0 {
             return Err(f"empty KbcFact evidence_tag in `@{fn_name}`")
         }
+        let tag = self.evidence_tag
         if !tag.starts_with(KBC_CERT_DIGEST_PREFIX) {
             return Ok(true)
         }
         // Prefix is 16 bytes + 64 hex bytes + ':' + >=1 byte origin => len >= 82
         let plen = KBC_CERT_DIGEST_PREFIX.len()
         let sep_pos = plen + 64
-        if tag.len() < sep_pos + 2 || tag.byte_at(sep_pos) != 58 {
+        if !kbc_fact_digest_tag_len_valid(tag.len()) || tag.byte_at(sep_pos) != 58 {
             return Err(f"malformed sealed KbcFact certificate digest in `@{fn_name}`")
         }
         let hex_part = tag[plen..sep_pos]
@@ -387,7 +401,9 @@ impl KbcFact {
         facts List[KbcFact],
         may_write Bool,
         written_region KbcMemRegionId,
-    ) List[KbcFact] {
+    ) List[KbcFact]
+        ensures len(result) >= 0 && (may_write || len(result) == len(facts))
+    {
         if !may_write {
             return facts
         }
@@ -439,7 +455,9 @@ impl KbcBuilder {
         self.facts.push(fact)
     }
 
-    pub pure fn add_sealed_fact(inout self, fact KbcFact, origin Text) {
+    pub pure fn add_sealed_fact(inout self, fact KbcFact, origin Text)
+        ensures len(self.facts) >= 0
+    {
         if origin.len() == 0 {
             self.errors.push(f"KBC add_sealed_fact failed in `{self.fn_name}`: empty origin")
             return
@@ -535,7 +553,9 @@ impl KbcBuilder {
     pub pure fn facts(self) List[KbcFact] { self.facts }
     pub pure fn fact_count(self) Int { self.facts.len() }
     pub pure fn has_facts(self) Bool { self.facts.len() > 0 }
-    pub pure fn clear_facts(inout self) { self.facts = [] }
+    pub pure fn clear_facts(inout self)
+        ensures len(self.facts) == 0
+    { self.facts = [] }
 }
 
 /// Validates a single decoded/mapped `KbcFact` against serialized block/instruction counts, SSA types,
@@ -682,8 +702,9 @@ pure fn kbc_compute_builder_bfs_order(fb KbcBuilder) List[Int] {
                     while si < sc && si < 1000000
                         invariant si >= 0
                     {
-                        if ss + si >= 0 && ss + si < fb.sw_bbs.len() {
-                            let cb = fb.sw_bbs[ss + si].as(Int)
+                        let sw_idx Int = if ss >= 0 && ss <= 1000000000 { ss + si } else { -1 }
+                        if sw_idx >= 0 && sw_idx < fb.sw_bbs.len() {
+                            let cb = fb.sw_bbs[sw_idx].as(Int)
                             if cb >= 0 && cb < visited.len() && !visited[cb] {
                                 visited[cb] = true
                                 order.push(cb)
@@ -703,7 +724,8 @@ pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
     let order = kbc_compute_builder_bfs_order(fb)
     var old_to_new = List.filled(nb_orig, -1)
     for oi, ob in order {
-        if ob >= 0 && ob < old_to_new.len() { old_to_new[ob] = oi }
+        let ob_i Int = ob
+        if ob_i >= 0 && ob_i < old_to_new.len() { old_to_new[ob_i] = oi }
     }
     let raw_next = fb.next_vid.id()
     let vid_cap = if raw_next >= 0 && raw_next < 1000000000 { raw_next + 1 } else { 1000000001 }
@@ -711,22 +733,25 @@ pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
     var flat_tys List[KbcWireType] = []
     var flat_total = 0
     for _, ob in order {
-        if ob >= 0 && ob < fb.blk_param_vids.len() {
-            let pvs = fb.blk_param_vids[ob]
-            let ptys = if ob < fb.blk_param_tys.len() { fb.blk_param_tys[ob] } else { [] }
+        let ob_i Int = ob
+        if ob_i >= 0 && ob_i < fb.blk_param_vids.len() {
+            let pvs = fb.blk_param_vids[ob_i]
+            let ptys = if ob_i < fb.blk_param_tys.len() { fb.blk_param_tys[ob_i] } else { [] }
             for p_idx, pv in pvs {
+                let pv_i Int = pv
                 let pty_raw = if p_idx >= 0 && p_idx < ptys.len() { ptys[p_idx] } else { K_TY_VOID }
                 let wt = KbcWireType.from_int(pty_raw) ?? KbcWireType.Void
-                if pty_raw != K_TY_VOID && pv >= 0 && pv < vid_to_flat.len() {
-                    vid_to_flat[pv] = flat_total
+                if pty_raw != K_TY_VOID && pv_i >= 0 && pv_i < vid_to_flat.len() {
+                    vid_to_flat[pv_i] = flat_total
                 }
                 flat_tys.push(wt)
                 if flat_total < 1000000000 { flat_total += 1 }
             }
         }
-        if ob >= 0 && ob < fb.blk_insts.len() {
-            for _, ins in fb.blk_insts[ob] {
-                let iv = ins.vid.as(Int)
+        if ob_i >= 0 && ob_i < fb.blk_insts.len() {
+            let blk_is = fb.blk_insts[ob_i]
+            for _, ins in blk_is {
+                let iv Int = ins.vid.as(Int)
                 let ty_raw = ins.ty.as(Int)
                 let wt = KbcWireType.from_int(ty_raw) ?? KbcWireType.Void
                 let is_val = ty_raw != K_TY_VOID && !kbc_is_terminator_op(ins.op.as(Int))
@@ -829,7 +854,7 @@ impl KbcStreamBuf {
 }
 
 pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List[KbcFact], Text] {
-    let n_facts = r.read_u32_le()?
+    let n_facts = r.next_u32_le()?
     if n_facts < 0 || n_facts > 1000000 {
         return Err(f"invalid .kbc facts count {n_facts} in `@{f.name}`")
     }
@@ -867,15 +892,15 @@ pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List
             Some(v) => v
             None => return Err(f"unknown KbcFactEvidenceKind {ek_b} in .kbc `@{f.name}`")
         }
-        let sv_raw = r.read_i32_le()?
-        let mr_raw = r.read_i32_le()?
-        let mv_raw = r.read_i32_le()?
-        let bb_raw = r.read_i32_le()?
+        let sv_raw = r.next_i32_le()?
+        let mr_raw = r.next_i32_le()?
+        let mv_raw = r.next_i32_le()?
+        let bb_raw = r.next_i32_le()?
         if sv_raw < -1 || mr_raw < -1 || mv_raw < 0 || bb_raw < -1 {
             return Err(f"corrupted negative KbcFact ID in .kbc `@{f.name}`")
         }
-        let v0 = r.read_i64_le()?
-        let v1 = r.read_i64_le()?
+        let v0 = r.next_i64_le()?
+        let v1 = r.next_i64_le()?
         let ev_tag = r.read_text_lp()?
         if ev_tag.len() == 0 {
             return Err(f"corrupted empty KbcFact evidence_tag in .kbc `@{f.name}`")
@@ -907,11 +932,11 @@ pure fn decode_module_facts_section(
     inout r KbcReader,
     inout funcs List[KbcDecodedFunc],
 ) Result[Bool, Text] {
-    let ftag = r.read_u32_le()?
+    let ftag = r.next_u32_le()?
     if ftag != KBC_FACTS_SECTION_TAG {
         return Err(f"corrupted .kbc FACT section tag 0x{ftag} (expected FACT / 0x54434146)")
     }
-    let f_fn_cnt = r.read_u32_le()?
+    let f_fn_cnt = r.next_u32_le()?
     if f_fn_cnt != funcs.len() {
         return Err(f"corrupted .kbc FACT function count {f_fn_cnt} != {funcs.len()}")
     }

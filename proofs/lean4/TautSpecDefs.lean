@@ -901,11 +901,17 @@ def SuspendEffect_label (self : SuspendEffect) : String :=
 def SuspendEffect_display (self : SuspendEffect) : String :=
   (SuspendEffect_label self)
 
-def EffectAnalysis_effect_of (self : EffectAnalysis) (fn_id : Int) : SuspendEffect :=
+def EffectAnalysis_effect_of_core (self : EffectAnalysis) (fn_id : Int) : SuspendEffect :=
   (if ((fn_id < 0) ∨ (fn_id ≥ (Int.ofNat (self.effects).length))) then SuspendEffect.MaySuspend else (let v := (tautIdx self.effects fn_id); (if (v ≤ 0) then SuspendEffect.Plain else (if (v ≥ 2) then SuspendEffect.MaySuspend else SuspendEffect.StaticParam))))
 
+def EffectAnalysis_effect_of (self : EffectAnalysis) (fn_id : Int) : SuspendEffect :=
+  (EffectAnalysis_effect_of_core self fn_id)
+
+def EffectAnalysis_needs_frame_core (self : EffectAnalysis) (fn_id : Int) : Bool :=
+  (if ((fn_id < 0) ∨ (fn_id ≥ (Int.ofNat (self.effects).length))) then true else ((tautIdx self.effects fn_id) == 2))
+
 def EffectAnalysis_needs_frame (self : EffectAnalysis) (fn_id : Int) : Bool :=
-  (if ((fn_id ≥ 0) ∧ (fn_id < (Int.ofNat (self.effects).length))) then ((tautIdx self.effects fn_id) == 2) else true)
+  (EffectAnalysis_needs_frame_core self fn_id)
 
 -- Taut Loop-Invariant VC: EffectAnalysis_plain_count::loop0_init [loop_init] sha256=5fef1fa52e15b0d0
 theorem taut_obl_EffectAnalysis_plain_count_loop0_init (self : EffectAnalysis) : ((0 ≥ 0) ∧ (0 ≥ 0)) := by
@@ -1085,8 +1091,8 @@ theorem taut_obl_coro_is_pow2_align_ensures_0 (align : Int) : (let result := (co
 def coro_align_up (off : Int) (align : Int) : Int :=
   (if (align = 1) then off else (if (align = 2) then (let r := (off % 2); (if (r = 0) then off else (off + (2 - r)))) else (if (align = 4) then (let r := (off % 4); (if (r = 0) then off else (off + (4 - r)))) else (if (align = 8) then (let r := (off % 8); (if (r = 0) then off else (off + (8 - r)))) else (if (align = 16) then (let r := (off % 16); (if (r = 0) then off else (off + (16 - r)))) else (if (align = 32) then (let r := (off % 32); (if (r = 0) then off else (off + (32 - r)))) else (let r := (off % 64); (if (r = 0) then off else (off + (64 - r))))))))))
 
--- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=999ac4f0331a807e
-theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : ((((off ≥ 0) ∧ (off ≤ 1000000000)) ∧ (align ≥ 1)) ∧ (align ≤ 64))) (h_req_1 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); ((((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0)) ∧ (result = (if ((off % align) = 0) then off else (off + (align - (off % align))))))) := by
+-- Taut Obligation: coro_align_up::ensures_0 [ensures] sha256=bb101d237eba0324
+theorem taut_obl_coro_align_up_ensures_0 (off : Int) (align : Int) (h_ref_off : ((0 ≤ off) ∧ (off ≤ 1000000000))) (h_ref_align : ((1 ≤ align) ∧ (align ≤ 64))) (h_req_0 : ((((off ≥ 0) ∧ (off ≤ 1000000000)) ∧ (align ≥ 1)) ∧ (align ≤ 64))) (h_req_1 : (((((((align = 1) ∨ (align = 2)) ∨ (align = 4)) ∨ (align = 8)) ∨ (align = 16)) ∨ (align = 32)) ∨ (align = 64))) : (let result := (coro_align_up off align); (((((result ≥ off) ∧ (result < (off + align))) ∧ ((result % align) = 0)) ∧ (((off % align) ≠ 0) ∨ (result = off))) ∧ (((off % align) = 0) ∨ (result = (off + (align - (off % align))))))) := by
   dsimp only [coro_align_up]
   rcases h_req_1 with ((((((_heq | _heq) | _heq) | _heq) | _heq) | _heq) | _heq) <;> subst _heq <;> repeat (first | omega | split | decide)
 
@@ -1117,8 +1123,8 @@ theorem taut_obl_coro_nonptr_offset_ensures_0 (ptrdata_bytes : Int) (rel_off : I
 def coro_slots_disjoint (mask_a : Int) (mask_b : Int) : Bool :=
   ((tautBand mask_a mask_b) == 0)
 
--- Taut Obligation: coro_slots_disjoint::ensures_0 [ensures] sha256=07f09a798c024e2a
-theorem taut_obl_coro_slots_disjoint_ensures_0 (mask_a : Int) (mask_b : Int) (h_req_0 : ((mask_a ≥ 0) ∧ (mask_b ≥ 0))) : (let result := (coro_slots_disjoint mask_a mask_b); (result = ((tautBand mask_a mask_b) == 0))) := by
+-- Taut Obligation: coro_slots_disjoint::ensures_0 [ensures] sha256=d926f50c59503e66
+theorem taut_obl_coro_slots_disjoint_ensures_0 (mask_a : Int) (mask_b : Int) (h_req_0 : (mask_a ≥ 0)) (h_req_1 : (mask_b ≥ 0)) : (let result := (coro_slots_disjoint mask_a mask_b); (result = ((tautBand mask_a mask_b) == 0))) := by
   first | rfl | (dsimp only [coro_slots_disjoint]; rfl)
 
 def coro_ranges_disjoint (off_a : Int) (size_a : Int) (off_b : Int) (size_b : Int) : Bool :=
@@ -1273,6 +1279,20 @@ def coro_clamping_valid (lower_bound : Int) (total_bytes : Int) (naive_bytes : I
 -- Taut Obligation: coro_clamping_valid::ensures_0 [ensures] sha256=8544bc10ac8147d4
 theorem taut_obl_coro_clamping_valid_ensures_0 (lower_bound : Int) (total_bytes : Int) (naive_bytes : Int) : (let result := (coro_clamping_valid lower_bound total_bytes naive_bytes); (result = (((decide (lower_bound ≥ 0)) && (decide (lower_bound ≤ total_bytes))) && (decide (total_bytes ≤ naive_bytes))))) := by
   first | rfl | (dsimp only [coro_clamping_valid]; rfl)
+
+def coro_state_id_in_bitmask_limit (state_id : Int) : Bool :=
+  ((decide (state_id ≥ 0)) && (decide (state_id < 60)))
+
+-- Taut Obligation: coro_state_id_in_bitmask_limit::ensures_0 [ensures] sha256=3cca867b77f5dc2d
+theorem taut_obl_coro_state_id_in_bitmask_limit_ensures_0 (state_id : Int) : (let result := (coro_state_id_in_bitmask_limit state_id); (result = ((decide (state_id ≥ 0)) && (decide (state_id < 60))))) := by
+  first | rfl | (dsimp only [coro_state_id_in_bitmask_limit]; rfl)
+
+def coro_cost_verdict_tag (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) : Int :=
+  (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if (is_fallback ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ is_exact_opt) then 0 else (if (u_actual < naive) then 1 else 2))))
+
+-- Taut Obligation: coro_cost_verdict_tag::ensures_0 [ensures] sha256=9a2a97944f220d86
+theorem taut_obl_coro_cost_verdict_tag_ensures_0 (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) (h_req_0 : ((l_raw ≥ (-1)) ∧ (l_raw ≤ 1000000000))) (h_req_1 : ((u_actual ≥ 0) ∧ (u_actual ≤ 1000000000))) (h_req_2 : ((naive ≥ 0) ∧ (naive ≤ 1000000000))) : (let result := (coro_cost_verdict_tag l_raw u_actual naive is_fallback is_exact_opt); (result = (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if (is_fallback ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ is_exact_opt) then 0 else (if (u_actual < naive) then 1 else 2)))))) := by
+  first | rfl | (dsimp only [coro_cost_verdict_tag]; rfl)
 
 def CoroVal_new (id : Int) (name : String) (size_bytes : Int) (align_bytes : Int) (is_gc_ptr : Bool) (def_seg : Int) : CoroVal :=
   ({ id := id, name := name, size_bytes := size_bytes, align_bytes := align_bytes, is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [], is_entry_param := false } : CoroVal)

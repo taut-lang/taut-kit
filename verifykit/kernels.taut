@@ -107,3 +107,176 @@ pub pure fn verifykit_exact_set_counts_match(audited_count Int, expected_count I
 {
     audited_count == expected_count
 }
+
+/// Fail-closed Lean 4 standard axiom allowlist check (`0 = propext`, `1 = Classical.choice`,
+/// `2 = Quot.sound`); every other tag (`>= 3`, including `sorryAx` and custom axioms) is rejected!
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#verifykit_axiom_allowlist_exact`.
+@verify.checkfree
+pub pure fn verifykit_axiom_tag_allowed(ax_tag Int) Bool
+    ensures result == (ax_tag >= 0 && ax_tag <= 2)
+{
+    ax_tag >= 0 && ax_tag <= 2
+}
+
+/// Exact legacy slow Z3 version detector (`< 4.12`, e.g. Ubuntu's `4.8.12`).
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#verifykit_z3_legacy_iff_lt_4_12`.
+@verify.checkfree
+pub pure fn verifykit_z3_is_legacy_slow(major Int, minor Int) Bool
+    requires major >= 0 && major <= 1000 && minor >= 0 && minor <= 1000
+    ensures result == (major < 4 || (major == 4 && minor < 12))
+{
+    major < 4 || (major == 4 && minor < 12)
+}
+
+/// Fail-closed Lean 4 proof-certificate solver policy: requires the live `lean4-kernel`
+/// solver (rejecting static-only fallback) and strictly zero failed obligations.
+/// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#verifykit_cert_rejects_static_fallback`.
+@verify.checkfree
+pub pure fn verifykit_lean_solver_is_kernel(is_lean4_kernel Bool, failed_count Int) Bool
+    requires failed_count >= 0
+    ensures result == (is_lean4_kernel && failed_count == 0)
+{
+    is_lean4_kernel && failed_count == 0
+}
+
+// ============================================================================
+// Permanent Proof-Coverage Regression Gate Kernels (100% Safe Core Coverage)
+// ============================================================================
+
+/// Validates that function-level proof-coverage bucket counts partition `total` exactly.
+@verify.checkfree
+pub pure fn verifykit_proof_cov_counts_valid(
+    total Int,
+    auto_proved Int,
+    external_lean Int,
+    needs_proof Int,
+) Bool
+    requires total >= 0 && total <= 1000000
+    requires auto_proved >= 0 && auto_proved <= 1000000
+    requires external_lean >= 0 && external_lean <= 1000000
+    requires needs_proof >= 0 && needs_proof <= 1000000
+    ensures result == (auto_proved + external_lean + needs_proof == total)
+{
+    auto_proved + external_lean + needs_proof == total
+}
+
+/// Certifies strict 100.0% full coverage for pure packages (`total > 0` and `needs_proof == 0`).
+@verify.checkfree
+pub pure fn verifykit_proof_cov_full(
+    total Int,
+    auto_proved Int,
+    external_lean Int,
+    needs_proof Int,
+) Bool
+    requires total >= 0 && total <= 1000000
+    requires auto_proved >= 0 && auto_proved <= 1000000
+    requires external_lean >= 0 && external_lean <= 1000000
+    requires needs_proof >= 0 && needs_proof <= 1000000
+    ensures result == (total > 0 && needs_proof == 0 && auto_proved + external_lean == total)
+{
+    total > 0 && needs_proof == 0 && auto_proved + external_lean == total
+}
+
+/// Certifies 100.0% safe coverage: every non-FFI function is proved (`needs_proof == ffi_boundaries`)
+/// and at least one safe function is proved (`total > ffi_boundaries`).
+@verify.checkfree
+pub pure fn verifykit_proof_cov_safe_100pct(
+    total Int,
+    auto_proved Int,
+    external_lean Int,
+    needs_proof Int,
+    ffi_boundaries Int,
+) Bool
+    requires total >= 0 && total <= 1000000
+    requires auto_proved >= 0 && auto_proved <= 1000000
+    requires external_lean >= 0 && external_lean <= 1000000
+    requires needs_proof >= 0 && needs_proof <= 1000000
+    requires ffi_boundaries >= 0 && ffi_boundaries <= 1000000
+    ensures result == (
+    auto_proved + external_lean + needs_proof == total && needs_proof == ffi_boundaries && total > ffi_boundaries
+)
+{
+    auto_proved + external_lean + needs_proof == total && needs_proof == ffi_boundaries && total > ffi_boundaries
+}
+
+/// Enforces the audited `extern "C"` / `unsafe` FFI boundary budget for a package.
+@verify.checkfree
+pub pure fn verifykit_proof_cov_ffi_within_budget(ffi_boundaries Int, max_ffi_budget Int) Bool
+    requires ffi_boundaries >= 0 && ffi_boundaries <= 1000000
+    requires max_ffi_budget >= 0 && max_ffi_budget <= 1000000
+    ensures result == (ffi_boundaries <= max_ffi_budget)
+{
+    ffi_boundaries <= max_ffi_budget
+}
+
+/// Enforces zero vacuous specifications (`W0466 == 0`).
+@verify.checkfree
+pub pure fn verifykit_proof_cov_vacuous_clean(vacuous_w0466 Int) Bool
+    requires vacuous_w0466 >= 0 && vacuous_w0466 <= 1000000
+    ensures result == (vacuous_w0466 == 0)
+{
+    vacuous_w0466 == 0
+}
+
+/// Computes exact tenths-of-a-percent coverage (`0..=1000`, where `1000` represents `100.0%`)
+/// for any positive denominator (`denom >= 1`, `0 <= proved <= denom`).
+@verify.checkfree
+pub pure fn verifykit_proof_cov_pct_x10(proved Int, denom Int) Int
+    requires denom >= 1 && denom <= 1000000
+    requires proved >= 0 && proved <= denom
+    ensures result == ((proved * 1000) / denom)
+{
+    (proved * 1000) / denom
+}
+
+/// Enforces monotone non-regression across proof-coverage snapshots: proved count never drops
+/// and uncovered count never increases.
+@verify.checkfree
+pub pure fn verifykit_proof_cov_monotone(
+    prev_proved Int,
+    prev_needs Int,
+    curr_proved Int,
+    curr_needs Int,
+) Bool
+    requires prev_proved >= 0 && prev_proved <= 1000000
+    requires prev_needs >= 0 && prev_needs <= 1000000
+    requires curr_proved >= 0 && curr_proved <= 1000000
+    requires curr_needs >= 0 && curr_needs <= 1000000
+    ensures result == (curr_proved >= prev_proved && curr_needs <= prev_needs)
+{
+    curr_proved >= prev_proved && curr_needs <= prev_needs
+}
+
+/// Combined fail-closed package proof-coverage gate: exact bucket partition, 100.0% safe coverage
+/// (`0` non-FFI gaps), audited FFI budget honored, and zero vacuous contracts (`W0466 == 0`).
+@verify.checkfree
+pub pure fn verifykit_proof_cov_package_ok(
+    total Int,
+    auto_proved Int,
+    external_lean Int,
+    needs_proof Int,
+    ffi_boundaries Int,
+    max_ffi_budget Int,
+    vacuous_w0466 Int,
+) Bool
+    requires total >= 0 && total <= 1000000
+    requires auto_proved >= 0 && auto_proved <= 1000000
+    requires external_lean >= 0 && external_lean <= 1000000
+    requires needs_proof >= 0 && needs_proof <= 1000000
+    requires ffi_boundaries >= 0 && ffi_boundaries <= 1000000
+    requires max_ffi_budget >= 0 && max_ffi_budget <= 1000000
+    requires vacuous_w0466 >= 0 && vacuous_w0466 <= 1000000
+    ensures result == (
+    auto_proved + external_lean + needs_proof == total
+    && needs_proof == ffi_boundaries
+    && total > ffi_boundaries
+    && ffi_boundaries <= max_ffi_budget
+    && vacuous_w0466 == 0
+)
+{
+    auto_proved + external_lean + needs_proof == total
+        && needs_proof == ffi_boundaries
+        && total > ffi_boundaries
+        && ffi_boundaries <= max_ffi_budget
+        && vacuous_w0466 == 0
+}

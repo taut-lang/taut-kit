@@ -22,14 +22,14 @@ pure fn sl_unquote_string_body(raw Text) Text {
         }
     } else if b0 == 114 {
         var p = 1
-        while p < n && p < 64 && raw.byte_at(p) == 35 {
+        while p < n && p < 64 && raw.byte_at(p) == 35 invariant p >= 1 {
             p += 1
         }
         if p < n && raw.byte_at(p) == 34 {
             let hashes = p - 1
             let start_body = p + 1
             let end_body = n - 1 - hashes
-            if start_body <= end_body && end_body <= n {
+            if start_body >= 0 && start_body <= end_body && end_body <= n {
                 return raw[start_body..end_body]
             }
             return ""
@@ -85,7 +85,7 @@ pure fn sl_check_s050(
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
     let nt = len(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         if tok.kind == STK_STR {
             let body = sl_unquote_string_body(tok.text)
@@ -154,27 +154,27 @@ pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int)
     var s = start
     var e = end
     // Trim trailing `;`
-    if e > s && toks[e - 1].text == ";" {
+    if e > s && e <= nt && toks[e - 1].text == ";" {
         e -= 1
     }
     // Unwrap single outer `{ ... }`
-    if e - s >= 2 && toks[s].text == "{" && toks[e - 1].text == "}" {
+    if e - s >= 2 && s >= 0 && s < nt && e > 0 && e <= nt && toks[s].text == "{" && toks[e - 1].text == "}" {
         s += 1
         e -= 1
-        if e > s && toks[e - 1].text == ";" {
+        if e > s && e <= nt && toks[e - 1].text == ";" {
             e -= 1
         }
     }
     // Unwrap optional leading `return`
-    if e > s && toks[s].kind == STK_IDENT && toks[s].text == "return" {
+    if e > s && s >= 0 && s < nt && toks[s].kind == STK_IDENT && toks[s].text == "return" {
         s += 1
     }
     let count = e - s
-    if count <= 0 {
+    if count <= 0 || s < 0 || e > nt {
         return false
     }
     // Single-token defaults: `0`, `""`, `false`, or bare PascalCase enum variant (excluding `None`/`Some`/`Ok`/`Err`)
-    if count == 1 {
+    if count == 1 && s < nt {
         let t0 = toks[s]
         if sl_tok_is_zero_lit(t0) {
             return true
@@ -192,7 +192,7 @@ pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int)
         return false
     }
     // 2-token defaults: `-1`, `[]`, `.Variant` (excluding `.None`)
-    if count == 2 {
+    if count == 2 && s + 1 < nt {
         if toks[s].text == "-" && sl_tok_is_one_lit(toks[s + 1]) {
             return true
         }
@@ -206,7 +206,7 @@ pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int)
         return false
     }
     // 3-token defaults: `Enum.Variant` (excluding `Option.*` / `Result.*`)
-    if count == 3 {
+    if count == 3 && s + 2 < nt {
         if toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].kind == STK_IDENT
             && sl_is_pascal_ident(toks[s].text) && sl_is_pascal_ident(toks[s + 2].text)
             && !toks[s].text.match("Option" | "Result") {
@@ -215,7 +215,7 @@ pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int)
         return false
     }
     // 5-token defaults: `pkg.Enum.Variant` or `Bytes.empty()`
-    if count == 5 {
+    if count == 5 && s + 4 < nt {
         if toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].kind == STK_IDENT
             && toks[s + 3].text == "." && toks[s + 4].kind == STK_IDENT
             && sl_is_pascal_ident(toks[s + 2].text) && sl_is_pascal_ident(toks[s + 4].text)
@@ -230,7 +230,7 @@ pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int)
         return false
     }
     // 6-token defaults: `Bytes.new(0)` / `Bytes.zeroed(0)`
-    if count == 6 {
+    if count == 6 && s + 5 < nt {
         if toks[s].kind == STK_IDENT && toks[s].text == "Bytes" && toks[s + 1].text == "."
             && toks[s + 2].kind == STK_IDENT && toks[s + 2].text.match("new" | "zeroed")
             && toks[s + 3].text == "(" && sl_tok_is_zero_lit(toks[s + 4]) && toks[s + 5].text == ")" {
@@ -258,7 +258,7 @@ pure fn sl_check_s051(
     let panic_aliases = ["s051", "panic", "all", "style"]
     let nt = len(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
 
         // Part A: `Err(_) => <bare default>` inside `match` blocks
@@ -270,15 +270,17 @@ pure fn sl_check_s051(
                     let arms = sl_extract_match_arms(toks, lb, rb)
                     let na = len(arms)
                     var ai = 0
-                    while ai < na && ai < 1000000 {
+                    while ai < na && ai < 1000000 invariant ai >= 0 {
                         let arm = arms[ai]
-                        if sl_pat_is_err_wildcard(toks, arm) {
+                        if sl_pat_is_err_wildcard(toks, arm) && arm.pat_start >= 0 && arm.pat_start < nt {
                             let body_start = arm.arrow_idx + 1
                             var body_end = if ai + 1 < na { arms[ai + 1].pat_start } else { rb }
-                            if body_end > body_start && toks[body_end - 1].text == "," {
+                            if body_start >= 0 && body_end > body_start && body_end <= nt
+                                && toks[body_end - 1].text == "," {
                                 body_end -= 1
                             }
-                            if sl_body_is_silent_err_default(toks, body_start, body_end) {
+                            if body_start >= 0 && body_end <= nt
+                                && sl_body_is_silent_err_default(toks, body_start, body_end) {
                                 let ptok = toks[arm.pat_start]
                                 let end_tok = if body_end > body_start { toks[body_end - 1] } else { ptok }
                                 if !sl_span_in_pairs(ptok.start, end_tok.end, test_spans)
@@ -330,8 +332,12 @@ pure fn sl_check_s051(
 }
 
 pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx Int) Bool {
+    let nt = len(toks)
+    if rec_idx <= 0 || rec_idx > nt {
+        return false
+    }
     var k = rec_idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
         if tk.match("linear" | "ghost") {
             return true
@@ -346,13 +352,13 @@ pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx Int) B
         }
         break
     }
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         var name_end = k
         if toks[k].text == ")" {
             var d = 1
             var q = k - 1
             var lp = -1
-            while q >= 0 && d > 0 {
+            while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
                 if toks[q].text == ")" {
                     if d < 1000000 { d += 1 }
                 } else if toks[q].text == "(" {
@@ -369,15 +375,16 @@ pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx Int) B
             }
             name_end = lp - 1
         }
-        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT {
             return false
         }
         let leaf = toks[name_end].text
         var cur = name_end - 1
-        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+        while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT
+            invariant cur >= -1 && cur < nt {
             cur -= 2
         }
-        if cur < 0 || toks[cur].text != "@" {
+        if cur < 0 || cur >= nt || toks[cur].text != "@" {
             return false
         }
         if leaf == "linear" || leaf == "ghost" {
@@ -424,11 +431,16 @@ pure fn sl_is_os_handle_field_type(ty_text Text) Bool {
 }
 
 pure fn sl_find_handle_field_in_record(toks List[StyleToken], lb Int, rb Int) Text {
+    let nt = len(toks)
+    if lb < 0 || rb <= lb || rb > nt {
+        return ""
+    }
     var k = lb + 1
-    while k < rb && k < len(toks) && k < 1000000000 {
+    while k < rb && k < 1000000000 invariant k >= 0 {
         let line_no = toks[k].line
         var line_end = k
-        while line_end < rb && line_end < 1000000000 && toks[line_end].line == line_no {
+        while line_end < rb && line_end < 1000000000 && toks[line_end].line == line_no
+            invariant line_end >= k && line_end <= rb {
             line_end += 1
         }
         var p = k
@@ -442,7 +454,7 @@ pure fn sl_find_handle_field_in_record(toks List[StyleToken], lb Int, rb Int) Te
             let fname = toks[p].text
             var ty_e = p + 1
             var bd = 0
-            while ty_e < line_end && ty_e < 1000000000 {
+            while ty_e < line_end && ty_e < 1000000000 invariant ty_e >= p + 1 && bd >= 0 {
                 let tt = toks[ty_e].text
                 if tt == "[" {
                     if bd < 1000000 { bd += 1 }
@@ -475,9 +487,13 @@ record ResourceRecordDecl {
 }
 
 pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
+    let nt = len(toks)
+    if rec_idx < 0 || rec_idx >= nt {
+        return 1
+    }
     var first_line = toks[rec_idx].line
     var k = rec_idx - 1
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
         if tk.match("pub" | "proof") {
             first_line = toks[k].line
@@ -491,13 +507,13 @@ pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
         }
         break
     }
-    while k >= 0 {
+    while k >= 0 && k < nt invariant k >= -1 && k < nt {
         var name_end = k
         if toks[k].text == ")" {
             var d = 1
             var q = k - 1
             var lp = -1
-            while q >= 0 && d > 0 {
+            while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
                 if toks[q].text == ")" {
                     if d < 1000000 { d += 1 }
                 } else if toks[q].text == "(" {
@@ -514,14 +530,15 @@ pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
             }
             name_end = lp - 1
         }
-        if name_end < 0 || toks[name_end].kind != STK_IDENT {
+        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT {
             break
         }
         var cur = name_end - 1
-        while cur >= 1 && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+        while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT
+            invariant cur >= -1 && cur < nt {
             cur -= 2
         }
-        if cur < 0 || toks[cur].text != "@" {
+        if cur < 0 || cur >= nt || toks[cur].text != "@" {
             break
         }
         first_line = toks[cur].line
@@ -531,18 +548,22 @@ pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
 }
 
 pure fn sl_impl_has_close_method(toks List[StyleToken], lb Int, rb Int) Bool {
+    let nt = len(toks)
+    if lb < 0 || rb < lb || lb >= nt {
+        return false
+    }
     var depth = 0
     var k = lb
-    while k <= rb && k < len(toks) && k < 1000000000 {
+    while k <= rb && k < nt && k < 1000000000 invariant k >= 0 && depth >= 0 {
         let tk = toks[k].text
         if tk == "{" {
             if depth < 1000000 { depth += 1 }
         } else if tk == "}" {
-            depth -= 1
+            if depth > 0 { depth -= 1 }
             if depth == 0 {
                 break
             }
-        } else if depth == 1 && toks[k].kind == STK_IDENT && tk == "fn" && k + 2 < rb
+        } else if depth == 1 && toks[k].kind == STK_IDENT && tk == "fn" && k + 2 < rb && k + 2 < nt
             && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == "close" && toks[k + 2].text == "(" {
             return true
         }
@@ -565,9 +586,12 @@ pure fn sl_check_s052_package(
     var drop_types_by_file List[collections.Set[Text]] = []
     var all_lex List[LexOutput] = []
     var all_range_allows List[List[RangeAllow]] = []
+    var nn = n
+    if len(file_ids) < nn { nn = len(file_ids) }
+    if len(sources) < nn { nn = len(sources) }
 
     var fi = 0
-    while fi < n && fi < 1000000 {
+    while fi < nn && fi < len(file_ids) && fi < len(sources) && fi < 1000000 invariant fi >= 0 {
         let fpath = if fi < len(file_paths) { file_paths[fi] } else { "" }
         let src = sources[fi]
         let lexed = sl_lex(src)
@@ -582,7 +606,7 @@ pure fn sl_check_s052_package(
             let test_spans = sl_collect_test_fn_spans(toks)
             var depth = 0
             var i = 0
-            while i < nt && i < 1000000000 {
+            while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
                 let tk = toks[i].text
                 if depth == 0 && toks[i].kind == STK_IDENT && tk == "record" && i + 1 < nt
                     && toks[i + 1].kind == STK_IDENT {
@@ -590,7 +614,8 @@ pure fn sl_check_s052_package(
                         && !sl_span_in_pairs(toks[i].start, toks[i + 1].end, test_spans) {
                         let rtok = toks[i + 1]
                         var lb = i + 2
-                        while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" {
+                        while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";"
+                            invariant lb >= 0 {
                             lb += 1
                         }
                         if lb < nt && toks[lb].text == "{" {
@@ -621,7 +646,8 @@ pure fn sl_check_s052_package(
                 if depth == 0 && toks[i].kind == STK_IDENT && tk == "impl" {
                     var header List[Text] = []
                     var p = i + 1
-                    while p < nt && p < 1000000000 && toks[p].text != "{" && toks[p].text != ";" {
+                    while p < nt && p < 1000000000 && toks[p].text != "{" && toks[p].text != ";"
+                        invariant p >= 0 {
                         header.push(toks[p].text)
                         p += 1
                     }
@@ -631,14 +657,16 @@ pure fn sl_check_s052_package(
                             let target = oop_extract_impl_target(header)
                             var has_for = false
                             var is_drop_trait = false
-                            for hi, ht in header {
-                                if ht == "for" {
+                            var hi = 0
+                            while hi < len(header) && hi < 1000000 invariant hi >= 0 {
+                                if header[hi] == "for" {
                                     has_for = true
                                     if hi > 0 && header[hi - 1] == "Drop" {
                                         is_drop_trait = true
                                     }
                                     break
                                 }
+                                hi += 1
                             }
                             if !target.is_empty() {
                                 if is_drop_trait {
@@ -669,21 +697,26 @@ pure fn sl_check_s052_package(
         if !close_types.contains(rec.name) {
             continue
         }
-        if rec.file_idx >= 0 && rec.file_idx < len(drop_types_by_file) {
-            if drop_types_by_file[rec.file_idx].contains(rec.name) {
+        let rfidx Int = rec.file_idx
+        if rfidx >= 0 && rfidx < len(drop_types_by_file)
+            && rfidx < len(all_lex) && rfidx < len(all_range_allows) {
+            if drop_types_by_file[rfidx].contains(rec.name) {
                 continue
             }
-            let c_allows = all_lex[rec.file_idx].comment_allow
-            let r_allows = all_range_allows[rec.file_idx]
-            let sup_rec = sl_is_suppressed("S052", rec.start, rec.line, c_allows, r_allows)
-                || sl_is_suppressed("S052", rec.start, rec.decl_line, c_allows, r_allows)
-            if !sup_rec && rec.fid >= 0 && rec.start >= 0 && rec.end >= rec.start {
+            let c_allows = all_lex[rfidx].comment_allow
+            let r_allows = all_range_allows[rfidx]
+            let rfid Int = rec.fid
+            let rst Int = rec.start
+            let red Int = rec.end
+            let sup_rec = sl_is_suppressed("S052", rst, rec.line, c_allows, r_allows)
+                || sl_is_suppressed("S052", rst, rec.decl_line, c_allows, r_allows)
+            if !sup_rec && rfid >= 0 && rst >= 0 && red >= rst {
                 findings.push(
                     LintFinding.new(
                         "S052",
                         sev,
                         f"resource record `{rec.name}` holds handle field `{rec.handle_field}` and defines `.close(...)` without `impl ops.Drop for {rec.name}` (add idempotent `ops.Drop`, mark `@linear`, or annotate `// @allow(missing_resource_drop: <reason>)`)",
-                        diag.Span.new(rec.fid, rec.start, rec.end),
+                        diag.Span.new(rfid, rst, red),
                         f"implement `impl ops.Drop for {rec.name}`",
                     )
                 )

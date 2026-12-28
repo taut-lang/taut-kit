@@ -4,7 +4,9 @@ import std.os.args
 import std.os.env
 import verifykit
 
-pub fn main() Int {
+pub fn main() Int
+    ensures result >= 0 && result <= 1
+{
     var manifest = verifykit.PinManifest.new("verify/pins.txt")
     // Direct-production `@verify.checkfree` Lean 4 exported kernels (`coro_kit/kernels.taut`)
     manifest.add("coro_kit/kernels.taut", "coro_is_pow2_align", "Lean4:DirectExport+Align")
@@ -32,17 +34,38 @@ pub fn main() Int {
         "coro_resource_release_conservation",
         "Lean4:DirectExport+ResourceConservation"
     )
-    // Core diag / verifykit / cli_kit pinned invariants
+    manifest.add("coro_kit/kernels.taut", "coro_state_id_in_bitmask_limit", "Lean4:DirectExport+StateBitCap")
+    manifest.add("coro_kit/kernels.taut", "coro_cost_verdict_tag", "Lean4:DirectExport+CostVerdict")
+    // Core diag / verifykit / cli_kit / testkit pinned invariants
     manifest.add("diag/source_map.taut", "merge", "Lean4:Metatheory+SpanAlgebra")
     manifest.add("verifykit/pins.taut", "hash_fn_tokens", "SelfTest:TamperControl")
+    manifest.add("verifykit/lean4_parse.taut", "is_allowed_lean_axiom", "Lean4:Metatheory+AxiomAllowlist")
+    manifest.add("verifykit/lean4_parse.taut", "is_forbidden_lean_ident", "Lean4:Metatheory+ForbiddenTokens")
     manifest.add("cli_kit/parser.taut", "parse", "FailClosed:UnknownFlags")
-    // Direct-production `@verify.checkfree` Lean 4 exported kernels (`fmt_lint/kernels.taut`)
+    manifest.add("testkit/runner.taut", "first_diff_line", "Lean4:Metatheory+DiffLine")
+    manifest.add("testkit/doctest.taut", "DocTestMode.parse_fence", "Lean4:Metatheory+DocTestFence")
+    manifest.add("testkit/doctest.taut", "is_valid_compile_fail_output", "Lean4:Metatheory+CompileFail")
+    // Direct-production `@verify.checkfree` Lean 4 exported kernels (`fmt_lint/kernels.taut` + arch/ratchet)
     manifest.add("fmt_lint/kernels.taut", "fmt_indent_advance", "Lean4:DirectExport+Indent")
     manifest.add("fmt_lint/kernels.taut", "fmt_fits_width", "Lean4:DirectExport+Layout")
     manifest.add("fmt_lint/kernels.taut", "edit_span_valid", "Lean4:DirectExport+PatchBounds")
     manifest.add("fmt_lint/kernels.taut", "edits_non_overlapping", "Lean4:DirectExport+PatchDisjoint")
     manifest.add("fmt_lint/kernels.taut", "edit_applied_len", "Lean4:DirectExport+PatchLen")
     manifest.add("fmt_lint/kernels.taut", "edit_two_applied_len", "Lean4:DirectExport+PatchLen")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s062_ratchet_fires", "Lean4:DirectExport+S062Ratchet")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s060_fn_loc_exceeds", "Lean4:DirectExport+S060FnLoc")
+    manifest.add("fmt_lint/kernels.taut", "fmt_arch_dag_edge_strictly_ranked", "Lean4:DirectExport+ArchDag")
+    manifest.add("fmt_lint/kernels.taut", "fmt_style_strict_severity", "Lean4:DirectExport+StyleSeverity")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s063_alias_is_redundant", "Lean4:DirectExport+S063RedundantAlias")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s063_fix_span_valid", "Lean4:DirectExport+S063FixSpan")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s063_fix_applied_len", "Lean4:DirectExport+S063FixLen")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s063_fix_edits_disjoint", "Lean4:DirectExport+S063FixDisjoint")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s063_severity_lsp", "Lean4:DirectExport+S063Severity")
+    manifest.add("fmt_lint/style_arch_bloat.taut", "check_yellow_line_ratchet", "Lean4:Metatheory+S062Ratchet")
+    manifest.add("fmt_lint/style_arch_dag.taut", "dag_prefix_matches", "Lean4:Metatheory+ArchDag")
+    manifest.add("fmt_lint/style_imports.taut", "s063_alias_matches_leaf", "Lean4:Metatheory+S063RedundantAlias")
+    manifest.add("fmt_lint/style_imports.taut", "sl_check_s063", "Lean4:Metatheory+S063RedundantAlias")
+    manifest.add("fmt_lint/style_imports.taut", "check_redundant_import_aliases", "Lean4:Metatheory+S063RedundantAlias")
     // Direct-production `@verify.checkfree` Lean 4 exported kernels (`kova_sdk/kernels.taut`, re-exported via `kova_kbc`)
     manifest.add("kova_sdk/kernels.taut", "jit_tier_valid", "Lean4:DirectExport+TieredJIT")
     manifest.add("kova_sdk/kernels.taut", "jit_next_tier", "Lean4:DirectExport+TieredJIT")
@@ -68,6 +91,16 @@ pub fn main() Int {
     manifest.add("kova_sdk/kernels.taut", "kbc_mem_fact_invalidated_by_write", "Lean4:DirectExport+KbcV2Facts")
     manifest.add("kova_sdk/kernels.taut", "target_caps_fma_contract_allowed", "Lean4:DirectExport+TargetCaps")
     manifest.add("kova_sdk/kernels.taut", "target_caps_select_lowering_path", "Lean4:DirectExport+TargetCaps")
+    manifest.add("kova_sdk/kernels.taut", "libkova_linux_dlopen_flags_safe", "Lean4:DirectExport+DEF304")
+    manifest.add("kova_sdk/kernels.taut", "libkova_close_should_dlclose", "Lean4:DirectExport+DEF292_DEF304")
+    manifest.add("kova_sdk/kernels.taut", "kbc_fact_digest_tag_len_valid", "Lean4:DirectExport+KbcV2Digest")
+    manifest.add("kova_sdk/kernels.taut", "kbc_reader_can_advance", "Lean4:DirectExport+KbcReader")
+    manifest.add("kova_sdk/kernels.taut", "target_caps_tier_for_width", "Lean4:DirectExport+TargetCaps")
+    manifest.add("kova_sdk/kernels.taut", "target_caps_fp_mode_allows_contract", "Lean4:DirectExport+DEF295")
+    manifest.add("kova_sdk/libkova_ffi.taut", "LibKova.close", "Lean4:Metatheory+DEF292_DEF304")
+    manifest.add("kova_sdk/target_caps.taut", "FpContractMode.allows_fma_contraction", "Lean4:Metatheory+DEF295")
+    manifest.add("kova_sdk/kbc_facts.taut", "KbcFact.authorizes_fma_contraction", "Lean4:Metatheory+DEF295")
+    manifest.add("kova_sdk/kbc_facts.taut", "KbcFact.verify_evidence_digest", "Lean4:Metatheory+KbcV2Digest")
     // Direct-production `@verify.checkfree` Lean 4 exported kernels (`verifykit/kernels.taut`)
     manifest.add("verifykit/kernels.taut", "verifykit_sha256_hex_len_valid", "Lean4:DirectExport+VerifyKit")
     manifest.add("verifykit/kernels.taut", "verifykit_receipt_layers_nonneg", "Lean4:DirectExport+VerifyKit")
@@ -76,6 +109,62 @@ pub fn main() Int {
     manifest.add("verifykit/kernels.taut", "verifykit_pin_report_ok", "Lean4:DirectExport+VerifyKit")
     manifest.add("verifykit/kernels.taut", "verifykit_cert_counts_consistent", "Lean4:DirectExport+VerifyKit")
     manifest.add("verifykit/kernels.taut", "verifykit_exact_set_counts_match", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/kernels.taut", "verifykit_axiom_tag_allowed", "Lean4:DirectExport+AxiomAllowlist")
+    manifest.add("verifykit/kernels.taut", "verifykit_z3_is_legacy_slow", "Lean4:DirectExport+Z3Watchdog")
+    manifest.add("verifykit/kernels.taut", "verifykit_lean_solver_is_kernel", "Lean4:DirectExport+VerifyKit")
+    // Permanent Proof-Coverage Regression Gate `@verify.checkfree` kernels (`verifykit/kernels.taut`)
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_counts_valid", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_full", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_safe_100pct", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_ffi_within_budget", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_vacuous_clean", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_pct_x10", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_monotone", "Lean4:DirectExport+ProofCovGate")
+    manifest.add("verifykit/kernels.taut", "verifykit_proof_cov_package_ok", "Lean4:DirectExport+ProofCovGate")
+    // Expanded 100%-coverage verified cores across `verifykit`, `diag`, `cli_kit`, `testkit`, `coro_kit`, `fmt_lint`, `kova_sdk`
+    manifest.add("verifykit/lean4_audit.taut", "parse_cert_report_json_core", "Lean4:Metatheory+VerifyKitCert")
+    manifest.add("verifykit/pins.taut", "run_pin_self_test_core", "SelfTest:TamperControl")
+    manifest.add("verifykit/pins.taut", "PinAuditReport.is_ok", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/receipt.taut", "VerificationReceipt.is_clean", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/receipt.taut", "VerificationReceipt.has_evidence", "Lean4:DirectExport+VerifyKit")
+    manifest.add("verifykit/watchdog.taut", "SlowVerifyWatchdog.clamp_top_limit", "Lean4:DirectExport+Z3Watchdog")
+    manifest.add("diag/source_map.taut", "Span.len", "Lean4:DirectExport+SpanAlgebra")
+    manifest.add("diag/source_map.taut", "utf8_seq_byte_len", "Lean4:DirectExport+Utf8Algebra")
+    manifest.add("diag/source_map.taut", "utf8_seq_utf16_len", "Lean4:DirectExport+Utf8Algebra")
+    manifest.add("diag/diag.taut", "Severity.lsp_code", "Lean4:DirectExport+DiagSeverity")
+    manifest.add("cli_kit/table.taut", "Table.add_row", "Lean4:Metatheory+CliTable")
+    manifest.add("testkit/runner.taut", "first_diff_line_core", "Lean4:Metatheory+DiffLine")
+    manifest.add("testkit/doctest.taut", "DocTestSummary.is_ok", "Lean4:Metatheory+DocTestSummary")
+    manifest.add("coro_kit/effects.taut", "EffectAnalysis.needs_frame", "Lean4:DirectExport+CoroEffects")
+    manifest.add("coro_kit/effects.taut", "EffectAnalysis.effect_of", "Lean4:DirectExport+CoroEffects")
+    manifest.add("coro_kit/packer_helpers.taut", "coro_align_up_checked", "Lean4:DirectExport+CoroAlign")
+    manifest.add("fmt_lint/style_lex.taut", "sl_find_matching", "Lean4:Metatheory+FmtTokenMatch")
+    manifest.add("fmt_lint/style_formal_d85.taut", "sl_s56_skip_type", "Lean4:Metatheory+FmtD85")
+    manifest.add("fmt_lint/style_formal_d85.taut", "sl_s56_check_quantifier", "Lean4:Metatheory+FmtD85")
+    manifest.add("fmt_lint/style_arch_bloat.taut", "sl_collect_fn_spans_from_tokens", "Lean4:Metatheory+S060FnLoc")
+    manifest.add("fmt_lint/style_arch_dag.taut", "dag_prefix_matches_core", "Lean4:Metatheory+ArchDag")
+    manifest.add("fmt_lint/style_arch_dag.taut", "DagAuditReport.is_ok", "Lean4:DirectExport+ArchDag")
+    manifest.add("fmt_lint/style_imports.taut", "s063_alias_matches_leaf_core", "Lean4:Metatheory+S063RedundantAlias")
+    manifest.add("fmt_lint/style_incremental.taut", "LineRange.contains", "Lean4:Metatheory+LineRange")
+    manifest.add("fmt_lint/style_lint.taut", "StyleLinter.with_strict", "Lean4:DirectExport+StyleLinter")
+    manifest.add("fmt_lint/style_lint.taut", "StyleLinter.with_max_fn_loc", "Lean4:DirectExport+StyleLinter")
+    manifest.add("fmt_lint/style_lint.taut", "StyleLinter.with_allow", "Lean4:Metatheory+StyleLinter")
+    manifest.add("fmt_lint/style_lint.taut", "StyleLinter.from_rule_filter", "Lean4:Metatheory+StyleLinter")
+    manifest.add("kova_sdk/kbc_decode.taut", "KbcDecodedModule.decode", "Lean4:Metatheory+KbcV2Decode")
+    manifest.add("kova_sdk/kbc_decode.taut", "KbcReader.position", "Lean4:DirectExport+KbcReader")
+    manifest.add("kova_sdk/kbc_facts.taut", "KbcFact.equals", "Lean4:DirectExport+KbcV2Facts")
+    manifest.add("kova_sdk/kbc_wire_enums.taut", "KbcWireType.int_bit_width", "Lean4:DirectExport+KbcWireType")
+    manifest.add("kova_sdk/target_caps.taut", "TargetFeatureFlags.merge_core", "Lean4:Metatheory+TargetCaps")
+    manifest.add("kova_sdk/target_caps.taut", "TargetFeatureFlags.intersect_core", "Lean4:Metatheory+TargetCaps")
+    manifest.add("kova_sdk/target_caps.taut", "build_x64_target_caps", "Lean4:DirectExport+TargetCaps")
+    manifest.add("kova_sdk/target_caps.taut", "build_a64_target_caps", "Lean4:DirectExport+TargetCaps")
+    manifest.add("kova_sdk/target_caps_profiles.taut", "TargetCaps.to_opt_caps", "Lean4:DirectExport+TargetCaps")
+    manifest.add("kova_sdk/tiered_jit.taut", "TieredJitScheduler.tier_of", "Lean4:DirectExport+TieredJIT")
+    manifest.add(
+        "tools/check_proof_coverage/main.taut",
+        "TargetCoverageReport.parse_json_core",
+        "Lean4:Metatheory+ProofCovGate"
+    )
 
     var update_mode = (env.Env.get("TAUT_KIT_PINS_UPDATE") ?? "0") == "1"
     var self_test = true
@@ -83,5 +172,7 @@ pub fn main() Int {
         if a == "--update" { update_mode = true }
         if a == "--self-test" { self_test = true }
     }
-    manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", self_test, update_mode)
+    let rc = manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", self_test, update_mode)
+    if rc == 0 { return 0 }
+    return 1
 }

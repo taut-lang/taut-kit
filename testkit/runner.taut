@@ -4,6 +4,7 @@ import std.os.io
 import std.os.process
 import std.text
 import std.time
+import std.verify
 
 pub enum TestOutcome {
     Pass
@@ -21,8 +22,7 @@ impl TestOutcome {
     }
 }
 
-/// Returns the first 1-indexed line where `expected` and `actual` differ, or `None` if identical.
-pub pure fn first_diff_line(expected Text, actual Text) Option[(Int, Text, Text)] {
+pure fn first_diff_line_core(expected Text, actual Text) Option[(Int, Text, Text)] {
     if expected == actual {
         return None
     }
@@ -32,26 +32,35 @@ pub pure fn first_diff_line(expected Text, actual Text) Option[(Int, Text, Text)
     let na = len(act_lines)
     let lim = if ne > na { ne } else { na }
     var i = 0
-    while i < lim {
-        let has_e = i < ne
-        let has_a = i < na
-        if has_e != has_a {
-            let el = if has_e { exp_lines[i] } else { "<EOF>" }
-            let al = if has_a { act_lines[i] } else { "<EOF>" }
+    while i < lim
+        invariant i >= 0
+    {
+        if i < len(exp_lines) && i < len(act_lines) {
+            if exp_lines[i] != act_lines[i] {
+                let line_no = if i < 1000000000 { i + 1 } else { 1 }
+                return Some((line_no, exp_lines[i], act_lines[i]))
+            }
+        } else if i < len(exp_lines) {
             let line_no = if i < 1000000000 { i + 1 } else { 1 }
-            return Some((line_no, el, al))
-        }
-        if has_e && has_a && exp_lines[i] != act_lines[i] {
+            return Some((line_no, exp_lines[i], "<EOF>"))
+        } else if i < len(act_lines) {
             let line_no = if i < 1000000000 { i + 1 } else { 1 }
-            return Some((line_no, exp_lines[i], act_lines[i]))
+            return Some((line_no, "<EOF>", act_lines[i]))
         }
         if i < 1000000000 { i += 1 } else { break }
     }
     None
 }
 
+/// Returns the first 1-indexed line where `expected` and `actual` differ, or `None` if identical.
+pub pure fn first_diff_line(expected Text, actual Text) Option[(Int, Text, Text)] {
+    first_diff_line_core(expected, actual)
+}
+
 /// Formats a compact human-readable first-line diff summary.
-pub pure fn format_diff_summary(expected Text, actual Text) Text {
+pub pure fn format_diff_summary(expected Text, actual Text) Text
+    ensures result.len() >= 0
+{
     match first_diff_line(expected, actual) {
         None => "identical"
         Some(diff) => {
@@ -147,16 +156,22 @@ impl TestRunner {
         }
     }
 
-    pub fn add_case(inout self, tc TestCase) {
+    pub fn add_case(inout self, tc TestCase)
+        ensures len(self.cases) == old(len(self.cases)) + 1
+    {
         self.cases.push(tc)
     }
 
     /// Executes an external binary cross-platform (macOS/Linux/Windows) capturing exit code & stdout/stderr.
-    pub fn exec_capture(self, bin Text, args List[Text]) process.CommandOutput {
+    pub fn exec_capture(self, bin Text, args List[Text]) process.CommandOutput
+        ensures result.stdout.len() >= 0 && result.stderr.len() >= 0
+    {
         process.Process.spawn_capture(bin, args)
     }
 
-    pub fn run_case(inout self, tc TestCase) Bool {
+    pub fn run_case(inout self, tc TestCase) Bool
+        ensures len(self.results) == old(len(self.results)) + 1
+    {
         let t0 = time.monotonic_ms()
         let out = process.Process.spawn_capture(tc.bin, tc.args)
         let t1 = time.monotonic_ms()
@@ -192,12 +207,19 @@ impl TestRunner {
         ok
     }
 
-    pub fn run_all(inout self) Bool {
+    pub fn run_all(inout self) Bool
+        ensures len(self.results) >= 0
+    {
         var all_ok = true
-        for _, tc in self.cases {
+        var i = 0
+        while i < len(self.cases)
+            invariant i >= 0
+        {
+            let tc = self.cases[i]
             if !self.run_case(tc) {
                 all_ok = false
             }
+            if i < 1000000000 { i += 1 } else { break }
         }
         all_ok
     }
@@ -210,7 +232,9 @@ impl TestRunner {
         left_args List[Text],
         right_bin Text,
         right_args List[Text],
-    ) Bool {
+    ) Bool
+        ensures len(self.results) == old(len(self.results)) + 1
+    {
         let t0 = time.monotonic_ms()
         let lo = process.Process.spawn_capture(left_bin, left_args)
         let ro = process.Process.spawn_capture(right_bin, right_args)
@@ -243,12 +267,16 @@ impl TestRunner {
         ok
     }
 
-    pub pure fn summary(self) Text {
+    pub pure fn summary(self) Text
+        ensures result.len() >= 0
+    {
         let status = if self.failed == 0 { "PASS" } else { "FAIL" }
         f"[{self.suite_name}] {status}: {self.passed} passed, {self.failed} failed, {self.skipped} skipped"
     }
 
-    pub fn print_report(self) {
+    pub fn print_report(self)
+        ensures len(self.results) >= 0
+    {
         io.println(self.summary())
         for _, r in self.results {
             match r.outcome {

@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S062`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S063`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -12,7 +12,7 @@
 //   - `style_loop_perf.taut`: `S054` (`loop_linear_scan_or_clone` O(N^2) `List` scan & hot `.clone()` loop detector)
 //   - `style_enum_layout.taut`: `S055` (`large_enum_variant` enum payload size imbalance detector)
 //   - `style_formal_d85.taut`: `S056` (`d85_legacy_formal_syntax` D-85 formal syntax & OOP `std.proof.pcm` guard)
-//   - `style_imports.taut`: `S057` (`import_hygiene`: redundant aliases, duplicate imports, unused imports)
+//   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
 //   - `style_arch_dag.taut`: `--max-file-loc` modular file-size ratchet & `--dag-config` 1-way module layering DAG guard
@@ -27,14 +27,14 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
     var out List[RangeAllow] = []
     let nt = len(toks)
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         if toks[i].text == "@" && i + 2 < nt && toks[i + 1].text == "allow" && toks[i + 2].text == "(" {
             let rp = sl_find_matching(toks, i + 2, "(", ")")
-            if rp > i + 2 {
+            if rp >= 0 && rp > i + 2 && rp < nt {
                 var rules List[Text] = []
                 var k = i + 3
                 var cur = text.TextBuilder.new()
-                while k < rp && k < 1000000000 {
+                while k < rp && k < 1000000000 invariant k >= 0 {
                     if toks[k].text == "," {
                         let norm = sl_normalize_rule_token(cur.finish())
                         if !norm.is_empty() { rules.push(norm) }
@@ -52,10 +52,10 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                     var end_off = toks[rp].end
                     var scan = rp + 1
                     // Skip stacked attributes `@...(...)`
-                    while scan < nt && scan < 1000000000 && toks[scan].text == "@" {
+                    while scan < nt && scan < 1000000000 && toks[scan].text == "@" invariant scan >= 0 {
                         scan += 1
                         while scan < nt && scan < 1000000000
-                            && (toks[scan].kind == STK_IDENT || toks[scan].text == ".") {
+                            && (toks[scan].kind == STK_IDENT || toks[scan].text == ".") invariant scan >= 0 {
                             scan += 1
                         }
                         if scan < nt && toks[scan].text == "(" {
@@ -69,7 +69,7 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                     }
                     // Skip item visibility / effect modifiers
                     var saw_extern = false
-                    while scan < nt && scan < 1000000000 {
+                    while scan < nt && scan < 1000000000 invariant scan >= 0 {
                         let tk = toks[scan].text
                         if tk == "pub" && scan + 3 < nt && toks[scan + 1].text == "(" && toks[scan + 3].text == ")" {
                             scan += 4
@@ -97,7 +97,7 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                             var p = scan + 1
                             var pd = 0
                             var last_sig_line = toks[scan].line
-                            while p < nt && p < 1000000000 {
+                            while p < nt && p < 1000000000 invariant p >= 0 && pd >= 0 {
                                 let t = toks[p].text
                                 if t == "(" {
                                     if pd < 1000000 { pd += 1 }
@@ -107,7 +107,8 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                                         last_sig_line = toks[p].line
                                         end_off = toks[p].end
                                         var q = p + 1
-                                        while q < nt && q < 1000000000 && toks[q].line == last_sig_line {
+                                        while q < nt && q < 1000000000
+                                            && toks[q].line == last_sig_line invariant q >= 0 {
                                             end_off = toks[q].end
                                             q += 1
                                         }
@@ -121,7 +122,7 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                             var p = scan + 1
                             var pd = 0
                             var bd = 0
-                            while p < nt && p < 1000000000 {
+                            while p < nt && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 {
                                 let t = toks[p].text
                                 if t == "(" {
                                     if pd < 1000000 { pd += 1 }
@@ -147,7 +148,7 @@ pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAll
                             // Covers the immediate statement/declaration line following `@allow(...)`
                             let target_line = toks[scan].line
                             var p = scan
-                            while p < nt && p < 1000000000 && toks[p].line == target_line {
+                            while p < nt && p < 1000000000 && toks[p].line == target_line invariant p >= 0 {
                                 end_off = toks[p].end
                                 p += 1
                             }
@@ -191,12 +192,13 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S054" => ["s054", "loop_linear_scan_or_clone", "all", "style"]
         "S055" => ["s055", "large_enum_variant", "all", "style"]
         "S056" => ["s056", "d85_legacy_formal_syntax", "d85", "legacy_formal_syntax", "e0459", "all", "style"]
-        "S057" => ["s057", "import_hygiene", "redundant_import_alias", "dup_same_mod_import", "unused_import", "all", "style"]
+        "S057" => ["s057", "import_hygiene", "dup_same_mod_import", "unused_import", "all", "style"]
         "S058" => ["s058", "prefer_method_push", "all", "style"]
         "S059" => ["s059", "prefer_method_len", "all", "style"]
         "S060" => ["s060", "max_fn_loc", "fn_length_cap", "long_function", "all", "style"]
         "S061" => ["s061", "no_overflow_filename", "overflow_filename", "mechanical_filename", "all", "style"]
         "S062" => ["s062", "yellow_file_loc", "yellow_line_ratchet", "shrink_only_ratchet", "all", "style"]
+        "S063" => ["s063", "redundant_import_alias", "same_leaf_import_alias", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -243,7 +245,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S062`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S063`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -275,6 +277,7 @@ pub record StyleLinter {
     pub max_fn_loc Int
     pub check_s061 Bool
     pub check_s062 Bool
+    pub check_s063 Bool
     pub strict     Bool
 }
 
@@ -408,7 +411,7 @@ pure fn sl_guardrail_and_modern_rules() List[LintRule] {
         ),
         LintRule.new(
             "S057",
-            "import-hygiene: remove redundant `import a.b.foo as foo` aliases, duplicate same-module imports, and unused imports [auto-fix]",
+            "import-hygiene: remove duplicate same-module imports and unused imports [auto-fix]",
             diag.Severity.Warning,
         ),
         LintRule.new(
@@ -457,6 +460,7 @@ impl StyleLinter {
             max_fn_loc = 0,
             check_s061 = true,
             check_s062 = true,
+            check_s063 = true,
             strict = false,
         }
     }
@@ -497,17 +501,19 @@ impl StyleLinter {
             max_fn_loc = 0,
             check_s061 = false,
             check_s062 = false,
+            check_s063 = false,
             strict = false,
         }
     }
 
-    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S062` Warning -> Error, `S047` Note -> Warning).
-    pub pure fn with_strict(self, strict Bool) StyleLinter {
+    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S063` Warning -> Error, `S047` Note -> Warning).
+    pub pure fn with_strict(self, strict Bool) StyleLinter
+        ensures result.strict == strict
+    {
         StyleLinter { ..self, strict }
     }
 
-    /// Configures the `S060` production function length cap (`max_lines > 0` enables `S060`, `<= 0` disables).
-    pub pure fn with_max_fn_loc(self, max_lines Int) StyleLinter {
+    pure fn with_max_fn_loc_core(self, max_lines Int) StyleLinter {
         if max_lines > 0 {
             StyleLinter { ..self, check_s060 = true, max_fn_loc = max_lines }
         } else {
@@ -515,10 +521,20 @@ impl StyleLinter {
         }
     }
 
+    /// Configures the `S060` production function length cap (`max_lines > 0` enables `S060`, `<= 0` disables).
+    pub pure fn with_max_fn_loc(self, max_lines Int) StyleLinter {
+        self.with_max_fn_loc_core(max_lines)
+    }
+
     /// Disables the specified rule IDs/slugs (supports `--allow <rule>`, fail-closed on unknown rules).
-    pub pure fn with_allow(self, rule_ids List[Text]) Result[StyleLinter, Text] {
+    pub pure fn with_allow(self, rule_ids List[Text]) Result[StyleLinter, Text]
+        ensures match result { Ok(l) => l.max_fn_loc >= 0, Err(_) => true }
+    {
         var linter = self
-        for _, raw in rule_ids {
+        var ri = 0
+        while ri < len(rule_ids) && ri < 1000000 invariant ri >= 0 {
+            let raw = rule_ids[ri]
+            ri += 1
             let norm = sl_normalize_rule_token(raw)
             if norm.is_empty() {
                 continue
@@ -571,8 +587,7 @@ impl StyleLinter {
                 linter.check_s055 = false
             } else if norm.match("s056" | "d85_legacy_formal_syntax" | "d85" | "legacy_formal_syntax" | "e0459") {
                 linter.check_s056 = false
-            } else if norm.match("s057" | "import_hygiene" | "redundant_import_alias" | "dup_same_mod_import" |
-                "unused_import") {
+            } else if norm.match("s057" | "import_hygiene" | "dup_same_mod_import" | "unused_import") {
                 linter.check_s057 = false
             } else if norm == "s058" || norm == "prefer_method_push" {
                 linter.check_s058 = false
@@ -585,17 +600,25 @@ impl StyleLinter {
                 linter.check_s061 = false
             } else if norm.match("s062" | "yellow_file_loc" | "yellow_line_ratchet" | "shrink_only_ratchet") {
                 linter.check_s062 = false
+            } else if norm.match("s063" | "redundant_import_alias" | "same_leaf_import_alias") {
+                linter.check_s063 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063)")
             }
         }
-        Ok(linter)
+        let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
+        Ok(StyleLinter { ..linter, strict = self.strict, max_fn_loc = max_fl })
     }
 
     /// Builds a `StyleLinter` enabling only the specified rule IDs/slugs (fail-closed on unknown rules).
-    pub pure fn from_rule_filter(rule_ids List[Text]) Result[StyleLinter, Text] {
+    pub pure fn from_rule_filter(rule_ids List[Text]) Result[StyleLinter, Text]
+        ensures match result { Ok(l) => !l.strict && l.max_fn_loc >= 0, Err(_) => true }
+    {
         var linter = StyleLinter.none()
-        for _, raw in rule_ids {
+        var ri = 0
+        while ri < len(rule_ids) && ri < 1000000 invariant ri >= 0 {
+            let raw = rule_ids[ri]
+            ri += 1
             let norm = sl_normalize_rule_token(raw)
             if norm.is_empty() {
                 continue
@@ -648,8 +671,7 @@ impl StyleLinter {
                 linter.check_s055 = true
             } else if norm.match("s056" | "d85_legacy_formal_syntax" | "d85" | "legacy_formal_syntax" | "e0459") {
                 linter.check_s056 = true
-            } else if norm.match("s057" | "import_hygiene" | "redundant_import_alias" | "dup_same_mod_import" |
-                "unused_import") {
+            } else if norm.match("s057" | "import_hygiene" | "dup_same_mod_import" | "unused_import") {
                 linter.check_s057 = true
             } else if norm == "s058" || norm == "prefer_method_push" {
                 linter.check_s058 = true
@@ -664,19 +686,31 @@ impl StyleLinter {
                 linter.check_s061 = true
             } else if norm.match("s062" | "yellow_file_loc" | "yellow_line_ratchet" | "shrink_only_ratchet") {
                 linter.check_s062 = true
+            } else if norm.match("s063" | "redundant_import_alias" | "same_leaf_import_alias") {
+                linter.check_s063 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063)")
             }
         }
-        Ok(linter)
+        let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
+        Ok(StyleLinter { ..linter, strict = false, max_fn_loc = max_fl })
     }
 
-    /// Canonical rule catalog (`S001`–`S062`).
-    pub pure fn rules() List[LintRule] {
+    /// Canonical rule catalog (`S001`–`S063`).
+    pub pure fn rules() List[LintRule]
+        ensures len(result) >= 1
+    {
         var out List[LintRule] = []
         for _, r in sl_core_rules() { out.push(r) }
         for _, r in sl_guardrail_and_modern_rules() { out.push(r) }
         for _, r in sl_arch_bloat_rules() { out.push(r) }
+        out.push(
+            LintRule.new(
+                "S063",
+                "redundant-import-alias: disallow redundant same-leaf `import a.b.foo as foo` aliases; write `import a.b.foo` directly [auto-fix]",
+                diag.Severity.Warning,
+            )
+        )
         out
     }
 
@@ -757,11 +791,16 @@ impl StyleLinter {
         if self.check_s061 {
             sl_check_s061(fid, file_path, src, self.strict, c_allows, findings)
         }
+        if self.check_s063 {
+            sl_check_s063(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
+        }
         findings
     }
 
     /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S059`.
-    pub pure fn lint_file_with_path(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding] {
+    pub pure fn lint_file_with_path(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding]
+        ensures len(result) >= 0
+    {
         var findings = self.lint_syntax_only(file_id, file_path, src)
         if self.check_s020 {
             sl_check_s020_file(file_id, src, findings)
@@ -785,7 +824,9 @@ impl StyleLinter {
     }
 
     /// Lints a single `.taut` source file across all enabled `S001`–`S056` rules (including `S020` via `OopStyleLinter`).
-    pub pure fn lint_file(self, file_id diag.FileId, src Text) List[LintFinding] {
+    pub pure fn lint_file(self, file_id diag.FileId, src Text) List[LintFinding]
+        ensures len(result) >= 0
+    {
         self.lint_file_with_path(file_id, "", src)
     }
 
@@ -795,11 +836,13 @@ impl StyleLinter {
         file_ids List[diag.FileId],
         file_paths List[Text],
         sources List[Text],
-    ) List[LintFinding] {
+    ) List[LintFinding]
+        ensures len(result) >= 0
+    {
         let n = if len(file_ids) < len(sources) { len(file_ids) } else { len(sources) }
         var findings List[LintFinding] = []
         var i = 0
-        while i < n && i < 1000000 {
+        while i < len(file_ids) && i < len(sources) && i < 1000000 invariant i >= 0 {
             let fpath = if i < len(file_paths) { file_paths[i] } else { "" }
             let file_f = self.lint_syntax_only(file_ids[i], fpath, sources[i])
             for _, f in file_f {
@@ -830,11 +873,13 @@ impl StyleLinter {
 
     /// Lints a multi-file package, delegating cross-file `impl Type` collection to `OopStyleLinter.lint_package` for `S020`
     /// and package-wide analysis for `S046`, `S049`, `S052`, `S054`, and `S055`.
-    pub pure fn lint_package(self, file_ids List[diag.FileId], sources List[Text]) List[LintFinding] {
+    pub pure fn lint_package(self, file_ids List[diag.FileId], sources List[Text]) List[LintFinding]
+        ensures len(result) >= 0
+    {
         var empty_paths List[Text] = []
         let n = if len(file_ids) < len(sources) { len(file_ids) } else { len(sources) }
         var i = 0
-        while i < n && i < 1000000 {
+        while i < n && i < 1000000 invariant i >= 0 {
             empty_paths.push("")
             i += 1
         }

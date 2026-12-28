@@ -6,53 +6,79 @@ import fmt_lint
 import std.os.fs
 import std.os.io
 
+record PkgOopResult {
+    ok       Bool
+    files    Int
+    findings Int
+}
+
 fn lint_pkg_files(
     linter fmt_lint.OopStyleLinter,
     inout sm diag.SourceMap,
     pkg_name Text,
     paths List[Text],
-    inout total_files Int,
-    inout total_findings Int,
-) Bool {
+) PkgOopResult
+    ensures result.files >= 0 && result.findings >= 0
+{
     var fids List[diag.FileId] = []
     var srcs List[Text] = []
-    for _, p in paths {
+    var files_checked = 0
+    var pi = 0
+    while pi < len(paths) && pi < 1000000
+        invariant pi >= 0 && files_checked >= 0
+    {
+        let p = paths[pi]
         let src = match fs.read(p) {
             Ok(s) => s
             Err(e) => {
                 io.eprintln(f"OOP LINT ERROR: cannot read `{p}`: {e.message()}")
-                return false
+                return PkgOopResult { ok = false, files = files_checked, findings = 0 }
             }
         }
         let raw_fid = sm.add_file(p, src)
         fids.push(diag.FileId.from(raw_fid))
         srcs.push(src)
-        if total_files < 1000000 { total_files += 1 }
+        if files_checked < 1000000 { files_checked += 1 }
+        pi += 1
     }
     let findings = linter.lint_package(fids, srcs)
-    for _, finding in findings {
-        if total_findings < 1000000 { total_findings += 1 }
+    var findings_count = 0
+    var fi = 0
+    while fi < len(findings) && fi < 1000000
+        invariant fi >= 0 && findings_count >= 0
+    {
+        let finding = findings[fi]
+        if findings_count < 1000000 { findings_count += 1 }
         let rendered = finding.to_diagnostic().render(sm, false)
         io.eprintln(f"[{pkg_name}] {rendered}")
+        fi += 1
     }
-    len(findings) == 0
+    PkgOopResult { ok = len(findings) == 0, files = files_checked, findings = findings_count }
 }
 
-pub fn main() Int {
+pub fn main() Int
+    ensures result >= 0 && result <= 1
+{
     let linter = fmt_lint.OopStyleLinter.new()
     var sm = diag.SourceMap.new()
     var total_files = 0
     var total_findings = 0
     var all_ok = true
 
-    if !lint_pkg_files(linter, sm, "diag", ["diag/diag.taut", "diag/sarif.taut", "diag/source_map.taut"], total_files, total_findings) {
-        all_ok = false
-    }
-    if !lint_pkg_files(
-        linter,
-        sm,
+    let pkg_names List[Text] = [
+        "diag",
         "verifykit",
+        "testkit",
+        "coro_kit",
+        "cli_kit",
+        "fmt_lint",
+        "kova_kbc",
+        "kova_sdk",
+    ]
+    let pkg_files List[List[Text]] = [
+        ["diag/diag.taut", "diag/sarif.taut", "diag/source_map.taut"],
         [
+            "verifykit/kernels.taut",
             "verifykit/lean4_audit.taut",
             "verifykit/lean4_parse.taut",
             "verifykit/pin_attrs.taut",
@@ -60,18 +86,7 @@ pub fn main() Int {
             "verifykit/receipt.taut",
             "verifykit/watchdog.taut",
         ],
-        total_files,
-        total_findings,
-    ) {
-        all_ok = false
-    }
-    if !lint_pkg_files(linter, sm, "testkit", ["testkit/doctest.taut", "testkit/runner.taut"], total_files, total_findings) {
-        all_ok = false
-    }
-    if !lint_pkg_files(
-        linter,
-        sm,
-        "coro_kit",
+        ["testkit/doctest.taut", "testkit/runner.taut"],
         [
             "coro_kit/contract.taut",
             "coro_kit/effects.taut",
@@ -81,18 +96,7 @@ pub fn main() Int {
             "coro_kit/packer.taut",
             "coro_kit/packer_helpers.taut",
         ],
-        total_files,
-        total_findings,
-    ) {
-        all_ok = false
-    }
-    if !lint_pkg_files(linter, sm, "cli_kit", ["cli_kit/parser.taut", "cli_kit/table.taut"], total_files, total_findings) {
-        all_ok = false
-    }
-    if !lint_pkg_files(
-        linter,
-        sm,
-        "fmt_lint",
+        ["cli_kit/parser.taut", "cli_kit/table.taut"],
         [
             "fmt_lint/doc.taut",
             "fmt_lint/kernels.taut",
@@ -106,18 +110,7 @@ pub fn main() Int {
             "fmt_lint/style_lint.taut",
             "fmt_lint/style_loop_concat.taut",
         ],
-        total_files,
-        total_findings,
-    ) {
-        all_ok = false
-    }
-    if !lint_pkg_files(linter, sm, "kova_kbc", ["kova_kbc/facade.taut"], total_files, total_findings) {
-        all_ok = false
-    }
-    if !lint_pkg_files(
-        linter,
-        sm,
-        "kova_sdk",
+        ["kova_kbc/facade.taut"],
         [
             "kova_sdk/kbc_builder.taut",
             "kova_sdk/kbc_decode.taut",
@@ -135,12 +128,20 @@ pub fn main() Int {
             "kova_sdk/libkova_ffi.taut",
             "kova_sdk/target.taut",
             "kova_sdk/target_caps.taut",
+            "kova_sdk/target_caps_profiles.taut",
             "kova_sdk/tiered_jit.taut",
         ],
-        total_files,
-        total_findings,
-    ) {
-        all_ok = false
+    ]
+
+    var idx = 0
+    while idx < len(pkg_names) && idx < len(pkg_files) && idx < 100
+        invariant idx >= 0 && total_files >= 0 && total_findings >= 0
+    {
+        let res = lint_pkg_files(linter, sm, pkg_names[idx], pkg_files[idx])
+        if !res.ok { all_ok = false }
+        if total_files <= 1000000 - res.files { total_files += res.files }
+        if total_findings <= 1000000 - res.findings { total_findings += res.findings }
+        idx += 1
     }
 
     if !all_ok || total_findings > 0 {
@@ -148,5 +149,5 @@ pub fn main() Int {
         return 1
     }
     io.println(f"OOP/SYNTAX ANTI-BACKSLIDING GATE PASS: 0 violation(s) across {total_files} file(s) in all 7 foundation packages (+ kova_kbc compat shim)")
-    0
+    return 0
 }

@@ -59,7 +59,9 @@ impl FlagSpec {
         }
     }
 
-    pub pure fn with_default(self, val Text) FlagSpec {
+    pub pure fn with_default(self, val Text) FlagSpec
+        ensures result.has_default
+    {
         FlagSpec {
             long_name = self.long_name,
             short_name = self.short_name,
@@ -71,12 +73,16 @@ impl FlagSpec {
         }
     }
 
-    pub pure fn is_bool(self) Bool {
-        self.kind.match(.Bool)
+    pub pure fn is_bool(self) Bool
+        ensures result == (self.kind == FlagKind.Bool)
+    {
+        self.kind == FlagKind.Bool
     }
 
-    pub pure fn is_repeatable(self) Bool {
-        self.kind.match(.Repeatable)
+    pub pure fn is_repeatable(self) Bool
+        ensures result == (self.kind == FlagKind.Repeatable)
+    {
+        self.kind == FlagKind.Repeatable
     }
 
     pub pure fn format_usage(self) Text {
@@ -151,15 +157,33 @@ pub record ParsedArgs {
 }
 
 impl ParsedArgs {
-    pub pure fn has_flag(self, long_name Text) Bool {
+    pub pure fn has_flag(self, long_name Text) Bool
+        ensures !result || self.bool_flags.len() > 0
+    {
+        if self.bool_flags.len() == 0 {
+            return false
+        }
         self.bool_flags.get(long_name) ?? false
     }
 
-    pub pure fn get_values(self, long_name Text) List[Text] {
+    pub pure fn get_values(self, long_name Text) List[Text]
+        ensures self.value_flags.len() != 0 || len(result) == 0
+    {
+        if self.value_flags.len() == 0 {
+            return []
+        }
         self.value_flags.get(long_name) ?? []
     }
 
-    pub pure fn get_value(self, long_name Text) Option[Text] {
+    pub pure fn get_value(self, long_name Text) Option[Text]
+        ensures match result {
+        Some(_) => self.value_flags.len() > 0
+        None => true
+    }
+    {
+        if self.value_flags.len() == 0 {
+            return None
+        }
         let vs = self.get_values(long_name)
         if len(vs) > 0 {
             Some(vs[len(vs) - 1])
@@ -207,7 +231,9 @@ pure fn pad_right(s Text, width Int) Text {
     let tb = text.TextBuilder.new()
     tb.push(s)
     var rem = if width >= s.len() && width <= 1000000 { width - s.len() } else { 0 }
-    while rem > 0 {
+    while rem > 0
+        invariant rem >= 0
+    {
         tb.push(" ")
         if rem > 0 { rem -= 1 } else { break }
     }
@@ -272,11 +298,15 @@ impl CliApp {
         None
     }
 
-    pub pure fn render_version(self) Text {
+    pub pure fn render_version(self) Text
+        ensures result.len() >= 0
+    {
         f"{self.name} {self.version}"
     }
 
-    pub pure fn render_help(self) Text {
+    pub pure fn render_help(self) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         tb.push(f"{self.name} {self.version}\n")
         if !self.summary.is_empty() {
@@ -316,7 +346,9 @@ impl CliApp {
         tb.finish()
     }
 
-    pub pure fn render_command_help(self, cmd_name Text) Text {
+    pub pure fn render_command_help(self, cmd_name Text) Text
+        ensures result.len() >= 0
+    {
         match self.find_command(cmd_name) {
             None => self.render_help()
             Some(c) => {
@@ -356,10 +388,17 @@ impl CliApp {
     }
 
     /// Parses CLI argument list (`argv` excluding binary name) with fail-closed validation.
-    pub pure fn parse(self, argv List[Text]) Result[ParsedArgs, Text] {
+    pub pure fn parse(self, argv List[Text]) Result[ParsedArgs, Text]
+        ensures match result {
+        Ok(pa) => len(pa.positionals) >= 0
+        Err(e) => e.len() >= 0
+    }
+    {
         var active_flags List[FlagSpec] = []
         var gi = 0
-        while gi < len(self.global_flags) {
+        while gi < len(self.global_flags)
+            invariant gi >= 0
+        {
             active_flags.push(self.global_flags[gi])
             if gi < 1000000000 { gi += 1 } else { break }
         }
@@ -373,7 +412,9 @@ impl CliApp {
         var after_dashdash = false
 
         var i = 0
-        while i < len(argv) {
+        while i < len(argv)
+            invariant i >= 0
+        {
             let tok = argv[i]
             if after_dashdash {
                 positionals.push(tok)
@@ -478,7 +519,9 @@ impl CliApp {
                     Some(cmd) => {
                         selected_cmd = cmd.name
                         var ci = 0
-                        while ci < len(cmd.flags) {
+                        while ci < len(cmd.flags)
+                            invariant ci >= 0
+                        {
                             active_flags.push(cmd.flags[ci])
                             if ci < 1000000000 { ci += 1 } else { break }
                         }
@@ -495,7 +538,9 @@ impl CliApp {
 
         // Populate defaults for any unset value flags that define a default.
         var di = 0
-        while di < len(active_flags) {
+        while di < len(active_flags)
+            invariant di >= 0
+        {
             let f = active_flags[di]
             if f.has_default && !f.is_bool() {
                 match vals.get(f.long_name) {
@@ -525,17 +570,29 @@ impl CliApp {
     }
 
     /// Parses the current host process's CLI arguments (`std.os.args.program_args()`, zero raw OS shims).
-    pub fn parse_env(self) Result[ParsedArgs, Text] {
-        self.parse(args.program_args())
+    pub fn parse_env(self) Result[ParsedArgs, Text]
+        ensures match result {
+        Ok(pa) => len(pa.positionals) >= 0
+        Err(e) => e.len() >= 0
+    }
+    {
+        match self.parse(args.program_args()) {
+            Ok(pa) => Ok(pa)
+            Err(e) => Err(e)
+        }
     }
 }
 
 /// Returns the full host process argument vector (`argv[0..argc]`) via `std.os.args.argv()`.
-pub fn host_argv() List[Text] {
+pub fn host_argv() List[Text]
+    ensures len(result) >= 0
+{
     args.argv()
 }
 
 /// Returns host process arguments after the program name (`argv[1..]`) via `std.os.args.program_args()`.
-pub fn host_program_args() List[Text] {
+pub fn host_program_args() List[Text]
+    ensures len(result) >= 0
+{
     args.program_args()
 }

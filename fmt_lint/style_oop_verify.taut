@@ -12,7 +12,7 @@ pure fn sl_check_s041(
     let nt = len(toks)
     let retired_ovf = f"--strict-{"overflow"}"
     var i = 0
-    while i < nt && i < 1000000000 {
+    while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         let tk = tok.text
 
@@ -66,7 +66,7 @@ pure fn sl_check_s041(
                 && toks[i + 5].kind == STK_IDENT {
                 leaf_idx = i + 5
             }
-            if leaf_idx > i {
+            if leaf_idx > i && leaf_idx < nt {
                 let leaf = toks[leaf_idx].text
                 let st = tok.start
                 let ed = toks[leaf_idx].end
@@ -155,10 +155,13 @@ pure fn sl_check_s020_package(
         check_deprecated_syntax = false,
     }
     let oop_findings = oop.lint_package(file_ids, sources)
+    var nn = n
+    if len(file_ids) < nn { nn = len(file_ids) }
+    if len(sources) < nn { nn = len(sources) }
     for _, f in oop_findings {
         var src_for_f = ""
         var k = 0
-        while k < n && k < 1000000 {
+        while k < nn && k < len(file_ids) && k < len(sources) && k < 1000000 invariant k >= 0 {
             if file_ids[k].raw() == f.span.file_id {
                 src_for_f = sources[k]
                 break

@@ -87,11 +87,21 @@ impl PinAttrSpec {
         self.lean_file.is_some() && self.lean_theorem.is_some()
     }
 
-    pub pure fn is_canonical_lean(self) Bool {
+    pub pure fn is_canonical_lean(self) Bool
+        ensures !result || self.attr_name.len() > 0
+    {
+        if self.attr_name.len() == 0 {
+            return false
+        }
         self.attr_name == "verify.lean" || self.attr_name == "lean" || self.attr_name.ends_with(".verify.lean")
     }
 
-    pub pure fn is_legacy_pin(self) Bool {
+    pub pure fn is_legacy_pin(self) Bool
+        ensures !result || self.attr_name.len() > 0
+    {
+        if self.attr_name.len() == 0 {
+            return false
+        }
         self.attr_name == "verify.pin" || self.attr_name.ends_with(".verify.pin")
     }
 }

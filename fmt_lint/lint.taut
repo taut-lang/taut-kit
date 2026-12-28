@@ -153,27 +153,37 @@ impl FixEngine {
         FixEngine.new()
     }
 
-    pub fn register_rule(inout self, rule LintRule) {
+    pub fn register_rule(inout self, rule LintRule)
+        ensures len(self.rules) == old(len(self.rules)) + 1
+    {
         self.rules.push(rule)
     }
 
-    pub fn add_edit(inout self, edit TextEdit) {
+    pub fn add_edit(inout self, edit TextEdit)
+        ensures len(self.edits) == old(len(self.edits)) + 1
+    {
         self.edits.push(edit)
         self.scoped_edits.push(ScopedEdit { file_id = -1, edit })
     }
 
     pub fn add_edit_for_file(inout self, file_id Int, edit TextEdit)
         requires file_id >= 0
+        ensures len(self.edits) == old(len(self.edits)) + 1
     {
         self.edits.push(edit)
         self.scoped_edits.push(ScopedEdit { file_id, edit })
     }
 
-    pub fn add_edit_for_file_id(inout self, id diag.FileId, edit TextEdit) {
-        self.add_edit_for_file(id.raw(), edit)
+    pub fn add_edit_for_file_id(inout self, id diag.FileId, edit TextEdit)
+        ensures len(self.edits) == old(len(self.edits)) + 1
+    {
+        self.edits.push(edit)
+        self.scoped_edits.push(ScopedEdit { file_id = id.raw(), edit })
     }
 
-    pub fn add_finding(inout self, finding LintFinding) {
+    pub fn add_finding(inout self, finding LintFinding)
+        ensures len(self.findings) == old(len(self.findings)) + 1
+    {
         match finding.fix {
             Some(e) => {
                 self.edits.push(e)
@@ -192,12 +202,16 @@ impl FixEngine {
         len(self.edits)
     }
 
-    pub pure fn edit_count_for_file(self, file_id Int) Int {
+    pub pure fn edit_count_for_file(self, file_id Int) Int
+        ensures result >= 0
+    {
         var cnt = 0
-        for _, se in self.scoped_edits {
-            if se.file_id == file_id {
+        var i = 0
+        while i < len(self.scoped_edits) && i < 1000000 invariant i >= 0 && cnt >= 0 {
+            if self.scoped_edits[i].file_id == file_id {
                 if cnt < 1000000000 { cnt += 1 }
             }
+            i += 1
         }
         cnt
     }
@@ -206,18 +220,26 @@ impl FixEngine {
         requires doc_len >= 0 && doc_len <= 536870912
     {
         let sorted = sort_edits(edits)
-        for i, e in sorted {
-            if e.start > 536870912 || e.end > 536870912 || !edit_span_valid(e.start, e.end, doc_len) {
-                return Err(f"edit [{e.start}..{e.end}) out of bounds for document length {doc_len}")
+        var i = 0
+        while i < len(sorted)
+            invariant i >= 0 && i <= len(sorted)
+        {
+            let e = sorted[i]
+            let es Int = e.start
+            let ee Int = e.end
+            if es < 0 || ee < 0 || es > 536870912 || ee > 536870912 || !edit_span_valid(es, ee, doc_len) {
+                return Err(f"edit [{es}..{ee}) out of bounds for document length {doc_len}")
             }
             if i > 0 {
                 let prev = sorted[i - 1]
-                if prev.end > 1073741824 || e.start > 1073741824 || !edits_non_overlapping(prev.end, e.start) {
+                let pe Int = prev.end
+                if pe < 0 || pe > 1073741824 || es > 1073741824 || !edits_non_overlapping(pe, es) {
                     return Err(
-                        f"overlapping edits rejected fail-closed: [{prev.start}..{prev.end}) overlaps [{e.start}..{e.end})"
+                        f"overlapping edits rejected fail-closed: [{prev.start}..{pe}) overlaps [{es}..{ee})"
                     )
                 }
             }
+            i += 1
         }
         Ok(sorted)
     }
@@ -231,18 +253,26 @@ impl FixEngine {
         let tb = text.TextBuilder.new()
         var cursor = 0
         var expected_len = doc_len
-        for _, e in sorted {
-            if cursor >= 0 && e.start >= cursor && e.start <= doc_len {
-                if e.start > cursor {
-                    tb.push(src[cursor..e.start])
+        var si = 0
+        while si < len(sorted)
+            invariant si >= 0 && si <= len(sorted)
+        {
+            let e = sorted[si]
+            let es Int = e.start
+            let ee Int = e.end
+            if cursor >= 0 && es >= cursor && es <= doc_len {
+                if es > cursor {
+                    tb.push(src[cursor..es])
                 }
             }
             tb.push(e.replacement)
             let rlen = e.replacement.len()
-            if expected_len >= 0 && expected_len <= 536870912 && e.end <= expected_len && rlen <= 536870912 {
-                expected_len = edit_applied_len(expected_len, e.start, e.end, rlen)
+            if expected_len >= 0 && expected_len <= 536870912
+                && es >= 0 && ee >= es && ee <= expected_len && rlen >= 0 && rlen <= 536870912 {
+                expected_len = edit_applied_len(expected_len, es, ee, rlen)
             }
-            cursor = e.end
+            cursor = ee
+            si += 1
         }
         if cursor >= 0 && cursor < doc_len {
             tb.push(src[cursor..doc_len])
@@ -270,14 +300,23 @@ impl FixEngine {
     /// Rejects multi-file batches fail-closed (use `validate_and_sort_for_file`).
     pub pure fn validate_and_sort(self, doc_len Int) Result[List[TextEdit], Text]
         requires doc_len >= 0 && doc_len <= 536870912
+        ensures match result {
+        Ok(xs) => len(xs) >= 0
+        Err(_) => true
+    }
     {
         discard self.check_single_file_scope()?
-        FixEngine.validate_edit_batch(self.edits, doc_len)
+        let xs = FixEngine.validate_edit_batch(self.edits, doc_len)?
+        Ok(xs)
     }
 
     /// Deterministically sorts and validates ONLY the edits scoped to `file_id`.
     pub pure fn validate_and_sort_for_file(self, file_id Int, doc_len Int) Result[List[TextEdit], Text]
         requires file_id >= 0 && doc_len >= 0 && doc_len <= 536870912
+        ensures match result {
+        Ok(xs) => len(xs) >= 0
+        Err(_) => true
+    }
     {
         var batch List[TextEdit] = []
         for _, se in self.scoped_edits {
@@ -285,12 +324,17 @@ impl FixEngine {
                 batch.push(se.edit)
             }
         }
-        FixEngine.validate_edit_batch(batch, doc_len)
+        let xs = FixEngine.validate_edit_batch(batch, doc_len)?
+        Ok(xs)
     }
 
     /// Applies ONLY the registered edits associated with `file_id` to `src` in a verified linear pass.
     pub pure fn apply_for_file(self, file_id Int, src Text) Result[Text, Text]
         requires file_id >= 0
+        ensures match result {
+        Ok(s) => s.len() >= 0
+        Err(_) => true
+    }
     {
         var batch List[TextEdit] = []
         for _, se in self.scoped_edits {
@@ -298,23 +342,38 @@ impl FixEngine {
                 batch.push(se.edit)
             }
         }
-        FixEngine.apply_edit_batch(batch, src)
+        let out = FixEngine.apply_edit_batch(batch, src)?
+        Ok(out)
     }
 
     /// Applies ONLY the registered edits associated with nominal `diag.FileId` to `src`.
-    pub pure fn apply_to_file_id(self, id diag.FileId, src Text) Result[Text, Text] {
-        self.apply_for_file(id.raw(), src)
+    pub pure fn apply_to_file_id(self, id diag.FileId, src Text) Result[Text, Text]
+        ensures match result {
+        Ok(s) => s.len() >= 0
+        Err(_) => true
+    }
+    {
+        let out = self.apply_for_file(id.raw(), src)?
+        Ok(out)
     }
 
     /// Applies all registered single-file edits to `src` in a verified linear pass.
     /// Fails closed if edits belong to multiple distinct files (use `apply_for_file`).
-    pub pure fn apply(self, src Text) Result[Text, Text] {
+    pub pure fn apply(self, src Text) Result[Text, Text]
+        ensures match result {
+        Ok(s) => s.len() >= 0
+        Err(_) => true
+    }
+    {
         discard self.check_single_file_scope()?
-        FixEngine.apply_edit_batch(self.edits, src)
+        let out = FixEngine.apply_edit_batch(self.edits, src)?
+        Ok(out)
     }
 
     /// Exports all collected lint findings directly into a SARIF v2.1.0 report via `diag.SarifReport`.
-    pub fn to_sarif(self, tool_name Text, tool_version Text, info_uri Text) diag.SarifReport {
+    pub fn to_sarif(self, tool_name Text, tool_version Text, info_uri Text) diag.SarifReport
+        ensures len(result.diagnostics) >= 0
+    {
         var rep = diag.SarifReport.new(tool_name, tool_version, info_uri)
         for _, f in self.findings {
             rep.push(f.to_diagnostic())

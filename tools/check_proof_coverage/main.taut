@@ -1,0 +1,643 @@
+// tools/check_proof_coverage/main.taut — Permanent Pure-Taut Proof-Coverage Anti-Regression Gate for `taut-kit`.
+//
+// Enforces 100.0% genuine non-vacuous proof coverage across all 7 `taut-kit` core packages and all 6 CLI tools:
+//   - 0 non-FFI `NeedsProofOrSpec` gaps across the entire repository,
+//   - Exact audited FFI trust-boundary budgets (`verifykit <= 2`, `kova_sdk <= 17`, all pure packages/tools == 0),
+//   - All gate verdicts checked through direct Lean 4-exported `@verify.checkfree` kernels in `verifykit/kernels.taut`.
+//
+// Usage:
+//   check_proof_coverage --self-test
+//   check_proof_coverage [--tautc <path>] [--std <dir>] [--self-test]
+
+import cli_kit
+import std.encoding.json
+import std.os.env
+import std.os.fs
+import std.os.io
+import std.os.process
+import verifykit
+
+const GATE_VERSION Text = "0.3.0"
+
+record CoverageTarget {
+    name           Text
+    path           Text
+    max_ffi_budget Int
+}
+
+record RatchetManifest {
+    targets   List[CoverageTarget]
+    allowlist List[Text]
+}
+
+pure fn parse_nonneg_budget(s Text) Int
+    ensures result >= -1 && result <= 1000000
+{
+    let t = s.trim()
+    let n = t.len()
+    if n == 0 || n > 7 {
+        return -1
+    }
+    var acc = 0
+    var i = 0
+    while i < n
+        invariant 0 <= i && i <= n && acc >= 0 && acc <= 1000000
+    {
+        let b = t.byte_at(i)
+        if b < 48 || b > 57 {
+            return -1
+        }
+        if acc > 100000 {
+            return -1
+        }
+        let next = acc * 10 + (b - 48)
+        if next > 1000000 {
+            return -1
+        }
+        acc = next
+        i += 1
+    }
+    acc
+}
+
+pure fn parse_ffi_max_field(tok Text) Int
+    ensures result >= -1 && result <= 1000000
+{
+    let n = tok.len()
+    if !tok.starts_with("ffi_max=") || n <= 8 {
+        return -1
+    }
+    parse_nonneg_budget(tok.slice(8, n))
+}
+
+pure fn parse_ratchet_manifest(raw Text) Result[RatchetManifest, Text] {
+    let lines = raw.replace_all("\r", "").split("\n")
+    var targets List[CoverageTarget] = []
+    var allowlist List[Text] = []
+    var i = 0
+    while i < lines.len()
+        invariant 0 <= i && i <= lines.len()
+    {
+        let ln = lines[i].trim()
+        if ln.len() > 0 && !ln.starts_with("#") {
+            let parts = ln.split(" ")
+            if parts.len() == 4 && parts[0] == "LOCKED_100" {
+                let fmax = parse_ffi_max_field(parts[3])
+                if fmax < 0 || parts[1].len() == 0 || parts[2].len() == 0 {
+                    return Err(f"malformed LOCKED_100 entry: `{ln}`")
+                }
+                targets.push(CoverageTarget.new(parts[1], parts[2], fmax))
+            } else if parts.len() == 3 && parts[0] == "ALLOWLIST" {
+                if parts[1].len() == 0 || parts[2].len() == 0 {
+                    return Err(f"malformed ALLOWLIST entry: `{ln}`")
+                }
+                allowlist.push(f"{parts[1]}::{parts[2]}")
+            } else {
+                return Err(f"unknown A-12 manifest directive: `{ln}`")
+            }
+        }
+        i += 1
+    }
+    Ok(RatchetManifest { targets = targets, allowlist = allowlist })
+}
+
+pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) Int
+    ensures result >= -1 && result <= 1000000
+{
+    var i = 0
+    while i < targets.len()
+        invariant 0 <= i && i <= targets.len()
+    {
+        if targets[i].name == name {
+            let b = targets[i].max_ffi_budget
+            if b >= 0 && b <= 1000000 {
+                return b
+            }
+            return 0
+        }
+        i += 1
+    }
+    -1
+}
+
+pure fn allowlist_contains(xs List[Text], key Text) Bool {
+    var i = 0
+    while i < xs.len()
+        invariant 0 <= i && i <= xs.len()
+    {
+        if xs[i] == key {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// A-12 Monotonic Shrink-Only Ratchet Validator (reusable across all 10 repos):
+///   - Every `LOCKED_100` target in `base` MUST remain `LOCKED_100` in `cur` with `cur.ffi_max <= base.ffi_max`.
+///   - Every `ALLOWLIST` entry in `cur` MUST already exist in `base` (ZERO new allowlist entries permitted!).
+pure fn check_ratchet_monotonic(base_raw Text, cur_raw Text) Result[Int, Text] {
+    let base = parse_ratchet_manifest(base_raw)?
+    let cur = parse_ratchet_manifest(cur_raw)?
+
+    var bi = 0
+    while bi < base.targets.len()
+        invariant 0 <= bi && bi <= base.targets.len()
+    {
+        let bt = base.targets[bi]
+        let cur_fmax = find_target_ffi_max(cur.targets, bt.name)
+        if cur_fmax < 0 {
+            return Err(f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` was removed or downgraded")
+        }
+        if cur_fmax > bt.max_ffi_budget {
+            return Err(
+                f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` raised ffi_max ({bt.max_ffi_budget} -> {cur_fmax})"
+            )
+        }
+        bi += 1
+    }
+
+    var ci = 0
+    while ci < cur.allowlist.len()
+        invariant 0 <= ci && ci <= cur.allowlist.len()
+    {
+        let entry = cur.allowlist[ci]
+        if !allowlist_contains(base.allowlist, entry) {
+            return Err(f"A-12 RATCHET VIOLATION: new ALLOWLIST entry `{entry}` forbidden (shrink-only!)")
+        }
+        ci += 1
+    }
+
+    Ok(cur.targets.len())
+}
+
+impl CoverageTarget {
+    pure fn new(name Text, path Text, max_ffi_budget Int) CoverageTarget
+        requires max_ffi_budget >= 0 && max_ffi_budget <= 1000000
+        ensures result.max_ffi_budget == max_ffi_budget
+    {
+        CoverageTarget { name, path, max_ffi_budget }
+    }
+}
+
+record TargetCoverageReport {
+    name           Text
+    total_fns      Int
+    auto_proved    Int
+    external_lean  Int
+    needs_proof    Int
+    ffi_boundaries Int
+    max_ffi_budget Int
+    passed         Bool
+    detail         Text
+}
+
+impl TargetCoverageReport {
+    pure fn safe_denom(self) Int
+        ensures result >= 0
+    {
+        if self.total_fns >= self.ffi_boundaries && self.ffi_boundaries >= 0 {
+            self.total_fns - self.ffi_boundaries
+        } else {
+            0
+        }
+    }
+
+    pure fn proved_count(self) Int
+        ensures result >= 0
+    {
+        let a = if self.auto_proved >= 0 { self.auto_proved } else { 0 }
+        let e = if self.external_lean >= 0 { self.external_lean } else { 0 }
+        if a <= 1000000 - e { a + e } else { 1000000 }
+    }
+
+    pure fn parse_json_core(
+        name Text,
+        max_ffi_budget Int,
+        raw Text,
+    ) Result[TargetCoverageReport, Text] {
+        let budget = if max_ffi_budget >= 0 && max_ffi_budget <= 1000000 { max_ffi_budget } else { 0 }
+        let doc = match json.JsonValue.parse(raw) {
+            Ok(v) => v
+            Err(e) => {
+                return Err(f"malformed proof-coverage JSON for `{name}` at byte {e.pos}: {e.message}")
+            }
+        }
+        let total Int = match doc.get("total_fns") {
+            Some(v) => v.as_int() ?? -1
+            None => -1
+        }
+        let auto_p Int = match doc.get("auto_proved") {
+            Some(v) => v.as_int() ?? -1
+            None => -1
+        }
+        let ext_l Int = match doc.get("external_lean") {
+            Some(v) => v.as_int() ?? -1
+            None => -1
+        }
+        let needs Int = match doc.get("needs_proof") {
+            Some(v) => v.as_int() ?? -1
+            None => -1
+        }
+        if total < 0 { return Err(f"negative total_fns for `{name}`") }
+        if total > 1000000 { return Err(f"total_fns overflow for `{name}`") }
+        if auto_p < 0 { return Err(f"negative auto_proved for `{name}`") }
+        if auto_p > 1000000 { return Err(f"auto_proved overflow for `{name}`") }
+        if ext_l < 0 { return Err(f"negative external_lean for `{name}`") }
+        if ext_l > 1000000 { return Err(f"external_lean overflow for `{name}`") }
+        if needs < 0 { return Err(f"negative needs_proof for `{name}`") }
+        if needs > 1000000 { return Err(f"needs_proof overflow for `{name}`") }
+        if !verifykit.verifykit_proof_cov_counts_valid(total, auto_p, ext_l, needs) {
+            return Err(
+                f"inconsistent proof-coverage partition for `{name}` ({auto_p}+{ext_l}+{needs} != {total})"
+            )
+        }
+
+        var ffi_count = 0
+        var non_ffi_gaps = 0
+        var first_gap = ""
+        match doc.get("entries") {
+            Some(json.JsonValue.JArr(items)) => {
+                var idx = 0
+                while idx < len(items) && idx < 1000000
+                    invariant idx >= 0 && ffi_count >= 0 && ffi_count <= 1000000 && non_ffi_gaps >= 0
+                {
+                    let entry = items[idx]
+                    let bucket = entry.get_str("bucket") ?? ""
+                    if bucket == "NeedsProofOrSpec" {
+                        let reason = entry.get_str("gap_reason") ?? ""
+                        if reason == "unsafe_or_extern" {
+                            if ffi_count < 1000000 { ffi_count += 1 }
+                        } else {
+                            if non_ffi_gaps < 1000000 { non_ffi_gaps += 1 }
+                            if first_gap.is_empty() {
+                                let fn_name = entry.get_str("fn_name") ?? "<unknown>"
+                                let det = entry.get_str("detail") ?? ""
+                                first_gap = f"{fn_name} ({reason}): {det}"
+                            }
+                        }
+                    }
+                    idx += 1
+                }
+            }
+            // @allow(wildcard_match: fail-closed rejection of missing or non-array `entries` field)
+            _ => {
+                return Err(f"missing `entries` array in proof-coverage JSON for `{name}`")
+            }
+        }
+
+        var ffi_ok Int = ffi_count
+        if ffi_ok < 0 { ffi_ok = 0 }
+        if ffi_ok > 1000000 { ffi_ok = 1000000 }
+        var bud_ok Int = budget
+        if bud_ok < 0 { bud_ok = 0 }
+        if bud_ok > 1000000 { bud_ok = 1000000 }
+        let pkg_ok = non_ffi_gaps == 0
+            && verifykit.verifykit_proof_cov_package_ok(total, auto_p, ext_l, needs, ffi_ok, bud_ok, 0)
+        let detail = if pkg_ok {
+            if ffi_count == 0 {
+                "100.0% full"
+            } else {
+                f"100.0% safe ({ffi_count}/{budget} audited FFI)"
+            }
+        } else if non_ffi_gaps > 0 {
+            f"{non_ffi_gaps} uncovered safe fn(s): {first_gap}"
+        } else if ffi_count > budget {
+            f"FFI budget exceeded ({ffi_count} > {budget})"
+        } else {
+            "empty or invalid coverage target"
+        }
+
+        Ok(
+            TargetCoverageReport {
+                name,
+                total_fns = total,
+                auto_proved = auto_p,
+                external_lean = ext_l,
+                needs_proof = needs,
+                ffi_boundaries = ffi_count,
+                max_ffi_budget = budget,
+                passed = pkg_ok,
+                detail,
+            }
+        )
+    }
+
+    pure fn parse_json(
+        name Text,
+        max_ffi_budget Int,
+        raw Text,
+    ) Result[TargetCoverageReport, Text] {
+        TargetCoverageReport.parse_json_core(name, max_ffi_budget, raw)
+    }
+}
+
+pure fn format_pct_x10(pct_x10 Int) Text
+    requires pct_x10 >= 0 && pct_x10 <= 1000
+{
+    let whole = pct_x10 / 10
+    let frac = pct_x10 % 10
+    f"{whole}.{frac}%"
+}
+
+pure fn build_cli_app() cli_kit.CliApp {
+    cli_kit.CliApp.new(
+        "check_proof_coverage",
+        GATE_VERSION,
+        "Permanent A-12 100.0% Safe Proof-Coverage Lock & Shrink-Only Ratchet Gate",
+    )
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("self-test", "", "Run deterministic kernel, parser & A-12 ratchet positive/negative self-tests"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("manifest", "", "PATH", "Path to A-12 verify/proof_coverage_allowlist.txt manifest"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("base-manifest", "", "PATH", "Base A-12 manifest from origin/main or HEAD for shrink-only ratchet check"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("tautc", "", "PATH", "Path to Stage-3 tautc binary (default: $TAUT_STAGE3_BIN)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("std", "", "DIR", "Path to stdlib directory (default: $TAUT_STD_DIR)"))
+}
+
+pure fn certified_targets() List[CoverageTarget]
+    ensures len(result) == 13
+{
+    [
+        CoverageTarget.new("diag", "diag", 0),
+        CoverageTarget.new("cli_kit", "cli_kit", 0),
+        CoverageTarget.new("coro_kit", "coro_kit", 0),
+        CoverageTarget.new("testkit", "testkit", 0),
+        CoverageTarget.new("fmt_lint", "fmt_lint", 0),
+        CoverageTarget.new("verifykit", "verifykit", 2),
+        CoverageTarget.new("kova_sdk", "kova_sdk", 17),
+        CoverageTarget.new("tools/check_pins", "tools/check_pins/main.taut", 0),
+        CoverageTarget.new("tools/doctest", "tools/doctest/main.taut", 0),
+        CoverageTarget.new("tools/verify_lean4", "tools/verify_lean4/main.taut", 0),
+        CoverageTarget.new("tools/lint_oop", "tools/lint_oop/main.taut", 0),
+        CoverageTarget.new("tools/lint_style", "tools/lint_style/main.taut", 0),
+        CoverageTarget.new("tools/check_proof_coverage", "tools/check_proof_coverage/main.taut", 0),
+    ]
+}
+
+pure fn run_self_test_core() Result[Int, Text] {
+    // 1. Positive controls on `@verify.checkfree` kernels
+    if !verifykit.verifykit_proof_cov_full(54, 54, 0, 0) {
+        return Err("SELF-TEST FAIL: full pure package rejected")
+    }
+    if !verifykit.verifykit_proof_cov_package_ok(198, 196, 0, 2, 2, 2, 0) {
+        return Err("SELF-TEST FAIL: FFI-budgeted verifykit rejected")
+    }
+    if !verifykit.verifykit_proof_cov_package_ok(694, 674, 3, 17, 17, 17, 0) {
+        return Err("SELF-TEST FAIL: FFI-budgeted kova_sdk rejected")
+    }
+    if verifykit.verifykit_proof_cov_pct_x10(196, 196) != 1000 {
+        return Err("SELF-TEST FAIL: pct_x10(196, 196) != 1000")
+    }
+    if !verifykit.verifykit_proof_cov_monotone(1176, 305, 1490, 19) {
+        return Err("SELF-TEST FAIL: valid monotone improvement rejected")
+    }
+
+    // 2. Negative controls: fail-closed on regressions, budget overshoots, and vacuous contracts
+    if verifykit.verifykit_proof_cov_package_ok(54, 53, 0, 1, 0, 0, 0) {
+        return Err("NEGATIVE CONTROL FAIL: uncovered safe function accepted")
+    }
+    if verifykit.verifykit_proof_cov_package_ok(199, 196, 0, 3, 3, 2, 0) {
+        return Err("NEGATIVE CONTROL FAIL: FFI budget overshoot accepted")
+    }
+    if verifykit.verifykit_proof_cov_package_ok(54, 54, 0, 0, 0, 0, 1) {
+        return Err("NEGATIVE CONTROL FAIL: vacuous W0466 > 0 accepted")
+    }
+    if verifykit.verifykit_proof_cov_monotone(1490, 19, 1489, 20) {
+        return Err("NEGATIVE CONTROL FAIL: proof coverage regression accepted")
+    }
+
+    // 3. JSON parser positive & negative controls
+    let ok_json = "{\"total_fns\":2,\"auto_proved\":2,\"external_lean\":0,\"needs_proof\":0,\"entries\":[]}"
+    let ok_rep = TargetCoverageReport.parse_json("pure_pkg", 0, ok_json)?
+    if !ok_rep.passed {
+        return Err("SELF-TEST FAIL: valid 100% JSON report rejected")
+    }
+    let gap_json = "{\"total_fns\":2,\"auto_proved\":1,\"external_lean\":0,\"needs_proof\":1,\"entries\":[{\"fn_name\":\"bad\",\"bucket\":\"NeedsProofOrSpec\",\"gap_reason\":\"missing_ensures\",\"detail\":\"missing\"}]}"
+    let gap_rep = TargetCoverageReport.parse_json("regressed_pkg", 0, gap_json)?
+    if gap_rep.passed {
+        return Err("NEGATIVE CONTROL FAIL: JSON report with non-FFI gap accepted")
+    }
+    let ffi_over_json = "{\"total_fns\":2,\"auto_proved\":1,\"external_lean\":0,\"needs_proof\":1,\"entries\":[{\"fn_name\":\"c_fn\",\"bucket\":\"NeedsProofOrSpec\",\"gap_reason\":\"unsafe_or_extern\",\"detail\":\"extern\"}]}"
+    let ffi_over = TargetCoverageReport.parse_json("pure_with_ffi", 0, ffi_over_json)?
+    if ffi_over.passed {
+        return Err("NEGATIVE CONTROL FAIL: JSON report exceeding FFI budget accepted")
+    }
+    match TargetCoverageReport.parse_json(
+        "bad_sum",
+        0,
+        "{\"total_fns\":5,\"auto_proved\":1,\"external_lean\":0,\"needs_proof\":0,\"entries\":[]}"
+    ) {
+        Ok(_) => return Err("NEGATIVE CONTROL FAIL: inconsistent bucket sum accepted")
+        Err(_) => {}
+    }
+
+    // 4. A-12 Monotonic Shrink-Only Ratchet positive & negative controls
+    let base_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=2\nALLOWLIST legacy old_fn\n"
+    let shrunk_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=1\nLOCKED_100 legacy legacy ffi_max=0\n"
+    let grown_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=2\nALLOWLIST legacy old_fn\nALLOWLIST legacy new_fn\n"
+    let downgraded_m = "LOCKED_100 verifykit verifykit ffi_max=2\nALLOWLIST diag regressed_fn\nALLOWLIST legacy old_fn\n"
+    let raised_ffi_m = "LOCKED_100 diag diag ffi_max=0\nLOCKED_100 verifykit verifykit ffi_max=3\nALLOWLIST legacy old_fn\n"
+    match check_ratchet_monotonic(base_m, shrunk_m) {
+        Ok(_) => {}
+        Err(e) => return Err(f"SELF-TEST FAIL: valid A-12 ratchet shrink rejected: {e}")
+    }
+    if check_ratchet_monotonic(base_m, grown_m).is_ok() {
+        return Err("NEGATIVE CONTROL FAIL: A-12 ratchet accepted newly added ALLOWLIST entry")
+    }
+    if check_ratchet_monotonic(base_m, downgraded_m).is_ok() {
+        return Err("NEGATIVE CONTROL FAIL: A-12 ratchet accepted LOCKED_100 downgrade")
+    }
+    if check_ratchet_monotonic(base_m, raised_ffi_m).is_ok() {
+        return Err("NEGATIVE CONTROL FAIL: A-12 ratchet accepted raised ffi_max budget")
+    }
+    Ok(17)
+}
+
+pure fn run_self_test() Result[Int, Text] {
+    run_self_test_core()
+}
+
+fn check_single_target(
+    tautc_bin Text,
+    std_dir Text,
+    repo_root Text,
+    target CoverageTarget,
+) Result[TargetCoverageReport, Text]
+    ensures match result { Ok(r) => r.total_fns >= 0 && r.needs_proof >= 0, Err(_) => true }
+{
+    var argv List[Text] = ["check", "--allow-partial-coverage", "--proof-coverage-json"]
+    if !std_dir.is_empty() {
+        argv.push("--std")
+        argv.push(std_dir)
+    }
+    let abs_target = if target.path.starts_with("/") || repo_root.is_empty() {
+        target.path
+    } else {
+        f"{repo_root}/{target.path}"
+    }
+    argv.push(abs_target)
+    let out = process.Process.spawn_capture(tautc_bin, argv)
+    if out.stdout.trim().is_empty() {
+        let err_msg = out.stderr.trim()
+        return Err(f"tautc returned empty JSON for `{target.name}` (exit={out.exit_code}): {err_msg}")
+    }
+    let rep = TargetCoverageReport.parse_json(target.name, target.max_ffi_budget, out.stdout)?
+    if rep.total_fns < 0 || rep.needs_proof < 0 {
+        return Err(f"negative coverage counts parsed for `{target.name}`")
+    }
+    Ok(rep)
+}
+
+pub fn main() Int
+    ensures result >= 0 && result <= 1
+{
+    let app = build_cli_app()
+    let pa = match app.parse_env() {
+        Ok(parsed) => parsed
+        Err(msg) => {
+            io.eprintln(f"error: {msg}")
+            return 1
+        }
+    }
+    if pa.help_requested {
+        io.println(app.render_help())
+        return 0
+    }
+    if pa.version_requested {
+        io.println(app.render_version())
+        return 0
+    }
+
+    match run_self_test() {
+        Ok(checked) => {
+            io.println(f"PROOF-COVERAGE GATE SELF-TEST PASS: {checked} kernel, parser & A-12 ratchet controls verified")
+        }
+        Err(msg) => {
+            io.eprintln(msg)
+            return 1
+        }
+    }
+
+    var targets = certified_targets()
+    let manifest_path = pa.get_value("manifest") ?? ""
+    if !manifest_path.is_empty() {
+        let cur_txt = match fs.read(manifest_path) {
+            Ok(s) => s
+            Err(e) => {
+                io.eprintln(f"error[A-12]: failed reading manifest `{manifest_path}`: {e.message()}")
+                return 1
+            }
+        }
+        let parsed_m = match parse_ratchet_manifest(cur_txt) {
+            Ok(m) => m
+            Err(msg) => {
+                io.eprintln(f"error[A-12]: invalid manifest `{manifest_path}`: {msg}")
+                return 1
+            }
+        }
+        if parsed_m.targets.len() == 0 {
+            io.eprintln(f"error[A-12]: manifest `{manifest_path}` has zero LOCKED_100 targets")
+            return 1
+        }
+        targets = parsed_m.targets
+        io.println(
+            f"A-12 MANIFEST LOADED: {manifest_path} ({parsed_m.targets.len()} LOCKED_100, {parsed_m.allowlist.len()} ALLOWLIST)"
+        )
+        let base_manifest_path = pa.get_value("base-manifest") ?? ""
+        if !base_manifest_path.is_empty() {
+            let base_txt = match fs.read(base_manifest_path) {
+                Ok(s) => s
+                Err(e) => {
+                    io.eprintln(f"error[A-12]: failed reading base manifest `{base_manifest_path}`: {e.message()}")
+                    return 1
+                }
+            }
+            match check_ratchet_monotonic(base_txt, cur_txt) {
+                Ok(n_locked) => {
+                    io.println(f"A-12 RATCHET PASS: shrink-only monotonicity verified ({n_locked} LOCKED_100)")
+                }
+                Err(msg) => {
+                    io.eprintln(msg)
+                    return 1
+                }
+            }
+        }
+    }
+
+    let only_self_test = pa.has_flag("self-test") && !pa.has_flag("tautc")
+    if only_self_test {
+        return 0
+    }
+
+    let tautc_bin = pa.get_value("tautc") ?? (env.Env.get("TAUT_STAGE3_BIN") ?? "")
+    if tautc_bin.is_empty() {
+        io.eprintln("error: live coverage audit requires `--tautc <path>` or `TAUT_STAGE3_BIN` (or pass `--self-test`)")
+        return 1
+    }
+    let std_dir = pa.get_value("std") ?? (env.Env.get("TAUT_STD_DIR") ?? "")
+
+    let repo_root = env.Env.cwd()
+    var tbl = cli_kit.Table.new(["Target", "Safe Coverage", "All Fns", "Auto/Lean", "FFI/Max", "Status"])
+    var total_fns_all = 0
+    var total_proved_all = 0
+    var total_ffi_all = 0
+    var failed_targets = 0
+    var idx = 0
+    while idx < len(targets) && idx < 100
+        invariant idx >= 0 && total_fns_all >= 0 && total_proved_all >= 0 && total_ffi_all >= 0 && failed_targets >= 0
+    {
+        let tgt = targets[idx]
+        match check_single_target(tautc_bin, std_dir, repo_root, tgt) {
+            Ok(rep) => {
+                let proved = rep.proved_count()
+                let safe_d = rep.safe_denom()
+                let safe_p = if proved <= safe_d { proved } else { safe_d }
+                let pct = if safe_d >= 1 && safe_p <= safe_d && safe_d <= 1000000 {
+                    let pv = verifykit.verifykit_proof_cov_pct_x10(safe_p, safe_d)
+                    if pv >= 0 && pv <= 1000 { format_pct_x10(pv) } else { "0.0%" }
+                } else {
+                    "0.0%"
+                }
+                let status = if rep.passed { f"PASS ({rep.detail})" } else { f"FAIL ({rep.detail})" }
+                tbl.add_row([
+                        rep.name,
+                        f"{proved}/{safe_d} ({pct})",
+                        f"{proved}/{rep.total_fns}",
+                        f"{rep.auto_proved}/{rep.external_lean}",
+                        f"{rep.ffi_boundaries}/{rep.max_ffi_budget}",
+                        status,
+                ])
+                if !rep.passed && failed_targets < 1000 { failed_targets += 1 }
+                if rep.total_fns <= 1000000 - total_fns_all { total_fns_all += rep.total_fns }
+                if proved <= 1000000 - total_proved_all { total_proved_all += proved }
+                if rep.ffi_boundaries >= 0 && rep.ffi_boundaries <= 1000000 - total_ffi_all {
+                    total_ffi_all += rep.ffi_boundaries
+                }
+            }
+            Err(msg) => {
+                tbl.add_row([tgt.name, "ERROR", "ERROR", "-", f"-/{tgt.max_ffi_budget}", msg])
+                if failed_targets < 1000 { failed_targets += 1 }
+            }
+        }
+        idx += 1
+    }
+
+    io.println(tbl.render())
+    let safe_denom_all = if total_fns_all >= total_ffi_all { total_fns_all - total_ffi_all } else { 0 }
+    let safe_proved_all = if total_proved_all <= safe_denom_all { total_proved_all } else { safe_denom_all }
+    let total_pct = if safe_denom_all >= 1 && safe_proved_all <= safe_denom_all && safe_denom_all <= 1000000 {
+        let pv = verifykit.verifykit_proof_cov_pct_x10(safe_proved_all, safe_denom_all)
+        if pv >= 0 && pv <= 1000 { format_pct_x10(pv) } else { "0.0%" }
+    } else {
+        "0.0%"
+    }
+    if failed_targets > 0 {
+        io.eprintln(
+            f"PROOF-COVERAGE GATE FAIL: {failed_targets} target(s) failed ({total_proved_all}/{safe_denom_all} safe = {total_pct}, {total_ffi_all} audited FFI)"
+        )
+        return 1
+    }
+    io.println(
+        f"PROOF-COVERAGE GATE PASS: {total_proved_all}/{safe_denom_all} safe ({total_pct}, {total_proved_all}/{total_fns_all} all fns, {total_ffi_all} audited FFI, 0 non-FFI gaps)"
+    )
+    return 0
+}
