@@ -1,0 +1,444 @@
+// tests/style_s064_d85_tactics_test.taut — FTDD Positive, `--fix` Auto-Migrator & Adversarial Negative Tests for `S064` (`d85_tactics`).
+//
+// Verifies `docs/DECISIONS.md` D-85 (`taut#465`) canonical call-syntax tactic enforcement:
+//   1. `@verify.checkfree` `fmt_s064_*` kernels & 24-tactic repertoire classifier (`12` zero-arg + `12` arg-taking)
+//   2. Positive detection & `--fix` rewrite for ALL 12 zero-arg bare-ident tactics (`refl`, `rfl`, `omega`,
+//      `simp`, `bv`, `trivial`, `assumption`, `split`, `left`, `right`, `sym`, `contradiction`) and ALL 12
+//      arg-taking whitespace tactics (`intro`, `intros`, `induction`, `cases`, `rewrite`, `rw`, `rewrite_back`,
+//      `rw_rev`, `apply`, `exact`, `have`, `reveal`) inside `proof { ... }`, `assert ... by { ... }`, and `calc { ... by { ... } }`
+//   3. Exact indentation, `;`, and trailing `//` comment preservation + strict 2-pass `--fix` idempotence
+//   4. Fail-closed non-destructive handling of inline `/* ... */` comments & bare 0-arg invocations of arg-taking tactics
+//   5. Adversarial zero-false-positive negative controls: comments, strings (`"refl"`, raw/f/triple strings),
+//      normal functions (`let refl = 1`), records/enums/match blocks (`left`, `right`), `if by { ... }`,
+//      `if proof { ... }`, `left.join(right)`, and already-canonical calls (`intro(n)`, `refl()`, `have(h, x == y)`, `calc(...)`)
+//   6. Suppressions (`--allow S064`, `--allow d85_tactics`, `// @allow(d85_tactics: reason)`, `// lint:allow(S064)`,
+//      `@allow(d85_tactics)`, and fail-closed empty reason `// @allow(d85_tactics:)`).
+
+import diag
+import fmt_lint
+
+@test
+fn test_style_s064_kernels_and_24_tactic_repertoire() {
+    // 1. All 12 zero-arg tactics classify as kind `1`
+    let zero_args = [
+        "assumption", "split", "left", "right", "sym", "refl", "rfl", "omega", "simp", "bv", "trivial",
+        "contradiction",
+    ]
+    assert zero_args.len() == 12
+    for _, name in zero_args {
+        assert fmt_lint.s064_tactic_kind(name) == 1
+        assert fmt_lint.fmt_s064_tactic_kind_valid(1)
+    }
+
+    // 2. All 12 arg-taking tactics classify as kind `2`
+    let arg_tactics = [
+        "intro", "intros", "induction", "cases", "rewrite", "rw", "rewrite_back", "rw_rev", "apply", "exact", "have",
+        "reveal",
+    ]
+    assert arg_tactics.len() == 12
+    for _, name in arg_tactics {
+        assert fmt_lint.s064_tactic_kind(name) == 2
+        assert fmt_lint.fmt_s064_tactic_kind_valid(2)
+    }
+
+    // 3. Non-tactics classify as `0`
+    assert fmt_lint.s064_tactic_kind("") == 0
+    assert fmt_lint.s064_tactic_kind("let") == 0
+    assert fmt_lint.s064_tactic_kind("assert") == 0
+    assert fmt_lint.s064_tactic_kind("calc") == 0
+    assert fmt_lint.s064_tactic_kind("helper_fn") == 0
+    assert !fmt_lint.fmt_s064_tactic_kind_valid(0)
+    assert !fmt_lint.fmt_s064_tactic_kind_valid(3)
+
+    // 4. Direct `@verify.checkfree` S064 decision & edit kernels
+    assert fmt_lint.fmt_s064_classify_tactic_kind(true, false) == 1
+    assert fmt_lint.fmt_s064_classify_tactic_kind(false, true) == 2
+    assert fmt_lint.fmt_s064_classify_tactic_kind(false, false) == 0
+    assert fmt_lint.fmt_s064_is_legacy_tactic(true, 1, false, false)
+    assert fmt_lint.fmt_s064_is_legacy_tactic(true, 2, false, false)
+    assert !fmt_lint.fmt_s064_is_legacy_tactic(false, 1, false, false) // outside proof block
+    assert !fmt_lint.fmt_s064_is_legacy_tactic(true, 1, true, false) // canonical call parens
+    assert !fmt_lint.fmt_s064_is_legacy_tactic(true, 1, false, true) // normal expr op (`left.join`)
+    assert !fmt_lint.fmt_s064_is_legacy_tactic(true, 0, false, false) // non-tactic
+
+    assert fmt_lint.fmt_s064_can_autofix(true, 1, false, false, false, false)
+    assert fmt_lint.fmt_s064_can_autofix(true, 2, false, true, false, false)
+    assert !fmt_lint.fmt_s064_can_autofix(true, 2, false, false, false, false) // bare `intro` without args
+    assert !fmt_lint.fmt_s064_can_autofix(true, 1, false, true, false, false) // zero-arg with unexpected args
+    assert !fmt_lint.fmt_s064_can_autofix(true, 2, false, true, false, true) // inline comment blocks auto-fix
+
+    assert fmt_lint.fmt_s064_fix_span_valid(10, 17, 40)
+    assert !fmt_lint.fmt_s064_fix_span_valid(10, 10, 40) // empty span rejected
+    assert !fmt_lint.fmt_s064_fix_span_valid(10, 41, 40) // OOB rejected
+    assert fmt_lint.fmt_s064_fix_applied_len(40, 10, 14, 6) == 42 // `refl` (4B) -> `refl()` (6B)
+    assert fmt_lint.fmt_s064_fix_edits_disjoint(14, 14)
+    assert fmt_lint.fmt_s064_fix_edits_disjoint(14, 20)
+    assert !fmt_lint.fmt_s064_fix_edits_disjoint(15, 14) // overlap rejected
+    assert fmt_lint.fmt_s064_severity_lsp(false) == 2
+    assert fmt_lint.fmt_s064_severity_lsp(true) == 1
+}
+
+@test
+fn test_style_s064_std_proof_patterns_and_fix_idempotence() {
+    let fid = diag.FileId.from(0)
+    let linter = fmt_lint.StyleLinter.default()
+    let strict_linter = linter.with_strict(true)
+
+    let dirty_src = """import std.proof
+
+pub proof fn add_zero(n Int)
+    ensures n + 0 == n
+{
+    proof {
+        intro n // bind natural n
+        induction n
+        refl
+        rewrite ih // apply IH
+        refl
+    }
+}
+
+pub proof fn logic_all[P, Q](h And[P, Q], hp P, f fn(P) Q) And[Q, P] {
+    proof {
+        intros P Q h // multi-arg intros
+        cases h
+        split
+        exact hr
+        apply f
+        exact hp
+        left
+        right
+        sym
+        assumption
+    }
+}
+
+pub pure fn runtime_by_checks(a Int, b Int, x Int) Bool {
+    assert a == a by { refl }
+    assert a + 0 == a by {
+        omega // arithmetic discharge
+    }
+    assert a == b by {
+        rewrite_back h1
+        rw h2
+        rw_rev h3
+        reveal mod.secret_fn
+        have h4 : a == b
+        have h5 b == a
+        simp
+        bv
+        trivial
+        contradiction
+        rfl
+    }
+    assert forall k in 0..x { k >= 0 } by {
+        omega
+    }
+    proof { intro x; assert x == x by { omega }; refl }
+    true
+}
+"""
+
+    let expected_clean = """import std.proof
+
+pub proof fn add_zero(n Int)
+    ensures n + 0 == n
+{
+    proof {
+        intro(n) // bind natural n
+        induction(n)
+        refl()
+        rewrite(ih) // apply IH
+        refl()
+    }
+}
+
+pub proof fn logic_all[P, Q](h And[P, Q], hp P, f fn(P) Q) And[Q, P] {
+    proof {
+        intros(P, Q, h) // multi-arg intros
+        cases(h)
+        split()
+        exact(hr)
+        apply(f)
+        exact(hp)
+        left()
+        right()
+        sym()
+        assumption()
+    }
+}
+
+pub pure fn runtime_by_checks(a Int, b Int, x Int) Bool {
+    assert a == a by { refl() }
+    assert a + 0 == a by {
+        omega() // arithmetic discharge
+    }
+    assert a == b by {
+        rewrite_back(h1)
+        rw(h2)
+        rw_rev(h3)
+        reveal(mod.secret_fn)
+        have(h4, a == b)
+        have(h5, b == a)
+        simp()
+        bv()
+        trivial()
+        contradiction()
+        rfl()
+    }
+    assert forall k in 0..x { k >= 0 } by {
+        omega()
+    }
+    proof { intro(x); assert x == x by { omega() }; refl() }
+    true
+}
+"""
+
+    // 1. Default mode: Warning; `--strict`: Error
+    let f_warn = linter.lint_file(fid, dirty_src)
+    assert f_warn.len() == 32
+    for _, f in f_warn {
+        assert f.rule_id == "S064" && f.severity == diag.Severity.Warning
+        assert f.message.contains("d85_tactics")
+    }
+    let f_strict = strict_linter.lint_file(fid, dirty_src)
+    assert f_strict.len() == 32
+    for _, f in f_strict {
+        assert f.rule_id == "S064" && f.severity == diag.Severity.Error
+    }
+    let f_direct = fmt_lint.check_d85_canonical_tactics(fid, dirty_src, true)
+    assert f_direct.len() == 32 && f_direct[0].rule_id == "S064" && f_direct[0].severity == diag.Severity.Error
+
+    // 2. `--fix` auto-migration + strict 2-pass idempotence (preserving indentation, `;`, and trailing `//` comments!)
+    match linter.fix_file(fid, dirty_src) {
+        Ok(pass1) => {
+            assert pass1.patched_src == expected_clean
+            assert pass1.applied_fixes == 32
+            assert pass1.findings.len() == 0
+            match strict_linter.fix_file(fid, pass1.patched_src) {
+                Ok(pass2) => {
+                    assert pass2.patched_src == expected_clean
+                    assert pass2.applied_fixes == 0
+                    assert pass2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // 3. `calc { ... by { ... } }` steps also migrate cleanly under S064
+    let calc_dirty = "import std.proof\npub pure fn c(a Int) Bool {\n    calc {\n        a == a by { refl }\n        == a : by { omega }\n    }\n    true\n}\n"
+    let calc_clean = "import std.proof\npub pure fn c(a Int) Bool {\n    calc {\n        a == a by { refl() }\n        == a : by { omega() }\n    }\n    true\n}\n"
+    match fmt_lint.StyleLinter.from_rule_filter(["S064"]) {
+        Ok(only_s064) => {
+            match only_s064.fix_file(fid, calc_dirty) {
+                Ok(res) => {
+                    assert res.applied_fixes == 2
+                    assert res.patched_src == calc_clean
+                    assert res.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_style_s064_adversarial_negatives_and_suppressions() {
+    let fid = diag.FileId.from(0)
+    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+
+    // 1. Adversarial zero-false-positive fixture:
+    //    - comments & strings (`"refl"`, raw/f/triple strings containing legacy proof blocks)
+    //    - normal functions with variables named `refl`, `omega`, `left`, `right`, `split`, `intro`, `cases`, `exact`
+    //    - record / enum / match blocks using tactic identifiers
+    //    - boolean variables named `proof` / `by` (`if by { refl }`, `while by { left }`, `if proof { omega }`)
+    //    - already-canonical `D-85` calls inside `proof { ... }` / `assert ... by { ... }`, multi-line calls,
+    //      and normal Taut statements/method calls (`let left = 1`, `left.join(right)`) inside `proof { ... }`!
+    let clean_src = """// proof { intro n; refl; omega }
+/* assert x == x by { intro x; rewrite ih; trivial } */
+import std.proof
+
+pub enum Side {
+    left
+    right
+}
+
+pub record Pair {
+    pub left  Int
+    pub right Int
+}
+
+pub pure fn normal_fn_with_tactic_names(split Bool, by Bool, proof Bool, s Side) Int {
+    let refl = 1
+    let omega = 2
+    let intro = "proof { intro n; refl }"
+    let raw_s = r"assert a == b by { rewrite ih; refl }"
+    let f_s = f"refl omega {intro}"
+    let triple_s = \"\"\"proof {
+        intros P Q h
+        assumption
+    }\"\"\"
+    discard raw_s
+    discard f_s
+    discard triple_s
+
+    let p = Pair { left = refl, right = omega }
+    var acc = p.left + p.right
+    if by {
+        acc += refl
+    }
+    if proof {
+        acc += omega
+    }
+    while false {
+        discard acc
+    }
+    let m = match s {
+        Side.left => refl
+        Side.right => omega
+    }
+    if split { m } else { acc }
+}
+
+pub proof fn canonical_proof_block(n Int, x Int)
+    ensures n + 0 == n
+{
+    proof {
+        let left = 1
+        let right = 2
+        assert left + right == 3
+        intro(n)
+        intros(
+            a,
+            b,
+            h,
+        )
+        induction(n)
+        cases(h)
+        rewrite(ih)
+        rewrite_back(ih)
+        apply(f)
+        exact(h)
+        have(hx, x >= 0)
+        calc(x + 0 == x, x == x)
+        reveal(helper)
+        assumption()
+        split()
+        left()
+        right()
+        sym()
+        refl()
+        omega()
+        simp()
+        bv()
+        trivial()
+        contradiction()
+    }
+}
+
+pub pure fn canonical_assert_by(x Int) Bool {
+    assert x == x by {
+        let left = GhostCell[Int].new(0)
+        let right = GhostCell[Int].new(1)
+        let merged = left.join(right)
+        merged.close()
+        refl()
+    }
+    true
+}
+"""
+    assert fmt_lint.check_d85_canonical_tactics(fid, clean_src, true).len() == 0
+
+    // 2. Fail-closed non-destructive handling:
+    //    - inline `/* keep */` comment inside legacy tactic span -> warns, `fix == None`
+    //    - bare 0-arg arg-taking tactic `intro` -> warns, `fix == None`
+    let nonfix_src = """import std.proof
+
+pub proof fn nonfix_cases(n Int)
+    ensures n == n
+{
+    proof {
+        intro /* keep */ n
+        intro
+    }
+}
+"""
+    let fnf = fmt_lint.check_d85_canonical_tactics(fid, nonfix_src, false)
+    assert fnf.len() == 2
+    assert fnf[0].rule_id == "S064" && fnf[0].fix.match(None)
+    assert fnf[1].rule_id == "S064" && fnf[1].fix.match(None)
+
+    // 3. Suppressions: inline/standalone `// @allow(d85_tactics: reason)`, `// lint:allow(S064)`,
+    //    block-level `// @allow(d85_tactics: reason)` on `proof {`, `@allow(d85_tactics)` on `proof fn`,
+    //    AND fail-closed empty reason `// @allow(d85_tactics:)`!
+    let sup_src = """import std.proof
+
+@allow(d85_tactics)
+pub proof fn attr_suppressed(n Int)
+    ensures 0 + n == n
+{
+    proof {
+        intro n
+        refl
+    }
+}
+
+pub proof fn comment_suppressed(n Int)
+    ensures 0 + n == n
+{
+    // @allow(d85_tactics: Stage-0 bootstrap compatibility)
+    proof {
+        intro n
+        refl
+    }
+    assert n == n by {
+        refl // lint:allow(S064)
+    }
+    assert n == n by {
+        // @allow(d85_tactics: deliberate legacy sample)
+        omega
+    }
+}
+"""
+    assert fmt_lint.check_d85_canonical_tactics(fid, sup_src, true).len() == 0
+
+    let bad_empty_sup = """import std.proof
+
+pub proof fn bad_sup(n Int)
+    ensures 0 + n == n
+{
+    proof {
+        // @allow(d85_tactics:)
+        intro n
+    }
+}
+"""
+    assert fmt_lint.check_d85_canonical_tactics(fid, bad_empty_sup, true).len() == 1
+
+    // 4. `--allow S064`, `--allow d85_tactics`, and `--rules S064` CLI/API integration
+    let legacy_sample = "import std.proof\npub proof fn t(n Int) ensures 0 + n == n {\n    proof {\n        intro n\n        refl\n    }\n}\n"
+    match strict_linter.with_allow(["S064"]) {
+        Ok(allowed) => { assert allowed.lint_file(fid, legacy_sample).len() == 0 }
+        Err(_) => { assert false }
+    }
+    match strict_linter.with_allow(["d85_tactics"]) {
+        Ok(allowed2) => { assert allowed2.lint_file(fid, legacy_sample).len() == 0 }
+        Err(_) => { assert false }
+    }
+    match fmt_lint.StyleLinter.from_rule_filter(["S064"]) {
+        Ok(only_s064) => {
+            match only_s064.fix_file(fid, legacy_sample) {
+                Ok(res) => {
+                    assert res.applied_fixes == 2
+                    assert res.patched_src.contains("intro(n)") && res.patched_src.contains("refl()")
+                    assert res.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}

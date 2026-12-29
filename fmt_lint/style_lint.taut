@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S063`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S064`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -12,6 +12,7 @@
 //   - `style_loop_perf.taut`: `S054` (`loop_linear_scan_or_clone` O(N^2) `List` scan & hot `.clone()` loop detector)
 //   - `style_enum_layout.taut`: `S055` (`large_enum_variant` enum payload size imbalance detector)
 //   - `style_formal_d85.taut`: `S056` (`d85_legacy_formal_syntax` D-85 formal syntax & OOP `std.proof.pcm` guard)
+//   - `style_d85_tactics.taut`: `S064` (`d85_tactics` D-85 canonical call-syntax tactic rule & `--fix` auto-migrator)
 //   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
@@ -199,6 +200,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S061" => ["s061", "no_overflow_filename", "overflow_filename", "mechanical_filename", "all", "style"]
         "S062" => ["s062", "yellow_file_loc", "yellow_line_ratchet", "shrink_only_ratchet", "all", "style"]
         "S063" => ["s063", "redundant_import_alias", "same_leaf_import_alias", "all", "style"]
+        "S064" => ["s064", "d85_tactics", "d85_canonical_tactics", "legacy_tactic_syntax", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -245,7 +247,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S063`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S064`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -278,6 +280,7 @@ pub record StyleLinter {
     pub check_s061 Bool
     pub check_s062 Bool
     pub check_s063 Bool
+    pub check_s064 Bool
     pub strict     Bool
 }
 
@@ -461,6 +464,7 @@ impl StyleLinter {
             check_s061 = true,
             check_s062 = true,
             check_s063 = true,
+            check_s064 = true,
             strict = false,
         }
     }
@@ -502,11 +506,12 @@ impl StyleLinter {
             check_s061 = false,
             check_s062 = false,
             check_s063 = false,
+            check_s064 = false,
             strict = false,
         }
     }
 
-    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S063` Warning -> Error, `S047` Note -> Warning).
+    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S064` Warning -> Error, `S047` Note -> Warning).
     pub pure fn with_strict(self, strict Bool) StyleLinter
         ensures result.strict == strict
     {
@@ -602,8 +607,10 @@ impl StyleLinter {
                 linter.check_s062 = false
             } else if norm.match("s063" | "redundant_import_alias" | "same_leaf_import_alias") {
                 linter.check_s063 = false
+            } else if norm.match("s064" | "d85_tactics" | "d85_canonical_tactics" | "legacy_tactic_syntax") {
+                linter.check_s064 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -688,15 +695,17 @@ impl StyleLinter {
                 linter.check_s062 = true
             } else if norm.match("s063" | "redundant_import_alias" | "same_leaf_import_alias") {
                 linter.check_s063 = true
+            } else if norm.match("s064" | "d85_tactics" | "d85_canonical_tactics" | "legacy_tactic_syntax") {
+                linter.check_s064 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
         Ok(StyleLinter { ..linter, strict = false, max_fn_loc = max_fl })
     }
 
-    /// Canonical rule catalog (`S001`–`S063`).
+    /// Canonical rule catalog (`S001`–`S064`).
     pub pure fn rules() List[LintRule]
         ensures len(result) >= 1
     {
@@ -708,6 +717,13 @@ impl StyleLinter {
             LintRule.new(
                 "S063",
                 "redundant-import-alias: disallow redundant same-leaf `import a.b.foo as foo` aliases; write `import a.b.foo` directly [auto-fix]",
+                diag.Severity.Warning,
+            )
+        )
+        out.push(
+            LintRule.new(
+                "S064",
+                "d85-tactics: require canonical Taut call syntax (`intro(n)`, `refl()`, `rewrite(ih)`, `intros(P, Q, h)`) inside `proof { ... }` and `assert ... by { ... }` blocks (`D-85` / `E0459`) [auto-fix]",
                 diag.Severity.Warning,
             )
         )
@@ -793,6 +809,9 @@ impl StyleLinter {
         }
         if self.check_s063 {
             sl_check_s063(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
+        }
+        if self.check_s064 {
+            sl_check_s064(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
         }
         findings
     }
