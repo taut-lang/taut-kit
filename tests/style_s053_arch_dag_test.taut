@@ -8,8 +8,15 @@ import fmt_lint
 
 @test
 fn test_style_s053_loop_text_concat() {
-    let linter = fmt_lint.StyleLinter.default()
-    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    // Isolate S053 from S065 (`c89_index_while`): fixtures intentionally exercise plain `while` loops.
+    let linter = match fmt_lint.StyleLinter.default().with_allow(["S065"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            fmt_lint.StyleLinter.none()
+        }
+    }
+    let strict_linter = linter.with_strict(true)
     let fid = diag.FileId.from(0)
 
     // Positive 1: Real `kova/backend/pipeline/targets_info.taut` + `taut-lean` `x = ... ++ x` + field concat + multiline

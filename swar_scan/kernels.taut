@@ -1,0 +1,103 @@
+// swar_scan/kernels.taut — Direct-Production `@verify.checkfree` Kernels for Verified SWAR64 Scanning.
+// Exported directly to Lean 4 (`--export-lean4`) with 0 sorry!
+
+import std.mem
+import std.verify
+
+/// Clamps an exclusive slice end `stop` into `[0, buf_len]`.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_clamp_bounds_order`.
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_clamp_stop(stop Int, buf_len Int) Int
+    requires buf_len >= 0 && buf_len <= 1073741824
+    ensures result >= 0 && result <= buf_len
+    ensures (stop >= 0 && stop <= buf_len) => result == stop
+{
+    if stop < 0 {
+        0
+    } else if stop > buf_len {
+        buf_len
+    } else {
+        stop
+    }
+}
+
+/// Clamps a slice start `pos` into `[0, lim]`.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_clamp_bounds_order`.
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_clamp_pos(pos Int, lim Int) Int
+    requires lim >= 0 && lim <= 1073741824
+    ensures result >= 0 && result <= lim
+    ensures (pos >= 0 && pos <= lim) => result == pos
+{
+    if pos < 0 {
+        0
+    } else if pos > lim {
+        lim
+    } else {
+        pos
+    }
+}
+
+/// Verifies that an 8-byte SWAR64 load at offset `i` stays strictly inside `[0, lim]`.
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_chunk_in_bounds(i Int, lim Int) Bool
+    requires i >= 0 && i <= 1073741824 && lim >= 0 && lim <= 1073741824
+    ensures result == (i + 8 <= lim)
+{
+    i + 8 <= lim
+}
+
+/// Verifies that a matched SWAR64 lane offset `i + lane` stays strictly inside `[i, lim)`.
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_lane_offset_valid(i Int, lane Int, lim Int) Bool
+    requires i >= 0 && i <= 1073741824 && lane >= 0 && lane <= 8 && lim >= 0 && lim <= 1073741824
+    ensures result == (lane < 8 && i + lane < lim)
+{
+    lane < 8 && i + lane < lim
+}
+
+/// Scalar reference predicate for ASCII byte range (`0 <= b < 128`).
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_is_ascii_byte(b Int) Bool
+    requires b >= 0 && b <= 255
+    ensures result == (b < 128)
+{
+    b < 128
+}
+
+/// Scalar reference predicate for ASCII whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`).
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_is_ascii_ws_byte(b Int) Bool
+    requires b >= 0 && b <= 255
+    ensures result == (b == 32 || b == 9 || b == 10 || b == 13)
+{
+    // @allow(prefer_postfix_match: explicit boolean disjunction matches direct Lean 4 kernel export)
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+/// Scalar reference predicate for horizontal ASCII whitespace (`' '`, `'\t'`, `'\r'`).
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_is_horiz_ws_byte(b Int) Bool
+    requires b >= 0 && b <= 255
+    ensures result == (b == 32 || b == 9 || b == 13)
+{
+    // @allow(prefer_postfix_match: explicit boolean disjunction matches direct Lean 4 kernel export)
+    b == 32 || b == 9 || b == 13
+}
+
+/// Scalar reference predicate for ASCII identifier tail bytes (`[A-Za-z0-9_]`).
+@mem.no_heap
+@verify.checkfree
+pub pure fn swar_is_ident_tail_byte(b Int) Bool
+    requires b >= 0 && b <= 255
+    ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95)
+{
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}

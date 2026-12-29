@@ -5,6 +5,7 @@
 
 import std.collections
 import std.text
+import swar_scan
 
 // lint_style:allow(S047)
 const STK_IDENT Int = 1
@@ -329,7 +330,7 @@ pure fn sl_lex(src Text) LexOutput {
     var toks List[StyleToken] = []
     var allows List[CommentAllow] = []
     var cspans List[SpanPair] = []
-    let raw = Bytes.from_text(src)
+    var raw = Bytes.from_text(src)
     let n = if raw.len() < src.len() { raw.len() } else { src.len() }
     var i = 0
     var line = 1
@@ -340,9 +341,9 @@ pure fn sl_lex(src Text) LexOutput {
     {
         let b = raw.get(i).as(Int)
 
-        // Horizontal whitespace (SWAR64 8-byte fast skip)
+        // Horizontal whitespace (SWAR64 8-byte fast skip via `swar_scan`)
         if b.match(32 | 9 | 13) {
-            i = swar_skip_horiz_ws(raw, i + 1, n)
+            i = swar_scan.swar_skip_horiz_ws(raw, i + 1, n)
             continue
         }
         if b == 10 {
@@ -351,10 +352,10 @@ pure fn sl_lex(src Text) LexOutput {
             continue
         }
 
-        // Line comment `// ...` (SWAR64 8-byte scan to `\n`)
+        // Line comment `// ...` (SWAR64 8-byte scan to `\n` via `swar_scan`)
         if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
             let cs = i
-            i = swar_scan_to_newline(raw, i + 2, n)
+            i = swar_scan.swar_find_newline(raw, i + 2, n)
             if cs >= 0 && i >= cs && i <= n {
                 cspans.push(SpanPair { start = cs, end = i })
                 let ctext = src[cs..i]
@@ -382,7 +383,7 @@ pure fn sl_lex(src Text) LexOutput {
             while i < n && i < 1000000000
                 invariant i >= 0 && line >= 1
             {
-                i = swar_scan_block_comment_safe(raw, i, n)
+                i = swar_scan.swar_scan_block_comment_safe(raw, i, n)
                 if i >= n { break }
                 let c0 = raw.get(i).as(Int)
                 if c0 == 42 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
@@ -590,7 +591,7 @@ pure fn sl_lex(src Text) LexOutput {
             while i < n && i < 1000000000
                 invariant i >= 0 && line >= 1
             {
-                i = swar_scan_string_safe(raw, i, n)
+                i = swar_scan.swar_scan_string_safe(raw, i, n)
                 if i >= n { break }
                 let c = raw.get(i).as(Int)
                 if c == 92 && i + 1 < n {
@@ -658,7 +659,7 @@ pure fn sl_lex(src Text) LexOutput {
                 while i < n && i < 1000000000
                     invariant i >= 0 && line >= 1
                 {
-                    i = swar_scan_string_safe(raw, i, n)
+                    i = swar_scan.swar_scan_string_safe(raw, i, n)
                     if i >= n { break }
                     let c = raw.get(i).as(Int)
                     if c == 92 && i + 1 < n {
@@ -763,11 +764,11 @@ pure fn sl_lex(src Text) LexOutput {
             continue
         }
 
-        // Identifier / keyword (SWAR64 8-byte scan)
+        // Identifier / keyword (SWAR64 8-byte scan via `swar_scan`)
         if sl_is_ident_start(b) {
             let st = i
             let sline = line
-            i = swar_scan_ident_end(raw, i + 1, n)
+            i = swar_scan.swar_skip_ident_tail(raw, i + 1, n)
             if st >= 0 && i >= st && i <= n {
                 toks.push(StyleToken { kind = STK_IDENT, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
                 last_code_line = sline
@@ -775,11 +776,11 @@ pure fn sl_lex(src Text) LexOutput {
             continue
         }
 
-        // Loop label `'outer` (SWAR64 8-byte scan)
+        // Loop label `'outer` (SWAR64 8-byte scan via `swar_scan`)
         if b == 39 && i + 1 < n && sl_is_ident_start(raw.get(i + 1).as(Int)) {
             let st = i
             let sline = line
-            i = swar_scan_ident_end(raw, i + 2, n)
+            i = swar_scan.swar_skip_ident_tail(raw, i + 2, n)
             if st >= 0 && i >= st && i <= n {
                 toks.push(StyleToken { kind = STK_LABEL, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
                 last_code_line = sline

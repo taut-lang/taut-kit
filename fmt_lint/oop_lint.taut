@@ -18,6 +18,7 @@ import diag
 import std.collections
 import std.core.{Default}
 import std.text
+import swar_scan
 
 record LintToken {
     text  Text
@@ -74,13 +75,13 @@ pure fn oop_to_snake_case(pascal Text) Text {
 
 pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
     var out List[LintToken] = []
-    let raw = Bytes.from_text(src)
+    var raw = Bytes.from_text(src)
     let n = raw.len()
     var i = 0
     while i < n invariant i >= 0 {
         let b = raw.get(i).as(Int)
         if b.match(32 | 9 | 13) {
-            i = swar_skip_horiz_ws(raw, i + 1, n)
+            i = swar_scan.swar_skip_horiz_ws(raw, i + 1, n)
             continue
         }
         if b == 10 {
@@ -88,7 +89,7 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
             continue
         }
         if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
-            i = swar_scan_to_newline(raw, i + 2, n)
+            i = swar_scan.swar_find_newline(raw, i + 2, n)
             continue
         }
         if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
@@ -193,7 +194,7 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
         }
         if oop_is_ident_byte(b) {
             let st = i
-            i = swar_scan_ident_end(raw, i + 1, n)
+            i = swar_scan.swar_skip_ident_tail(raw, i + 1, n)
             if st >= 0 && i >= st && i <= n {
                 out.push(LintToken { text = src[st..i], start = st, end = i })
             }

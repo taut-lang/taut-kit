@@ -47,12 +47,14 @@ jobs:
           grep -Fq '"shutdown": true' <<< "$OUT"
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean
 
       - name: Check Taut Formatting
-        run: taut fmt --check diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
+        run: taut fmt --check swar_scan diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
 
       - name: Tier-1 Formal Verification (All 7 Foundation Packages + Shim + 5 Tools, Unified D-08 Checked Overflow)
         run: |
+          taut check swar_scan
           taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages
           # (`diag`, `verifykit`, `testkit`, `coro_kit`, `cli_kit`, `fmt_lint`, `kova_sdk`).
@@ -74,13 +76,15 @@ jobs:
           taut check tests/style_s060_s062_test.taut
           taut check tests/style_s064_d85_tactics_test.taut
           taut check tests/tier3_swar_parallel_kbc_test.taut
+          taut check tests/swar_scan_test.taut
+          taut check tests/style_s065_s067_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP, Idiomatic Style (S001–S064), Modular LOC & Arch DAG Gate
+      - name: OOP, Idiomatic Style (S001–S067), Modular LOC & Arch DAG Gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -96,7 +100,7 @@ jobs:
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
-      - name: Marmot Source Token-Hash Pins (154/154 + --self-test) & A-12 Proof-Coverage Ratchet Lock
+      - name: Marmot Source Token-Hash Pins (184/184 + --self-test) & A-12 Proof-Coverage Ratchet Lock
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -163,6 +167,7 @@ jobs:
           grep -Fq '"shutdown": true' <<< "$OUT"
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean
 
       - name: Restore cached Lean 4 v4.36.0 (`elan`) toolchain
         id: elan_cache
@@ -185,7 +190,8 @@ jobs:
 
       - name: Check Formatting & Tier-1 Verification (All 7 Foundation Packages + Shim)
         run: |
-          taut fmt --check diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
+          taut fmt --check swar_scan diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
+          taut check swar_scan
           taut check coro_kit/kernels.taut
           taut check kova_sdk
           taut check kova_kbc
@@ -206,8 +212,10 @@ jobs:
           taut check tests/style_s060_s062_test.taut
           taut check tests/style_s064_d85_tactics_test.taut
           taut check tests/tier3_swar_parallel_kbc_test.taut
+          taut check tests/swar_scan_test.taut
+          taut check tests/style_s065_s067_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (345 Direct + 504 Metatheory = 849 Thms, 0 sorry), Pins (154/154) & A-12 Proof-Coverage Ratchet
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (363 Direct + 561 Metatheory = 924 Thms, 0 sorry), Pins (184/184) & A-12 Proof-Coverage Ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -290,10 +298,12 @@ jobs:
           grep -Fq '"shutdown": true' <<< "$OUT"
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean
 
       - name: Verify, Pins, Unit Tests & DocTests
         run: |
           mkdir -p build
+          taut check swar_scan
           taut check coro_kit/kernels.taut
           taut check kova_sdk
           taut check kova_kbc
@@ -314,6 +324,8 @@ jobs:
           taut check tests/style_s060_s062_test.taut
           taut check tests/style_s064_d85_tactics_test.taut
           taut check tests/tier3_swar_parallel_kbc_test.taut
+          taut check tests/swar_scan_test.taut
+          taut check tests/style_s065_s067_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
           taut test tests/ --backend kova
@@ -348,6 +360,7 @@ jobs:
           function Check-Exit([string]$label) {
             if ($LASTEXITCODE -ne 0) { throw "$label failed with exit code $LASTEXITCODE" }
           }
+          taut check swar_scan; Check-Exit "check swar_scan"
           taut check coro_kit/kernels.taut; Check-Exit "check coro_kit kernels"
           taut check kova_sdk; Check-Exit "check kova_sdk"
           taut check kova_kbc; Check-Exit "check kova_kbc"
@@ -368,6 +381,8 @@ jobs:
           taut check tests/style_s060_s062_test.taut; Check-Exit "check style_s060_s062_test"
           taut check tests/style_s064_d85_tactics_test.taut; Check-Exit "check style_s064_d85_tactics_test"
           taut check tests/tier3_swar_parallel_kbc_test.taut; Check-Exit "check tier3_swar_parallel_kbc_test"
+          taut check tests/swar_scan_test.taut; Check-Exit "check swar_scan_test"
+          taut check tests/style_s065_s067_test.taut; Check-Exit "check style_s065_s067_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"

@@ -1,5 +1,5 @@
 name = "taut_kit_proofs"
-defaultTargets = ["TautSpecDefs", "TautKitMetatheory"]
+defaultTargets = ["TautSpecDefs", "TautKitMetatheory", "TautKitAntiBoilerplateAndSwarSoundness"]
 
 [[lean_lib]]
 name = "TautSpecDefs"
@@ -7,4 +7,8 @@ srcDir = "."
 
 [[lean_lib]]
 name = "TautKitMetatheory"
+srcDir = "."
+
+[[lean_lib]]
+name = "TautKitAntiBoilerplateAndSwarSoundness"
 srcDir = "."

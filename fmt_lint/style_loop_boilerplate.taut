@@ -1,0 +1,1274 @@
+// fmt_lint/style_loop_boilerplate.taut — Loop Anti-Boilerplate & Anti-Inefficiency CI Hard Gates (`S065`–`S066`).
+//
+// Enforces two ecosystem loop quality & performance gates approved in `taut#465`:
+//   - `S065` (`c89_index_while`): flags simple counted ascending `var i = 0; while i < n { ...; i += 1 }`
+//     boilerplate recommending `for i in 0..n` or `for _, x in xs`, with 0 false positives on custom steps,
+//     descending loops, branch-dependent advancement, post-loop counter reads, `continue`, or explicit
+//     `invariant` clauses.
+//   - `S066` (`loop_alloc_quadratic`): flags hot-loop hidden `O(N^2)` & redundant allocation anti-patterns:
+//     (A) repeated `Text` `+`/`+=` concatenation in loops (recommend `text.TextBuilder.new()` / `TextBuf.new()`),
+//     (B) `List.remove(0)` front-removal in loops (recommend index cursor or `Deque`),
+//     (C) repeated `.to_bytes()` / `.chars()` allocation on immutable loop-invariant receivers.
+
+import diag
+import std.collections
+import std.text
+
+pure fn sl_ab_is_assign_op(tk Text) Bool {
+    tk.match("=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=")
+}
+
+pure fn sl_ab_is_mutating_method(m Text) Bool {
+    m.match(
+        "push"
+        | "pop"
+        | "clear"
+        | "remove"
+        | "append"
+        | "append_range"
+        | "append_text"
+        | "push_text"
+        | "push_byte"
+        | "set"
+        | "insert"
+        | "truncate"
+        | "resize"
+        | "swap_remove"
+        | "extend"
+    )
+}
+
+pure fn sl_ab_is_zero_int_tok(tok StyleToken) Bool {
+    if !tok.kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT) {
+        return false
+    }
+    tok.text.match("0" | "0i8" | "0i16" | "0i32" | "0i64" | "0isize" | "0u8" | "0u16" | "0u32" | "0u64" | "0usize")
+}
+
+pure fn sl_ab_is_one_int_tok(tok StyleToken) Bool {
+    if tok.kind != STK_DEC_INT {
+        return false
+    }
+    tok.text.match("1" | "1i8" | "1i16" | "1i32" | "1i64" | "1isize" | "1u8" | "1u16" | "1u32" | "1u64" | "1usize")
+}
+
+pure fn sl_ab_is_pos_int_tok(tok StyleToken) Bool {
+    if tok.kind != STK_DEC_INT {
+        return false
+    }
+    let n = tok.text.len()
+    if n == 0 {
+        return false
+    }
+    let b0 = tok.text.byte_at(0)
+    b0 >= 49 && b0 <= 57
+}
+
+pure fn sl_ab_is_stmt_start(toks List[StyleToken], idx Int) Bool {
+    if idx <= 0 || idx >= toks.len() {
+        return true
+    }
+    let prev = toks[idx - 1]
+    prev.line < toks[idx].line || prev.text.match("{" | ";" | "=>" | "}")
+}
+
+pure fn sl_ab_is_var_mutated_at(toks List[StyleToken], idx Int, name Text) Bool {
+    let nt = toks.len()
+    if idx < 0 || idx >= nt || idx >= 1000000000 || toks[idx].kind != STK_IDENT || toks[idx].text != name {
+        return false
+    }
+    if idx > 0 && toks[idx - 1].text == "." {
+        return false
+    }
+    if idx + 1 < nt && sl_ab_is_assign_op(toks[idx + 1].text) {
+        let enc = sl_find_enclosing_open_brace(toks, idx)
+        if enc >= 0 && !sl_is_record_literal_open(toks, enc) {
+            return true
+        }
+    }
+    if idx + 3 < nt && toks[idx + 1].text == "." && toks[idx + 2].kind == STK_IDENT
+        && toks[idx + 3].text == "(" && sl_ab_is_mutating_method(toks[idx + 2].text) {
+        return true
+    }
+    if idx + 3 < nt && toks[idx + 1].text == "." && toks[idx + 2].kind == STK_IDENT
+        && sl_ab_is_assign_op(toks[idx + 3].text) {
+        let enc = sl_find_enclosing_open_brace(toks, idx)
+        if enc >= 0 && !sl_is_record_literal_open(toks, enc) {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_ab_var_mutated_in_range(toks List[StyleToken], start Int, end Int, name Text) Bool {
+    let nt = toks.len()
+    if name.is_empty() || start < 0 || end <= start || end > nt {
+        return false
+    }
+    var k = start
+    while k < end && k < nt && k < 1000000000 invariant k >= 0 {
+        if sl_ab_is_var_mutated_at(toks, k, name) {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_ab_is_while_or_for_head(toks List[StyleToken], idx Int) Bool {
+    let nt = toks.len()
+    if idx < 0 || idx >= nt || toks[idx].kind != STK_IDENT {
+        return false
+    }
+    let tk = toks[idx].text
+    if tk != "while" && tk != "for" {
+        return false
+    }
+    !(idx > 0 && toks[idx - 1].text.match("." | "fn" | "let" | "var" | "const" | "pub" | "record" | "enum" | "trait"))
+}
+
+// ===========================================================================
+// 1. `S065` — C89 Index-While Boilerplate (`c89_index_while`)
+// ===========================================================================
+
+pure fn sl_s65_is_simple_bound(toks List[StyleToken], bs Int, be Int, loop_var Text) Bool {
+    let nt = toks.len()
+    if bs < 0 || be <= bs || be > nt {
+        return false
+    }
+    var pd = 0
+    var k = bs
+    while k < be && k < nt && k < 1000000000 invariant k >= bs && pd >= 0 {
+        let tok = toks[k]
+        let tk = tok.text
+        if tok.kind == STK_IDENT {
+            if tk.match("and" | "or" | "in" | "as" | "if" | "match" | "while" | "for") {
+                return false
+            }
+            let prev_dot = k > bs && toks[k - 1].text == "."
+            if !prev_dot && tk == loop_var {
+                return false
+            }
+        } else if tok.kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT) {
+            // Allowed constant bound (e.g., `64`).
+        } else if tk == "." {
+            if k == bs || k + 1 >= be {
+                return false
+            }
+        } else if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd == 0 {
+                return false
+            }
+            pd -= 1
+        } else {
+            return false
+        }
+        k += 1
+    }
+    pd == 0
+}
+
+pure fn sl_s65_find_zero_init(toks List[StyleToken], enc_lb Int, kw_idx Int, loop_var Text) Int
+    ensures result >= -1 && result < len(toks)
+{
+    let nt = toks.len()
+    if enc_lb < 0 || kw_idx <= enc_lb || kw_idx > nt || enc_lb >= 1000000000 {
+        return -1
+    }
+    var found_var = -1
+    var after_init = -1
+    var cd = 0
+    var k = enc_lb + 1
+    while k < kw_idx && k < nt && k < 1000000000
+        invariant k >= 0 && cd >= 0 {
+        let tk = toks[k].text
+        if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "}" {
+            if cd > 0 { cd -= 1 }
+            k += 1
+            continue
+        }
+        if cd == 0 && toks[k].kind == STK_IDENT && tk == "var" && k + 3 < kw_idx
+            && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == loop_var {
+            var eq = k + 2
+            while eq < kw_idx && eq < nt && eq < 1000000000
+                && toks[eq].line == toks[k + 1].line && toks[eq].text != "=" && toks[eq].text != ";"
+                invariant eq >= 0 {
+                eq += 1
+            }
+            if eq + 1 < kw_idx && eq < nt && toks[eq].text == "=" && sl_ab_is_zero_int_tok(toks[eq + 1]) {
+                let next_idx = eq + 2
+                let clean_end = next_idx >= kw_idx
+                    || (next_idx < nt && (toks[next_idx].line > toks[eq + 1].line || toks[next_idx].text == ";"))
+                if clean_end {
+                    found_var = k
+                    after_init = if next_idx < kw_idx && next_idx < nt && toks[next_idx].text == ";" {
+                        next_idx + 1
+                    } else {
+                        next_idx
+                    }
+                }
+            }
+        }
+        k += 1
+    }
+    if found_var < 0 || found_var >= nt || after_init < 0 || after_init > kw_idx {
+        return -1
+    }
+    var scan = after_init
+    while scan < kw_idx && scan < nt && scan < 1000000000 invariant scan >= 0 {
+        if toks[scan].kind == STK_IDENT && toks[scan].text == loop_var {
+            let prev_dot = scan > 0 && toks[scan - 1].text == "."
+            if !prev_dot {
+                return -1
+            }
+        }
+        scan += 1
+    }
+    found_var
+}
+
+pure fn sl_s65_analyze_body(toks List[StyleToken], lb Int, rb Int, loop_var Text) (Bool, Bool) {
+    let nt = toks.len()
+    if lb < 0 || rb <= lb + 1 || rb > nt || lb >= 1000000000 {
+        return (false, false)
+    }
+    var cd = 0
+    var pd = 0
+    var bd = 0
+    var mut_count = 0
+    var tail_inc_ok = false
+    var has_cont = false
+    var inner_loop_closes List[Int] = []
+
+    var k = lb + 1
+    while k < rb && k < nt && k < 1000000000 invariant k >= 0 && cd >= 0 && pd >= 0 && bd >= 0 {
+        while inner_loop_closes.len() > 0 invariant inner_loop_closes.len() >= 0 {
+            if k > inner_loop_closes[inner_loop_closes.len() - 1] {
+                discard inner_loop_closes.pop()
+            } else {
+                break
+            }
+        }
+        let tk = toks[k].text
+        if sl_ab_is_while_or_for_head(toks, k) {
+            var h = k + 1
+            var hpd = 0
+            var hbd = 0
+            while h < rb && h < nt && h < 1000000000 invariant h >= 0 && hpd >= 0 && hbd >= 0 {
+                let ht = toks[h].text
+                if ht == "(" {
+                    if hpd < 1000000 { hpd += 1 }
+                } else if ht == ")" {
+                    if hpd > 0 { hpd -= 1 }
+                } else if ht == "[" {
+                    if hbd < 1000000 { hbd += 1 }
+                } else if ht == "]" {
+                    if hbd > 0 { hbd -= 1 }
+                } else if hpd == 0 && hbd == 0 && ht == "{" {
+                    let irb = sl_find_matching(toks, h, "{", "}")
+                    if irb > h && irb < rb {
+                        inner_loop_closes.push(irb)
+                    }
+                    break
+                } else if hpd == 0 && hbd == 0 && ht.match(";" | "}") {
+                    break
+                }
+                h += 1
+            }
+        }
+
+        if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "}" {
+            if cd > 0 { cd -= 1 }
+            k += 1
+            continue
+        }
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+            k += 1
+            continue
+        }
+        if tk == ")" {
+            if pd > 0 { pd -= 1 }
+            k += 1
+            continue
+        }
+        if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "]" {
+            if bd > 0 { bd -= 1 }
+            k += 1
+            continue
+        }
+
+        if toks[k].kind == STK_IDENT && tk == "continue" && inner_loop_closes.len() == 0 {
+            has_cont = true
+        }
+
+        if toks[k].kind == STK_IDENT && tk == loop_var {
+            let prev_dot = k > lb && toks[k - 1].text == "."
+            if !prev_dot && k + 1 < rb && sl_ab_is_assign_op(toks[k + 1].text) {
+                let enc = sl_find_enclosing_open_brace(toks, k)
+                if enc >= 0 && !sl_is_record_literal_open(toks, enc) {
+                    if mut_count < 1000000 { mut_count += 1 }
+                    if cd == 0 && pd == 0 && bd == 0 && sl_ab_is_stmt_start(toks, k) {
+                        var end_k = -1
+                        if toks[k + 1].text == "+=" && k + 2 < rb && sl_ab_is_one_int_tok(toks[k + 2]) {
+                            end_k = k + 3
+                        } else if toks[k + 1].text == "=" && k + 4 < rb
+                            && toks[k + 2].kind == STK_IDENT && toks[k + 2].text == loop_var
+                            && toks[k + 3].text == "+" && sl_ab_is_one_int_tok(toks[k + 4]) {
+                            end_k = k + 5
+                        }
+                        if end_k > k {
+                            var tail_only_semi = true
+                            var t = end_k
+                            while t < rb && t < nt && t < 1000000000 invariant t >= 0 {
+                                if toks[t].text != ";" {
+                                    tail_only_semi = false
+                                    break
+                                }
+                                t += 1
+                            }
+                            if tail_only_semi {
+                                tail_inc_ok = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        k += 1
+    }
+    (mut_count == 1 && tail_inc_ok, has_cont)
+}
+
+pure fn sl_s65_used_after_loop(toks List[StyleToken], rb Int, enc_rb Int, loop_var Text) Bool {
+    let nt = toks.len()
+    if rb < 0 || enc_rb <= rb + 1 || enc_rb > nt || rb >= 1000000000 {
+        return false
+    }
+    var cd = 0
+    var k = rb + 1
+    while k < enc_rb && k < nt && k < 1000000000 invariant k >= 0 && cd >= 0 {
+        let tk = toks[k].text
+        if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "}" {
+            if cd > 0 { cd -= 1 }
+            k += 1
+            continue
+        }
+        if cd == 0 && toks[k].kind == STK_IDENT && tk.match("let" | "var")
+            && k + 1 < enc_rb && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == loop_var {
+            var eq = k + 2
+            while eq < enc_rb && eq < nt && eq < 1000000000
+                && toks[eq].line == toks[k + 1].line && toks[eq].text != "=" && toks[eq].text != ";"
+                invariant eq >= 0 {
+                eq += 1
+            }
+            if eq < enc_rb && eq < nt && toks[eq].text == "=" {
+                let rhs_e = sl_s54_find_stmt_rhs_end(toks, eq + 1, enc_rb)
+                var r = eq + 1
+                while r < rhs_e && r < nt && r < 1000000000 invariant r >= 0 {
+                    if toks[r].kind == STK_IDENT && toks[r].text == loop_var && !(r > 0 && toks[r - 1].text == ".") {
+                        return true
+                    }
+                    r += 1
+                }
+            }
+            return false
+        }
+        if toks[k].kind == STK_IDENT && tk == loop_var {
+            let prev_dot = k > 0 && toks[k - 1].text == "."
+            if !prev_dot {
+                let is_rec_field = k + 1 < enc_rb && toks[k + 1].text == "="
+                    && sl_is_record_literal_open(toks, sl_find_enclosing_open_brace(toks, k))
+                if !is_rec_field {
+                    return true
+                }
+            }
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_check_s065(
+    fid Int,
+    file_path Text,
+    src Text,
+    toks List[StyleToken],
+    strict Bool,
+    test_spans List[SpanPair],
+    non_runtime_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if sl_is_test_file_path(file_path) {
+        return
+    }
+    let sev = if fmt_s065_s067_severity_lsp(strict) == 1 { diag.Severity.Error } else { diag.Severity.Warning }
+    let nt = toks.len()
+    var i = 0
+    while i < nt && i < 1000000000 invariant i >= 0 {
+        if toks[i].kind == STK_IDENT && toks[i].text == "while" && sl_ab_is_while_or_for_head(toks, i) {
+            var k = i + 1
+            var pd = 0
+            var bd = 0
+            var has_inv = false
+            var lb = -1
+            while k < nt && k < 1000000000 invariant k >= 0 && pd >= 0 && bd >= 0 {
+                let tk = toks[k].text
+                if tk == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if tk == ")" {
+                    if pd > 0 { pd -= 1 } else { break }
+                } else if tk == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if tk == "]" {
+                    if bd > 0 { bd -= 1 } else { break }
+                } else if pd == 0 && bd == 0 {
+                    if toks[k].kind == STK_IDENT && tk.match("invariant" | "decreases") {
+                        has_inv = true
+                    } else if tk == "{" {
+                        lb = k
+                        break
+                    } else if tk.match(";" | "}") {
+                        break
+                    }
+                }
+                k += 1
+            }
+            if lb > i + 3 && lb >= 1 && i + 2 < nt && lb < nt && lb < 1000000000 {
+                let rb = sl_find_matching(toks, lb, "{", "}")
+                let enc_lb = sl_find_enclosing_open_brace(toks, i)
+                let enc_rb = if enc_lb >= 0 { sl_find_matching(toks, enc_lb, "{", "}") } else { -1 }
+                if rb > lb && enc_lb >= 0 && enc_rb > rb {
+                    let head_ident = toks[i + 1].kind == STK_IDENT && !toks[i + 1].text.match("true" | "false")
+                    let is_lt = toks[i + 2].text == "<"
+                    let loop_var = toks[i + 1].text
+                    let simple_lt = head_ident && is_lt && sl_s65_is_simple_bound(toks, i + 3, lb, loop_var)
+                    let init_idx = if simple_lt
+                        && !has_inv { sl_s65_find_zero_init(toks, enc_lb, i, loop_var) } else { -1 }
+                    let (single_tail_inc1, has_cont) = if init_idx >= 0 {
+                        sl_s65_analyze_body(toks, lb, rb, loop_var)
+                    } else {
+                        (false, false)
+                    }
+                    let used_after = if single_tail_inc1 && !has_cont {
+                        sl_s65_used_after_loop(toks, rb, enc_rb, loop_var)
+                    } else {
+                        false
+                    }
+                    if fmt_s065_fires(false, has_inv, init_idx >= 0, simple_lt, single_tail_inc1, has_cont, used_after) {
+                        let st_tok = toks[i]
+                        let ed_tok = toks[lb - 1]
+                        let init_sup = init_idx >= 0 && init_idx < nt
+                            && sl_is_suppressed(
+                            "S065",
+                            toks[init_idx].start,
+                            toks[init_idx].line,
+                            comment_allows,
+                            range_allows
+                        )
+                        if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
+                            && !init_sup
+                            && !sl_span_in_pairs(st_tok.start, ed_tok.end, test_spans)
+                            && !sl_span_in_pairs(st_tok.start, ed_tok.end, non_runtime_spans)
+                            && !sl_is_suppressed("S065", st_tok.start, st_tok.line, comment_allows, range_allows) {
+                            let bound_txt = sl_slice_tokens_text(src, toks, i + 3, lb)
+                            findings.push(
+                                LintFinding.new(
+                                    "S065",
+                                    sev,
+                                    f"C89 index-while boilerplate `while {loop_var} < {bound_txt}`; prefer `for {loop_var} in 0..{bound_txt}` (or `for _, x in xs`), or annotate `// @allow(c89_index_while: <reason>)`",
+                                    diag.Span.new(fid, st_tok.start, ed_tok.end),
+                                    f"rewrite as `for {loop_var} in 0..{bound_txt}`",
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+/// Public single-file helper for `S065` (`c89_index_while`).
+pub pure fn check_c89_index_while(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    strict Bool,
+) List[LintFinding]
+    ensures result.len() >= 0
+{
+    let cache = FileLexCache.from_source(src)
+    var findings List[LintFinding] = []
+    sl_check_s065(
+        file_id.raw(),
+        file_path,
+        src,
+        cache.lexed.tokens,
+        strict,
+        cache.test_spans,
+        cache.non_runtime_spans,
+        cache.lexed.comment_allow,
+        cache.range_allows,
+        findings,
+    )
+    findings
+}
+
+// ===========================================================================
+// 2. `S066` — Hot-Loop Quadratic & Redundant Allocation Anti-Patterns (`loop_alloc_quadratic`)
+// ===========================================================================
+
+record S66VarDecl {
+    name        Text
+    decl_tok    Int
+    depth       Int
+    is_text     Bool
+    is_non_list Bool
+}
+
+pure fn sl_s66_lookup_decl(decls List[S66VarDecl], name Text) Option[S66VarDecl] {
+    var i = decls.len() - 1
+    while i >= 0 && i < decls.len() invariant i >= -1 && i < decls.len() {
+        if decls[i].name == name {
+            return Some(decls[i])
+        }
+        i -= 1
+    }
+    None
+}
+
+pure fn sl_s66_pop_depth(inout decls List[S66VarDecl], target_depth Int) {
+    while decls.len() > 0 invariant decls.len() >= 0 {
+        if decls[decls.len() - 1].depth >= target_depth {
+            discard decls.pop()
+        } else {
+            break
+        }
+    }
+}
+
+pure fn sl_s66_type_head_at(toks List[StyleToken], s Int, e Int) Text {
+    let nt = toks.len()
+    if s < 0 || e <= s || e > nt || e >= 1000000000 {
+        return ""
+    }
+    var k = s
+    while k + 2 < e && k + 2 < nt && toks[k].kind == STK_IDENT && toks[k + 1].text == "."
+        invariant k >= s && k <= e {
+        k += 2
+    }
+    if k < e && k < nt && toks[k].kind == STK_IDENT {
+        toks[k].text
+    } else {
+        ""
+    }
+}
+
+pure fn sl_s66_head_is_text(head Text) Bool {
+    head == "Text"
+}
+
+pure fn sl_s66_head_is_non_list(head Text) Bool {
+    head.match("Map" | "HashMap" | "OrderedMap" | "Set" | "HashSet" | "OrderedSet")
+}
+
+pure fn sl_s66_rhs_has_str_or_text_plus(
+    toks List[StyleToken],
+    rhs_s Int,
+    rhs_e Int,
+    is_plus_eq Bool,
+    lhs_recv Text,
+    lhs_name Text,
+    lhs_is_text Bool,
+) (Bool, Bool) {
+    let nt = toks.len()
+    if rhs_s < 0 || rhs_e <= rhs_s || rhs_e > nt {
+        return (false, false)
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var plus_ops = 0
+    var seg_start = rhs_s
+    var matched_lhs = false
+    var saw_str = false
+    var saw_quote = false
+
+    var k = rhs_s
+    while k <= rhs_e && k < 1000000000
+        invariant k >= rhs_s && seg_start >= rhs_s && seg_start <= rhs_e + 1 && plus_ops >= 0 && pd >= 0 && bd >= 0
+        && cd >= 0 {
+        let at_end = k == rhs_e
+        let is_split = if at_end || k >= rhs_e {
+            true
+        } else {
+            pd == 0 && bd == 0 && cd == 0 && toks[k].text == "+"
+        }
+        if is_split {
+            if !at_end && plus_ops < 1000000 {
+                plus_ops += 1
+            }
+            if seg_start < k && seg_start < nt {
+                if toks[seg_start].kind == STK_IDENT && toks[seg_start].text == "quote" {
+                    saw_quote = true
+                }
+                if k == seg_start + 1 && toks[seg_start].kind == STK_STR {
+                    saw_str = true
+                }
+                if sl_operand_matches_target(toks, seg_start, k, lhs_recv, lhs_name) {
+                    matched_lhs = true
+                }
+            }
+            seg_start = k + 1
+            k += 1
+            continue
+        }
+        if k >= rhs_e || k >= nt {
+            break
+        }
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 }
+        }
+        k += 1
+    }
+    if is_plus_eq {
+        (saw_str || lhs_is_text, saw_quote)
+    } else {
+        (plus_ops > 0 && matched_lhs && (saw_str || lhs_is_text), saw_quote)
+    }
+}
+
+pure fn sl_s66_innermost_loop(idx Int, loops List[S54LoopSpan]) Option[S54LoopSpan] {
+    var best Option[S54LoopSpan] = None
+    var best_rb = 1000000001
+    for _, lp in loops {
+        if lp.lb < idx && idx < lp.rb && lp.rb < best_rb {
+            best_rb = lp.rb
+            best = Some(lp)
+        }
+    }
+    best
+}
+
+pure fn sl_s66_any_enclosing_loop_suppressed(
+    idx Int,
+    loops List[S54LoopSpan],
+    toks List[StyleToken],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+) Bool {
+    for _, lp in loops {
+        if lp.lb < idx && idx < lp.rb && lp.kw_idx >= 0 && lp.kw_idx < toks.len()
+            && sl_is_suppressed("S066", toks[lp.kw_idx].start, lp.kw_line, comment_allows, range_allows) {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_s66_parse_params(toks List[StyleToken], lp Int, rp Int, inout decls List[S66VarDecl]) {
+    decls.push(S66VarDecl { name = "self", decl_tok = lp, depth = 0, is_text = false, is_non_list = false })
+    let nt = toks.len()
+    if lp < 0 || rp <= lp || rp > nt || lp >= 1000000000 {
+        return
+    }
+    var cur = lp + 1
+    while cur < rp && cur < 1000000000 invariant cur >= 0 {
+        var end_p = cur
+        var pd = 0
+        var bd = 0
+        while end_p < rp && end_p < 1000000000 invariant end_p >= cur && pd >= 0 && bd >= 0 {
+            let t = toks[end_p].text
+            if t == "(" {
+                if pd < 1000000 { pd += 1 }
+            } else if t == ")" {
+                if pd > 0 { pd -= 1 }
+            } else if t == "[" {
+                if bd < 1000000 { bd += 1 }
+            } else if t == "]" {
+                if bd > 0 { bd -= 1 }
+            } else if t == "," && pd == 0 && bd == 0 {
+                break
+            }
+            end_p += 1
+        }
+        var ps = cur
+        if ps < end_p && ps < nt && toks[ps].kind == STK_IDENT && toks[ps].text.match("inout" | "mut" | "ghost") {
+            ps += 1
+        }
+        if ps < end_p && ps < nt && toks[ps].kind == STK_IDENT && toks[ps].text != "self" {
+            let pname = toks[ps].text
+            let head = if ps + 1 < end_p { sl_s66_type_head_at(toks, ps + 1, end_p) } else { "" }
+            decls.push(
+                S66VarDecl {
+                    name = pname,
+                    decl_tok = ps,
+                    depth = 0,
+                    is_text = sl_s66_head_is_text(head),
+                    is_non_list = sl_s66_head_is_non_list(head),
+                }
+            )
+        }
+        cur = end_p + 1
+    }
+}
+
+pure fn sl_s66_loops_have_trigger(toks List[StyleToken], loops List[S54LoopSpan]) Bool {
+    let nt = toks.len()
+    for _, lp in loops {
+        let lb = lp.lb
+        let rb = lp.rb
+        if lb >= 0 && rb > lb && rb <= nt && lb < 1000000000 {
+            var k = lb + 1
+            while k < rb && k < nt && k < 1000000000 invariant k >= 0 {
+                let kt = toks[k].text
+                if kt == "+" || (toks[k].kind == STK_IDENT && kt.match("remove" | "to_bytes" | "chars")) {
+                    return true
+                }
+                if kt == "+=" && k + 1 < rb && k + 1 < nt {
+                    let rk = toks[k + 1].kind
+                    let has_rhs_plus = k + 2 < rb && k + 2 < nt && toks[k + 2].text == "+"
+                    let bare_num = rk >= STK_DEC_INT && rk <= STK_FLOAT && !has_rhs_plus
+                    if !bare_num {
+                        return true
+                    }
+                }
+                k += 1
+            }
+        }
+    }
+    false
+}
+
+pure fn sl_s66_scan_fn_body(
+    fid Int,
+    toks List[StyleToken],
+    fn_lp Int,
+    fn_rp Int,
+    fn_lb Int,
+    fn_rb Int,
+    sev diag.Severity,
+    loops List[S54LoopSpan],
+    skip_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    var fn_loops List[S54LoopSpan] = []
+    for _, lp in loops {
+        if lp.kw_idx > fn_lb && lp.rb <= fn_rb {
+            fn_loops.push(lp)
+        }
+    }
+    if fn_loops.len() == 0 {
+        return
+    }
+    let nt = toks.len()
+    if fn_lb < 0 || fn_rb <= fn_lb || fn_rb > nt || fn_lb >= 1000000000 {
+        return
+    }
+    if !sl_s66_loops_have_trigger(toks, fn_loops) {
+        return
+    }
+    var decls List[S66VarDecl] = []
+    sl_s66_parse_params(toks, fn_lp, fn_rp, decls)
+
+    var depth = 0
+    var i = fn_lb + 1
+    while i < fn_rb && i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
+        let tk = toks[i].text
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+            i += 1
+            continue
+        }
+        if tk == "}" {
+            sl_s66_pop_depth(decls, depth)
+            if depth > 0 { depth -= 1 }
+            i += 1
+            continue
+        }
+
+        if toks[i].kind == STK_IDENT && tk == "for" && sl_ab_is_while_or_for_head(toks, i) {
+            var in_idx = i + 1
+            while in_idx < fn_rb && in_idx < 1000000000 invariant in_idx >= 0 {
+                if toks[in_idx].kind == STK_IDENT && toks[in_idx].text == "in" { break }
+                if toks[in_idx].text.match("{" | ";") {
+                    in_idx = -1
+                    break
+                }
+                in_idx += 1
+            }
+            if in_idx > i + 1 {
+                var k = i + 1
+                while k < in_idx && k < 1000000000 invariant k >= 0 {
+                    if toks[k].kind == STK_IDENT && toks[k].text != "_" {
+                        decls.push(
+                            S66VarDecl {
+                                name = toks[k].text,
+                                decl_tok = k,
+                                depth = depth + 1,
+                                is_text = false,
+                                is_non_list = false,
+                            }
+                        )
+                    }
+                    k += 1
+                }
+            }
+        }
+
+        if toks[i].kind == STK_IDENT && tk.match("let" | "var") && i + 2 < fn_rb && i + 2 < nt
+            && toks[i + 1].kind == STK_IDENT {
+            let vname = toks[i + 1].text
+            var eq = i + 2
+            var bd = 0
+            var pd = 0
+            while eq < fn_rb && eq < nt && eq < 1000000000 invariant eq >= 0 && bd >= 0 && pd >= 0 {
+                let et = toks[eq].text
+                if et == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if et == "]" {
+                    if bd > 0 { bd -= 1 }
+                } else if et == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if et == ")" {
+                    if pd > 0 { pd -= 1 }
+                } else if bd == 0 && pd == 0
+                    && (et == "=" || et.match(";" | "{" | "}") || toks[eq].line != toks[i + 1].line) {
+                    break
+                }
+                eq += 1
+            }
+            var is_txt = false
+            var is_nl = false
+            if eq < fn_rb && eq < nt && toks[eq].text == "=" {
+                if eq > i + 2 {
+                    let head = sl_s66_type_head_at(toks, i + 2, eq)
+                    is_txt = sl_s66_head_is_text(head)
+                    is_nl = sl_s66_head_is_non_list(head)
+                }
+                if eq + 1 < fn_rb && eq + 1 < nt {
+                    if toks[eq + 1].kind == STK_STR {
+                        is_txt = true
+                    } else if toks[eq + 1].kind == STK_IDENT {
+                        let rhs0 = toks[eq + 1].text
+                        if rhs0 == "Text" { is_txt = true }
+                        if rhs0.match("Map" | "HashMap" | "OrderedMap" | "Set" | "HashSet" | "OrderedSet") {
+                            is_nl = true
+                        }
+                        if rhs0 == "collections" && eq + 3 < fn_rb && eq + 3 < nt && toks[eq + 2].text == "."
+                            && toks[eq + 3].text.match("Map" | "HashMap" | "OrderedMap" | "Set" | "HashSet" |
+                            "OrderedSet") {
+                            is_nl = true
+                        }
+                    }
+                }
+            }
+            decls.push(S66VarDecl { name = vname, decl_tok = i, depth, is_text = is_txt, is_non_list = is_nl })
+        }
+
+        // Sub-pattern A: `s += "..."` or `s = s + ...` inside a loop.
+        if toks[i].kind == STK_PUNCT && (tk == "+=" || tk == "=") && i >= 1 && i > fn_lb + 1 && i + 1 < fn_rb
+            && i + 1 < nt && toks[i - 1].kind == STK_IDENT {
+            var lhs_start = i - 1
+            var lhs_recv = ""
+            let lhs_name = toks[i - 1].text
+            if i >= 3 && toks[i - 2].text == "." && toks[i - 3].kind == STK_IDENT {
+                lhs_recv = toks[i - 3].text
+                lhs_start = i - 3
+            } else if i >= 2 && toks[i - 2].text == "." {
+                lhs_start = -1
+            }
+            let prev_decl = lhs_start > 0 && toks[lhs_start - 1].kind == STK_IDENT
+                && toks[lhs_start - 1].text.match("let" | "var" | "const" | "pub" | "inout" | "mut")
+            let k1 = toks[i + 1].kind
+            let trivial_num = k1 >= STK_DEC_INT && k1 <= STK_FLOAT
+                && (i + 2 >= fn_rb || i + 2 >= nt || toks[i + 2].text != "+")
+            if !prev_decl && !trivial_num && lhs_start >= 0 && lhs_start >= fn_lb && lhs_start < nt {
+                match sl_s66_innermost_loop(i, fn_loops) {
+                    Some(lp) => {
+                        if sl_ab_is_stmt_start(toks, lhs_start) {
+                            let rhs_e = sl_find_assign_rhs_end(toks, i + 1, lp.rb)
+                            let trailing_comma = rhs_e < nt && toks[rhs_e].text == ","
+                            if rhs_e > i + 1 && rhs_e >= 1 && rhs_e <= nt && !trailing_comma {
+                                let lhs_is_text = if lhs_recv.is_empty() {
+                                    match sl_s66_lookup_decl(decls, lhs_name) {
+                                        Some(d) => d.is_text
+                                        None => false
+                                    }
+                                } else {
+                                    false
+                                }
+                                let (is_txt_concat, has_quote) = sl_s66_rhs_has_str_or_text_plus(
+                                    toks,
+                                    i + 1,
+                                    rhs_e,
+                                    tk == "+=",
+                                    lhs_recv,
+                                    lhs_name,
+                                    lhs_is_text,
+                                )
+                                if is_txt_concat {
+                                    let enc = sl_find_enclosing_open_brace(toks, lhs_start)
+                                    if enc >= 0 && !sl_is_record_literal_open(toks, enc) {
+                                        let is_qb = has_quote
+                                            || (lhs_recv.is_empty() && sl_var_is_quote_builder_in_fn(toks, i, lhs_name))
+                                        if fmt_s066_text_plus_fires(false, true, is_txt_concat, is_qb) {
+                                            let st_tok = toks[lhs_start]
+                                            let ed_tok = toks[rhs_e - 1]
+                                            if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
+                                                && !sl_s66_any_enclosing_loop_suppressed(
+                                                i,
+                                                fn_loops,
+                                                toks,
+                                                comment_allows,
+                                                range_allows
+                                            )
+                                                && !sl_span_in_pairs(st_tok.start, ed_tok.end, skip_spans)
+                                                && !sl_is_suppressed(
+                                                "S066",
+                                                st_tok.start,
+                                                st_tok.line,
+                                                comment_allows,
+                                                range_allows
+                                            ) {
+                                                let lhs_disp = if lhs_recv.is_empty() { lhs_name } else { f"{lhs_recv}.{lhs_name}" }
+                                                findings.push(
+                                                    LintFinding.new(
+                                                        "S066",
+                                                        sev,
+                                                        f"O(N^2) `Text` concatenation `{lhs_disp} {tk} ...` inside loop; accumulate with `text.TextBuilder.new()` / `TextBuf.new()` + `.push(...)` or annotate `// @allow(loop_alloc_quadratic: <reason>)`",
+                                                        diag.Span.new(fid, st_tok.start, ed_tok.end),
+                                                        "use `TextBuilder` / `TextBuf` instead of `+`/`+=` in loop",
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        // Sub-pattern B & C: `.remove(0)` and loop-invariant `.to_bytes()` / `.chars()` inside loops.
+        if tk == "." && i + 2 < fn_rb && i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == "(" {
+            let mname = toks[i + 1].text
+            if mname.match("remove" | "to_bytes" | "chars") {
+                match sl_s66_innermost_loop(i, fn_loops) {
+                    Some(lp) => {
+                        if mname == "remove" && i + 4 < fn_rb && i + 4 < nt && toks[i + 4].text == ")" {
+                            let is_zero = sl_ab_is_zero_int_tok(toks[i + 3])
+                            let recv_is_non_list = if i >= 1 && i > fn_lb && toks[i - 1].kind == STK_IDENT
+                                && !(i >= 2 && toks[i - 2].text == ".") {
+                                match sl_s66_lookup_decl(decls, toks[i - 1].text) {
+                                    Some(d) => d.is_non_list
+                                    None => false
+                                }
+                            } else {
+                                false
+                            }
+                            if fmt_s066_front_remove_fires(false, true, is_zero, recv_is_non_list) {
+                                let st_tok = if i >= 1 && i > fn_lb
+                                    && toks[i - 1].kind == STK_IDENT { toks[i - 1] } else { toks[i] }
+                                let ed_tok = toks[i + 4]
+                                if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
+                                    && !sl_s66_any_enclosing_loop_suppressed(
+                                    i,
+                                    fn_loops,
+                                    toks,
+                                    comment_allows,
+                                    range_allows
+                                )
+                                    && !sl_span_in_pairs(st_tok.start, ed_tok.end, skip_spans)
+                                    && !sl_is_suppressed("S066", st_tok.start, st_tok.line, comment_allows, range_allows)
+                                    && !sl_is_suppressed(
+                                    "S066",
+                                    toks[i + 1].start,
+                                    toks[i + 1].line,
+                                    comment_allows,
+                                    range_allows
+                                ) {
+                                    findings.push(
+                                        LintFinding.new(
+                                            "S066",
+                                            sev,
+                                            "O(N^2) front-removal `.remove(0)` inside loop shifts all elements each iteration; use an index cursor (`var head = 0`) or `Deque`, or annotate `// @allow(loop_alloc_quadratic: <reason>)`",
+                                            diag.Span.new(fid, st_tok.start, ed_tok.end),
+                                            "replace `.remove(0)` in loop with index cursor or `Deque`",
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        if mname.match("to_bytes" | "chars") && i + 3 < fn_rb && i + 3 < nt && toks[i + 3].text == ")" {
+                            var base_name = ""
+                            var recv_start = -1
+                            if i >= 1 && i > fn_lb && toks[i - 1].kind == STK_IDENT {
+                                if i >= 3 && toks[i - 2].text == "." && toks[i - 3].kind == STK_IDENT
+                                    && !(i >= 4 && toks[i - 4].text.match("." | ")" | "]")) {
+                                    base_name = toks[i - 3].text
+                                    recv_start = i - 3
+                                } else if !(i >= 2 && toks[i - 2].text.match("." | ")" | "]")) {
+                                    base_name = toks[i - 1].text
+                                    recv_start = i - 1
+                                }
+                            }
+                            if !base_name.is_empty() && recv_start >= 0 && recv_start >= fn_lb && recv_start < nt {
+                                let declared_outer = match sl_s66_lookup_decl(decls, base_name) {
+                                    Some(d) => d.decl_tok < lp.kw_idx
+                                    None => false
+                                }
+                                let mutated_in_loop = if declared_outer {
+                                    sl_ab_var_mutated_in_range(toks, lp.lb + 1, lp.rb, base_name)
+                                } else {
+                                    false
+                                }
+                                if fmt_s066_loop_inv_alloc_fires(false, true, declared_outer, mutated_in_loop) {
+                                    let st_tok = toks[recv_start]
+                                    let ed_tok = toks[i + 3]
+                                    if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
+                                        && !sl_s66_any_enclosing_loop_suppressed(
+                                        i,
+                                        fn_loops,
+                                        toks,
+                                        comment_allows,
+                                        range_allows
+                                    )
+                                        && !sl_span_in_pairs(st_tok.start, ed_tok.end, skip_spans)
+                                        && !sl_is_suppressed(
+                                        "S066",
+                                        st_tok.start,
+                                        st_tok.line,
+                                        comment_allows,
+                                        range_allows
+                                    )
+                                        && !sl_is_suppressed(
+                                        "S066",
+                                        toks[i + 1].start,
+                                        toks[i + 1].line,
+                                        comment_allows,
+                                        range_allows
+                                    ) {
+                                        findings.push(
+                                            LintFinding.new(
+                                                "S066",
+                                                sev,
+                                                f"loop-invariant allocation `.{mname}()` on unmodified `{base_name}` inside loop; hoist outside the loop or annotate `// @allow(loop_alloc_quadratic: <reason>)`",
+                                                diag.Span.new(fid, st_tok.start, ed_tok.end),
+                                                f"hoist `.{mname}()` out of loop",
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        i += 1
+    }
+}
+
+pure fn sl_s66_scan_block_fns(
+    fid Int,
+    toks List[StyleToken],
+    start_idx Int,
+    end_idx Int,
+    sev diag.Severity,
+    loops List[S54LoopSpan],
+    skip_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+)
+    ensures len(findings) >= 0
+{
+    let nt = toks.len()
+    if start_idx < 0 || end_idx <= start_idx || end_idx > nt {
+        return
+    }
+    var depth = 0
+    var i = start_idx
+    while i < end_idx && i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "impl" {
+            var p = i + 1
+            while p < end_idx && p < 1000000000 && toks[p].text != "{" && toks[p].text != ";" invariant p >= 0 {
+                p += 1
+            }
+            if p < end_idx && toks[p].text == "{" {
+                let rb = sl_find_matching(toks, p, "{", "}")
+                if rb > p && rb < end_idx && rb < 1000000000 {
+                    sl_s66_scan_block_fns(
+                        fid,
+                        toks,
+                        p + 1,
+                        rb,
+                        sev,
+                        loops,
+                        skip_spans,
+                        comment_allows,
+                        range_allows,
+                        findings,
+                    )
+                    i = rb + 1
+                    continue
+                }
+            }
+        }
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "fn" && i + 1 < end_idx
+            && toks[i + 1].kind == STK_IDENT {
+            var lp = i + 2
+            if lp < end_idx && toks[lp].text == "[" {
+                let grb = sl_find_matching(toks, lp, "[", "]")
+                if grb > lp && grb < end_idx { lp = grb + 1 }
+            }
+            if lp < end_idx && toks[lp].text == "(" {
+                let rp = sl_find_matching(toks, lp, "(", ")")
+                if rp > lp && rp < end_idx {
+                    var p = rp + 1
+                    var pd = 0
+                    var bd = 0
+                    while p < end_idx && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 && i >= 0 {
+                        let pt = toks[p].text
+                        if pt == "(" {
+                            if pd < 1000000 { pd += 1 }
+                        } else if pt == ")" {
+                            if pd > 0 { pd -= 1 }
+                        } else if pt == "[" {
+                            if bd < 1000000 { bd += 1 }
+                        } else if pt == "]" {
+                            if bd > 0 { bd -= 1 }
+                        } else if pd == 0 && bd == 0 && pt == "{" {
+                            let rb = sl_find_matching(toks, p, "{", "}")
+                            if rb > p && rb <= end_idx && rb < 1000000000 {
+                                sl_s66_scan_fn_body(
+                                    fid,
+                                    toks,
+                                    lp,
+                                    rp,
+                                    p,
+                                    rb,
+                                    sev,
+                                    loops,
+                                    skip_spans,
+                                    comment_allows,
+                                    range_allows,
+                                    findings,
+                                )
+                                i = rb
+                            }
+                            break
+                        } else if pd == 0 && bd == 0 && pt == ";" {
+                            break
+                        }
+                        p += 1
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_check_s066(
+    fid Int,
+    file_path Text,
+    toks List[StyleToken],
+    strict Bool,
+    test_spans List[SpanPair],
+    non_runtime_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if sl_is_test_file_path(file_path) {
+        return
+    }
+    let loops = sl_s54_collect_loops(toks)
+    if loops.len() == 0 {
+        return
+    }
+    let sev = if fmt_s065_s067_severity_lsp(strict) == 1 { diag.Severity.Error } else { diag.Severity.Warning }
+    var skip_spans = test_spans
+    for _, sp in non_runtime_spans {
+        skip_spans.push(sp)
+    }
+    sl_s66_scan_block_fns(fid, toks, 0, toks.len(), sev, loops, skip_spans, comment_allows, range_allows, findings)
+}
+
+/// Public single-file helper for `S066` (`loop_alloc_quadratic`).
+pub pure fn check_loop_alloc_quadratic(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    strict Bool,
+) List[LintFinding]
+    ensures result.len() >= 0
+{
+    let cache = FileLexCache.from_source(src)
+    var findings List[LintFinding] = []
+    sl_check_s066(
+        file_id.raw(),
+        file_path,
+        cache.lexed.tokens,
+        strict,
+        cache.test_spans,
+        cache.non_runtime_spans,
+        cache.lexed.comment_allow,
+        cache.range_allows,
+        findings,
+    )
+    findings
+}

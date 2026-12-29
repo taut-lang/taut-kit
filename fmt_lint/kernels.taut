@@ -318,3 +318,113 @@ pub pure fn fmt_s064_severity_lsp(strict Bool) Int
 {
     if strict { 1 } else { 2 }
 }
+
+/// Pure `S065` C89 index-while boilerplate gate kernel (`fmt_lint/style_anti_boilerplate.taut`):
+/// fires iff non-test production code, no explicit `invariant` clause, zero-initialized counter,
+/// simple ascending `<` bound, single trailing `+1` increment, no `continue`, and counter unused after loop.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s065_fires_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s065_fires(
+    is_test Bool,
+    has_invariant Bool,
+    init_is_zero Bool,
+    simple_lt Bool,
+    single_tail_inc1 Bool,
+    has_continue Bool,
+    used_after_loop Bool,
+) Bool
+    ensures result == (
+    !is_test
+    && !has_invariant
+    && init_is_zero
+    && simple_lt
+    && single_tail_inc1
+    && !has_continue
+    && !used_after_loop
+)
+{
+    !is_test && !has_invariant && init_is_zero && simple_lt && single_tail_inc1 && !has_continue && !used_after_loop
+}
+
+/// Pure `S066` sub-rule A kernel: repeated `Text` `+`/`+=` concatenation inside a loop.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s066_text_plus_fires_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s066_text_plus_fires(
+    is_test Bool,
+    in_loop Bool,
+    is_text_or_str Bool,
+    is_quote_builder Bool,
+) Bool
+    ensures result == (!is_test && in_loop && is_text_or_str && !is_quote_builder)
+{
+    !is_test && in_loop && is_text_or_str && !is_quote_builder
+}
+
+/// Pure `S066` sub-rule B kernel: O(N^2) `List.remove(0)` front-removal inside a loop.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s066_front_remove_fires_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s066_front_remove_fires(
+    is_test Bool,
+    in_loop Bool,
+    is_zero_arg Bool,
+    is_known_non_list Bool,
+) Bool
+    ensures result == (!is_test && in_loop && is_zero_arg && !is_known_non_list)
+{
+    !is_test && in_loop && is_zero_arg && !is_known_non_list
+}
+
+/// Pure `S066` sub-rule C kernel: repeated `.to_bytes()` / `.chars()` allocation on an immutable
+/// loop-invariant receiver inside a loop body.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s066_loop_inv_alloc_fires_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s066_loop_inv_alloc_fires(
+    is_test Bool,
+    in_loop Bool,
+    declared_outer Bool,
+    mutated_in_loop Bool,
+) Bool
+    ensures result == (!is_test && in_loop && declared_outer && !mutated_in_loop)
+{
+    !is_test && in_loop && declared_outer && !mutated_in_loop
+}
+
+/// Pure `S067` sub-rule A kernel: redundant bounds re-check inside an already-guarded
+/// `i >= 0 && i < bound` scope with unmodified index and container/bound.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s067_redundant_bounds_fires_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s067_redundant_bounds_fires(
+    is_test Bool,
+    guarded_in_range Bool,
+    same_var_and_bound Bool,
+    mutated_since_guard Bool,
+) Bool
+    ensures result == (!is_test && guarded_in_range && same_var_and_bound && !mutated_since_guard)
+{
+    !is_test && guarded_in_range && same_var_and_bound && !mutated_since_guard
+}
+
+/// Pure `S067` sub-rule B kernel: tautological non-negative clamp (`if x < 0 { 0 } else { x }`)
+/// inside an already-guarded `x >= 0` scope with unmodified `x`.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s067_redundant_clamp_fires_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s067_redundant_clamp_fires(
+    is_test Bool,
+    guarded_nonneg Bool,
+    same_var Bool,
+    mutated_since_guard Bool,
+) Bool
+    ensures result == (!is_test && guarded_nonneg && same_var && !mutated_since_guard)
+{
+    !is_test && guarded_nonneg && same_var && !mutated_since_guard
+}
+
+/// Pure `S065`–`S067` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#fmt_style_catalog_v12_has_35_rules_and_strict_monotone`.
+@verify.checkfree
+pub pure fn fmt_s065_s067_severity_lsp(strict Bool) Int
+    ensures result == (if strict { 1 } else { 2 })
+    ensures result >= 1 && result <= 2
+{
+    if strict { 1 } else { 2 }
+}

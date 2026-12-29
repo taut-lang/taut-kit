@@ -1,311 +1,61 @@
-// fmt_lint/swar_scan.taut — Borrow-Free 64-Bit SWAR Byte Scanners & Single-Pass `FileLexCache`.
+// fmt_lint/swar_scan.taut — Thin `fmt_lint` Re-Export of Consolidated `swar_scan` Package + Single-Pass `FileLexCache`.
 //
-// Zero-`unsafe`, zero-FFI 8-byte-at-a-time scanners backed by `Bytes.read_u64_le` using
-// strictly borrow-free / carry-free per-lane 64-bit two's-complement algebra (proved equivalent
-// to scalar byte-by-byte scans across all 256 byte values x 8 lanes + `<8`-byte tails in
-// `proofs/lean4/TautKitMetatheory.lean`).
+// All borrow-free / carry-free 64-bit SWAR bit-twiddle math and byte-buffer scanners live in the
+// consolidated Layer-0 `swar_scan` package (`swar_scan/swar_scan.taut`, `@mem.no_heap` / `@mem.no_cow`,
+// zero `unsafe`, 100.0% Stage-3 proved & Lean 4.36.0 verified). This module re-exports `swar_scan`
+// with zero code duplication and owns `FileLexCache`.
 
 import std.collections
-
-const SWAR_LO7 Int = 0x7F7F7F7F7F7F7F7F
-const SWAR_HI1 Int = -9187201950435737472
-const SWAR_REP_NL Int = 0x0A0A0A0A0A0A0A0A
-const SWAR_REP_SP Int = 0x2020202020202020
-const SWAR_REP_TAB Int = 0x0909090909090909
-const SWAR_REP_CR Int = 0x0D0D0D0D0D0D0D0D
-const SWAR_REP_QUOTE Int = 0x2222222222222222
-const SWAR_REP_BSLASH Int = 0x5C5C5C5C5C5C5C5C
-const SWAR_REP_STAR Int = 0x2A2A2A2A2A2A2A2A
-const SWAR_REP_UNDER Int = 0x5F5F5F5F5F5F5F5F
-const SWAR_REP_ALPHA_GE Int = 0x1F1F1F1F1F1F1F1F
-const SWAR_REP_ALPHA_LE Int = 0x0505050505050505
-const SWAR_REP_DIGIT_GE Int = 0x5050505050505050
-const SWAR_REP_DIGIT_LE Int = 0x4646464646464646
-
-pure fn swar_read_word(raw Bytes, i Int) Int {
-    raw.read_u64_le(i).wrapping_as(Int)
+import std.mem
+import swar_scan
+pub import swar_scan.{
+    swar_ascii_ws_lane_mask,
+    swar_broadcast_u8,
+    swar_count_lanes,
+    swar_count_newlines,
+    swar_eq_lane_mask,
+    swar_find_byte,
+    swar_find_newline,
+    swar_first_lane,
+    swar_has_byte_eq,
+    swar_has_high_bit,
+    swar_has_zero_byte,
+    swar_horiz_ws_lane_mask,
+    swar_ident_lane_mask,
+    swar_in_range_mask,
+    swar_is_ascii_range,
+    swar_scan_block_comment_safe,
+    swar_scan_string_safe,
+    swar_skip_ascii_ws,
+    swar_skip_horiz_ws,
+    swar_skip_ident_tail,
 }
 
-pure fn swar_eq_lane_mask_impl(w Int, rep Int) Int {
-    (~((((w ^ rep) & SWAR_LO7).wrapping_add(SWAR_LO7)) | (w ^ rep))) & SWAR_HI1
-}
-
-pure fn swar_in_range_mask_impl(w Int, rep_ge Int, rep_le Int) Int {
-    ((w & SWAR_LO7).wrapping_add(rep_ge)) & (~((w & SWAR_LO7).wrapping_add(rep_le))) & (~w) & SWAR_HI1
-}
-
-pure fn swar_ident_lane_mask_impl(w Int) Int {
-    swar_in_range_mask_impl(
-        w | SWAR_REP_SP,
-        SWAR_REP_ALPHA_GE,
-        SWAR_REP_ALPHA_LE
-    ) | swar_in_range_mask_impl(w, SWAR_REP_DIGIT_GE, SWAR_REP_DIGIT_LE) | swar_eq_lane_mask_impl(w, SWAR_REP_UNDER)
-}
-
-pure fn swar_horiz_ws_lane_mask_impl(w Int) Int {
-    swar_eq_lane_mask_impl(w, SWAR_REP_SP) | swar_eq_lane_mask_impl(w, SWAR_REP_TAB) | swar_eq_lane_mask_impl(w, SWAR_REP_CR)
-}
-
-/// Broadcasts an 8-bit unsigned byte value `b` (`0..=255`) into all 8 lanes of a 64-bit word.
-pub pure fn swar_broadcast_u8(b Int) Int {
-    (b & 255).wrapping_mul(0x0101010101010101)
-}
-
-/// Borrow-free, carry-free exact per-lane byte equality mask:
-/// bit `(8 * k + 7)` is `1` iff lane `k` of `w` equals lane `k` of `rep`; all other bits are `0`.
-pub pure fn swar_eq_lane_mask(w Int, rep Int) Int {
-    swar_eq_lane_mask_impl(w, rep)
-}
-
-/// Borrow-free, carry-free exact per-lane ASCII range mask (`lo <= byte_k <= hi`, `0 <= lo <= hi <= 127`):
-/// `rep_ge = broadcast(128 - lo)`, `rep_le = broadcast(127 - hi)`.
-/// Bit `(8 * k + 7)` is `1` iff `lo <= byte_k <= hi`; high-bit bytes (`>= 128`) always yield `0`.
-pub pure fn swar_in_range_mask(w Int, rep_ge Int, rep_le Int) Int {
-    swar_in_range_mask_impl(w, rep_ge, rep_le)
-}
-
-/// Exact borrow-free per-lane `[A-Za-z0-9_]` identifier mask across all 8 lanes of `w`.
-pub pure fn swar_ident_lane_mask(w Int) Int {
-    swar_ident_lane_mask_impl(w)
-}
-
-/// Exact borrow-free per-lane horizontal whitespace mask (`' '` | `'\t'` | `'\r'`).
-pub pure fn swar_horiz_ws_lane_mask(w Int) Int {
-    swar_horiz_ws_lane_mask_impl(w)
-}
-
-/// Returns the index (`0..=7`) of the lowest matching lane in `mask`, or `8` if `mask == 0`.
-pub pure fn swar_first_lane(mask Int) Int
-    ensures result >= 0 && result <= 8
-{
-    if mask == 0 {
-        return 8
-    }
-    let lane = mask.ctz() >> 3
-    if lane >= 0 && lane <= 7 { lane } else { 0 }
-}
-
-/// Returns the exact count (`0..=8`) of matching lanes in a borrow-free `SWAR_HI1` lane mask
-/// via horizontal SWAR byte sum (`((mask & HI1) >> 7) * 0x01..01 >> 56`).
-pub pure fn swar_count_lanes(mask Int) Int
-    ensures result >= 0 && result <= 8
-{
-    var c = 0
-    if mask != 0 {
-        let bits = (mask & SWAR_HI1).wrapping_as(UInt64) >> 7u64
-        let sum = bits.wrapping_mul(0x0101010101010101u64) >> 56u64
-        let raw_c = sum.wrapping_as(Int) & 15
-        if raw_c >= 0 && raw_c <= 8 {
-            c = raw_c
-        }
-    }
-    c
-}
-
-/// Advances `pos` past contiguous horizontal whitespace (`' '`, `'\t'`, `'\r'`) using SWAR64 + scalar tail.
-pub pure fn swar_skip_horiz_ws(raw Bytes, pos Int, limit Int) Int
+/// Advances `pos` to the first `'\n'` byte (or `limit`) using `swar_scan.swar_find_newline`.
+@mem.no_cow
+pub pure fn swar_scan_to_newline(inout raw Bytes, pos Int, limit Int) Int
     ensures result >= 0
 {
-    let n = raw.len()
-    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
-    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
-    while i <= lim - 8 && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let w = swar_read_word(raw, i)
-        if w == SWAR_REP_SP {
-            i += 8
-            continue
-        }
-        let non_ws = (~swar_horiz_ws_lane_mask_impl(w)) & SWAR_HI1
-        if non_ws != 0 {
-            let lane = swar_first_lane(non_ws)
-            if lane >= 0 && lane < 8 && i <= lim - lane {
-                return i + lane
-            }
-            return i
-        }
-        i += 8
-    }
-    while i < lim && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let b = raw.get(i).as(Int)
-        if b.match(32 | 9 | 13) {
-            i += 1
-        } else {
-            break
-        }
-    }
-    i
+    let r = swar_scan.swar_find_newline(raw, pos, limit)
+    if r >= 0 { r } else { 0 }
 }
 
-/// Advances `pos` to the first `'\n'` byte (or `limit`) using SWAR64 + scalar tail.
-pub pure fn swar_scan_to_newline(raw Bytes, pos Int, limit Int) Int
+/// Advances `pos` past contiguous identifier bytes (`[A-Za-z0-9_]`) using `swar_scan.swar_skip_ident_tail`.
+@mem.no_cow
+pub pure fn swar_scan_ident_end(inout raw Bytes, pos Int, limit Int) Int
     ensures result >= 0
 {
-    let n = raw.len()
-    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
-    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
-    while i <= lim - 8 && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let nl = swar_eq_lane_mask_impl(swar_read_word(raw, i), SWAR_REP_NL)
-        if nl != 0 {
-            let lane = swar_first_lane(nl)
-            if lane >= 0 && lane < 8 && i <= lim - lane {
-                return i + lane
-            }
-            return i
-        }
-        i += 8
-    }
-    while i < lim && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        if raw.get(i).as(Int) == 10 {
-            break
-        }
-        i += 1
-    }
-    i
+    let r = swar_scan.swar_skip_ident_tail(raw, pos, limit)
+    if r >= 0 { r } else { 0 }
 }
 
-/// Advances `pos` past contiguous identifier bytes (`[A-Za-z0-9_]`) using SWAR64 + scalar tail.
-pub pure fn swar_scan_ident_end(raw Bytes, pos Int, limit Int) Int
-    ensures result >= 0
-{
-    let n = raw.len()
-    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
-    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
-    while i <= lim - 8 && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let non_id = (~swar_ident_lane_mask_impl(swar_read_word(raw, i))) & SWAR_HI1
-        if non_id != 0 {
-            let lane = swar_first_lane(non_id)
-            if lane >= 0 && lane < 8 && i <= lim - lane {
-                return i + lane
-            }
-            return i
-        }
-        i += 8
-    }
-    while i < lim && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let b = raw.get(i).as(Int)
-        if sl_is_ident_byte(b) {
-            i += 1
-        } else {
-            break
-        }
-    }
-    i
-}
-
-/// Advances `pos` across plain string bytes stopping at the first `'"'`, `'\\'`, or `'\n'` (or `limit`).
-pub pure fn swar_scan_string_safe(raw Bytes, pos Int, limit Int) Int
-    ensures result >= 0
-{
-    let n = raw.len()
-    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
-    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
-    while i <= lim - 8 && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let w = swar_read_word(raw, i)
-        let stop = swar_eq_lane_mask_impl(w, SWAR_REP_QUOTE) | swar_eq_lane_mask_impl(w, SWAR_REP_BSLASH) | swar_eq_lane_mask_impl(w, SWAR_REP_NL)
-        if stop != 0 {
-            let lane = swar_first_lane(stop)
-            if lane >= 0 && lane < 8 && i <= lim - lane {
-                return i + lane
-            }
-            return i
-        }
-        i += 8
-    }
-    while i < lim && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let b = raw.get(i).as(Int)
-        if b.match(34 | 92 | 10) {
-            break
-        }
-        i += 1
-    }
-    i
-}
-
-/// Advances `pos` across `/* ... */` block-comment body bytes stopping at the first `'*'` or `'\n'`.
-pub pure fn swar_scan_block_comment_safe(raw Bytes, pos Int, limit Int) Int
-    ensures result >= 0
-{
-    let n = raw.len()
-    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
-    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
-    while i <= lim - 8 && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let w = swar_read_word(raw, i)
-        let stop = swar_eq_lane_mask_impl(w, SWAR_REP_STAR) | swar_eq_lane_mask_impl(w, SWAR_REP_NL)
-        if stop != 0 {
-            let lane = swar_first_lane(stop)
-            if lane >= 0 && lane < 8 && i <= lim - lane {
-                return i + lane
-            }
-            return i
-        }
-        i += 8
-    }
-    while i < lim && i < 1000000000
-        invariant i >= 0 && i <= lim
-    {
-        let b = raw.get(i).as(Int)
-        if b == 42 || b == 10 {
-            break
-        }
-        i += 1
-    }
-    i
-}
-
-/// Counts exact `'\n'` occurrences in `raw[start..end)` using borrow-free SWAR64 + scalar tail.
-pub pure fn swar_count_newlines(raw Bytes, start Int, end Int) Int
-    ensures result >= 0
-{
-    let n = raw.len()
-    let st = if start < 0 { 0 } else if start > n { n } else { start }
-    let ed = if end < st { st } else if end > n { n } else { end }
-    var count = 0
-    var i = st
-    while i <= ed - 8 && i < 1000000000
-        invariant i >= st && i <= ed && count >= 0
-    {
-        let nl = swar_eq_lane_mask_impl(swar_read_word(raw, i), SWAR_REP_NL)
-        let c = swar_count_lanes(nl)
-        if count <= 1000000000 - c {
-            count += c
-        }
-        i += 8
-    }
-    while i < ed && i < 1000000000
-        invariant i >= st && i <= ed && count >= 0
-    {
-        if raw.get(i).as(Int) == 10 && count < 1000000000 {
-            count += 1
-        }
-        i += 1
-    }
-    count
-}
-
-/// Counts exact `'\n'` occurrences in `src[0..lim)` using SWAR64.
+/// Counts exact `'\n'` occurrences in `src[0..lim)` using `swar_scan`.
 pub pure fn swar_count_newlines_prefix(src Text, lim Int) Int
     ensures result >= 0
 {
-    let raw = Bytes.from_text(src)
-    swar_count_newlines(raw, 0, lim)
+    var raw = Bytes.from_text(src)
+    let r = swar_scan.swar_count_newlines(raw, 0, lim)
+    if r >= 0 { r } else { 0 }
 }
 
 /// Single-pass per-file lex + attribute/test/non-runtime span cache eliminating 7–8 redundant lexes

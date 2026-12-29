@@ -354,9 +354,10 @@ pure fn build_cli_app() cli_kit.CliApp {
 }
 
 pure fn certified_targets() List[CoverageTarget]
-    ensures len(result) == 13
+    ensures len(result) == 14
 {
     [
+        CoverageTarget.new("swar_scan", "swar_scan", 0),
         CoverageTarget.new("diag", "diag", 0),
         CoverageTarget.new("cli_kit", "cli_kit", 0),
         CoverageTarget.new("coro_kit", "coro_kit", 0),

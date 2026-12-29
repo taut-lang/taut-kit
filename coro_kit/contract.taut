@@ -25,13 +25,11 @@ pure fn coro_is_sha256_hex(h Text) Bool {
     if h.len() != 64 {
         return false
     }
-    var i = 0
-    while i < 64 {
+    for i in 0..64 {
         let b = h.byte_at(i)
         if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) {
             return false
         }
-        i += 1
     }
     true
 }
