@@ -954,7 +954,7 @@ pure fn sl_s55_collect_file_decls(
 pure fn sl_check_s055_package(
     file_ids List[diag.FileId],
     file_paths List[Text],
-    sources List[Text],
+    caches List[FileLexCache],
     n Int,
     strict Bool,
     inout findings List[LintFinding],
@@ -967,24 +967,17 @@ pure fn sl_check_s055_package(
         const_ints = collections.Map[Text, Int].new(),
     }
     var enum_list List[S55EnumDecl] = []
-    var all_lex List[LexOutput] = []
-    var all_range_allows List[List[RangeAllow]] = []
     var nn = n
-    if len(file_ids) < nn { nn = len(file_ids) }
-    if len(sources) < nn { nn = len(sources) }
+    if file_ids.len() < nn { nn = file_ids.len() }
+    if caches.len() < nn { nn = caches.len() }
 
     var fi = 0
-    while fi < nn && fi < len(file_ids) && fi < len(sources) && fi < 1000000 invariant fi >= 0 {
-        let fpath = if fi < len(file_paths) { file_paths[fi] } else { "" }
-        let src = sources[fi]
-        let lexed = sl_lex(src)
-        let toks = lexed.tokens
-        let r_allows = sl_collect_attr_allows(toks, src.len())
-        all_lex.push(lexed)
-        all_range_allows.push(r_allows)
-
-        var skip_spans = sl_collect_test_fn_spans(toks)
-        for _, sp in sl_collect_non_runtime_spans(toks) {
+    while fi < nn && fi < file_ids.len() && fi < caches.len() && fi < 1000000 invariant fi >= 0 {
+        let fpath = if fi < file_paths.len() { file_paths[fi] } else { "" }
+        let cache = caches[fi]
+        let toks = cache.lexed.tokens
+        var skip_spans = cache.test_spans
+        for _, sp in cache.non_runtime_spans {
             skip_spans.push(sp)
         }
         sl_s55_collect_file_decls(
@@ -1033,11 +1026,10 @@ pure fn sl_check_s055_package(
         let ratio_bad = min_bytes == 0 || (min_bytes <= S55_MAX_SIZE / 4 && max_bytes >= 4 * min_bytes)
         if max_bytes >= 256 && ratio_bad && delta >= 192 {
             let e_fidx Int = en.file_idx
-            if e_fidx >= 0 && e_fidx < len(all_lex) && e_fidx < len(all_range_allows)
-                && max_v_idx >= 0 && max_v_idx < len(en.variants) {
+            if e_fidx >= 0 && e_fidx < caches.len() && max_v_idx >= 0 && max_v_idx < en.variants.len() {
                 let max_v = en.variants[max_v_idx]
-                let c_allows = all_lex[e_fidx].comment_allow
-                let r_allows = all_range_allows[e_fidx]
+                let c_allows = caches[e_fidx].lexed.comment_allow
+                let r_allows = caches[e_fidx].range_allows
                 let sup = sl_is_suppressed("S055", en.start, en.line, c_allows, r_allows)
                     || sl_is_suppressed("S055", en.start, en.decl_line, c_allows, r_allows)
                     || sl_is_suppressed("S055", max_v.start, max_v.line, c_allows, r_allows)

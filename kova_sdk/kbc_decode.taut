@@ -351,6 +351,21 @@ impl KbcReader {
         Ok(v)
     }
 
+    pure fn next_u64_le(inout self) Result[UInt64, Text]
+        ensures match result {
+        Ok(_) => self.data.len() >= 8
+        Err(_) => true
+    }
+    {
+        let p = self.pos
+        if p < 0 || p > 1000000000 || self.data.len() < 8 || p + 8 > self.data.len() {
+            return Err(f"unexpected EOF reading u64 at offset {p}")
+        }
+        let v = self.data.read_u64_le(p)
+        self.pos = p + 8
+        Ok(v)
+    }
+
     pure fn next_i64_le(inout self) Result[Int, Text]
         ensures match result {
         Ok(_) => len(self.data) >= 8
@@ -361,13 +376,11 @@ impl KbcReader {
         if p < 0 || p > 1000000000 || len(self.data) < 8 || p + 8 > len(self.data) {
             return Err(f"unexpected EOF reading i64 at offset {p}")
         }
-        let lo = self.data.read_u32_le(p).as(Int)
-        let hi = self.data.read_u32_le(p + 4).as(Int)
+        let u64v = self.data.read_u64_le(p)
         self.pos = p + 8
         if len(self.data) < 8 {
             return Err("unexpected EOF reading i64")
         }
-        let u64v = (lo.wrapping_as(UInt64) & 0xFFFFFFFFu64) | ((hi.wrapping_as(UInt64) & 0xFFFFFFFFu64) << 32u64)
         Ok(u64v.wrapping_as(Int))
     }
 
@@ -395,16 +408,8 @@ impl KbcReader {
             return Err(f"unexpected EOF reading {count} byte(s) at offset {p}")
         }
         var out = Bytes.with_capacity(count)
-        var i = 0
-        while i < count
-            invariant i >= 0 && i <= count && len(out) >= 0
-        {
-            let idx = p + i
-            if idx < 0 || idx >= len(self.data) {
-                return Err(f"unexpected EOF reading byte at offset {idx}")
-            }
-            out.push(self.data[idx])
-            i += 1
+        if count > 0 {
+            out.append_range(self.data, p, count)
         }
         self.pos = p + count
         if len(out) != count {
@@ -574,12 +579,19 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
         return Err(f"invalid const pool count {n_consts} in `@{fname}`")
     }
     var consts List[Int] = []
-    var ci = 0
-    while ci < n_consts
-        invariant ci >= 0 && ci <= n_consts
-    {
-        consts.push(r.next_i64_le()?)
-        ci += 1
+    if n_consts > 0 {
+        let c_base = r.pos
+        var ci = 0
+        while ci < n_consts && c_base >= 0 && c_base <= 1000000000 - ci * 8 && c_base + ci * 8 + 8 <= r.data.len()
+            invariant ci >= 0 && ci <= n_consts
+        {
+            consts.push(r.data.read_u64_le(c_base + ci * 8).wrapping_as(Int))
+            ci += 1
+        }
+        if ci != n_consts {
+            return Err(f"unexpected EOF reading const pool in `@{fname}`")
+        }
+        r.pos = c_base + n_consts * 8
     }
 
     let n_pool = r.next_u32_le()?
@@ -587,12 +599,19 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
         return Err(f"invalid arg_pool count {n_pool} in `@{fname}`")
     }
     var arg_pool List[Int] = []
-    var api = 0
-    while api < n_pool
-        invariant api >= 0 && api <= n_pool
-    {
-        arg_pool.push(r.next_i32_le()?)
-        api += 1
+    if n_pool > 0 {
+        let p_base = r.pos
+        var api = 0
+        while api < n_pool && p_base >= 0 && p_base <= 1000000000 - api * 4 && p_base + api * 4 + 4 <= r.data.len()
+            invariant api >= 0 && api <= n_pool
+        {
+            arg_pool.push(r.data.read_u32_le(p_base + api * 4).as(Int).wrapping_as(Int32).as(Int))
+            api += 1
+        }
+        if api != n_pool {
+            return Err(f"unexpected EOF reading arg_pool in `@{fname}`")
+        }
+        r.pos = p_base + n_pool * 4
     }
 
     let n_blocks = r.next_u32_le()?
@@ -600,19 +619,29 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
         return Err(f"invalid block count {n_blocks} in `@{fname}`")
     }
     var blocks List[KbcDecodedBlock] = []
-    var bi = 0
-    while bi < n_blocks
-        invariant bi >= 0 && bi <= n_blocks
-    {
-        let st = r.next_i32_le()?
-        let ic = r.next_i32_le()?
-        let pc = r.next_i32_le()?
-        let fl = r.next_i32_le()?
-        if st < 0 || ic <= 0 || pc < 0 || pc > ic {
-            return Err(f"invalid block header bb{bi} in `@{fname}` (start={st}, count={ic}, params={pc})")
+    if n_blocks > 0 {
+        let b_base = r.pos
+        var bi = 0
+        while bi < n_blocks && b_base >= 0 && b_base <= 1000000000 - bi * 16 && b_base + bi * 16 + 16 <= r.data.len()
+            invariant bi >= 0 && bi <= n_blocks
+        {
+            let boff = b_base + bi * 16
+            let w0 = r.data.read_u64_le(boff)
+            let w1 = r.data.read_u64_le(boff + 8)
+            let st = (w0 & 0xFFFFFFFFu64).wrapping_as(Int32).as(Int)
+            let ic = ((w0 >> 32u64) & 0xFFFFFFFFu64).wrapping_as(Int32).as(Int)
+            let pc = (w1 & 0xFFFFFFFFu64).wrapping_as(Int32).as(Int)
+            let fl = ((w1 >> 32u64) & 0xFFFFFFFFu64).wrapping_as(Int32).as(Int)
+            if st < 0 || ic <= 0 || pc < 0 || pc > ic {
+                return Err(f"invalid block header bb{bi} in `@{fname}` (start={st}, count={ic}, params={pc})")
+            }
+            blocks.push(KbcDecodedBlock { inst_start = st, inst_count = ic, param_count = pc, flags = fl })
+            bi += 1
         }
-        blocks.push(KbcDecodedBlock { inst_start = st, inst_count = ic, param_count = pc, flags = fl })
-        bi += 1
+        if bi != n_blocks {
+            return Err(f"unexpected EOF reading block headers in `@{fname}`")
+        }
+        r.pos = b_base + n_blocks * 16
     }
 
     let n_insts = r.next_u32_le()?
@@ -620,25 +649,36 @@ pure fn decode_func_section(inout r KbcReader, fn_idx Int) Result[KbcDecodedFunc
         return Err(f"invalid instruction count {n_insts} in `@{fname}`")
     }
     var insts List[KbcDecodedInst] = []
-    var ii = 0
-    while ii < n_insts
-        invariant ii >= 0 && ii <= n_insts
-    {
-        let op_flags = r.next_u32_le()?
-        let ty_extra = r.next_u32_le()?
-        let a0 = r.next_i32_le()?
-        let a1 = r.next_i32_le()?
-        let op_raw = op_flags & 65535
-        let fl = (op_flags >> 16) & 65535
-        let ty_raw = ty_extra & 65535
-        let ex = (ty_extra >> 16) & 65535
-        let op = match KbcOp.from_int(op_raw) {
-            Some(o) => o
-            None => { return Err(f"unknown .kbc opcode {op_raw} at `@{fname}` inst #{ii}") }
+    if n_insts > 0 {
+        let i_base = r.pos
+        var ii = 0
+        while ii < n_insts && i_base >= 0 && i_base <= 1000000000 - ii * 16 && i_base + ii * 16 + 16 <= r.data.len()
+            invariant ii >= 0 && ii <= n_insts
+        {
+            let ioff = i_base + ii * 16
+            let w0 = r.data.read_u64_le(ioff)
+            let w1 = r.data.read_u64_le(ioff + 8)
+            let op_raw = (w0 & 65535u64).as(Int)
+            let fl = ((w0 >> 16u64) & 65535u64).as(Int)
+            let ty_raw = ((w0 >> 32u64) & 65535u64).as(Int)
+            let ex = ((w0 >> 48u64) & 65535u64).as(Int)
+            let a0 = (w1 & 0xFFFFFFFFu64).wrapping_as(Int32).as(Int)
+            let a1 = ((w1 >> 32u64) & 0xFFFFFFFFu64).wrapping_as(Int32).as(Int)
+            let op = match KbcOp.from_int(op_raw) {
+                Some(o) => o
+                None => { return Err(f"unknown .kbc opcode {op_raw} at `@{fname}` inst #{ii}") }
+            }
+            let ty = match KbcWireType.from_int(ty_raw) {
+                Some(t) => t
+                None => { return Err(f"invalid .kbc type tag {ty_raw} in `@{fname}` inst #{ii}") }
+            }
+            insts.push(KbcDecodedInst { op, flags = fl, ty, extra = ex, arg0 = a0, arg1 = a1 })
+            ii += 1
         }
-        let ty = decode_wire_type(ty_raw, f"`@{fname}` inst #{ii}")?
-        insts.push(KbcDecodedInst { op, flags = fl, ty, extra = ex, arg0 = a0, arg1 = a1 })
-        ii += 1
+        if ii != n_insts {
+            return Err(f"unexpected EOF reading instructions in `@{fname}`")
+        }
+        r.pos = i_base + n_insts * 16
     }
 
     discard decode_validate_func_cfg(fname, is_extern, len(param_tys), blocks, insts)?

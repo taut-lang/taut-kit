@@ -730,13 +730,21 @@ impl StyleLinter {
         out
     }
 
-    pure fn lint_syntax_only(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding] {
+    /// Lints a single file using a precomputed `FileLexCache` (syntax-only rules `S001`–`S064`, zero re-lex).
+    pub pure fn lint_syntax_only_cached(
+        self,
+        file_id diag.FileId,
+        file_path Text,
+        src Text,
+        cache FileLexCache,
+    ) List[LintFinding]
+        ensures result.len() >= 0
+    {
         let fid = file_id.raw()
-        let lexed = sl_lex(src)
-        let toks = lexed.tokens
-        let c_allows = lexed.comment_allow
-        let c_spans = lexed.comment_spans
-        let r_allows = sl_collect_attr_allows(toks, src.len())
+        let toks = cache.lexed.tokens
+        let c_allows = cache.lexed.comment_allow
+        let c_spans = cache.lexed.comment_spans
+        let r_allows = cache.range_allows
         let wrapping_spans = sl_collect_wrapping_spans(toks)
         var findings List[LintFinding] = []
 
@@ -816,40 +824,61 @@ impl StyleLinter {
         findings
     }
 
-    /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S059`.
-    pub pure fn lint_file_with_path(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding]
-        ensures len(result) >= 0
+    /// Runs cross-file package checks (`S020`, `S046`, `S049`, `S052`, `S054`, `S055`) over precomputed
+    /// `FileLexCache`s without re-lexing any file, appending to `pre_findings` and returning sorted disjoint results.
+    pub pure fn lint_package_cross_file_cached(
+        self,
+        file_ids List[diag.FileId],
+        file_paths List[Text],
+        sources List[Text],
+        caches List[FileLexCache],
+        pre_findings List[LintFinding],
+    ) List[LintFinding]
+        ensures result.len() >= 0
     {
-        var findings = self.lint_syntax_only(file_id, file_path, src)
-        if self.check_s020 {
-            sl_check_s020_file(file_id, src, findings)
+        var n = file_ids.len()
+        if sources.len() < n { n = sources.len() }
+        if caches.len() < n { n = caches.len() }
+        var findings = pre_findings
+        if self.check_s020 && n > 0 {
+            sl_check_s020_package(file_ids, sources, caches, n, findings)
         }
-        if self.check_s046 {
-            sl_check_s046_package([file_id], [src], 1, self.strict, findings)
+        if self.check_s046 && n > 0 {
+            sl_check_s046_package(file_ids, caches, n, self.strict, findings)
         }
-        if self.check_s049 {
-            sl_check_s049_package([file_id], [file_path], [src], 1, self.strict, findings)
+        if self.check_s049 && n > 0 {
+            sl_check_s049_package(file_ids, file_paths, caches, n, self.strict, findings)
         }
-        if self.check_s052 {
-            sl_check_s052_package([file_id], [file_path], [src], 1, self.strict, findings)
+        if self.check_s052 && n > 0 {
+            sl_check_s052_package(file_ids, file_paths, caches, n, self.strict, findings)
         }
-        if self.check_s054 {
-            sl_check_s054_package([file_id], [file_path], [src], 1, self.strict, findings)
+        if self.check_s054 && n > 0 {
+            sl_check_s054_package(file_ids, file_paths, caches, n, self.strict, findings)
         }
-        if self.check_s055 {
-            sl_check_s055_package([file_id], [file_path], [src], 1, self.strict, findings)
+        if self.check_s055 && n > 0 {
+            sl_check_s055_package(file_ids, file_paths, caches, n, self.strict, findings)
         }
         sl_sort_and_disjoint_fixes(findings)
     }
 
-    /// Lints a single `.taut` source file across all enabled `S001`–`S056` rules (including `S020` via `OopStyleLinter`).
+    /// Lints a single `.taut` source file with explicit `file_path` context across `S001`–`S064` (1 lex pass).
+    pub pure fn lint_file_with_path(self, file_id diag.FileId, file_path Text, src Text) List[LintFinding]
+        ensures len(result) >= 0
+    {
+        let cache = FileLexCache.from_source(src)
+        let syn_findings = self.lint_syntax_only_cached(file_id, file_path, src, cache)
+        self.lint_package_cross_file_cached([file_id], [file_path], [src], [cache], syn_findings)
+    }
+
+    /// Lints a single `.taut` source file across all enabled `S001`–`S064` rules (including `S020`).
     pub pure fn lint_file(self, file_id diag.FileId, src Text) List[LintFinding]
         ensures len(result) >= 0
     {
         self.lint_file_with_path(file_id, "", src)
     }
 
-    /// Lints a multi-file package with explicit per-file paths, supporting cross-file `S020`, `S046`, `S049`, `S052`, `S054`, and `S055`.
+    /// Lints a multi-file package with explicit per-file paths, lexing every file ONCE and sharing
+    /// `FileLexCache` across syntax rules and cross-file `S020`, `S046`, `S049`, `S052`, `S054`, and `S055`.
     pub pure fn lint_package_with_paths(
         self,
         file_ids List[diag.FileId],
@@ -858,36 +887,20 @@ impl StyleLinter {
     ) List[LintFinding]
         ensures len(result) >= 0
     {
-        let n = if len(file_ids) < len(sources) { len(file_ids) } else { len(sources) }
+        var caches List[FileLexCache] = []
         var findings List[LintFinding] = []
         var i = 0
-        while i < len(file_ids) && i < len(sources) && i < 1000000 invariant i >= 0 {
-            let fpath = if i < len(file_paths) { file_paths[i] } else { "" }
-            let file_f = self.lint_syntax_only(file_ids[i], fpath, sources[i])
+        while i < file_ids.len() && i < sources.len() && i < 1000000 invariant i >= 0 {
+            let fpath = if i < file_paths.len() { file_paths[i] } else { "" }
+            let cache = FileLexCache.from_source(sources[i])
+            let file_f = self.lint_syntax_only_cached(file_ids[i], fpath, sources[i], cache)
+            caches.push(cache)
             for _, f in file_f {
                 findings.push(f)
             }
             i += 1
         }
-        if self.check_s020 && n > 0 {
-            sl_check_s020_package(file_ids, sources, n, findings)
-        }
-        if self.check_s046 && n > 0 {
-            sl_check_s046_package(file_ids, sources, n, self.strict, findings)
-        }
-        if self.check_s049 && n > 0 {
-            sl_check_s049_package(file_ids, file_paths, sources, n, self.strict, findings)
-        }
-        if self.check_s052 && n > 0 {
-            sl_check_s052_package(file_ids, file_paths, sources, n, self.strict, findings)
-        }
-        if self.check_s054 && n > 0 {
-            sl_check_s054_package(file_ids, file_paths, sources, n, self.strict, findings)
-        }
-        if self.check_s055 && n > 0 {
-            sl_check_s055_package(file_ids, file_paths, sources, n, self.strict, findings)
-        }
-        sl_sort_and_disjoint_fixes(findings)
+        self.lint_package_cross_file_cached(file_ids, file_paths, sources, caches, findings)
     }
 
     /// Lints a multi-file package, delegating cross-file `impl Type` collection to `OopStyleLinter.lint_package` for `S020`

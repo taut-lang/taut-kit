@@ -307,42 +307,38 @@ impl PinManifest {
         len(self.targets)
     }
 
+    /// Computes live SHA-256 canonical token hashes for every registered `PinTarget`, grouping by
+    /// unique source file (single read + single SWAR64 tokenize per file) with bounded multi-core
+    /// parallelism (`jobs <= 0` = auto, `jobs == 1` = sequential; 100% deterministic target order).
+    pub fn compute_all_jobs(self, jobs Int) Result[List[(PinTarget, Text)], Text]
+        ensures match result {
+        Ok(xs) => len(xs) >= 0
+        Err(_) => true
+    }
+    {
+        let xs = compute_pin_targets_jobs(self.targets, jobs)?
+        Ok(xs)
+    }
+
     /// Computes live SHA-256 canonical token hashes for every registered `PinTarget`.
     pub fn compute_all(self) Result[List[(PinTarget, Text)], Text]
         ensures match result {
         Ok(xs) => len(xs) >= 0
-        Err(e) => e.len() >= 0
+        Err(_) => true
     }
     {
-        var seen_keys = collections.Set[Text].new()
-        var out List[(PinTarget, Text)] = []
-        for _, pt in self.targets {
-            let key = pt.key()
-            if seen_keys.contains(key) {
-                return Err(f"duplicate registered pin target `{key}`")
-            }
-            seen_keys.insert(key)
-            let src = match fs.read(pt.file_path) {
-                Ok(s) => s
-                Err(e) => { return Err(f"cannot read `{pt.file_path}`: {e.message()}") }
-            }
-            let digest = match hash_fn_tokens(src, pt.fn_name) {
-                Ok(h) => h
-                Err(msg) => { return Err(f"`{key}`: {msg}") }
-            }
-            out.push((pt, digest))
-        }
-        Ok(out)
+        let xs = self.compute_all_jobs(0)?
+        Ok(xs)
     }
 
-    /// Writes/updates `self.pins_file` with canonical SHA-256 token digests.
-    pub fn write_manifest(self, header Text) Result[Int, Text]
+    /// Writes/updates `self.pins_file` with canonical SHA-256 token digests using `jobs` workers.
+    pub fn write_manifest_jobs(self, header Text, jobs Int) Result[Int, Text]
         ensures match result {
         Ok(cnt) => cnt >= 0
         Err(_) => true
     }
     {
-        let computed = self.compute_all()?
+        let computed = self.compute_all_jobs(jobs)?
         let tb = text.TextBuilder.new()
         tb.push(f"# {header}\n")
         tb.push("# Format: <file_path>::<fn_name> <sha256_canonical_tokens> <proof_ref>\n")
@@ -357,17 +353,31 @@ impl PinManifest {
             Ok(_) => {}
             Err(e) => { return Err(f"failed to write `{self.pins_file}`: {e.message()}") }
         }
-        Ok(len(computed))
+        Ok(computed.len())
     }
 
-    /// Fail-closed verification of all registered targets against `self.pins_file`.
-    pub fn verify(self) Result[PinAuditReport, Text]
+    /// Writes/updates `self.pins_file` with canonical SHA-256 token digests.
+    pub fn write_manifest(self, header Text) Result[Int, Text]
+        ensures match result {
+        Ok(cnt) => cnt >= 0
+        Err(_) => true
+    }
+    {
+        let cnt = self.write_manifest_jobs(header, 0)?
+        if cnt < 0 {
+            return Err("invalid negative pin count")
+        }
+        Ok(cnt)
+    }
+
+    /// Fail-closed verification of all registered targets against `self.pins_file` using `jobs` workers.
+    pub fn verify_jobs(self, jobs Int) Result[PinAuditReport, Text]
         ensures match result {
         Ok(rep) => rep.total >= 0
         Err(_) => true
     }
     {
-        let computed = self.compute_all()?
+        let computed = self.compute_all_jobs(jobs)?
         let raw_pins = match fs.read(self.pins_file) {
             Ok(s) => s
             Err(e) => { return Err(f"cannot read `{self.pins_file}`: {e.message()}") }
@@ -379,8 +389,22 @@ impl PinManifest {
         Ok(rep)
     }
 
-    /// Standard CLI driver allowing ecosystem repos to replace `tools/check_pins` in ~10 lines.
-    pub fn run_cli(self, header Text, self_test Bool, update_mode Bool) Int
+    /// Fail-closed verification of all registered targets against `self.pins_file`.
+    pub fn verify(self) Result[PinAuditReport, Text]
+        ensures match result {
+        Ok(rep) => rep.total >= 0
+        Err(_) => true
+    }
+    {
+        let rep = self.verify_jobs(0)?
+        if rep.total < 0 {
+            return Err("invalid negative pin audit total")
+        }
+        Ok(rep)
+    }
+
+    /// Standard CLI driver with explicit `jobs` worker count (`<= 0` = auto, `1` = sequential).
+    pub fn run_cli_jobs(self, header Text, self_test Bool, update_mode Bool, jobs Int) Int
         ensures result >= 0 && result <= 1
     {
         match run_pin_self_test() {
@@ -395,7 +419,7 @@ impl PinManifest {
             }
         }
         if update_mode {
-            match self.write_manifest(header) {
+            match self.write_manifest_jobs(header, jobs) {
                 Ok(cnt) => {
                     io.println(f"UPDATED {cnt} source token-hash pins -> {self.pins_file}")
                     return 0
@@ -406,7 +430,7 @@ impl PinManifest {
                 }
             }
         }
-        match self.verify() {
+        match self.verify_jobs(jobs) {
             Err(msg) => {
                 io.eprintln(f"PIN ERROR: {msg}")
                 1
@@ -431,6 +455,13 @@ impl PinManifest {
                 0
             }
         }
+    }
+
+    /// Standard CLI driver allowing ecosystem repos to replace `tools/check_pins` in ~10 lines.
+    pub fn run_cli(self, header Text, self_test Bool, update_mode Bool) Int
+        ensures result >= 0 && result <= 1
+    {
+        self.run_cli_jobs(header, self_test, update_mode, 0)
     }
 }
 
@@ -464,55 +495,56 @@ pure fn is_fn_modifier_tok(tok Text) Bool {
     tok.match("pub" | "pure" | "async" | "unsafe" | "extern" | "comptime" | "ghost" | "proof" | "inline")
 }
 
-/// Tokenizes Taut source stripping all whitespace and `//` / `/* ... */` comments.
+/// Tokenizes Taut source stripping all whitespace and `//` / `/* ... */` comments
+/// using borrow-free SWAR64 8-byte scanning and zero-allocation static punctuation strings.
 pub pure fn tokenize_taut_canonical(src Text) List[Text]
     ensures len(result) >= 0
 {
     var toks List[Text] = []
-    let n = src.len()
+    let raw = Bytes.from_text(src)
+    let n = if raw.len() < src.len() { raw.len() } else { src.len() }
     var i = 0
-    while i < n
+    while i < n && i < 1000000000
         invariant i >= 0
     {
-        let b = src.byte_at(i)
+        let b = raw.get(i).as(Int)
         if b.match(32 | 9 | 10 | 13) {
-            if i < 1000000000 { i += 1 } else { break }
+            i = vk_swar_skip_taut_ws(raw, i + 1, n)
             continue
         }
-        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
-            if i < 1000000000 { i += 2 } else { break }
-            while i < n && src.byte_at(i) != 10
-                invariant i >= 0
-            {
-                if i < 1000000000 { i += 1 } else { break }
-            }
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
+            i = vk_swar_scan_to_newline(raw, i + 2, n)
             continue
         }
-        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
-            if i < 1000000000 { i += 2 } else { break }
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 42 {
+            if i < 1000000000 - 1 { i += 2 } else { break }
             while i < 1000000000 && i + 1 < n
                 invariant i >= 0
             {
-                if src.byte_at(i) == 42 && src.byte_at(i + 1) == 47 {
-                    if i < 1000000000 { i += 2 } else { break }
+                i = vk_swar_scan_to_star(raw, i, n)
+                if i + 1 >= n { break }
+                if raw.get(i).as(Int) == 42 && raw.get(i + 1).as(Int) == 47 {
+                    if i < 1000000000 - 1 { i += 2 } else { break }
                     break
                 }
-                if i < 1000000000 { i += 1 } else { break }
+                i += 1
             }
             continue
         }
         if b == 34 {
             let st = i
-            if i < 1000000000 { i += 1 } else { break }
-            while i < n
+            i += 1
+            while i < n && i < 1000000000
                 invariant i >= 0
             {
-                let c = src.byte_at(i)
+                i = vk_swar_scan_string_quote_or_esc(raw, i, n)
+                if i >= n { break }
+                let c = raw.get(i).as(Int)
                 if c == 92 && i + 1 < n {
-                    if i < 1000000000 { i += 2 } else { break }
+                    if i < 1000000000 - 1 { i += 2 } else { break }
                     continue
                 }
-                if i < 1000000000 { i += 1 } else { break }
+                i += 1
                 if c == 34 { break }
             }
             if st >= 0 && i >= st && i <= n {
@@ -522,41 +554,97 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text]
         }
         if is_pin_ident_byte(b) {
             let st = i
-            while i < n && is_pin_ident_byte(src.byte_at(i))
-                invariant i >= 0
-            {
-                if i < 1000000000 { i += 1 } else { break }
-            }
+            i = vk_swar_scan_taut_ident_end(raw, i + 1, n)
             if st >= 0 && i >= st && i <= n {
                 toks.push(src[st..i])
             }
             continue
         }
-        if i + 2 < n && b == 46 && src.byte_at(i + 1) == 46 && src.byte_at(i + 2) == 61 {
-            toks.push(src[i..i + 3])
-            if i < 1000000000 { i += 3 } else { break }
+        if i + 2 < n && b == 46 && raw.get(i + 1).as(Int) == 46 && raw.get(i + 2).as(Int) == 61 {
+            toks.push("..=")
+            if i < 1000000000 - 2 { i += 3 } else { break }
             continue
         }
         if i + 1 < n {
-            let b2 = src.byte_at(i + 1)
-            let is_two = (b == 61 && (b2 == 61 || b2 == 62))
-                || (b == 33 && b2 == 61)
-                || (b == 60 && (b2 == 61 || b2 == 60))
-                || (b == 62 && (b2 == 61 || b2 == 62))
-                || (b == 38 && b2 == 38)
-                || (b == 124 && b2 == 124)
-                || (b == 43 && b2 == 61)
-                || (b == 45 && (b2 == 61 || b2 == 62))
-                || (b == 46 && b2 == 46)
-                || (b == 63 && b2 == 63)
-            if is_two {
-                toks.push(src[i..i + 2])
-                if i < 1000000000 { i += 2 } else { break }
+            let b2 = raw.get(i + 1).as(Int)
+            if b == 61 && b2 == 61 {
+                toks.push("==")
+                i += 2
+                continue
+            }
+            if b == 61 && b2 == 62 {
+                toks.push("=>")
+                i += 2
+                continue
+            }
+            if b == 33 && b2 == 61 {
+                toks.push("!=")
+                i += 2
+                continue
+            }
+            if b == 60 && b2 == 61 {
+                toks.push("<=")
+                i += 2
+                continue
+            }
+            if b == 60 && b2 == 60 {
+                toks.push("<<")
+                i += 2
+                continue
+            }
+            if b == 62 && b2 == 61 {
+                toks.push(">=")
+                i += 2
+                continue
+            }
+            if b == 62 && b2 == 62 {
+                toks.push(">>")
+                i += 2
+                continue
+            }
+            if b == 38 && b2 == 38 {
+                toks.push("&&")
+                i += 2
+                continue
+            }
+            if b == 124 && b2 == 124 {
+                toks.push("||")
+                i += 2
+                continue
+            }
+            if b == 43 && b2 == 61 {
+                toks.push("+=")
+                i += 2
+                continue
+            }
+            if b == 45 && b2 == 61 {
+                toks.push("-=")
+                i += 2
+                continue
+            }
+            if b == 45 && b2 == 62 {
+                toks.push("->")
+                i += 2
+                continue
+            }
+            if b == 46 && b2 == 46 {
+                toks.push("..")
+                i += 2
+                continue
+            }
+            if b == 63 && b2 == 63 {
+                toks.push("??")
+                i += 2
                 continue
             }
         }
-        toks.push(src[i..i + 1])
-        if i < 1000000000 { i += 1 } else { break }
+        let s1 = pin_static_punct_1(b)
+        if !s1.is_empty() {
+            toks.push(s1)
+        } else {
+            toks.push(src[i..(i + 1)])
+        }
+        i += 1
     }
     toks
 }

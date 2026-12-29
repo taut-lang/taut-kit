@@ -1,0 +1,378 @@
+// tests/tier3_swar_parallel_kbc_test.taut — Comprehensive Differential & Negative-Control Suite
+// for Tier-3 Extreme Velocity optimizations:
+//   1. Borrow-free SWAR64 lane masks vs scalar across ALL 256 byte values x 8 lanes + `<8`-byte tails
+//      (including Mycroft `[0x00, 0x01]` borrow leak negative control & consecutive `\n` lanes).
+//   2. `verifykit` SWAR64 Lean 4 comment stripping, forbidden-token detection (incl. qualified
+//      `_root_.Lean.trustCompiler`), theorem extraction, canonical pin batch hashing vs `hash_fn_tokens`
+//      parity + tamper/ambiguity negative controls, and `scan_lean_files_parallel` `j=1 == j=4` parity.
+//   3. `fmt_lint` single-pass `FileLexCache` + `StyleLinter` + `ArchDagConfig.check_with_imports` parity
+//      and `diag.SourceMap` SWAR64 line-start equivalence.
+//   4. `kova_sdk` bulk 64-bit `push_u32_pair_le` vs `push_u32_le` bit-exact parity, sealed zero-CoW
+//      fast-path vs unsealed auto-seal parity, and multi-function KBC v1/v2 roundtrip + fail-closed controls.
+
+import diag
+import fmt_lint
+import kova_sdk
+import std.collections
+import std.os.env
+import std.os.fs
+import verifykit
+
+pure fn scalar_is_ident(b Int) Bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}
+
+pure fn scalar_is_lean_ident(b Int) Bool {
+    scalar_is_ident(b) || b == 39
+}
+
+pure fn scalar_is_horiz_ws(b Int) Bool {
+    b.match(32 | 9 | 13)
+}
+
+pure fn scalar_is_taut_ws(b Int) Bool {
+    b.match(32 | 9 | 10 | 13)
+}
+
+pure fn test_pack_lane(b Int, lane Int) Int {
+    (b & 255) << (lane * 8)
+}
+
+pure fn lane_bit7_set(mask Int, lane Int) Bool {
+    ((mask >> (lane * 8)) & 0x80) != 0
+}
+
+@test
+fn test_swar64_all_256_bytes_all_8_lanes_and_mycroft_negative_control() {
+    // Exhaustive differential check: ALL 256 byte values placed in EACH of the 8 lanes (2,048 cases)
+    // surrounded by adversarial neighbor bytes (0x00 and 0x01 to stress borrow isolation!).
+    let rep_nl = fmt_lint.swar_broadcast_u8(10)
+    let rep_zero = fmt_lint.swar_broadcast_u8(0)
+    var lane = 0
+    while lane < 8 invariant lane >= 0 {
+        var b = 0
+        while b < 256 invariant b >= 0 {
+            // Fill other lanes with 0x01 (adversarial for classic Mycroft borrow!), target lane = b.
+            var w = 0x0101010101010101
+            let clear_mask = ~(0xFF << (lane * 8))
+            w = (w & clear_mask) | test_pack_lane(b, lane)
+
+            // 1. Exact per-lane equality (target = '\n' = 10)
+            let eq_nl = fmt_lint.swar_eq_lane_mask(w, rep_nl)
+            assert lane_bit7_set(eq_nl, lane) == (b == 10)
+            assert fmt_lint.swar_count_lanes(eq_nl) == (if b == 10 { 1 } else { 0 })
+            if b == 10 {
+                assert fmt_lint.swar_first_lane(eq_nl) == lane
+            } else {
+                assert fmt_lint.swar_first_lane(eq_nl) == 8
+            }
+
+            // 2. Mycroft borrow stress: target = 0x00 with 0x01 neighbors in all other lanes!
+            //    Only `lane` may fire when `b == 0`; neighbor lanes holding `0x01` MUST NEVER fire.
+            let eq_z = fmt_lint.swar_eq_lane_mask(w, rep_zero)
+            assert lane_bit7_set(eq_z, lane) == (b == 0)
+            assert fmt_lint.swar_count_lanes(eq_z) == (if b == 0 { 1 } else { 0 })
+            var other = 0
+            while other < 8 invariant other >= 0 {
+                if other != lane {
+                    assert !lane_bit7_set(eq_z, other)
+                }
+                other += 1
+            }
+
+            // 3. Taut identifier mask `[A-Za-z0-9_]` + non-ASCII rejection (`b >= 128`)
+            let id_m = fmt_lint.swar_ident_lane_mask(w)
+            assert lane_bit7_set(id_m, lane) == scalar_is_ident(b)
+            let vk_id_m = verifykit.vk_swar_taut_ident_mask(w)
+            assert lane_bit7_set(vk_id_m, lane) == scalar_is_ident(b)
+
+            // 4. Lean identifier mask `[A-Za-z0-9_']`
+            let lean_m = verifykit.vk_swar_lean_ident_mask(w)
+            assert lane_bit7_set(lean_m, lane) == scalar_is_lean_ident(b)
+
+            // 5. Horizontal & Taut whitespace masks
+            let hws_m = fmt_lint.swar_horiz_ws_lane_mask(w)
+            assert lane_bit7_set(hws_m, lane) == scalar_is_horiz_ws(b)
+            let tws_m = verifykit.vk_swar_ws_mask(w)
+            assert lane_bit7_set(tws_m, lane) == scalar_is_taut_ws(b)
+
+            b += 1
+        }
+        lane += 1
+    }
+
+    // Explicit Mycroft negative control: consecutive `\n\n\n\n\n\n\n\n` (all 8 lanes match!)
+    let all_nl = fmt_lint.swar_eq_lane_mask(rep_nl, rep_nl)
+    assert fmt_lint.swar_count_lanes(all_nl) == 8
+    assert fmt_lint.swar_first_lane(all_nl) == 0
+    assert fmt_lint.swar_count_lanes(0) == 0
+    assert fmt_lint.swar_first_lane(0) == 8
+}
+
+@test
+fn test_swar64_scanners_all_tail_lengths_0_to_24_and_sourcemap_parity() {
+    // Exercise every alignment & tail length 0..=24 across all SWAR64 byte scanners.
+    var pad_len = 0
+    while pad_len <= 24 invariant pad_len >= 0 {
+        var spaces = ""
+        var ident = ""
+        var body = ""
+        var k = 0
+        while k < pad_len invariant k >= 0 {
+            spaces = f"{spaces} "
+            ident = f"{ident}a"
+            body = f"{body}x"
+            k += 1
+        }
+
+        // swar_skip_horiz_ws
+        let ws_src = f"{spaces}Z"
+        let ws_raw = Bytes.from_text(ws_src)
+        assert fmt_lint.swar_skip_horiz_ws(ws_raw, 0, ws_raw.len()) == pad_len
+        assert verifykit.vk_swar_skip_taut_ws(ws_raw, 0, ws_raw.len()) == pad_len
+
+        // swar_scan_ident_end
+        let id_src = f"{ident}!"
+        let id_raw = Bytes.from_text(id_src)
+        assert fmt_lint.swar_scan_ident_end(id_raw, 0, id_raw.len()) == pad_len
+        assert verifykit.vk_swar_scan_taut_ident_end(id_raw, 0, id_raw.len()) == pad_len
+        assert verifykit.vk_swar_scan_lean_ident_end(id_raw, 0, id_raw.len()) == pad_len
+
+        // swar_scan_to_newline + swar_count_newlines + SourceMap line starts
+        let nl_src = f"{body}\n{body}\n{body}"
+        let nl_raw = Bytes.from_text(nl_src)
+        assert fmt_lint.swar_scan_to_newline(nl_raw, 0, nl_raw.len()) == pad_len
+        assert verifykit.vk_swar_scan_to_newline(nl_raw, 0, nl_raw.len()) == pad_len
+        assert fmt_lint.swar_count_newlines(nl_raw, 0, nl_raw.len()) == 2
+        assert fmt_lint.swar_count_newlines_prefix(nl_src, pad_len + 1) == 1
+
+        let sf = diag.SourceFile.new(0, "t.taut", nl_src)
+        assert sf.line_count() == 3
+        let lc1 = sf.lookup_line_col(pad_len)
+        assert lc1.line == 1
+        let lc2 = sf.lookup_line_col(pad_len + 1)
+        assert lc2.line == 2 && lc2.col == 1
+        let lc3 = sf.lookup_line_col(pad_len + 1 + pad_len + 1)
+        assert lc3.line == 3 && lc3.col == 1
+
+        // swar_scan_string_safe + swar_scan_block_comment_safe
+        let q_src = f"{body}\\\"end"
+        let q_raw = Bytes.from_text(q_src)
+        assert fmt_lint.swar_scan_string_safe(q_raw, 0, q_raw.len()) == pad_len
+        assert verifykit.vk_swar_scan_string_quote_or_esc(q_raw, 0, q_raw.len()) == pad_len
+        let bc_src = f"{body}*/"
+        let bc_raw = Bytes.from_text(bc_src)
+        assert fmt_lint.swar_scan_block_comment_safe(bc_raw, 0, bc_raw.len()) == pad_len
+        assert verifykit.vk_swar_scan_to_star(bc_raw, 0, bc_raw.len()) == pad_len
+
+        pad_len += 1
+    }
+
+    // Consecutive newlines (10 in a row — spans >1 SWAR chunk with every lane = '\n')
+    let ten_nl = "\n\n\n\n\n\n\n\n\n\n"
+    let ten_raw = Bytes.from_text(ten_nl)
+    assert fmt_lint.swar_count_newlines(ten_raw, 0, ten_raw.len()) == 10
+    let sf10 = diag.SourceFile.new(0, "nl.taut", ten_nl)
+    assert sf10.line_count() == 11
+}
+
+@test
+fn test_verifykit_swar_lean4_scanner_and_parallel_determinism() {
+    // 1. Nested Lean block comments, line comments, and string literals hiding forbidden tokens
+    let clean_lean = "namespace Foo\n-- sorry admit axiom\n/- outer /- nested unsafe -/ still comment native_decide -/\ndef msg := \"sorry _root_.Lean.trustCompiler\"\ntheorem ok_thm : 1 = 1 := rfl\nprivate lemma helper' : True := trivial\nend Foo\n"
+    let stripped = verifykit.strip_lean_comments(clean_lean)
+    assert verifykit.find_forbidden_lean_token(stripped).is_none()
+    let thms = verifykit.extract_declared_lean_theorems(stripped)
+    assert thms.len() == 2
+    assert thms[0] == "Foo.ok_thm"
+    assert thms[1] == "Foo.helper'"
+
+    // 2. Negative controls: EVERY forbidden Lean token (including qualified `_root_.Lean.trustCompiler`)
+    let bad_cases List[(Text, Text)] = [
+        ("theorem a : False := by sorry", "sorry"),
+        ("theorem b : False := by admit", "admit"),
+        ("axiom custom_ax : False", "axiom"),
+        ("unsafe def boom := 1", "unsafe"),
+        ("@[implemented_by foo] def bar := 1", "implemented_by"),
+        ("theorem c : 1 = 1 := by native_decide", "native_decide"),
+        ("@[extern \"c_fn\"] def f := 1", "extern"),
+        ("theorem d : False := sorryAx False false", "sorryAx"),
+        ("def e := lcProof", "lcProof"),
+        ("def f := _root_.Lean.trustCompiler", "trustCompiler"),
+    ]
+    for _, pair in bad_cases {
+        let (src, expected_tok) = pair
+        let found = verifykit.find_forbidden_lean_token(verifykit.strip_lean_comments(src))
+        assert found == Some(expected_tok)
+    }
+
+    // 3. Multi-core `scan_lean_files_parallel` determinism (`jobs=1 == jobs=4`) on real temp files
+    let cwd = env.Env.cwd()
+    let tmp_dir = f"{cwd}/build/unit_tier3_lean_par_tmp"
+    assert fs.mkdir_all(tmp_dir)
+    var paths List[Text] = []
+    var fi = 0
+    while fi < 8 invariant fi >= 0 {
+        let p = f"{tmp_dir}/mod_{fi}.lean"
+        let body = f"namespace M{fi}\n-- comment {fi}\ntheorem t{fi}_a : 1 = 1 := rfl\nlemma t{fi}_b : 2 = 2 := rfl\nend M{fi}\n"
+        assert fs.write(p, body).is_ok()
+        paths.push(p)
+        fi += 1
+    }
+    let r1 = verifykit.scan_lean_files_parallel(paths, 1)
+    let r4 = verifykit.scan_lean_files_parallel(paths, 4)
+    discard fs.remove_dir_all(tmp_dir)
+    assert r1.is_ok()
+    assert r4.is_ok()
+    let xs1 = match r1 { Ok(xs) => xs, Err(_) => [] }
+    let xs4 = match r4 { Ok(xs) => xs, Err(_) => [] }
+    assert xs1.len() == 8
+    assert xs4.len() == 8
+    var idx = 0
+    while idx < 8 invariant idx >= 0 {
+        assert xs1[idx].path == xs4[idx].path
+        assert xs1[idx].clean_bytes == xs4[idx].clean_bytes
+        assert xs1[idx].forbidden == xs4[idx].forbidden
+        assert xs1[idx].theorems.len() == 2
+        assert xs4[idx].theorems.len() == 2
+        assert xs1[idx].theorems[0] == xs4[idx].theorems[0]
+        assert xs1[idx].theorems[1] == xs4[idx].theorems[1]
+        idx += 1
+    }
+}
+
+@test
+fn test_verifykit_pin_batch_parity_and_tamper_controls() {
+    let src_v1 = "pub pure fn alpha(x Int) Int {\n    // comment ignored\n    x + 1\n}\n\nimpl Box {\n    pub pure fn beta(self) Int {\n        42\n    }\n}\n"
+    let src_v2 = "pub pure fn alpha(x Int) Int { /* reformatted */ x + 1 }\nimpl Box { pub pure fn beta(self) Int { 42 } }\n"
+    let src_tamper = "pub pure fn alpha(x Int) Int { x + 2 }\nimpl Box { pub pure fn beta(self) Int { 42 } }\n"
+
+    let names List[Text] = ["alpha", "Box.beta"]
+    let b1 = verifykit.hash_file_targets_batch("m.taut", src_v1, names)
+    let b2 = verifykit.hash_file_targets_batch("m.taut", src_v2, names)
+    let bt = verifykit.hash_file_targets_batch("m.taut", src_tamper, names)
+    assert b1.is_ok() && b2.is_ok() && bt.is_ok()
+
+    let h1 = match b1 { Ok(xs) => xs, Err(_) => [] }
+    let h2 = match b2 { Ok(xs) => xs, Err(_) => [] }
+    let ht = match bt { Ok(xs) => xs, Err(_) => [] }
+    assert h1.len() == 2 && h2.len() == 2 && ht.len() == 2
+
+    // Exact parity against single-target `hash_fn_tokens`
+    let s_alpha = match verifykit.hash_fn_tokens(src_v1, "alpha") { Ok(h) => h, Err(_) => "" }
+    let s_beta = match verifykit.hash_fn_tokens(src_v1, "Box.beta") { Ok(h) => h, Err(_) => "" }
+    assert h1[0] == s_alpha
+    assert h1[1] == s_beta
+
+    // Whitespace/comment invariance + single-token tamper detection negative control
+    assert h1[0] == h2[0]
+    assert h1[1] == h2[1]
+    assert h1[0] != ht[0]
+    assert h1[1] == ht[1]
+
+    // Missing function negative control fails closed
+    assert verifykit.hash_file_targets_batch("m.taut", src_v1, ["does_not_exist"]).is_err()
+
+    // Worker resolver invariants
+    assert verifykit.vk_resolve_worker_count(1, 16, 100) == 1
+    assert verifykit.vk_resolve_worker_count(0, 16, 1) == 1
+    assert verifykit.vk_resolve_worker_count(8, 16, 4) == 4
+    assert verifykit.vk_resolve_worker_count(64, 32, 100) == 16
+}
+
+@test
+fn test_fmt_lint_file_lex_cache_and_arch_dag_cached_parity() {
+    let sample = "import diag\nimport std.collections\n\npub pure fn demo(x Int) Int {\n    if x == 1 || x == 2 || x == 3 {\n        1\n    } else {\n        0\n    }\n}\n"
+    let linter = fmt_lint.StyleLinter.new()
+    let fid = diag.FileId.from(0)
+    let f_direct = linter.lint_file_with_path(fid, "pkg/demo.taut", sample)
+    let cache = fmt_lint.FileLexCache.from_source(sample)
+    let syn_cached = linter.lint_syntax_only_cached(fid, "pkg/demo.taut", sample, cache)
+    let f_cached = linter.lint_package_cross_file_cached([fid], ["pkg/demo.taut"], [sample], [cache], syn_cached)
+    assert f_direct.len() == f_cached.len()
+    assert f_cached.len() >= 1
+    var fi = 0
+    while fi < f_direct.len() invariant fi >= 0 {
+        assert f_direct[fi].rule_id == f_cached[fi].rule_id
+        assert f_direct[fi].span.start == f_cached[fi].span.start
+        assert f_direct[fi].span.end == f_cached[fi].span.end
+        fi += 1
+    }
+
+    // Cached import extraction parity vs uncached `extract_file_imports`
+    let imps_direct = fmt_lint.extract_file_imports(sample)
+    let imps_cached = fmt_lint.extract_file_imports_from_tokens(cache.tokens())
+    assert imps_direct.len() == imps_cached.len()
+    assert imps_cached.len() == 2
+    assert imps_direct[0].target == imps_cached[0].target
+    assert imps_direct[1].target == imps_cached[1].target
+}
+
+@test
+fn test_kova_sdk_bulk_u64_le_and_zero_cow_sealed_parity() {
+    // 1. Bit-exact `push_u32_pair_le` vs two `push_u32_le` calls across boundary values
+    var s_pair = kova_sdk.KbcStreamBuf.new(64)
+    var s_scalar = kova_sdk.KbcStreamBuf.new(64)
+    let pairs List[(Int, Int)] = [
+        (0, 0),
+        (1, -1),
+        (0x12345678, 0x76543210),
+        (65535, 65536),
+        (0x0043424B, 1),
+    ]
+    for _, pr in pairs {
+        let (lo, hi) = pr
+        s_pair.push_u32_pair_le(lo, hi)
+        s_scalar.push_u32_le(lo)
+        s_scalar.push_u32_le(hi)
+    }
+    let b_pair = s_pair.finish()
+    let b_scalar = s_scalar.finish()
+    assert b_pair.len() == b_scalar.len()
+    var bi = 0
+    while bi < b_pair.len() invariant bi >= 0 {
+        assert b_pair.get(bi) == b_scalar.get(bi)
+        bi += 1
+    }
+
+    // 2. Sealed zero-CoW fast-path vs unsealed auto-seal & full KBC v1 encode/decode roundtrip
+    var f_sealed = kova_sdk.KbcBuilder.new(
+        "add_sealed",
+        [kova_sdk.K_TY_I64, kova_sdk.K_TY_I64],
+        [kova_sdk.K_TY_I64],
+    )
+    let p0 = f_sealed.param_vid(0)
+    let p1 = f_sealed.param_vid(1)
+    let sum = f_sealed.emit_binop(kova_sdk.K_OP_ADD, kova_sdk.K_TY_I64, p0, p1)
+    f_sealed.emit_ret1(sum)
+
+    var f_unsealed = kova_sdk.KbcBuilder.new("void_unsealed", [], [])
+    discard f_unsealed.const_i64(7)
+
+    var mb = kova_sdk.KbcModuleBuilder.new("tier3_kbc_test")
+    discard mb.add_func(f_sealed)
+    discard mb.add_func(f_unsealed)
+    let enc = mb.encode()
+    assert enc.is_ok()
+    let raw_kbc = match enc { Ok(bs) => bs, Err(_) => Bytes.new(0) }
+    assert raw_kbc.len() >= 32
+
+    let dec = kova_sdk.KbcDecodedModule.decode(raw_kbc)
+    assert dec.is_ok()
+    match dec {
+        Ok(m) => {
+            assert m.name == "tier3_kbc_test"
+            assert m.funcs.len() == 2
+            assert m.funcs[0].name == "add_sealed"
+            assert m.funcs[0].inst_count() == 4
+            assert m.funcs[1].name == "void_unsealed"
+            assert m.funcs[1].inst_count() >= 1
+        }
+        Err(_) => { assert false }
+    }
+
+    // 3. Fail-closed negative control: truncated KBC stream MUST be rejected
+    var trunc = Bytes.with_capacity(12)
+    trunc.append_range(raw_kbc, 0, 12)
+    assert kova_sdk.KbcDecodedModule.decode(trunc).is_err()
+}

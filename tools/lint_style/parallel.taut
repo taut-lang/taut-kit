@@ -1,0 +1,552 @@
+// tools/lint_style/parallel.taut — Bounded Deterministic Multi-Core File & Package Execution Engine (`--jobs N`).
+//
+// Parallelizes independent per-file read + SWAR64 single-pass lex + syntax lint + LOC/import extraction
+// (Phase A) and cross-file package passes reusing `FileLexCache` (Phase B) across bounded `std.sync.TaskScope`
+// workers with dynamic `AtomicInt` work-stealing, then merges results in canonical sorted order so
+// `--jobs 1 == --jobs 4 == --jobs 8` produce byte-for-byte identical stdout, stderr, SARIF, and exit codes.
+
+import diag
+import fmt_lint
+import std.collections
+import std.os.fs
+import std.sync
+
+record FileLintPrepared {
+    file_idx       Int
+    ok             Bool
+    err_msg        Text
+    fpath          Text
+    norm_f         Text
+    src            Text
+    applied_fixes  Int
+    was_fixed      Bool
+    cache          fmt_lint.FileLexCache
+    dag_imports    List[fmt_lint.ExtractedImport]
+    syn_findings   List[fmt_lint.LintFinding]
+    loc_finding    Option[fmt_lint.LintFinding]
+    s060_findings  List[fmt_lint.LintFinding]
+    s060_skipped   Int
+    s062_finding   Option[fmt_lint.LintFinding]
+}
+
+record DirGroupRange {
+    dir_idx Int
+    start   Int
+    end     Int
+}
+
+record DirGroupResult {
+    dir_idx  Int
+    findings List[fmt_lint.LintFinding]
+}
+
+record ParallelExecInput {
+    cfg        LintCliConfig
+    sel        TargetSelection
+    flat_files List[Text]
+}
+
+record DirPassInput {
+    linter   fmt_lint.StyleLinter
+    ranges   List[DirGroupRange]
+    prepared List[FileLintPrepared]
+}
+
+record DagExtraOutcome {
+    idx     Int
+    ok      Bool
+    err_msg Text
+    src     Text
+    imports List[fmt_lint.ExtractedImport]
+}
+
+pure fn resolve_lint_workers(requested Int, hw_cpus Int, item_count Int) Int
+    ensures result >= 1 && result <= 16
+{
+    if item_count <= 1 || requested == 1 {
+        return 1
+    }
+    let eff_req = if requested > 1 {
+        if requested <= 16 { requested } else { 16 }
+    } else {
+        if item_count <= 2 {
+            1
+        } else if hw_cpus <= 1 {
+            1
+        } else if hw_cpus <= 8 {
+            hw_cpus
+        } else {
+            8
+        }
+    }
+    if item_count < eff_req { item_count } else { eff_req }
+}
+
+pure fn empty_prepared_slot(file_idx Int) FileLintPrepared
+    ensures result.file_idx == file_idx && result.applied_fixes == 0 && result.s060_skipped == 0
+{
+    FileLintPrepared {
+        file_idx,
+        ok = false,
+        err_msg = "",
+        fpath = "",
+        norm_f = "",
+        src = "",
+        applied_fixes = 0,
+        was_fixed = false,
+        cache = fmt_lint.FileLexCache.from_source(""),
+        dag_imports = [],
+        syn_findings = [],
+        loc_finding = None,
+        s060_findings = [],
+        s060_skipped = 0,
+        s062_finding = None,
+    }
+}
+
+fn prepare_single_file(
+    file_idx Int,
+    fpath Text,
+    cfg LintCliConfig,
+    sel TargetSelection,
+) FileLintPrepared
+    ensures result.file_idx == file_idx && result.applied_fixes >= 0 && result.s060_skipped >= 0
+{
+    var src = match fs.read(fpath) {
+        Ok(s) => s
+        Err(e) => {
+            var slot = empty_prepared_slot(file_idx)
+            slot.err_msg = f"cannot read `{fpath}`: {e.message()}"
+            slot.fpath = fpath
+            return slot
+        }
+    }
+    let norm_f = normalize_rel_path(fpath)
+    let is_changed_target = !cfg.incremental_mode || sel.changed_file_set.contains(norm_f)
+    var applied_fixes = 0
+    var was_fixed = false
+    if cfg.fix_mode && is_changed_target {
+        let fres = match cfg.linter.fix_file(diag.FileId.from(0), src) {
+            Ok(r) => r
+            Err(msg) => {
+                var slot = empty_prepared_slot(file_idx)
+                slot.err_msg = f"auto-fix validation failed on `{fpath}`: {msg}"
+                slot.fpath = fpath
+                slot.norm_f = norm_f
+                return slot
+            }
+        }
+        if fres.applied_fixes > 0 && fres.patched_src != src {
+            match atomic_write_text(fpath, fres.patched_src) {
+                Ok(_) => {}
+                Err(msg) => {
+                    var slot = empty_prepared_slot(file_idx)
+                    slot.err_msg = msg
+                    slot.fpath = fpath
+                    slot.norm_f = norm_f
+                    return slot
+                }
+            }
+            src = fres.patched_src
+            applied_fixes = fres.applied_fixes
+            was_fixed = true
+        }
+    }
+
+    let safe_fid = if file_idx >= 0 { file_idx } else { 0 }
+    let fid = diag.FileId.from(safe_fid)
+    let cache = fmt_lint.FileLexCache.from_source(src)
+    let syn_findings = cfg.linter.lint_syntax_only_cached(fid, norm_f, src, cache)
+    let dag_imports = if cfg.has_dag_cfg {
+        fmt_lint.extract_file_imports_from_tokens(cache.tokens())
+    } else {
+        []
+    }
+    let loc_finding = if cfg.max_file_loc > 0 && is_changed_target {
+        fmt_lint.check_max_file_loc(fid, norm_f, src, cfg.max_file_loc)
+    } else {
+        None
+    }
+    var s060_findings List[fmt_lint.LintFinding] = []
+    var s060_skipped = 0
+    if cfg.incremental_mode && cfg.max_fn_loc > 0 && is_changed_target {
+        let (fn_f, fn_sk) = fmt_lint.check_max_fn_loc_incremental(
+            fid,
+            norm_f,
+            src,
+            cfg.max_fn_loc,
+            cfg.strict_mode,
+            sel.inc_filter,
+        )
+        s060_findings = fn_f
+        s060_skipped = if fn_sk >= 0 { fn_sk } else { 0 }
+    }
+    let s062_finding = if cfg.incremental_mode && cfg.has_git_base && cfg.check_s062
+        && cfg.yellow_file_loc > 0 && is_changed_target {
+        let base_src = git_show_base_source(cfg.base_ref, norm_f)
+        fmt_lint.check_yellow_line_ratchet_sources(
+            fid,
+            norm_f,
+            base_src,
+            src,
+            cfg.yellow_file_loc,
+            cfg.strict_mode,
+        )
+    } else {
+        None
+    }
+
+    FileLintPrepared {
+        file_idx,
+        ok = true,
+        err_msg = "",
+        fpath,
+        norm_f,
+        src,
+        applied_fixes,
+        was_fixed,
+        cache,
+        dag_imports,
+        syn_findings,
+        loc_finding,
+        s060_findings,
+        s060_skipped,
+        s062_finding,
+    }
+}
+
+fn run_dir_cross_file_pass(
+    linter fmt_lint.StyleLinter,
+    dr DirGroupRange,
+    prepared List[FileLintPrepared],
+) DirGroupResult
+    ensures result.dir_idx == dr.dir_idx
+{
+    var fids List[diag.FileId] = []
+    var fpaths List[Text] = []
+    var srcs List[Text] = []
+    var caches List[fmt_lint.FileLexCache] = []
+    var syn_all List[fmt_lint.LintFinding] = []
+    var k = if dr.start >= 0 { dr.start } else { 0 }
+    while k < dr.end && k < prepared.len() && k < 1000000 invariant k >= 0 {
+        let p = prepared[k]
+        let safe_fid = if p.file_idx >= 0 { p.file_idx } else { 0 }
+        fids.push(diag.FileId.from(safe_fid))
+        fpaths.push(p.norm_f)
+        srcs.push(p.src)
+        caches.push(p.cache)
+        for _, f in p.syn_findings {
+            syn_all.push(f)
+        }
+        k += 1
+    }
+    let merged = linter.lint_package_cross_file_cached(fids, fpaths, srcs, caches, syn_all)
+    DirGroupResult { dir_idx = dr.dir_idx, findings = merged }
+}
+
+fn execute_lint_all_files(
+    cfg LintCliConfig,
+    sel TargetSelection,
+    flat_files List[Text],
+    dir_ranges List[DirGroupRange],
+    inout sm diag.SourceMap,
+    inout sarif_eng fmt_lint.FixEngine,
+    inout loaded_sources collections.Map[Text, Text],
+    inout loaded_fids collections.Map[Text, Int],
+    inout cached_dag_imports collections.Map[Text, List[fmt_lint.ExtractedImport]],
+    inout stats LintRunStats,
+) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
+    let nf = flat_files.len()
+    if nf == 0 {
+        return Ok(0)
+    }
+
+    var prepared List[FileLintPrepared] = []
+    var pi = 0
+    while pi < nf && pi < 1000000 invariant pi >= 0 && prepared.len() == pi {
+        prepared.push(empty_prepared_slot(pi))
+        pi += 1
+    }
+
+    let hw = sync.hw_concurrency()
+    let file_workers = resolve_lint_workers(cfg.jobs, hw, nf)
+    if file_workers <= 1 {
+        var fi = 0
+        while fi < nf && fi < flat_files.len() && fi < prepared.len() && fi < 1000000 invariant fi >= 0 {
+            let res = prepare_single_file(fi, flat_files[fi], cfg, sel)
+            if !res.ok {
+                return Err(res.err_msg)
+            }
+            prepared[fi] = res
+            fi += 1
+        }
+    } else {
+        let frozen_in = sync.Frozen.new(ParallelExecInput { cfg, sel, flat_files })
+        let next_f = AtomicInt.new(0)
+        let done_ch = chan_bounded[List[FileLintPrepared]](file_workers)
+        var scope = sync.TaskScope.new()
+        var wi = 0
+        while wi < file_workers && wi < 16 invariant wi >= 0 {
+            scope.spawn(|| {
+                    let inp = frozen_in.get()
+                    var local_out List[FileLintPrepared] = []
+                    var step = 0
+                    while step <= inp.flat_files.len() && step < 1000000 invariant step >= 0 {
+                        let k = next_f.fetch_add(1, sync.ORDER_ACQ_REL)
+                        if k < 0 || k >= inp.flat_files.len() { break }
+                        local_out.push(prepare_single_file(k, inp.flat_files[k], inp.cfg, inp.sel))
+                        step += 1
+                    }
+                    discard done_ch.send(local_out)
+                    0
+            })
+            wi += 1
+        }
+        discard scope.join_all()
+        done_ch.close()
+        var recv_cnt = 0
+        while recv_cnt < file_workers && recv_cnt < 16 invariant recv_cnt >= 0 {
+            match done_ch.recv() {
+                Some(batch) => {
+                    for _, item in batch {
+                        if item.file_idx >= 0 && item.file_idx < prepared.len() {
+                            prepared[item.file_idx] = item
+                        }
+                    }
+                }
+                None => { break }
+            }
+            recv_cnt += 1
+        }
+        var chk_i = 0
+        while chk_i < prepared.len() && chk_i < 1000000 invariant chk_i >= 0 {
+            if !prepared[chk_i].ok {
+                return Err(prepared[chk_i].err_msg)
+            }
+            chk_i += 1
+        }
+    }
+
+    // Phase B: Run cross-file package rules reusing Phase A's `FileLexCache` (parallel across dir groups).
+    let nd = dir_ranges.len()
+    var dir_results List[DirGroupResult] = []
+    var di0 = 0
+    while di0 < nd && di0 < 1000000 invariant di0 >= 0 && dir_results.len() == di0 {
+        dir_results.push(DirGroupResult { dir_idx = di0, findings = [] })
+        di0 += 1
+    }
+
+    let dir_workers = resolve_lint_workers(cfg.jobs, hw, nd)
+    if dir_workers <= 1 {
+        var di = 0
+        while di < nd && di < dir_ranges.len() && di < dir_results.len() && di < 1000000 invariant di >= 0 {
+            dir_results[di] = run_dir_cross_file_pass(cfg.linter, dir_ranges[di], prepared)
+            di += 1
+        }
+    } else {
+        let frozen_dp = sync.Frozen.new(DirPassInput { linter = cfg.linter, ranges = dir_ranges, prepared })
+        let next_d = AtomicInt.new(0)
+        let done_d = chan_bounded[List[DirGroupResult]](dir_workers)
+        var dscope = sync.TaskScope.new()
+        var dwi = 0
+        while dwi < dir_workers && dwi < 16 invariant dwi >= 0 {
+            dscope.spawn(|| {
+                    let dp = frozen_dp.get()
+                    var local_out List[DirGroupResult] = []
+                    var step = 0
+                    while step <= dp.ranges.len() && step < 1000000 invariant step >= 0 {
+                        let k = next_d.fetch_add(1, sync.ORDER_ACQ_REL)
+                        if k < 0 || k >= dp.ranges.len() { break }
+                        local_out.push(run_dir_cross_file_pass(dp.linter, dp.ranges[k], dp.prepared))
+                        step += 1
+                    }
+                    discard done_d.send(local_out)
+                    0
+            })
+            dwi += 1
+        }
+        discard dscope.join_all()
+        done_d.close()
+        var drecv = 0
+        while drecv < dir_workers && drecv < 16 invariant drecv >= 0 {
+            match done_d.recv() {
+                Some(batch) => {
+                    for _, item in batch {
+                        if item.dir_idx >= 0 && item.dir_idx < dir_results.len() {
+                            dir_results[item.dir_idx] = item
+                        }
+                    }
+                }
+                None => { break }
+            }
+            drecv += 1
+        }
+    }
+
+    // Phase C: Deterministic sequential merge in exact `dir_ranges` order (100% identical to `--jobs 1`).
+    var di = 0
+    while di < nd && di < dir_ranges.len() && di < dir_results.len() && di < 1000000 invariant di >= 0 {
+        let dr = dir_ranges[di]
+        var k = if dr.start >= 0 { dr.start } else { 0 }
+        while k < dr.end && k < prepared.len() && k < 1000000 invariant k >= 0 {
+            let p = prepared[k]
+            if p.was_fixed {
+                if stats.total_fixes <= 1000000000 - p.applied_fixes {
+                    stats.total_fixes += p.applied_fixes
+                }
+                if stats.fixed_files < 1000000000 { stats.fixed_files += 1 }
+            }
+            let raw_fid = sm.add_file(p.fpath, p.src)
+            loaded_sources.set(p.norm_f, p.src)
+            loaded_fids.set(p.norm_f, raw_fid)
+            if cfg.has_dag_cfg {
+                cached_dag_imports.set(p.norm_f, p.dag_imports)
+            }
+            if stats.total_files < 1000000000 { stats.total_files += 1 }
+
+            match p.loc_finding {
+                Some(loc_f) => { stats.record_finding(loc_f, p.fpath, 1, cfg.sarif_mode, sarif_eng) }
+                None => {}
+            }
+            if p.s060_skipped > 0 && stats.pre_existing_skipped <= 1000000000 - p.s060_skipped {
+                stats.pre_existing_skipped += p.s060_skipped
+            }
+            for _, fn_f in p.s060_findings {
+                let lc = sm.lookup_span_start(fn_f.span)
+                stats.record_finding(fn_f, p.fpath, lc.line, cfg.sarif_mode, sarif_eng)
+            }
+            match p.s062_finding {
+                Some(yel_f) => { stats.record_finding(yel_f, p.fpath, 1, cfg.sarif_mode, sarif_eng) }
+                None => {}
+            }
+            k += 1
+        }
+
+        let findings = dir_results[di].findings
+        for _, f in findings {
+            let lc = sm.lookup_span_start(f.span)
+            let fpath = match sm.get_file(f.span.file_id) {
+                Some(sf) => sf.path
+                None => "<unknown>"
+            }
+            if cfg.incremental_mode {
+                let norm_fp = normalize_rel_path(fpath)
+                if !sel.changed_file_set.contains(norm_fp) {
+                    continue
+                }
+                if f.rule_id == "S061" {
+                    if cfg.has_git_base && !sel.added_file_set.contains(norm_fp) {
+                        if stats.pre_existing_skipped < 1000000000 { stats.pre_existing_skipped += 1 }
+                        continue
+                    }
+                } else if !sel.inc_filter.matches_line(norm_fp, lc.line) {
+                    if stats.pre_existing_skipped < 1000000000 { stats.pre_existing_skipped += 1 }
+                    continue
+                }
+            }
+            stats.record_finding(f, fpath, lc.line, cfg.sarif_mode, sarif_eng)
+        }
+        di += 1
+    }
+    Ok(0)
+}
+
+fn load_extra_dag_files_parallel(
+    paths List[Text],
+    jobs Int,
+) Result[List[DagExtraOutcome], Text]
+    ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
+{
+    let n = paths.len()
+    var out List[DagExtraOutcome] = []
+    var i = 0
+    while i < n && i < 1000000 invariant i >= 0 && out.len() == i {
+        out.push(DagExtraOutcome { idx = i, ok = false, err_msg = "", src = "", imports = [] })
+        i += 1
+    }
+    let workers = resolve_lint_workers(jobs, sync.hw_concurrency(), n)
+    if workers <= 1 {
+        var k = 0
+        while k < n && k < paths.len() && k < out.len() && k < 1000000 invariant k >= 0 {
+            let df = paths[k]
+            let src = match fs.read(df) {
+                Ok(s) => s
+                Err(e) => { return Err(f"cannot read `{df}` during DAG scan: {e.message()}") }
+            }
+            let imps = fmt_lint.extract_file_imports(src)
+            out[k] = DagExtraOutcome { idx = k, ok = true, err_msg = "", src, imports = imps }
+            k += 1
+        }
+        if out.len() != paths.len() {
+            return Err("internal DAG batch count mismatch")
+        }
+        return Ok(out)
+    }
+    let frozen_paths = sync.Frozen.new(paths)
+    let next_p = AtomicInt.new(0)
+    let done_ch = chan_bounded[List[DagExtraOutcome]](workers)
+    var scope = sync.TaskScope.new()
+    var wi = 0
+    while wi < workers && wi < 16 invariant wi >= 0 {
+        scope.spawn(|| {
+                let ps = frozen_paths.get()
+                var local_out List[DagExtraOutcome] = []
+                var step = 0
+                while step <= ps.len() && step < 1000000 invariant step >= 0 {
+                    let k = next_p.fetch_add(1, sync.ORDER_ACQ_REL)
+                    if k < 0 || k >= ps.len() { break }
+                    let df = ps[k]
+                    match fs.read(df) {
+                        Ok(s) => {
+                            let imps = fmt_lint.extract_file_imports(s)
+                            local_out.push(DagExtraOutcome { idx = k, ok = true, err_msg = "", src = s, imports = imps })
+                        }
+                        Err(e) => {
+                            local_out.push(
+                                DagExtraOutcome {
+                                    idx = k,
+                                    ok = false,
+                                    err_msg = f"cannot read `{df}` during DAG scan: {e.message()}",
+                                    src = "",
+                                    imports = [],
+                                }
+                            )
+                        }
+                    }
+                    step += 1
+                }
+                discard done_ch.send(local_out)
+                0
+        })
+        wi += 1
+    }
+    discard scope.join_all()
+    done_ch.close()
+    var r = 0
+    while r < workers && r < 16 invariant r >= 0 {
+        match done_ch.recv() {
+            Some(batch) => {
+                for _, item in batch {
+                    if item.idx >= 0 && item.idx < out.len() {
+                        out[item.idx] = item
+                    }
+                }
+            }
+            None => { break }
+        }
+        r += 1
+    }
+    var chk = 0
+    while chk < out.len() && chk < 1000000 invariant chk >= 0 {
+        if !out[chk].ok {
+            return Err(out[chk].err_msg)
+        }
+        chk += 1
+    }
+    if out.len() != paths.len() {
+        return Err("internal DAG parallel batch count mismatch")
+    }
+    Ok(out)
+}

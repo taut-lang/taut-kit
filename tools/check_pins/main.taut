@@ -2,7 +2,35 @@
 
 import std.os.args
 import std.os.env
+import std.os.io
 import verifykit
+
+pure fn parse_jobs_value(raw Text) Int
+    ensures result >= -1 && result <= 16
+{
+    let s = raw.trim()
+    let n = s.len()
+    if n == 0 || n > 4 {
+        return -1
+    }
+    var acc = 0
+    var i = 0
+    while i < n && i < 4 invariant i >= 0 && acc >= 0 && acc <= 9999 {
+        let b = s.byte_at(i)
+        if b < 48 || b > 57 || acc > 999 {
+            return -1
+        }
+        acc = acc * 10 + (b - 48)
+        i += 1
+    }
+    if acc <= 0 {
+        -1
+    } else if acc <= 16 {
+        acc
+    } else {
+        16
+    }
+}
 
 pub fn main() Int
     ensures result >= 0 && result <= 1
@@ -180,11 +208,38 @@ pub fn main() Int
 
     var update_mode = (env.Env.get("TAUT_KIT_PINS_UPDATE") ?? "0") == "1"
     var self_test = true
-    for _, a in args.program_args() {
-        if a == "--update" { update_mode = true }
-        if a == "--self-test" { self_test = true }
+    var jobs = 0
+    let argv = args.program_args()
+    var ai = 0
+    while ai < argv.len() && ai < 1000 invariant ai >= 0 {
+        let a = argv[ai]
+        if a == "--update" {
+            update_mode = true
+        } else if a == "--self-test" {
+            self_test = true
+        } else if a == "--jobs" || a == "-j" {
+            if ai + 1 >= argv.len() {
+                io.eprintln("PIN ERROR: `--jobs` requires a positive integer argument")
+                return 1
+            }
+            let parsed = parse_jobs_value(argv[ai + 1])
+            if parsed < 1 {
+                io.eprintln(f"PIN ERROR: invalid `--jobs` value `{argv[ai + 1]}`")
+                return 1
+            }
+            jobs = parsed
+            ai += 1
+        } else if a.starts_with("--jobs=") && a.len() > 7 {
+            let parsed = parse_jobs_value(a[7..a.len()])
+            if parsed < 1 {
+                io.eprintln(f"PIN ERROR: invalid `--jobs` value `{a}`")
+                return 1
+            }
+            jobs = parsed
+        }
+        ai += 1
     }
-    let rc = manifest.run_cli("taut-kit Marmot-Style Source Token-Hash Pins", self_test, update_mode)
+    let rc = manifest.run_cli_jobs("taut-kit Marmot-Style Source Token-Hash Pins", self_test, update_mode, jobs)
     if rc == 0 { return 0 }
     return 1
 }

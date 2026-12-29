@@ -1,9 +1,37 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 344 direct-exported obligations and all 458 metatheory theorems (802 total).
+// with exact independent inventories for all 345 direct-exported obligations and all 504 metatheory theorems (849 total).
 
+import std.os.args
 import std.os.env
 import std.os.io
 import verifykit
+
+pure fn parse_lean4_jobs(raw Text) Int
+    ensures result >= -1 && result <= 16
+{
+    let s = raw.trim()
+    let n = s.len()
+    if n == 0 || n > 4 {
+        return -1
+    }
+    var acc = 0
+    var i = 0
+    while i < n && i < 4 invariant i >= 0 && acc >= 0 && acc <= 9999 {
+        let b = s.byte_at(i)
+        if b < 48 || b > 57 || acc > 999 {
+            return -1
+        }
+        acc = acc * 10 + (b - 48)
+        i += 1
+    }
+    if acc <= 0 {
+        -1
+    } else if acc <= 16 {
+        acc
+    } else {
+        16
+    }
+}
 
 pure fn coro_kit_obligations() List[Text] {
     [
@@ -368,6 +396,7 @@ pure fn verifykit_obligations() List[Text] {
         "taut_obl_verifykit_proof_cov_pct_x10_ensures_0",
         "taut_obl_verifykit_proof_cov_monotone_ensures_0",
         "taut_obl_verifykit_proof_cov_package_ok_ensures_0",
+        "taut_obl_vk_resolve_worker_count_ensures_0",
     ]
 }
 
@@ -864,7 +893,88 @@ pure fn metatheory_proof_coverage_and_contracts_theorems() List[Text] {
     ]
 }
 
-pub fn main() Int {
+pure fn metatheory_tier3_velocity_theorems() List[Text] {
+    [
+        "TautKitMetatheory.swar64_carry_free_add_exact",
+        "TautKitMetatheory.swar64_pack_lane_extract",
+        "TautKitMetatheory.swar64_broadcast_lane_exact",
+        "TautKitMetatheory.swar64_eq_lane_carry_free",
+        "TautKitMetatheory.swar64_eq_lane_bit7_iff",
+        "TautKitMetatheory.swar64_mycroft_borrow_negative_control",
+        "TautKitMetatheory.swar64_in_range_carry_free",
+        "TautKitMetatheory.swar64_in_range_arith_iff",
+        "TautKitMetatheory.swar64_in_range_rejects_non_ascii_negative",
+        "TautKitMetatheory.swar64_ident_and_lean_ident_exact_all_256",
+        "TautKitMetatheory.swar64_ws_and_stop_masks_exact_all_256",
+        "TautKitMetatheory.swar64_count_lanes_horiz_mul_exact_all_256",
+        "TautKitMetatheory.swar64_scan_chunk8_plus_tail_equiv_scalar",
+        "TautKitMetatheory.swar64_count_chunk8_plus_tail_equiv_scalar",
+        "TautKitMetatheory.vk_lean_forbidden_prefilter_complete",
+        "TautKitMetatheory.vk_lean_forbidden_prefilter_rejects_out_of_band_negative",
+        "TautKitMetatheory.vk_lean_decl_lead_byte_filter_complete",
+        "TautKitMetatheory.vk_lean_qualified_last_segment_matches_split",
+        "TautKitMetatheory.vk_pin_swar_scan_preserves_canonical_tokens",
+        "TautKitMetatheory.vk_pin_file_grouping_preserves_job_count",
+        "TautKitMetatheory.vk_pin_file_grouping_reads_le_jobs",
+        "TautKitMetatheory.vk_pin_single_read_multi_target_equiv",
+        "TautKitMetatheory.vk_lean4_parallel_chdir_guard_sound",
+        "TautKitMetatheory.vk_lean4_parallel_chdir_forces_sequential_negative",
+        "TautKitMetatheory.par_resolve_workers_bounds",
+        "TautKitMetatheory.par_resolve_workers_j1_or_singleton_is_1",
+        "TautKitMetatheory.par_work_steal_partition_exact",
+        "TautKitMetatheory.par_slot_scatter_order_invariant",
+        "TautKitMetatheory.par_slot_scatter_flatten_equiv_sequential",
+        "TautKitMetatheory.par_earliest_error_latch_deterministic",
+        "TautKitMetatheory.par_earliest_error_latch_all_ok_iff",
+        "TautKitMetatheory.par_bounded_channel_batch_per_worker_no_deadlock",
+        "TautKitMetatheory.par_lint_file_lex_cache_single_pass_equiv",
+        "TautKitMetatheory.par_lint_dir_ranges_cover_exact",
+        "TautKitMetatheory.par_lint_phase_c_merge_matches_sequential",
+        "TautKitMetatheory.kbc_u32_pair_le_exact_8bytes",
+        "TautKitMetatheory.kbc_read_u64_le_unpack_u32_pair_roundtrip",
+        "TautKitMetatheory.kbc_inst_16byte_two_u64_eq_four_u32",
+        "TautKitMetatheory.kbc_inst_16byte_decode_roundtrip",
+        "TautKitMetatheory.kbc_block_header_8byte_roundtrip",
+        "TautKitMetatheory.kbc_module_header_32byte_four_u64_eq_eight_u32",
+        "TautKitMetatheory.kbc_pack_u16_pair_inline_eq_kernel",
+        "TautKitMetatheory.kbc_direct_stream_encode_assoc",
+        "TautKitMetatheory.kbc_presized_capacity_ge_header_32",
+        "TautKitMetatheory.kbc_sealed_readonly_fastpath_equiv_autoseal",
+        "TautKitMetatheory.kbc_unsealed_block_requires_autoseal_negative",
+    ]
+}
+
+pub fn main() Int
+    ensures result == 0 || result == 1
+{
+    var jobs = 0
+    let argv = args.program_args()
+    var ai = 0
+    while ai < argv.len() && ai < 1000 invariant ai >= 0 {
+        let a = argv[ai]
+        if a == "--jobs" || a == "-j" {
+            if ai + 1 >= argv.len() {
+                io.eprintln("FAIL: `--jobs` requires a positive integer argument")
+                return 1
+            }
+            let parsed = parse_lean4_jobs(argv[ai + 1])
+            if parsed < 1 {
+                io.eprintln(f"FAIL: invalid `--jobs` value `{argv[ai + 1]}`")
+                return 1
+            }
+            jobs = parsed
+            ai += 1
+        } else if a.starts_with("--jobs=") && a.len() > 7 {
+            let parsed = parse_lean4_jobs(a[7..a.len()])
+            if parsed < 1 {
+                io.eprintln(f"FAIL: invalid `--jobs` value `{a}`")
+                return 1
+            }
+            jobs = parsed
+        }
+        ai += 1
+    }
+
     let cwd = env.Env.cwd()
     var cfg = verifykit.Lean4AuditConfig.new(cwd, "build/lean4_export")
     cfg.add_prod_target_with_inventory("coro_kit/kernels.taut", coro_kit_obligations())
@@ -880,6 +990,7 @@ pub fn main() Int {
         metatheory_fmt_lint_theorems(),
         metatheory_coro_diag_cli_testkit_theorems(),
         metatheory_proof_coverage_and_contracts_theorems(),
+        metatheory_tier3_velocity_theorems(),
     ]
     for _, grp in groups {
         for _, thm in grp {
@@ -887,11 +998,11 @@ pub fn main() Int {
         }
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 344
-    cfg.min_metatheory_thms = 458
+    cfg.min_exported_obligations = 345
+    cfg.min_metatheory_thms = 504
     cfg.require_all_declared_theorems = true
 
-    match cfg.run() {
+    match cfg.run_with_jobs(jobs) {
         Ok(_) => match verifykit.verify_lake_workspace(
             f"{cwd}/proofs/lean4/TautSpecDefs.lean",
             f"{cwd}/build/lean4_export/mod_0/TautSpec.lean",

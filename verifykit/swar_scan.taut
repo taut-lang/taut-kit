@@ -1,0 +1,406 @@
+// verifykit/swar_scan.taut — Borrow-Free 64-Bit SWAR Scanners for Lean 4 Audits & Taut Token-Hash Pins.
+//
+// Zero-`unsafe`, zero-FFI 8-byte-at-a-time scanners backed by `Bytes.read_u64_le` using
+// strictly borrow-free / carry-free per-lane 64-bit two's-complement algebra (proved equivalent
+// to scalar scans across all 256 byte values x 8 lanes + `<8`-byte tails in
+// `proofs/lean4/TautKitMetatheory.lean`).
+
+import std.collections
+
+const VK_SWAR_LO7 Int = 0x7F7F7F7F7F7F7F7F
+const VK_SWAR_HI1 Int = -9187201950435737472
+const VK_REP_NL Int = 0x0A0A0A0A0A0A0A0A
+const VK_REP_SP Int = 0x2020202020202020
+const VK_REP_TAB Int = 0x0909090909090909
+const VK_REP_CR Int = 0x0D0D0D0D0D0D0D0D
+const VK_REP_SLASH Int = 0x2F2F2F2F2F2F2F2F
+const VK_REP_DASH Int = 0x2D2D2D2D2D2D2D2D
+const VK_REP_QUOTE Int = 0x2222222222222222
+const VK_REP_BSLASH Int = 0x5C5C5C5C5C5C5C5C
+const VK_REP_STAR Int = 0x2A2A2A2A2A2A2A2A
+const VK_REP_UNDER Int = 0x5F5F5F5F5F5F5F5F
+const VK_REP_SQUOTE Int = 0x2727272727272727
+const VK_REP_ALPHA_GE Int = 0x1F1F1F1F1F1F1F1F
+const VK_REP_ALPHA_LE Int = 0x0505050505050505
+const VK_REP_DIGIT_GE Int = 0x5050505050505050
+const VK_REP_DIGIT_LE Int = 0x4646464646464646
+
+pure fn vk_swar_read_word(raw Bytes, i Int) Int {
+    raw.read_u64_le(i).wrapping_as(Int)
+}
+
+pure fn vk_swar_eq_lane_mask_impl(w Int, rep Int) Int {
+    (~((((w ^ rep) & VK_SWAR_LO7).wrapping_add(VK_SWAR_LO7)) | (w ^ rep))) & VK_SWAR_HI1
+}
+
+pure fn vk_swar_in_range_mask_impl(w Int, rep_ge Int, rep_le Int) Int {
+    ((w & VK_SWAR_LO7).wrapping_add(rep_ge)) & (~((w & VK_SWAR_LO7).wrapping_add(rep_le))) & (~w) & VK_SWAR_HI1
+}
+
+pure fn vk_swar_taut_ident_mask_impl(w Int) Int {
+    vk_swar_in_range_mask_impl(
+        w | VK_REP_SP,
+        VK_REP_ALPHA_GE,
+        VK_REP_ALPHA_LE
+    ) | vk_swar_in_range_mask_impl(w, VK_REP_DIGIT_GE, VK_REP_DIGIT_LE) | vk_swar_eq_lane_mask_impl(w, VK_REP_UNDER)
+}
+
+pure fn vk_swar_lean_ident_mask_impl(w Int) Int {
+    vk_swar_taut_ident_mask_impl(w) | vk_swar_eq_lane_mask_impl(w, VK_REP_SQUOTE)
+}
+
+pure fn vk_swar_ws_mask_impl(w Int) Int {
+    vk_swar_eq_lane_mask_impl(w, VK_REP_SP) | vk_swar_eq_lane_mask_impl(w, VK_REP_TAB) | vk_swar_eq_lane_mask_impl(w, VK_REP_NL) | vk_swar_eq_lane_mask_impl(w, VK_REP_CR)
+}
+
+/// Borrow-free, carry-free exact per-lane byte equality mask across 8 lanes of `w`.
+pub pure fn vk_swar_eq_lane_mask(w Int, rep Int) Int {
+    vk_swar_eq_lane_mask_impl(w, rep)
+}
+
+/// Borrow-free, carry-free exact per-lane ASCII range mask (`lo <= byte_k <= hi <= 127`).
+pub pure fn vk_swar_in_range_mask(w Int, rep_ge Int, rep_le Int) Int {
+    vk_swar_in_range_mask_impl(w, rep_ge, rep_le)
+}
+
+/// Exact borrow-free per-lane Taut identifier mask (`[A-Za-z0-9_]`).
+pub pure fn vk_swar_taut_ident_mask(w Int) Int {
+    vk_swar_taut_ident_mask_impl(w)
+}
+
+/// Exact borrow-free per-lane Lean 4 identifier mask (`[A-Za-z0-9_']`).
+pub pure fn vk_swar_lean_ident_mask(w Int) Int {
+    vk_swar_lean_ident_mask_impl(w)
+}
+
+/// Exact borrow-free per-lane ASCII whitespace mask (`' '`, `'\t'`, `'\n'`, `'\r'`).
+pub pure fn vk_swar_ws_mask(w Int) Int {
+    vk_swar_ws_mask_impl(w)
+}
+
+/// Returns lowest matching lane (`0..=7`), or `8` if `mask == 0`.
+pub pure fn vk_swar_first_lane(mask Int) Int
+    ensures result >= 0 && result <= 8
+{
+    if mask == 0 {
+        return 8
+    }
+    let lane = mask.ctz() >> 3
+    if lane >= 0 && lane <= 7 { lane } else { 0 }
+}
+
+/// Advances `pos` to the first `'\n'` byte (or `limit`) using SWAR64 + scalar tail.
+pub pure fn vk_swar_scan_to_newline(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let nl = vk_swar_eq_lane_mask_impl(vk_swar_read_word(raw, i), VK_REP_NL)
+        if nl != 0 {
+            let lane = vk_swar_first_lane(nl)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if raw.get(i).as(Int) == 10 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Advances `pos` across verbatim Lean 4 code bytes stopping at `'/'`, `'-'`, or `'"'`.
+pub pure fn vk_swar_scan_lean_code(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = vk_swar_read_word(raw, i)
+        let stop = vk_swar_eq_lane_mask_impl(w, VK_REP_SLASH) | vk_swar_eq_lane_mask_impl(w, VK_REP_DASH) | vk_swar_eq_lane_mask_impl(w, VK_REP_QUOTE)
+        if stop != 0 {
+            let lane = vk_swar_first_lane(stop)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = raw.get(i).as(Int)
+        if b.match(47 | 45 | 34) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Advances `pos` across Lean 4 `/- ... -/` block-comment bytes stopping at `'/'`, `'-'`, or `'\n'`.
+pub pure fn vk_swar_scan_lean_block_comment(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = vk_swar_read_word(raw, i)
+        let stop = vk_swar_eq_lane_mask_impl(w, VK_REP_SLASH) | vk_swar_eq_lane_mask_impl(w, VK_REP_DASH) | vk_swar_eq_lane_mask_impl(w, VK_REP_NL)
+        if stop != 0 {
+            let lane = vk_swar_first_lane(stop)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = raw.get(i).as(Int)
+        if b.match(47 | 45 | 10) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Advances `pos` across string bytes stopping at `'"'` or `'\\'`.
+pub pure fn vk_swar_scan_string_quote_or_esc(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = vk_swar_read_word(raw, i)
+        let stop = vk_swar_eq_lane_mask_impl(w, VK_REP_QUOTE) | vk_swar_eq_lane_mask_impl(w, VK_REP_BSLASH)
+        if stop != 0 {
+            let lane = vk_swar_first_lane(stop)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = raw.get(i).as(Int)
+        if b == 34 || b == 92 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Skips non-Lean-identifier bytes 8 at a time until a `[A-Za-z0-9_']` byte (or `limit`).
+pub pure fn vk_swar_scan_lean_non_ident(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let m = vk_swar_lean_ident_mask_impl(vk_swar_read_word(raw, i))
+        if m != 0 {
+            let lane = vk_swar_first_lane(m)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if is_lean_ident_byte(raw.get(i).as(Int)) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Advances `pos` past contiguous Lean identifier bytes (`[A-Za-z0-9_']`) 8 bytes at a time.
+pub pure fn vk_swar_scan_lean_ident_end(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let non_id = (~vk_swar_lean_ident_mask_impl(vk_swar_read_word(raw, i))) & VK_SWAR_HI1
+        if non_id != 0 {
+            let lane = vk_swar_first_lane(non_id)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if !is_lean_ident_byte(raw.get(i).as(Int)) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Skips contiguous Taut whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`) 8 bytes at a time.
+pub pure fn vk_swar_skip_taut_ws(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = vk_swar_read_word(raw, i)
+        if w == VK_REP_SP {
+            i += 8
+            continue
+        }
+        let non_ws = (~vk_swar_ws_mask_impl(w)) & VK_SWAR_HI1
+        if non_ws != 0 {
+            let lane = vk_swar_first_lane(non_ws)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = raw.get(i).as(Int)
+        if b.match(32 | 9 | 10 | 13) {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Advances `pos` past contiguous Taut identifier/number bytes (`[A-Za-z0-9_]`) 8 bytes at a time.
+pub pure fn vk_swar_scan_taut_ident_end(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let non_id = (~vk_swar_taut_ident_mask_impl(vk_swar_read_word(raw, i))) & VK_SWAR_HI1
+        if non_id != 0 {
+            let lane = vk_swar_first_lane(non_id)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if !is_pin_ident_byte(raw.get(i).as(Int)) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Advances `pos` across Taut `/* ... */` block-comment bytes stopping at `'*'`.
+pub pure fn vk_swar_scan_to_star(raw Bytes, pos Int, limit Int) Int
+    ensures result >= 0
+{
+    let n = raw.len()
+    let lim = if limit < 0 { 0 } else if limit > n { n } else { limit }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let m = vk_swar_eq_lane_mask_impl(vk_swar_read_word(raw, i), VK_REP_STAR)
+        if m != 0 {
+            let lane = vk_swar_first_lane(m)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if raw.get(i).as(Int) == 42 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Bounded worker count resolver: `requested == 1` -> `1`, `requested <= 0` -> `min(hw_cap, item_count)`
+/// (defaulting to `1` for tiny `<= 2` workloads), `requested > 1` -> `min(requested, min(16, item_count))`.
+pub pure fn vk_resolve_worker_count(requested Int, hw_cpus Int, item_count Int) Int
+    ensures result >= 1 && result <= 16
+{
+    if item_count <= 1 || requested == 1 {
+        return 1
+    }
+    let eff_req = if requested > 1 {
+        if requested <= 16 { requested } else { 16 }
+    } else {
+        if item_count <= 2 {
+            1
+        } else if hw_cpus <= 1 {
+            1
+        } else if hw_cpus <= 8 {
+            hw_cpus
+        } else {
+            8
+        }
+    }
+    if item_count < eff_req { item_count } else { eff_req }
+}

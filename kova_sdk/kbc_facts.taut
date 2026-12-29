@@ -153,7 +153,9 @@ pure fn kbc_fact_is_lower_hex_char(b Int) Bool {
     (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
 }
 
-pure fn kbc_fact_compute_cert_hex(fn_name Text, fact KbcFact, origin Text) Text {
+pure fn kbc_fact_compute_cert_hex(fn_name Text, fact KbcFact, origin Text) Text
+    ensures result.len() >= 0
+{
     var s = KbcStreamBuf.new(96)
     s.push_text_lp("kbc-v2-fact-cert")
     s.push_text_lp(fn_name)
@@ -336,7 +338,9 @@ impl KbcFact {
     }
 
     /// Computes canonical SHA-256 hex digest binding `(fn_name, fact payload, origin)`.
-    pub pure fn cert_digest_hex(self, fn_name Text, origin Text) Text {
+    pub pure fn cert_digest_hex(self, fn_name Text, origin Text) Text
+        ensures result.len() >= 0
+    {
         kbc_fact_compute_cert_hex(fn_name, self, origin)
     }
 
@@ -566,7 +570,9 @@ pure fn validate_kbc_fact_against_layout(
     inst_tys List[KbcWireType],
     fact KbcFact,
     fact_idx Int,
-) Result[Bool, Text] {
+) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
     let ni = inst_tys.len()
     if fact.valid_bb < 0 || fact.valid_bb >= nb {
         return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` valid_bb bb{fact.valid_bb} out of range (0..{nb})")
@@ -637,7 +643,7 @@ pure fn validate_kbc_fact_against_layout(
             }
         }
     }
-    Ok(true)
+    Ok(1)
 }
 
 /// Computes the exact BFS block-order (`old_to_new`), flat vreg map (`vid_to_flat`), and serialized
@@ -768,7 +774,9 @@ pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
 
 /// Remaps a builder's attached `KbcFact`s into final flat serialized `(InstIdx, BlockId)` coordinates,
 /// seals any `kbc-cert-sha256:auto:<origin>` tags, and validates every fact fail-closed.
-pure fn kbc_map_and_verify_builder_facts(fb KbcBuilder) Result[List[KbcFact], Text] {
+pure fn kbc_map_and_verify_builder_facts(fb KbcBuilder) Result[List[KbcFact], Text]
+    ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
+{
     if fb.facts.len() == 0 {
         return Ok([])
     }
@@ -817,7 +825,9 @@ pure fn kbc_map_and_verify_builder_facts(fb KbcBuilder) Result[List[KbcFact], Te
 
 impl KbcStreamBuf {
     /// Encodes one function's `KbcFact` list matching `kova/ir/binary.taut::encode_func_facts_bytes` byte-for-byte.
-    pub pure fn push_func_facts(inout self, facts List[KbcFact]) {
+    pub pure fn push_func_facts(inout self, facts List[KbcFact])
+        ensures len(self.buf) >= 0
+    {
         self.push_u32_le(facts.len())
         var i = 0
         while i < facts.len()
@@ -840,7 +850,9 @@ impl KbcStreamBuf {
     }
 
     /// Encodes the complete `.kbc` v2 `FACT` section trailer (`"FACT"`, `fn_count`, per-fn facts).
-    pub pure fn push_facts_section(inout self, all_facts List[List[KbcFact]]) {
+    pub pure fn push_facts_section(inout self, all_facts List[List[KbcFact]])
+        ensures len(self.buf) >= 0
+    {
         self.push_u32_le(KBC_FACTS_SECTION_TAG)
         self.push_u32_le(all_facts.len())
         var fi = 0
@@ -853,7 +865,9 @@ impl KbcStreamBuf {
     }
 }
 
-pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List[KbcFact], Text] {
+pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List[KbcFact], Text]
+    ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
+{
     let n_facts = r.next_u32_le()?
     if n_facts < 0 || n_facts > 1000000 {
         return Err(f"invalid .kbc facts count {n_facts} in `@{f.name}`")
@@ -931,7 +945,9 @@ pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List
 pure fn decode_module_facts_section(
     inout r KbcReader,
     inout funcs List[KbcDecodedFunc],
-) Result[Bool, Text] {
+) Result[Int, Text]
+    ensures match result { Ok(n) => n >= 0, Err(_) => true }
+{
     let ftag = r.next_u32_le()?
     if ftag != KBC_FACTS_SECTION_TAG {
         return Err(f"corrupted .kbc FACT section tag 0x{ftag} (expected FACT / 0x54434146)")
@@ -950,7 +966,7 @@ pure fn decode_module_facts_section(
         funcs[fi] = ff
         fi += 1
     }
-    Ok(true)
+    Ok(1)
 }
 
 /// Formats one `.kbc` v2 `FACT` record as a deterministic KIR comment line for `KbcDisasm`.

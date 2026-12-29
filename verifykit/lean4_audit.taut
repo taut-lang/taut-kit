@@ -419,7 +419,10 @@ impl Lean4AuditConfig {
         }
     }
 
-    pub fn run(self) Result[Lean4AuditReport, Text]
+    /// Runs the full Lean 4 direct-production + metatheory audit with explicit worker count
+    /// (`jobs <= 0` = auto, `jobs == 1` = sequential; automatically falls back to sequential when
+    /// `root_dir != cwd` so process-global `os_chdir` is never invoked concurrently).
+    pub fn run_with_jobs(self, jobs Int) Result[Lean4AuditReport, Text]
         ensures match result {
         Ok(rep) => rep.exported_modules >= 0
             && rep.exported_obligations >= 0
@@ -435,74 +438,29 @@ impl Lean4AuditConfig {
         var global_audited_theorems = collections.Set[Text].new()
         var global_audited_list List[Text] = []
 
-        let abs_root = normalize_root_dir(env.Env.cwd(), self.root_dir)
+        let caller_cwd = env.Env.cwd()
+        let abs_root = normalize_root_dir(caller_cwd, self.root_dir)
         let resolved_export_dir = resolve_under_root(abs_root, self.export_dir)
+        let allow_parallel = self.root_dir.is_empty() || self.root_dir == "." || abs_root == caller_cwd
 
         // Step 1: Direct-production `--export-lean4` + `taut verify-proofs --solver lean4 --report-json`
-        for pi, tgt in self.prod_targets {
-            let resolved_tgt = resolve_under_root(abs_root, tgt)
-            let min_target_obs = if pi < len(self.prod_target_min_obligations) {
-                self.prod_target_min_obligations[pi]
-            } else {
-                0
-            }
-            let expected_obs_inv = if pi < len(self.prod_target_expected_obligations) {
-                self.prod_target_expected_obligations[pi]
-            } else {
-                []
-            }
-            let sub_dir = f"{resolved_export_dir}/mod_{pi}"
-            if !fs.mkdir_all(sub_dir) {
-                return Err(f"FAIL: cannot create export directory `{sub_dir}`")
-            }
-            let check_args List[Text] = ["check", resolved_tgt, "--export-lean4", sub_dir]
-
-            let r_exp = spawn_capture_in_dir(abs_root, self.taut_bin, check_args)?
-            if r_exp.exit_code != 0 {
-                return Err(f"FAIL: `taut check {resolved_tgt} --export-lean4` failed:\n{r_exp.stderr}")
-            }
-
-            let obs_names = parse_exported_manifest(sub_dir)?
-            let obs_delta = len(obs_names)
-            if min_target_obs > 0 && obs_delta < min_target_obs {
-                return Err(
-                    f"FAIL: target `{tgt}` exported {obs_delta} Lean 4 obligation(s), expected >= {min_target_obs}"
-                )
-            }
-            if len(expected_obs_inv) > 0 {
-                discard verify_exact_theorem_set(
-                    obs_names,
-                    expected_obs_inv,
-                    f"exported Lean 4 manifest for `{tgt}`",
-                )?
-            }
-
-            let report_path = f"{sub_dir}/verify_report.json"
-            discard fs.remove_file(report_path)
-            let r_ver = spawn_capture_in_dir(
-                abs_root,
-                self.taut_bin,
-                ["verify-proofs", sub_dir, "--solver", "lean4", "--report-json", report_path],
-            )?
-            if r_ver.exit_code != 0 {
-                return Err(
-                    f"FAIL: `taut verify-proofs {sub_dir} --solver lean4` rejected `{resolved_tgt}`:\n{r_ver.stdout}\n{r_ver.stderr}"
-                )
-            }
-            let rep_raw = match fs.read(report_path) {
-                Ok(s) => s
-                Err(e) => {
-                    return Err(
-                        f"FAIL: `taut verify-proofs` did not emit required JSON report `{report_path}`: {e.message()}"
-                    )
-                }
-            }
-            discard VerifyProofsCertReport.parse_json(rep_raw, obs_delta, report_path)?
-
+        let prod_ctx = ProdTargetExecCtx {
+            abs_root,
+            resolved_export = resolved_export_dir,
+            taut_bin = self.taut_bin,
+            targets = self.prod_targets,
+            min_obs = self.prod_target_min_obligations,
+            expected_obs = self.prod_target_expected_obligations,
+        }
+        let prod_outcomes = run_prod_targets_parallel(prod_ctx, allow_parallel, jobs)?
+        var pi = 0
+        while pi < prod_outcomes.len() && pi < 1000000 invariant pi >= 0 && exported_mods >= 0 && exported_obs >= 0 {
+            let obs_delta = prod_outcomes[pi].obs_delta
             if exported_mods < 1000000 { exported_mods += 1 }
             if exported_obs < 1000000 && obs_delta >= 0 && obs_delta <= 1000000 {
                 exported_obs += obs_delta
             }
+            pi += 1
         }
 
         if exported_mods < self.min_exported_modules {
@@ -516,53 +474,38 @@ impl Lean4AuditConfig {
             )
         }
 
-        // Step 2: Static forbidden-token scan + live `lean` kernel `#print axioms` audit on metatheory files
-        for _, mf in self.metatheory_files {
-            let resolved_mf = resolve_under_root(abs_root, mf)
-            let raw = match fs.read(resolved_mf) {
-                Ok(s) => s
-                Err(e) => { return Err(f"FAIL: cannot read `{resolved_mf}`: {e.message()}") }
-            }
-            let clean = strip_lean_comments(raw)
-            match find_forbidden_lean_token(clean) {
-                Some(tok) => {
-                    return Err(f"FAIL: forbidden Lean 4 token `{tok}` found in `{resolved_mf}`")
-                }
-                None => {}
-            }
-            let r_lean = spawn_capture_in_dir(abs_root, self.lean_bin, [resolved_mf])?
-            if r_lean.exit_code != 0 {
-                return Err(f"FAIL: `lean {resolved_mf}` rejected proof:\n{r_lean.stdout}\n{r_lean.stderr}")
-            }
-            let audit = LeanAxiomAudit.parse(r_lean.stdout)?
-            if self.require_all_declared_theorems {
-                let declared = extract_declared_lean_theorems(clean)
-                discard verify_exact_theorem_set(
-                    audit.theorems,
-                    declared,
-                    f"declared vs `#print axioms` theorems in `{resolved_mf}`",
-                )?
-            }
-            for _, thm in audit.theorems {
+        // Step 2: Static SWAR64 forbidden-token scan + live `lean` kernel `#print axioms` audit on metatheory files
+        let meta_ctx = MetatheoryExecCtx {
+            abs_root,
+            lean_bin = self.lean_bin,
+            require_all_decls = self.require_all_declared_theorems,
+            files = self.metatheory_files,
+        }
+        let meta_outcomes = run_metatheory_files_parallel(meta_ctx, allow_parallel, jobs)?
+        var mi = 0
+        while mi < meta_outcomes.len() && mi < 1000000 invariant mi >= 0 && metatheory_thms >= 0 {
+            let mo = meta_outcomes[mi]
+            for _, thm in mo.theorems {
                 if global_audited_theorems.contains(thm) {
                     return Err(f"FAIL: duplicate audited Lean 4 theorem identity `{thm}` across metatheory files")
                 }
                 global_audited_theorems.insert(thm)
                 global_audited_list.push(thm)
             }
-            let cnt = len(audit.theorems)
+            let cnt = mo.theorems.len()
             if metatheory_thms < 1000000 && cnt >= 0 && cnt <= 1000000 {
                 metatheory_thms += cnt
             }
-            for _, ax in audit.axioms {
+            for _, ax in mo.axioms {
                 if !axioms_set.contains(ax) {
                     axioms_set.insert(ax)
                     axioms_list.push(ax)
                 }
             }
+            mi += 1
         }
 
-        if len(self.expected_metatheory_theorems) > 0 {
+        if self.expected_metatheory_theorems.len() > 0 {
             discard verify_exact_theorem_set(
                 global_audited_list,
                 self.expected_metatheory_theorems,
@@ -589,6 +532,21 @@ impl Lean4AuditConfig {
                 passed = true,
                 summary,
         })
+    }
+
+    pub fn run(self) Result[Lean4AuditReport, Text]
+        ensures match result {
+        Ok(rep) => rep.exported_modules >= 0
+            && rep.exported_obligations >= 0
+            && rep.metatheory_theorems >= 0
+        Err(_) => true
+    }
+    {
+        let rep = self.run_with_jobs(0)?
+        if rep.exported_modules < 0 || rep.exported_obligations < 0 || rep.metatheory_theorems < 0 {
+            return Err("FAIL: invalid negative audit counters")
+        }
+        Ok(rep)
     }
 }
 
