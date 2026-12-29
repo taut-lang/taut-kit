@@ -16,7 +16,8 @@ import std.verify
 // 1. Modular File-Size Ratchet (`--max-file-loc <N>`)
 // ---------------------------------------------------------------------------
 
-/// Counts lines identically to `len(src.splitlines())` / POSIX `wc -l` (for newline-terminated files).
+/// Counts lines identically to `len(src.splitlines())` / POSIX `wc -l` (for newline-terminated files)
+/// using borrow-free SWAR64 `popcnt` newline counting.
 pub pure fn count_source_lines(src Text) Int
     ensures result >= 0
 {
@@ -24,14 +25,7 @@ pub pure fn count_source_lines(src Text) Int
     if n == 0 {
         return 0
     }
-    var newlines = 0
-    var i = 0
-    while i < n && i < 1000000000 invariant i >= 0 && newlines >= 0 {
-        if src.byte_at(i) == 10 && newlines < 1000000000 {
-            newlines += 1
-        }
-        i += 1
-    }
+    let newlines = swar_count_newlines_prefix(src, n)
     if src.byte_at(n - 1) == 10 {
         newlines
     } else if newlines < 1000000000 {
@@ -235,15 +229,13 @@ pub record ExtractedImport {
     pub end    Int
 }
 
-/// Extracts all top-level (`brace_depth == 0`) `import` / `pub import` targets from a `.taut` source
-/// using the comment/string/raw-string/f-string-safe `sl_lex` lexer.
-pub pure fn extract_file_imports(src Text) List[ExtractedImport]
-    ensures len(result) >= 0
+/// Extracts all top-level (`brace_depth == 0`) `import` / `pub import` targets directly from
+/// a pre-lexed `List[StyleToken]` stream (zero re-lexing).
+pub pure fn extract_file_imports_from_tokens(toks List[StyleToken]) List[ExtractedImport]
+    ensures result.len() >= 0
 {
     var out List[ExtractedImport] = []
-    let lexed = sl_lex(src)
-    let toks = lexed.tokens
-    let nt = len(toks)
+    let nt = toks.len()
     var depth = 0
     var i = 0
     while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
@@ -285,6 +277,14 @@ pub pure fn extract_file_imports(src Text) List[ExtractedImport]
         i += 1
     }
     out
+}
+
+/// Extracts all top-level (`brace_depth == 0`) `import` / `pub import` targets from a `.taut` source
+/// using the comment/string/raw-string/f-string-safe `sl_lex` lexer.
+pub pure fn extract_file_imports(src Text) List[ExtractedImport]
+    ensures len(result) >= 0
+{
+    extract_file_imports_from_tokens(sl_lex(src).tokens)
 }
 
 pure fn dag_norm_ident_dashes(s Text) Text {
@@ -750,15 +750,15 @@ pure fn dag_extract_scc_cycle_violation(
 /// Evaluates `self` (forbidden dependency rules + optional `forbid_cycles` SCC audit)
 /// across all production `.taut` files in a repository.
 impl ArchDagConfig {
-    pub pure fn check(
+    /// Evaluates `self` over pre-extracted per-file import lists (eliminating redundant re-lexing in `lint_style`).
+    pub pure fn check_with_imports(
         self,
         rel_paths List[Text],
-        sources List[Text],
+        all_imports List[List[ExtractedImport]],
     ) DagAuditReport
         ensures result.packages_checked >= 0 && result.files_checked >= 0 && result.edges_checked >= 0
-        && len(result.violations) >= 0
+        && result.violations.len() >= 0
     {
-        let n = if len(rel_paths) < len(sources) { len(rel_paths) } else { len(sources) }
         var parsed_files List[DagFileImports] = []
         var raw_pkgs List[Text] = []
         var files_checked = 0
@@ -766,7 +766,7 @@ impl ArchDagConfig {
         var violations List[DagViolation] = []
 
         var i = 0
-        while i < len(rel_paths) && i < len(sources) && i < 1000000 invariant i >= 0 && files_checked >= 0
+        while i < rel_paths.len() && i < all_imports.len() && i < 1000000 invariant i >= 0 && files_checked >= 0
             && edges_checked >= 0 {
             let rp = sl_norm_path_slashes(rel_paths[i])
             if sl_is_test_file_path(rp) || dag_path_is_excluded(rp, self.excludes) {
@@ -775,14 +775,14 @@ impl ArchDagConfig {
             }
             let pkg = module_name_for_path(rp)
             let pkg_norm = dag_norm_ident_dashes(pkg)
-            let imps = extract_file_imports(sources[i])
+            let imps = all_imports[i]
             if files_checked < 1000000000 { files_checked += 1 }
             raw_pkgs.push(pkg_norm)
             parsed_files.push(DagFileImports { rel_path = rp, pkg_name = pkg, pkg_norm, imports = imps })
 
             // Phase 1: Check explicit `forbid <from_prefix> -> <to_prefix>` rules (including `std.*` TCB rules).
             var imi = 0
-            while imi < len(imps) && imi < 1000000 invariant imi >= 0 && edges_checked >= 0 {
+            while imi < imps.len() && imi < 1000000 invariant imi >= 0 && edges_checked >= 0 {
                 let imp = imps[imi]
                 if edges_checked < 1000000000 { edges_checked += 1 }
                 for _, rule in self.rules {
@@ -807,7 +807,7 @@ impl ArchDagConfig {
         }
 
         let nodes = dag_sort_unique_texts(raw_pkgs)
-        let num_nodes = len(nodes)
+        let num_nodes = nodes.len()
         let nn = if num_nodes < 1000000 { num_nodes } else { 1000000 }
 
         // Phase 2: Check `forbid_cycles` via deterministic iterative Tarjan SCC.
@@ -815,7 +815,7 @@ impl ArchDagConfig {
             var node_index = collections.Map[Text, Int].new()
             var adj_raw List[List[Int]] = []
             var ni = 0
-            while ni < nn invariant ni >= 0 && ni <= nn && len(adj_raw) == ni {
+            while ni < nn invariant ni >= 0 && ni <= nn && adj_raw.len() == ni {
                 node_index.set(nodes[ni], ni)
                 adj_raw.push([])
                 ni += 1
@@ -823,7 +823,7 @@ impl ArchDagConfig {
             var edge_witnesses = collections.Map[Text, DagEdgeWitness].new()
 
             var pfi = 0
-            while pfi < len(parsed_files) && pfi < 1000000 invariant pfi >= 0 && len(adj_raw) == nn {
+            while pfi < parsed_files.len() && pfi < 1000000 invariant pfi >= 0 && adj_raw.len() == nn {
                 let pf = parsed_files[pfi]
                 pfi += 1
                 let src_idx Int = node_index.get(pf.pkg_norm) ?? -1
@@ -831,7 +831,7 @@ impl ArchDagConfig {
                     continue
                 }
                 var imj = 0
-                while imj < len(pf.imports) && imj < 1000000 invariant imj >= 0 && len(adj_raw) == nn {
+                while imj < pf.imports.len() && imj < 1000000 invariant imj >= 0 && adj_raw.len() == nn {
                     let imp = pf.imports[imj]
                     imj += 1
                     if imp.target == "std" || imp.target.starts_with("std.") {
@@ -866,7 +866,7 @@ impl ArchDagConfig {
 
             var adj List[List[Int]] = []
             var ai = 0
-            while ai < nn invariant ai >= 0 && len(adj_raw) == nn {
+            while ai < nn invariant ai >= 0 && adj_raw.len() == nn {
                 adj.push(dag_sort_unique_ints(adj_raw[ai]))
                 ai += 1
             }
@@ -883,5 +883,27 @@ impl ArchDagConfig {
             edges_checked,
             violations,
         }
+    }
+
+    pub pure fn check(
+        self,
+        rel_paths List[Text],
+        sources List[Text],
+    ) DagAuditReport
+        ensures result.packages_checked >= 0 && result.files_checked >= 0 && result.edges_checked >= 0
+        && len(result.violations) >= 0
+    {
+        var all_imports List[List[ExtractedImport]] = []
+        var i = 0
+        while i < rel_paths.len() && i < sources.len() && i < 1000000 invariant i >= 0 {
+            let rp = sl_norm_path_slashes(rel_paths[i])
+            if sl_is_test_file_path(rp) || dag_path_is_excluded(rp, self.excludes) {
+                all_imports.push([])
+            } else {
+                all_imports.push(extract_file_imports(sources[i]))
+            }
+            i += 1
+        }
+        self.check_with_imports(rel_paths, all_imports)
     }
 }

@@ -73,6 +73,7 @@ jobs:
           taut check tests/style_s057_s059_test.taut
           taut check tests/style_s060_s062_test.taut
           taut check tests/style_s064_d85_tactics_test.taut
+          taut check tests/tier3_swar_parallel_kbc_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
@@ -204,8 +205,9 @@ jobs:
           taut check tests/style_s057_s059_test.taut
           taut check tests/style_s060_s062_test.taut
           taut check tests/style_s064_d85_tactics_test.taut
+          taut check tests/tier3_swar_parallel_kbc_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (344 Direct + 458 Metatheory = 802 Thms, 0 sorry), Pins (154/154) & A-12 Proof-Coverage Ratchet
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (345 Direct + 504 Metatheory = 849 Thms, 0 sorry), Pins (154/154) & A-12 Proof-Coverage Ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -311,6 +313,7 @@ jobs:
           taut check tests/style_s057_s059_test.taut
           taut check tests/style_s060_s062_test.taut
           taut check tests/style_s064_d85_tactics_test.taut
+          taut check tests/tier3_swar_parallel_kbc_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
           taut test tests/ --backend kova
@@ -364,6 +367,7 @@ jobs:
           taut check tests/style_s057_s059_test.taut; Check-Exit "check style_s057_s059_test"
           taut check tests/style_s060_s062_test.taut; Check-Exit "check style_s060_s062_test"
           taut check tests/style_s064_d85_tactics_test.taut; Check-Exit "check style_s064_d85_tactics_test"
+          taut check tests/tier3_swar_parallel_kbc_test.taut; Check-Exit "check tier3_swar_parallel_kbc_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"

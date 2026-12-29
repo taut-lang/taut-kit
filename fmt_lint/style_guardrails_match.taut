@@ -822,41 +822,36 @@ pure fn sl_classify_match_as_closed_enum(
 pure fn sl_check_s049_package(
     file_ids List[diag.FileId],
     file_paths List[Text],
-    sources List[Text],
+    caches List[FileLexCache],
     n Int,
     strict Bool,
     inout findings List[LintFinding],
 ) {
     var enum_names = collections.Set[Text].new()
     var variant_names = collections.Set[Text].new()
-    var all_lex List[LexOutput] = []
     var nn = n
-    if len(file_ids) < nn { nn = len(file_ids) }
-    if len(sources) < nn { nn = len(sources) }
+    if file_ids.len() < nn { nn = file_ids.len() }
+    if caches.len() < nn { nn = caches.len() }
 
     var fi = 0
-    while fi < nn && fi < len(file_ids) && fi < len(sources) && fi < 1000000 invariant fi >= 0 {
-        let lexed = sl_lex(sources[fi])
-        sl_collect_package_enums(lexed.tokens, enum_names, variant_names)
-        all_lex.push(lexed)
+    while fi < nn && fi < file_ids.len() && fi < caches.len() && fi < 1000000 invariant fi >= 0 {
+        sl_collect_package_enums(caches[fi].lexed.tokens, enum_names, variant_names)
         fi += 1
     }
 
     var idx = 0
-    while idx < nn && idx < len(file_ids) && idx < len(sources) && idx < len(all_lex)
-        && idx < 1000000 invariant idx >= 0 {
-        let fpath = if idx < len(file_paths) { file_paths[idx] } else { "" }
+    while idx < nn && idx < file_ids.len() && idx < caches.len() && idx < 1000000 invariant idx >= 0 {
+        let fpath = if idx < file_paths.len() { file_paths[idx] } else { "" }
         if sl_is_test_file_path(fpath) {
             idx += 1
             continue
         }
         let fid = file_ids[idx].raw()
-        let src = sources[idx]
-        let lexed = all_lex[idx]
-        let toks = lexed.tokens
-        let c_allows = lexed.comment_allow
-        let r_allows = sl_collect_attr_allows(toks, src.len())
-        let test_spans = sl_collect_test_fn_spans(toks)
+        let cache = caches[idx]
+        let toks = cache.lexed.tokens
+        let c_allows = cache.lexed.comment_allow
+        let r_allows = cache.range_allows
+        let test_spans = cache.test_spans
         let is_compiler = sl_is_compiler_domain_path(fpath)
         let is_soundness = sl_is_soundness_compiler_path(fpath)
         let sev = if strict || is_soundness { diag.Severity.Error } else { diag.Severity.Warning }

@@ -12,78 +12,114 @@ pure fn is_lean_ident_byte(b Int) Bool {
         || b == 39
 }
 
-/// Strips Lean 4 `--` line comments, nested `/- ... -/` block comments, and string literals.
+pure fn push_spaces_bulk(out text.TextBuilder, count Int) {
+    var rem = if count > 0 { count } else { 0 }
+    while rem >= 16 && rem <= 1000000000 invariant rem >= 0 {
+        out.push("                ")
+        rem -= 16
+    }
+    while rem > 0 && rem <= 16 invariant rem >= 0 {
+        out.push_byte(32)
+        rem -= 1
+    }
+}
+
+/// Strips Lean 4 `--` line comments, nested `/- ... -/` block comments, and string literals
+/// using borrow-free SWAR64 8-byte scanning and zero-copy `TextBuilder.push_slice` bulk spans.
 pub pure fn strip_lean_comments(src Text) Text
     ensures result.len() >= 0
 {
-    let n = src.len()
+    let raw = Bytes.from_text(src)
+    let n = if raw.len() < src.len() { raw.len() } else { src.len() }
     let out = text.TextBuilder.new()
     var i = 0
     var block_depth = 0
     var in_line = false
     var in_str = false
 
-    while i < n
+    while i < n && i < 1000000000
         invariant i >= 0 && block_depth >= 0
     {
-        let b = src.byte_at(i)
-        let nb = if i + 1 < n { src.byte_at(i + 1) } else { 0 }
-
         if in_line {
-            if b == 10 {
+            let nl = vk_swar_scan_to_newline(raw, i, n)
+            if nl < n {
                 in_line = false
-                out.push("\n")
+                out.push_byte(10)
+                if nl < 1000000000 { i = nl + 1 } else { break }
+            } else {
+                break
             }
-            if i < 1000000000 { i += 1 } else { break }
             continue
         }
         if block_depth > 0 {
+            let stop = vk_swar_scan_lean_block_comment(raw, i, n)
+            i = stop
+            if i >= n { break }
+            let b = raw.get(i).as(Int)
+            let nb = if i + 1 < n { raw.get(i + 1).as(Int) } else { 0 }
             if b == 47 && nb == 45 {
                 if block_depth < 1000000 { block_depth += 1 }
-                if i < 1000000000 { i += 2 } else { break }
+                if i < 1000000000 - 1 { i += 2 } else { break }
                 continue
             }
             if b == 45 && nb == 47 {
                 block_depth -= 1
-                out.push(" ")
-                if i < 1000000000 { i += 2 } else { break }
+                out.push_byte(32)
+                if i < 1000000000 - 1 { i += 2 } else { break }
                 continue
             }
-            if b == 10 { out.push("\n") }
-            if i < 1000000000 { i += 1 } else { break }
+            if b == 10 { out.push_byte(10) }
+            i += 1
             continue
         }
         if in_str {
+            let stop = vk_swar_scan_string_quote_or_esc(raw, i, n)
+            if stop > i {
+                push_spaces_bulk(out, stop - i)
+                i = stop
+            }
+            if i >= n { break }
+            let b = raw.get(i).as(Int)
             if b == 92 && i + 1 < n {
                 out.push("  ")
-                if i < 1000000000 { i += 2 } else { break }
+                if i < 1000000000 - 1 { i += 2 } else { break }
                 continue
             }
             if b == 34 { in_str = false }
-            out.push(" ")
-            if i < 1000000000 { i += 1 } else { break }
+            out.push_byte(32)
+            i += 1
             continue
         }
+
+        let run_start = i
+        let stop = vk_swar_scan_lean_code(raw, i, n)
+        if stop > run_start && stop <= n {
+            out.push_slice(src, run_start, stop)
+            i = stop
+        }
+        if i >= n { break }
+        let b = raw.get(i).as(Int)
+        let nb = if i + 1 < n { raw.get(i + 1).as(Int) } else { 0 }
         if b == 47 && nb == 45 {
             block_depth = 1
-            out.push(" ")
-            if i < 1000000000 { i += 2 } else { break }
+            out.push_byte(32)
+            if i < 1000000000 - 1 { i += 2 } else { break }
             continue
         }
         if b == 45 && nb == 45 {
             in_line = true
-            out.push(" ")
-            if i < 1000000000 { i += 2 } else { break }
+            out.push_byte(32)
+            if i < 1000000000 - 1 { i += 2 } else { break }
             continue
         }
         if b == 34 {
             in_str = true
-            out.push(" ")
-            if i < 1000000000 { i += 1 } else { break }
+            out.push_byte(32)
+            i += 1
             continue
         }
-        out.push(src[i..i + 1])
-        if i < 1000000000 { i += 1 } else { break }
+        out.push_byte(b)
+        i += 1
     }
     out.finish()
 }
@@ -95,34 +131,50 @@ pub pure fn is_forbidden_lean_ident(tok Text) Bool {
     )
 }
 
-/// Scans comment-stripped Lean 4 source for forbidden tokens, preserving dot-qualified Lean
-/// identifiers (`Lean.trustCompiler`, `Lean.ofReduceBool`, `_root_.Lean.trustCompiler`, etc.).
+pure fn is_forbidden_simple_candidate(b0 Int, tok_len Int) Bool {
+    if tok_len < 5 || tok_len > 14 {
+        return false
+    }
+    b0.match(115 | 97 | 117 | 110 | 105 | 116 | 111)
+}
+
+/// Scans comment-stripped Lean 4 source for forbidden tokens using SWAR64 non-ident/ident scanning,
+/// length+first-byte prefiltering, and zero-allocation dot-segment checking, preserving dot-qualified
+/// Lean identifiers (`Lean.trustCompiler`, `Lean.ofReduceBool`, `_root_.Lean.trustCompiler`, etc.).
 pub pure fn find_forbidden_lean_token(clean_src Text) Option[Text]
     ensures match result {
     Some(tok) => tok.len() >= 0
     None => true
 }
 {
-    let n = clean_src.len()
+    let raw = Bytes.from_text(clean_src)
+    let n = if raw.len() < clean_src.len() { raw.len() } else { clean_src.len() }
     var i = 0
-    while i < n
+    while i < n && i < 1000000000
         invariant i >= 0
     {
-        if is_lean_ident_byte(clean_src.byte_at(i)) {
-            let start = i
-            while i < n
-                invariant i >= 0
-            {
-                let b = clean_src.byte_at(i)
-                if is_lean_ident_byte(b) {
-                    if i < 1000000000 { i += 1 } else { break }
-                } else if b == 46 && i + 1 < n && is_lean_ident_byte(clean_src.byte_at(i + 1)) {
-                    if i < 1000000000 { i += 1 } else { break }
-                } else {
-                    break
+        i = vk_swar_scan_lean_non_ident(raw, i, n)
+        if i >= n { break }
+        let start = i
+        var has_dot = false
+        i = vk_swar_scan_lean_ident_end(raw, i, n)
+        while i + 1 < n && i < 1000000000 && raw.get(i).as(Int) == 46
+            && is_lean_ident_byte(raw.get(i + 1).as(Int))
+            invariant i >= 0
+        {
+            has_dot = true
+            i = vk_swar_scan_lean_ident_end(raw, i + 1, n)
+        }
+        if start >= 0 && i >= start && i <= n {
+            if !has_dot {
+                let tlen = i - start
+                if is_forbidden_simple_candidate(raw.get(start).as(Int), tlen) {
+                    let qtok = clean_src[start..i]
+                    if is_forbidden_lean_ident(qtok) {
+                        return Some(qtok)
+                    }
                 }
-            }
-            if start >= 0 && i >= start && i <= n {
+            } else {
                 let qtok = clean_src[start..i]
                 if is_forbidden_lean_ident(qtok) {
                     return Some(qtok)
@@ -133,14 +185,23 @@ pub pure fn find_forbidden_lean_token(clean_src Text) Option[Text]
                 if qtok.ends_with(".Lean.ofReduceBool") {
                     return Some("Lean.ofReduceBool")
                 }
-                for _, seg in qtok.split(".") {
-                    if is_forbidden_lean_ident(seg) {
-                        return Some(seg)
+                var seg_st = start
+                var k = start
+                while k <= i && k < 1000000000 invariant k >= start && seg_st >= start {
+                    if k == i || raw.get(k).as(Int) == 46 {
+                        let slen = k - seg_st
+                        if slen >= 5 && slen <= 14 && seg_st < n
+                            && is_forbidden_simple_candidate(raw.get(seg_st).as(Int), slen) {
+                            let seg = clean_src[seg_st..k]
+                            if is_forbidden_lean_ident(seg) {
+                                return Some(seg)
+                            }
+                        }
+                        seg_st = k + 1
                     }
+                    k += 1
                 }
             }
-        } else {
-            if i < 1000000000 { i += 1 } else { break }
         }
     }
     None
@@ -241,47 +302,73 @@ pure fn strip_lean_decl_prefixes(line Text) Text {
     cur
 }
 
+pure fn is_lean_decl_or_scope_lead_byte(b Int) Bool {
+    // Only lines starting with `namespace`, `noncomputable`, `section`, `scoped`, `end`,
+    // `theorem`, `lemma`, `local`, `@[...]`, `private`, `protected`, or `partial` can affect scopes/decls.
+    b.match(110 | 115 | 101 | 116 | 108 | 64 | 112)
+}
+
 /// Extracts fully-qualified `theorem`/`lemma` declarations from comment-stripped Lean 4 source,
-/// handling inline `@[...]` attributes, visibility/modifiers, and `namespace`/`section`/`end` scopes
-/// so identities match `#print axioms` verbatim without suffix heuristics.
+/// using SWAR64 newline scanning and zero-allocation line-prefix prefiltering (zero `split("\n")`).
 pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text]
     ensures len(result) >= 0
 {
     var out List[Text] = []
     var scopes List[(Bool, Text)] = []
-    let lines = clean_src.split("\n")
-    for _, raw in lines {
-        let ln = strip_trailing_cr_lean(raw).trim()
-        if ln.starts_with("namespace ") {
-            let ns = read_leading_lean_ident(ln[10..].trim())
-            if !ns.is_empty() {
-                scopes.push((true, ns))
+    let raw = Bytes.from_text(clean_src)
+    let n = if raw.len() < clean_src.len() { raw.len() } else { clean_src.len() }
+    var pos = 0
+    while pos < n && pos < 1000000000
+        invariant pos >= 0
+    {
+        let nl_raw = vk_swar_scan_to_newline(raw, pos, n)
+        let nl = if nl_raw < pos { pos } else if nl_raw > n { n } else { nl_raw }
+        var ls = pos
+        while ls < nl && ls < 1000000000 && raw.get(ls).as(Int).match(32 | 9 | 13)
+            invariant ls >= pos && ls <= nl
+        {
+            ls += 1
+        }
+        var le = nl
+        while le > ls && raw.get(le - 1).as(Int).match(32 | 9 | 13)
+            invariant le >= ls && le <= nl
+        {
+            le -= 1
+        }
+        if ls < le && is_lean_decl_or_scope_lead_byte(raw.get(ls).as(Int)) {
+            let ln = clean_src[ls..le]
+            if ln.starts_with("namespace ") {
+                let ns = read_leading_lean_ident(ln[10..].trim())
+                if !ns.is_empty() {
+                    scopes.push((true, ns))
+                }
+            } else if ln == "section" || ln.starts_with("section ") {
+                let sec = if ln.len() > 8 { read_leading_lean_ident(ln[8..].trim()) } else { "" }
+                scopes.push((false, sec))
+            } else if ln == "end" || ln.starts_with("end ") {
+                if scopes.len() > 0 {
+                    discard scopes.pop()
+                }
+            } else {
+                let body = strip_lean_decl_prefixes(ln)
+                var rest = ""
+                if body.starts_with("theorem ") {
+                    rest = body[8..].trim()
+                } else if body.starts_with("lemma ") {
+                    rest = body[6..].trim()
+                }
+                if !rest.is_empty() {
+                    let nm = read_leading_lean_ident(rest)
+                    if !nm.is_empty() {
+                        out.push(qualify_with_namespaces(scopes, nm))
+                    }
+                }
             }
-            continue
         }
-        if ln == "section" || ln.starts_with("section ") {
-            let sec = if ln.len() > 8 { read_leading_lean_ident(ln[8..].trim()) } else { "" }
-            scopes.push((false, sec))
-            continue
-        }
-        if ln == "end" || ln.starts_with("end ") {
-            if len(scopes) > 0 {
-                discard scopes.pop()
-            }
-            continue
-        }
-        let body = strip_lean_decl_prefixes(ln)
-        var rest = ""
-        if body.starts_with("theorem ") {
-            rest = body[8..].trim()
-        } else if body.starts_with("lemma ") {
-            rest = body[6..].trim()
-        }
-        if !rest.is_empty() {
-            let nm = read_leading_lean_ident(rest)
-            if !nm.is_empty() {
-                out.push(qualify_with_namespaces(scopes, nm))
-            }
+        if nl < n && nl < 1000000000 {
+            pos = nl + 1
+        } else {
+            break
         }
     }
     out

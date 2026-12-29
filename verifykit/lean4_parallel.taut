@@ -1,0 +1,518 @@
+// verifykit/lean4_parallel.taut — Deterministic Multi-Core Lean 4 Static Scanner & Audit Workers.
+//
+// Parallelizes both pure multi-file Lean 4 static scans (`strip_lean_comments` + forbidden-token
+// check + theorem extraction) and `Lean4AuditConfig` target verification via `std.sync.TaskScope`
+// with dynamic `AtomicInt` work-stealing, strictly enforcing:
+//   - Subprocess parallelism ONLY when `needs_chdir == false` (zero `os_chdir` race!),
+//   - Exact `0..N` deterministic result ordering (`jobs=1 == jobs=4 == jobs=8`),
+//   - Earliest-index fail-closed error latching.
+
+import std.collections
+import std.os.fs
+import std.sync
+
+/// Result of statically scanning a single `.lean` file (comment strip, forbidden-token check, declarations).
+pub record LeanFileScanResult {
+    pub path         Text
+    pub clean_bytes  Int
+    pub theorems     List[Text]
+    pub forbidden    Option[Text]
+}
+
+record LeanFileScanOutcome {
+    idx     Int
+    ok      Bool
+    err_msg Text
+    res     LeanFileScanResult
+}
+
+record ProdTargetOutcome {
+    idx       Int
+    ok        Bool
+    err_msg   Text
+    obs_delta Int
+}
+
+record MetatheoryFileOutcome {
+    idx      Int
+    ok       Bool
+    err_msg  Text
+    theorems List[Text]
+    axioms   List[Text]
+}
+
+record ProdTargetExecCtx {
+    abs_root           Text
+    resolved_export    Text
+    taut_bin           Text
+    targets            List[Text]
+    min_obs            List[Int]
+    expected_obs       List[List[Text]]
+}
+
+record MetatheoryExecCtx {
+    abs_root           Text
+    lean_bin           Text
+    require_all_decls  Bool
+    files              List[Text]
+}
+
+pure fn vk_set_slot[T](inout xs List[T], idx Int, val T) {
+    if idx >= 0 && idx < xs.len() {
+        xs[idx] = val
+    }
+}
+
+fn scan_one_lean_file(idx Int, path Text) LeanFileScanOutcome
+    ensures result.idx == idx
+{
+    let raw = match fs.read(path) {
+        Ok(s) => s
+        Err(e) => {
+            return LeanFileScanOutcome {
+                idx,
+                ok = false,
+                err_msg = f"FAIL: cannot read `{path}`: {e.message()}",
+                res = LeanFileScanResult { path, clean_bytes = 0, theorems = [], forbidden = None },
+            }
+        }
+    }
+    let clean = strip_lean_comments(raw)
+    let forb = find_forbidden_lean_token(clean)
+    let thms = extract_declared_lean_theorems(clean)
+    LeanFileScanOutcome {
+        idx,
+        ok = true,
+        err_msg = "",
+        res = LeanFileScanResult { path, clean_bytes = clean.len(), theorems = thms, forbidden = forb },
+    }
+}
+
+fn scan_one_lean_file_at(idx Int, paths List[Text]) LeanFileScanOutcome
+    ensures result.idx == idx
+{
+    if idx < 0 || idx >= paths.len() {
+        return LeanFileScanOutcome {
+            idx,
+            ok = false,
+            err_msg = "FAIL: invalid lean file index",
+            res = LeanFileScanResult { path = "", clean_bytes = 0, theorems = [], forbidden = None },
+        }
+    }
+    scan_one_lean_file(idx, paths[idx])
+}
+
+/// Scans `paths` in parallel across bounded `jobs` workers (`<= 0` = auto, `1` = sequential),
+/// returning results in the EXACT input `paths` order (`1T == NT` deterministic).
+pub fn scan_lean_files_parallel(paths List[Text], jobs Int) Result[List[LeanFileScanResult], Text]
+    ensures match result {
+    Ok(xs) => xs.len() >= 0
+    Err(_) => true
+}
+{
+    let n = paths.len()
+    var slots List[LeanFileScanOutcome] = []
+    var i = 0
+    while i < n && i < 1000000 invariant i >= 0 && slots.len() == i {
+        slots.push(
+            LeanFileScanOutcome {
+                idx = i,
+                ok = false,
+                err_msg = "",
+                res = LeanFileScanResult { path = "", clean_bytes = 0, theorems = [], forbidden = None },
+            }
+        )
+        i += 1
+    }
+
+    let workers = vk_resolve_worker_count(jobs, sync.hw_concurrency(), n)
+    if workers <= 1 {
+        var k = 0
+        while k < n && k < paths.len() && k < slots.len() && k < 1000000 invariant k >= 0 {
+            let o = scan_one_lean_file(k, paths[k])
+            if !o.ok {
+                return Err(o.err_msg)
+            }
+            slots[k] = o
+            k += 1
+        }
+    } else {
+        let frozen_paths = sync.Frozen.new(paths)
+        let next_i = AtomicInt.new(0)
+        let done_ch = chan_bounded[List[LeanFileScanOutcome]](workers)
+        var scope = sync.TaskScope.new()
+        var wi = 0
+        while wi < workers && wi < 16 invariant wi >= 0 {
+            scope.spawn(|| {
+                    let ps = frozen_paths.get()
+                    var local_out List[LeanFileScanOutcome] = []
+                    var step = 0
+                    while step <= ps.len() && step < 1000000 invariant step >= 0 {
+                        let k = next_i.fetch_add(1, sync.ORDER_ACQ_REL)
+                        if k >= 0 && k < ps.len() {
+                            local_out.push(scan_one_lean_file_at(k, ps))
+                        } else {
+                            break
+                        }
+                        step += 1
+                    }
+                    discard done_ch.send(local_out)
+                    0
+            })
+            wi += 1
+        }
+        discard scope.join_all()
+        done_ch.close()
+        var r = 0
+        while r < workers && r < 16 invariant r >= 0 {
+            match done_ch.recv() {
+                Some(batch) => {
+                    for _, item in batch {
+                        vk_set_slot(slots, item.idx, item)
+                    }
+                }
+                None => { break }
+            }
+            r += 1
+        }
+        var chk = 0
+        while chk < slots.len() && chk < 1000000 invariant chk >= 0 {
+            if !slots[chk].ok {
+                return Err(slots[chk].err_msg)
+            }
+            chk += 1
+        }
+    }
+
+    var out List[LeanFileScanResult] = []
+    var j = 0
+    while j < slots.len() && j < 1000000 invariant j >= 0 && out.len() == j {
+        out.push(slots[j].res)
+        j += 1
+    }
+    if out.len() != paths.len() {
+        return Err("FAIL: parallel Lean 4 scan output count mismatch")
+    }
+    Ok(out)
+}
+
+fn audit_one_prod_target(
+    pi Int,
+    ctx ProdTargetExecCtx,
+) ProdTargetOutcome
+    ensures result.idx == pi && result.obs_delta >= 0
+{
+    if pi < 0 || pi >= ctx.targets.len() {
+        return ProdTargetOutcome { idx = pi, ok = false, err_msg = "FAIL: invalid prod target index", obs_delta = 0 }
+    }
+    let tgt = ctx.targets[pi]
+    let resolved_tgt = resolve_under_root(ctx.abs_root, tgt)
+    let min_target_obs = if pi < ctx.min_obs.len() { ctx.min_obs[pi] } else { 0 }
+    let expected_obs_inv = if pi < ctx.expected_obs.len() { ctx.expected_obs[pi] } else { [] }
+    let sub_dir = f"{ctx.resolved_export}/mod_{pi}"
+    if !fs.mkdir_all(sub_dir) {
+        return ProdTargetOutcome {
+            idx = pi,
+            ok = false,
+            err_msg = f"FAIL: cannot create export directory `{sub_dir}`",
+            obs_delta = 0,
+        }
+    }
+    let check_args List[Text] = ["check", resolved_tgt, "--export-lean4", sub_dir]
+    let r_exp = match spawn_capture_in_dir(ctx.abs_root, ctx.taut_bin, check_args) {
+        Ok(o) => o
+        Err(e) => { return ProdTargetOutcome { idx = pi, ok = false, err_msg = e, obs_delta = 0 } }
+    }
+    if r_exp.exit_code != 0 {
+        return ProdTargetOutcome {
+            idx = pi,
+            ok = false,
+            err_msg = f"FAIL: `taut check {resolved_tgt} --export-lean4` failed:\n{r_exp.stderr}",
+            obs_delta = 0,
+        }
+    }
+    let obs_names = match parse_exported_manifest(sub_dir) {
+        Ok(xs) => xs
+        Err(e) => { return ProdTargetOutcome { idx = pi, ok = false, err_msg = e, obs_delta = 0 } }
+    }
+    let obs_delta = obs_names.len()
+    if min_target_obs > 0 && obs_delta < min_target_obs {
+        return ProdTargetOutcome {
+            idx = pi,
+            ok = false,
+            err_msg = f"FAIL: target `{tgt}` exported {obs_delta} Lean 4 obligation(s), expected >= {min_target_obs}",
+            obs_delta = 0,
+        }
+    }
+    if expected_obs_inv.len() > 0 {
+        match verify_exact_theorem_set(obs_names, expected_obs_inv, f"exported Lean 4 manifest for `{tgt}`") {
+            Ok(_) => {}
+            Err(e) => { return ProdTargetOutcome { idx = pi, ok = false, err_msg = e, obs_delta = 0 } }
+        }
+    }
+    let report_path = f"{sub_dir}/verify_report.json"
+    discard fs.remove_file(report_path)
+    let r_ver = match spawn_capture_in_dir(
+        ctx.abs_root,
+        ctx.taut_bin,
+        ["verify-proofs", sub_dir, "--solver", "lean4", "--report-json", report_path],
+    ) {
+        Ok(o) => o
+        Err(e) => { return ProdTargetOutcome { idx = pi, ok = false, err_msg = e, obs_delta = 0 } }
+    }
+    if r_ver.exit_code != 0 {
+        return ProdTargetOutcome {
+            idx = pi,
+            ok = false,
+            err_msg = f"FAIL: `taut verify-proofs {sub_dir} --solver lean4` rejected `{resolved_tgt}`:\n{r_ver.stdout}\n{r_ver.stderr}",
+            obs_delta = 0,
+        }
+    }
+    let rep_raw = match fs.read(report_path) {
+        Ok(s) => s
+        Err(e) => {
+            return ProdTargetOutcome {
+                idx = pi,
+                ok = false,
+                err_msg = f"FAIL: `taut verify-proofs` did not emit required JSON report `{report_path}`: {e.message()}",
+                obs_delta = 0,
+            }
+        }
+    }
+    match VerifyProofsCertReport.parse_json(rep_raw, obs_delta, report_path) {
+        Ok(_) => {}
+        Err(e) => { return ProdTargetOutcome { idx = pi, ok = false, err_msg = e, obs_delta = 0 } }
+    }
+    ProdTargetOutcome { idx = pi, ok = true, err_msg = "", obs_delta }
+}
+
+fn audit_one_metatheory_file(
+    mi Int,
+    ctx MetatheoryExecCtx,
+) MetatheoryFileOutcome
+    ensures result.idx == mi
+{
+    if mi < 0 || mi >= ctx.files.len() {
+        return MetatheoryFileOutcome {
+            idx = mi,
+            ok = false,
+            err_msg = "FAIL: invalid metatheory index",
+            theorems = [],
+            axioms = [],
+        }
+    }
+    let mf = ctx.files[mi]
+    let resolved_mf = resolve_under_root(ctx.abs_root, mf)
+    let raw = match fs.read(resolved_mf) {
+        Ok(s) => s
+        Err(e) => {
+            return MetatheoryFileOutcome {
+                idx = mi,
+                ok = false,
+                err_msg = f"FAIL: cannot read `{resolved_mf}`: {e.message()}",
+                theorems = [],
+                axioms = [],
+            }
+        }
+    }
+    let clean = strip_lean_comments(raw)
+    match find_forbidden_lean_token(clean) {
+        Some(tok) => {
+            return MetatheoryFileOutcome {
+                idx = mi,
+                ok = false,
+                err_msg = f"FAIL: forbidden Lean 4 token `{tok}` found in `{resolved_mf}`",
+                theorems = [],
+                axioms = [],
+            }
+        }
+        None => {}
+    }
+    let r_lean = match spawn_capture_in_dir(ctx.abs_root, ctx.lean_bin, [resolved_mf]) {
+        Ok(o) => o
+        Err(e) => {
+            return MetatheoryFileOutcome { idx = mi, ok = false, err_msg = e, theorems = [], axioms = [] }
+        }
+    }
+    if r_lean.exit_code != 0 {
+        return MetatheoryFileOutcome {
+            idx = mi,
+            ok = false,
+            err_msg = f"FAIL: `lean {resolved_mf}` rejected proof:\n{r_lean.stdout}\n{r_lean.stderr}",
+            theorems = [],
+            axioms = [],
+        }
+    }
+    let audit = match LeanAxiomAudit.parse(r_lean.stdout) {
+        Ok(a) => a
+        Err(e) => {
+            return MetatheoryFileOutcome { idx = mi, ok = false, err_msg = e, theorems = [], axioms = [] }
+        }
+    }
+    if ctx.require_all_decls {
+        let declared = extract_declared_lean_theorems(clean)
+        match verify_exact_theorem_set(
+            audit.theorems,
+            declared,
+            f"declared vs `#print axioms` theorems in `{resolved_mf}`",
+        ) {
+            Ok(_) => {}
+            Err(e) => {
+                return MetatheoryFileOutcome { idx = mi, ok = false, err_msg = e, theorems = [], axioms = [] }
+            }
+        }
+    }
+    MetatheoryFileOutcome { idx = mi, ok = true, err_msg = "", theorems = audit.theorems, axioms = audit.axioms }
+}
+
+fn run_prod_targets_parallel(
+    ctx ProdTargetExecCtx,
+    allow_parallel Bool,
+    jobs Int,
+) Result[List[ProdTargetOutcome], Text]
+    ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
+{
+    let n = ctx.targets.len()
+    var slots List[ProdTargetOutcome] = []
+    var i = 0
+    while i < n && i < 1000000 invariant i >= 0 && slots.len() == i {
+        slots.push(ProdTargetOutcome { idx = i, ok = false, err_msg = "", obs_delta = 0 })
+        i += 1
+    }
+    let eff_jobs = if allow_parallel { jobs } else { 1 }
+    let workers = vk_resolve_worker_count(eff_jobs, sync.hw_concurrency(), n)
+    if workers <= 1 {
+        var k = 0
+        while k < n && k < slots.len() && k < 1000000 invariant k >= 0 {
+            let o = audit_one_prod_target(k, ctx)
+            if !o.ok {
+                return Err(o.err_msg)
+            }
+            slots[k] = o
+            k += 1
+        }
+        return Ok(slots)
+    }
+    let frozen_ctx = sync.Frozen.new(ctx)
+    let next_i = AtomicInt.new(0)
+    let done_ch = chan_bounded[List[ProdTargetOutcome]](workers)
+    var scope = sync.TaskScope.new()
+    var wi = 0
+    while wi < workers && wi < 16 invariant wi >= 0 {
+        scope.spawn(|| {
+                let c = frozen_ctx.get()
+                var local_out List[ProdTargetOutcome] = []
+                var step = 0
+                while step <= c.targets.len() && step < 1000000 invariant step >= 0 {
+                    let k = next_i.fetch_add(1, sync.ORDER_ACQ_REL)
+                    if k >= 0 && k < c.targets.len() {
+                        local_out.push(audit_one_prod_target(k, c))
+                    } else {
+                        break
+                    }
+                    step += 1
+                }
+                discard done_ch.send(local_out)
+                0
+        })
+        wi += 1
+    }
+    discard scope.join_all()
+    done_ch.close()
+    var r = 0
+    while r < workers && r < 16 invariant r >= 0 {
+        match done_ch.recv() {
+            Some(batch) => {
+                for _, item in batch {
+                    vk_set_slot(slots, item.idx, item)
+                }
+            }
+            None => { break }
+        }
+        r += 1
+    }
+    var chk = 0
+    while chk < slots.len() && chk < 1000000 invariant chk >= 0 {
+        if !slots[chk].ok {
+            return Err(slots[chk].err_msg)
+        }
+        chk += 1
+    }
+    Ok(slots)
+}
+
+fn run_metatheory_files_parallel(
+    ctx MetatheoryExecCtx,
+    allow_parallel Bool,
+    jobs Int,
+) Result[List[MetatheoryFileOutcome], Text]
+    ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
+{
+    let n = ctx.files.len()
+    var slots List[MetatheoryFileOutcome] = []
+    var i = 0
+    while i < n && i < 1000000 invariant i >= 0 && slots.len() == i {
+        slots.push(MetatheoryFileOutcome { idx = i, ok = false, err_msg = "", theorems = [], axioms = [] })
+        i += 1
+    }
+    let eff_jobs = if allow_parallel { jobs } else { 1 }
+    let workers = vk_resolve_worker_count(eff_jobs, sync.hw_concurrency(), n)
+    if workers <= 1 {
+        var k = 0
+        while k < n && k < slots.len() && k < 1000000 invariant k >= 0 {
+            let o = audit_one_metatheory_file(k, ctx)
+            if !o.ok {
+                return Err(o.err_msg)
+            }
+            slots[k] = o
+            k += 1
+        }
+        return Ok(slots)
+    }
+    let frozen_ctx = sync.Frozen.new(ctx)
+    let next_i = AtomicInt.new(0)
+    let done_ch = chan_bounded[List[MetatheoryFileOutcome]](workers)
+    var scope = sync.TaskScope.new()
+    var wi = 0
+    while wi < workers && wi < 16 invariant wi >= 0 {
+        scope.spawn(|| {
+                let c = frozen_ctx.get()
+                var local_out List[MetatheoryFileOutcome] = []
+                var step = 0
+                while step <= c.files.len() && step < 1000000 invariant step >= 0 {
+                    let k = next_i.fetch_add(1, sync.ORDER_ACQ_REL)
+                    if k >= 0 && k < c.files.len() {
+                        local_out.push(audit_one_metatheory_file(k, c))
+                    } else {
+                        break
+                    }
+                    step += 1
+                }
+                discard done_ch.send(local_out)
+                0
+        })
+        wi += 1
+    }
+    discard scope.join_all()
+    done_ch.close()
+    var r = 0
+    while r < workers && r < 16 invariant r >= 0 {
+        match done_ch.recv() {
+            Some(batch) => {
+                for _, item in batch {
+                    vk_set_slot(slots, item.idx, item)
+                }
+            }
+            None => { break }
+        }
+        r += 1
+    }
+    var chk = 0
+    while chk < slots.len() && chk < 1000000 invariant chk >= 0 {
+        if !slots[chk].ok {
+            return Err(slots[chk].err_msg)
+        }
+        chk += 1
+    }
+    Ok(slots)
+}

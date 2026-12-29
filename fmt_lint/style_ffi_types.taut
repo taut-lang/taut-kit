@@ -840,7 +840,7 @@ pure fn sl_collect_impl_target_names(toks List[StyleToken], inout impl_types col
 
 pure fn sl_check_s046_package(
     file_ids List[diag.FileId],
-    sources List[Text],
+    caches List[FileLexCache],
     n Int,
     strict Bool,
     inout findings List[LintFinding],
@@ -850,22 +850,14 @@ pure fn sl_check_s046_package(
     var exempt_fns = collections.Set[Text].new()
     var records List[PreOopRecordDecl] = []
     var free_fns List[PreOopFreeFn] = []
-    var all_lex List[LexOutput] = []
-    var all_range_allows List[List[RangeAllow]] = []
     var nn = n
-    if len(file_ids) < nn { nn = len(file_ids) }
-    if len(sources) < nn { nn = len(sources) }
+    if file_ids.len() < nn { nn = file_ids.len() }
+    if caches.len() < nn { nn = caches.len() }
     var fi = 0
-    while fi < nn && fi < len(file_ids) && fi < len(sources) && fi < 1000000 invariant fi >= 0 {
-        let src = sources[fi]
-        let lexed = sl_lex(src)
-        let toks = lexed.tokens
-        let r_allows = sl_collect_attr_allows(toks, src.len())
-        all_lex.push(lexed)
-        all_range_allows.push(r_allows)
+    while fi < nn && fi < file_ids.len() && fi < caches.len() && fi < 1000000 invariant fi >= 0 {
+        let toks = caches[fi].lexed.tokens
         sl_collect_impl_target_names(toks, impl_types)
-        let oop_toks = oop_tokenize_with_spans(src)
-        oop_collect_model_check_callbacks(oop_toks, exempt_fns)
+        sl_s020_collect_model_check_callbacks(toks, exempt_fns)
         let nt = len(toks)
         var depth = 0
         var i = 0
@@ -944,9 +936,9 @@ pure fn sl_check_s046_package(
             }
         }
         let rfidx Int = rec.file_idx
-        if len(matched_names) >= 2 && rfidx >= 0 && rfidx < len(all_lex) && rfidx < len(all_range_allows) {
-            let c_allows = all_lex[rfidx].comment_allow
-            let r_allows = all_range_allows[rfidx]
+        if matched_names.len() >= 2 && rfidx >= 0 && rfidx < caches.len() {
+            let c_allows = caches[rfidx].lexed.comment_allow
+            let r_allows = caches[rfidx].range_allows
             let rfid Int = rec.fid
             let rst Int = rec.start
             let red Int = rec.end

@@ -1,0 +1,394 @@
+// verifykit/pin_batch.taut — File-Grouped Single-Pass Token Hashing & Deterministic Multi-Core Pin Execution.
+//
+// Groups `PinTarget`s by unique `file_path` so each source file is read and SWAR64-tokenized
+// at most ONCE, executes file batches across bounded `std.sync.TaskScope` workers with dynamic
+// `AtomicInt` work-stealing, and scatters digests back into exact original target order
+// (`jobs=1 == jobs=4 == jobs=8` bit-for-bit identical output & earliest-index fail-closed error latch).
+
+import std.collections
+import std.crypto
+import std.os.fs
+import std.sync
+import std.text
+
+record PinFileGroup {
+    file_path      Text
+    fn_names       List[Text]
+    target_indices List[Int]
+}
+
+record PinFileBatchOutcome {
+    file_idx Int
+    ok       Bool
+    hashes   List[Text]
+    err_msg  Text
+}
+
+pure fn pin_static_punct_1(b Int) Text {
+    match b {
+        40 => "("
+        41 => ")"
+        123 => "{"
+        125 => "}"
+        91 => "["
+        93 => "]"
+        44 => ","
+        46 => "."
+        58 => ":"
+        59 => ";"
+        61 => "="
+        64 => "@"
+        43 => "+"
+        45 => "-"
+        42 => "*"
+        47 => "/"
+        37 => "%"
+        33 => "!"
+        60 => "<"
+        62 => ">"
+        38 => "&"
+        124 => "|"
+        94 => "^"
+        126 => "~"
+        63 => "?"
+        _ => ""
+    }
+}
+
+pure fn vk_tok_at(toks List[Text], idx Int) Text {
+    if idx >= 0 && idx < toks.len() { toks[idx] } else { "" }
+}
+
+pure fn vk_append_pin_group(inout groups List[PinFileGroup], gid Int, fn_name Text, ti Int) {
+    if gid >= 0 && gid < groups.len() {
+        var g = groups[gid]
+        g.fn_names.push(fn_name)
+        g.target_indices.push(ti)
+        groups[gid] = g
+    }
+}
+
+/// Tokenizes `src` ONCE with SWAR64 and computes canonical SHA-256 token digests for ALL
+/// `fn_names` in a single linear pass over the token stream (100% parity with `hash_fn_tokens`).
+pub pure fn hash_file_targets_batch(
+    file_path Text,
+    src Text,
+    fn_names List[Text],
+) Result[List[Text], Text]
+    ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
+{
+    let nq = fn_names.len()
+    if nq == 0 {
+        return Ok([])
+    }
+    var wanted_qual = collections.Set[Text].new()
+    var wanted_unqual = collections.Set[Text].new()
+    var norm_queries List[Text] = []
+    var is_qual_list List[Bool] = []
+    var qi = 0
+    while qi < nq && qi < 1000000 invariant qi >= 0 && norm_queries.len() == qi && is_qual_list.len() == qi {
+        let nq_str = normalize_pin_query(fn_names[qi])
+        let is_q = nq_str.contains(".")
+        norm_queries.push(nq_str)
+        is_qual_list.push(is_q)
+        if is_q {
+            wanted_qual.insert(nq_str)
+        } else {
+            wanted_unqual.insert(nq_str)
+        }
+        qi += 1
+    }
+
+    let toks = tokenize_taut_canonical(src)
+    var qual_cnt = collections.Map[Text, Int].new()
+    var qual_hash = collections.Map[Text, Text].new()
+    var unqual_cnt = collections.Map[Text, Int].new()
+    var unqual_hash = collections.Map[Text, Text].new()
+    var unqual_names = collections.Map[Text, Text].new()
+
+    var brace_depth = 0
+    var in_impl = false
+    var impl_type = ""
+    var pending_impl = false
+    var pending_impl_header List[Text] = []
+    var min_decl_pos = 0
+    var i = 0
+    while i < toks.len() && i < 1000000000 invariant i >= 0 && brace_depth >= 0 {
+        let tk = vk_tok_at(toks, i)
+        if pending_impl {
+            if tk == "{" {
+                impl_type = extract_impl_type_name(pending_impl_header)
+                pending_impl = false
+                pending_impl_header = []
+                in_impl = true
+                brace_depth = 1
+                min_decl_pos = i + 1
+                i += 1
+                continue
+            }
+            pending_impl_header.push(tk)
+            i += 1
+            continue
+        }
+        if brace_depth == 0 && tk == "impl" {
+            pending_impl = true
+            pending_impl_header = []
+            i += 1
+            continue
+        }
+        let at_decl_scope = (brace_depth == 0) || (brace_depth == 1 && in_impl)
+        if at_decl_scope && tk == "fn" && i + 2 < toks.len() && is_pin_ident_tok(toks[i + 1])
+            && (toks[i + 2] == "(" || toks[i + 2] == "[") {
+            let simple_name = toks[i + 1]
+            let qual_name = if in_impl && !impl_type.is_empty() {
+                f"{impl_type}.{simple_name}"
+            } else {
+                simple_name
+            }
+            let want_q = wanted_qual.contains(qual_name)
+            let want_u = wanted_unqual.contains(simple_name)
+            if want_q || want_u {
+                let decl_start = find_fn_decl_start(toks, i, min_decl_pos)
+                let decl_end = find_fn_body_end(toks, i)
+                if decl_end < 0 {
+                    let bad_nm = if want_q { qual_name } else { simple_name }
+                    return Err(f"`{file_path}::{bad_nm}`: unterminated body for `fn {bad_nm}`")
+                }
+                let tb = text.TextBuilder.new()
+                var k = if decl_start >= 0 { decl_start } else { 0 }
+                while k <= decl_end && k < toks.len() && k < 1000000000 invariant k >= 0 {
+                    if k > decl_start { tb.push_byte(32) }
+                    tb.push(vk_tok_at(toks, k))
+                    k += 1
+                }
+                let h = crypto.crypto_sha256_hex(tb.finish())
+                if want_q {
+                    let prev_c = qual_cnt.get(qual_name) ?? 0
+                    if prev_c < 1000000 { qual_cnt.set(qual_name, prev_c + 1) }
+                    qual_hash.set(qual_name, h)
+                }
+                if want_u {
+                    let prev_c = unqual_cnt.get(simple_name) ?? 0
+                    if prev_c < 1000000 { unqual_cnt.set(simple_name, prev_c + 1) }
+                    unqual_hash.set(simple_name, h)
+                    let prev_ns = unqual_names.get(simple_name) ?? ""
+                    let next_ns = if prev_ns.is_empty() { qual_name } else { f"{prev_ns}, {qual_name}" }
+                    unqual_names.set(simple_name, next_ns)
+                }
+                i = decl_end + 1
+                min_decl_pos = i
+                continue
+            }
+        }
+        if tk == "{" {
+            if brace_depth < 1000000 { brace_depth += 1 }
+        } else if tk == "}" {
+            if brace_depth > 0 { brace_depth -= 1 }
+            if brace_depth == 0 {
+                in_impl = false
+                impl_type = ""
+                min_decl_pos = i + 1
+            } else if brace_depth == 1 && in_impl {
+                min_decl_pos = i + 1
+            }
+        }
+        i += 1
+    }
+
+    var out List[Text] = []
+    var j = 0
+    while j < nq && j < norm_queries.len() && j < is_qual_list.len() && j < 1000000
+        invariant j >= 0 && out.len() == j
+    {
+        let raw_fn = fn_names[j]
+        let key = f"{file_path}::{raw_fn}"
+        let nq_str = norm_queries[j]
+        if is_qual_list[j] {
+            let cnt = qual_cnt.get(nq_str) ?? 0
+            if cnt == 0 {
+                return Err(f"`{key}`: function `fn {raw_fn}(...)` not found")
+            }
+            if cnt > 1 {
+                return Err(f"`{key}`: ambiguous function `{raw_fn}` matched {cnt} declarations")
+            }
+            out.push(qual_hash.get(nq_str) ?? "")
+        } else {
+            let cnt = unqual_cnt.get(nq_str) ?? 0
+            if cnt == 0 {
+                return Err(f"`{key}`: function `fn {raw_fn}(...)` not found")
+            }
+            if cnt > 1 {
+                let mnames = unqual_names.get(nq_str) ?? raw_fn
+                return Err(
+                    f"`{key}`: ambiguous function `{raw_fn}` matched {cnt} declarations ({mnames}); qualify with `Type.{raw_fn}`"
+                )
+            }
+            out.push(unqual_hash.get(nq_str) ?? "")
+        }
+        j += 1
+    }
+    if out.len() != fn_names.len() {
+        return Err(f"`{file_path}`: batch pin hash count mismatch")
+    }
+    Ok(out)
+}
+
+fn process_pin_file_group(file_idx Int, grp PinFileGroup) PinFileBatchOutcome
+    ensures result.file_idx == file_idx
+{
+    let src = match fs.read(grp.file_path) {
+        Ok(s) => s
+        Err(e) => {
+            return PinFileBatchOutcome {
+                file_idx,
+                ok = false,
+                hashes = [],
+                err_msg = f"cannot read `{grp.file_path}`: {e.message()}",
+            }
+        }
+    }
+    match hash_file_targets_batch(grp.file_path, src, grp.fn_names) {
+        Ok(hs) => PinFileBatchOutcome { file_idx, ok = true, hashes = hs, err_msg = "" }
+        Err(msg) => PinFileBatchOutcome { file_idx, ok = false, hashes = [], err_msg = msg }
+    }
+}
+
+fn process_pin_file_group_at(file_idx Int, groups List[PinFileGroup]) PinFileBatchOutcome
+    ensures result.file_idx == file_idx
+{
+    if file_idx < 0 || file_idx >= groups.len() {
+        return PinFileBatchOutcome {
+            file_idx,
+            ok = false,
+            hashes = [],
+            err_msg = "invalid pin file group index",
+        }
+    }
+    process_pin_file_group(file_idx, groups[file_idx])
+}
+
+fn compute_pin_targets_jobs(targets List[PinTarget], jobs Int) Result[List[(PinTarget, Text)], Text]
+    ensures match result {
+    Ok(xs) => xs.len() >= 0
+    Err(e) => e.len() >= 0
+}
+{
+    let nt = targets.len()
+    var seen_keys = collections.Set[Text].new()
+    var file_to_gid = collections.Map[Text, Int].new()
+    var groups List[PinFileGroup] = []
+    var ti = 0
+    while ti < targets.len() && ti < 1000000 invariant ti >= 0 && groups.len() >= 0 {
+        let pt = targets[ti]
+        let key = pt.key()
+        if seen_keys.contains(key) {
+            return Err(f"duplicate registered pin target `{key}`")
+        }
+        seen_keys.insert(key)
+        let opt_gid = file_to_gid.get(pt.file_path)
+        let gid = opt_gid ?? -1
+        if gid >= 0 && gid < groups.len() {
+            vk_append_pin_group(groups, gid, pt.fn_name, ti)
+        } else {
+            let new_gid = groups.len()
+            file_to_gid.set(pt.file_path, new_gid)
+            groups.push(PinFileGroup {
+                    file_path = pt.file_path,
+                    fn_names = [pt.fn_name],
+                    target_indices = [ti],
+            })
+        }
+        ti += 1
+    }
+
+    let ng = groups.len()
+    var outcomes List[PinFileBatchOutcome] = []
+    var oi = 0
+    while oi < ng && oi < 1000000 invariant oi >= 0 && outcomes.len() == oi {
+        outcomes.push(PinFileBatchOutcome { file_idx = oi, ok = false, hashes = [], err_msg = "" })
+        oi += 1
+    }
+
+    let workers = vk_resolve_worker_count(jobs, sync.hw_concurrency(), ng)
+    if workers <= 1 {
+        var gi = 0
+        while gi < ng && gi < groups.len() && gi < outcomes.len() && gi < 1000000 invariant gi >= 0 {
+            let res = process_pin_file_group(gi, groups[gi])
+            if !res.ok {
+                return Err(res.err_msg)
+            }
+            outcomes[gi] = res
+            gi += 1
+        }
+    } else {
+        let frozen_groups = sync.Frozen.new(groups)
+        let next_g = AtomicInt.new(0)
+        let done_ch = chan_bounded[List[PinFileBatchOutcome]](workers)
+        var scope = sync.TaskScope.new()
+        var wi = 0
+        while wi < workers && wi < 16 invariant wi >= 0 {
+            scope.spawn(|| {
+                    let gs = frozen_groups.get()
+                    var local_out List[PinFileBatchOutcome] = []
+                    var step = 0
+                    while step <= gs.len() && step < 1000000 invariant step >= 0 {
+                        let k = next_g.fetch_add(1, sync.ORDER_ACQ_REL)
+                        if k >= 0 && k < gs.len() {
+                            local_out.push(process_pin_file_group_at(k, gs))
+                        } else {
+                            break
+                        }
+                        step += 1
+                    }
+                    discard done_ch.send(local_out)
+                    0
+            })
+            wi += 1
+        }
+        discard scope.join_all()
+        done_ch.close()
+        var recv_cnt = 0
+        while recv_cnt < workers && recv_cnt < 16 invariant recv_cnt >= 0 {
+            match done_ch.recv() {
+                Some(batch) => {
+                    for _, item in batch {
+                        vk_set_slot(outcomes, item.file_idx, item)
+                    }
+                }
+                None => { break }
+            }
+            recv_cnt += 1
+        }
+        var chk_i = 0
+        while chk_i < outcomes.len() && chk_i < 1000000 invariant chk_i >= 0 {
+            if !outcomes[chk_i].ok {
+                return Err(outcomes[chk_i].err_msg)
+            }
+            chk_i += 1
+        }
+    }
+
+    var hashes_by_target = List.filled(nt, "")
+    var gi2 = 0
+    while gi2 < ng && gi2 < groups.len() && gi2 < outcomes.len() && gi2 < 1000000 invariant gi2 >= 0 {
+        let grp = groups[gi2]
+        let hs = outcomes[gi2].hashes
+        var k = 0
+        while k < grp.target_indices.len() && k < hs.len() && k < 1000000 invariant k >= 0 {
+            let tidx = grp.target_indices[k]
+            if tidx >= 0 && tidx < hashes_by_target.len() {
+                hashes_by_target[tidx] = hs[k]
+            }
+            k += 1
+        }
+        gi2 += 1
+    }
+
+    var out List[(PinTarget, Text)] = []
+    var j = 0
+    while j < nt && j < targets.len() && j < hashes_by_target.len() && j < 1000000 invariant j >= 0 {
+        out.push((targets[j], hashes_by_target[j]))
+        j += 1
+    }
+    Ok(out)
+}

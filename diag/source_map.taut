@@ -1,5 +1,6 @@
 // diag/source_map.taut — Verified SourceMap, SourceFile & Span with binary-search line/col lookup.
 
+import std.collections
 import std.core.{Default}
 import std.text
 
@@ -70,21 +71,43 @@ pub record SourceFile {
     pub line_starts List[Int]
 }
 
-pure fn compute_line_starts(src Text) List[Int] {
+const DIAG_SWAR_LO7 Int = 0x7F7F7F7F7F7F7F7F
+const DIAG_SWAR_HI1 Int = -9187201950435737472
+const DIAG_SWAR_NL Int = 0x0A0A0A0A0A0A0A0A
+
+pure fn diag_swar_nl_mask(w Int) Int {
+    (~((((w ^ DIAG_SWAR_NL) & DIAG_SWAR_LO7).wrapping_add(DIAG_SWAR_LO7)) | (w ^ DIAG_SWAR_NL))) & DIAG_SWAR_HI1
+}
+
+pure fn compute_line_starts(src Text) List[Int]
+    ensures result.len() >= 1
+{
     var starts List[Int] = [0]
-    let n = src.len()
+    let raw = Bytes.from_text(src)
+    let n = raw.len()
     var i = 0
-    while i < n {
-        if src.byte_at(i) == 10 {
-            if i < 1000000000 {
-                starts.push(i + 1)
+    while i <= n - 8 && i < 1000000000
+        invariant i >= 0 && i <= n && starts.len() >= 1
+    {
+        var m = diag_swar_nl_mask(raw.read_u64_le(i).wrapping_as(Int))
+        while m != 0
+            invariant i >= 0 && i <= n && starts.len() >= 1
+        {
+            let lane = m.ctz() >> 3
+            if lane >= 0 && lane < 8 && i + lane < 1000000000 {
+                starts.push(i + lane + 1)
             }
+            m = m & (m.wrapping_sub(1))
         }
-        if i < 1000000000 {
-            i += 1
-        } else {
-            break
+        i += 8
+    }
+    while i < n && i < 1000000000
+        invariant i >= 0 && i <= n && starts.len() >= 1
+    {
+        if raw.get(i).as(Int) == 10 {
+            starts.push(i + 1)
         }
+        i += 1
     }
     starts
 }

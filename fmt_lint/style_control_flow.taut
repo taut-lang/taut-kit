@@ -533,6 +533,9 @@ pure fn sl_check_s010_unwrap_or(
     comment_spans List[SpanPair],
     inout findings List[LintFinding],
 ) {
+    if !src.contains("unwrap_or") {
+        return
+    }
     let nt = toks.len()
     let slen = src.len()
     let ctx = sl_s010_collect_type_ctx(toks)
@@ -975,18 +978,30 @@ pure fn sl_check_s011(
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
 ) {
-    let nt = len(toks)
-    let contract_spans = sl_collect_contract_spans(toks)
+    if !src.contains("||") || !src.contains("==") {
+        return
+    }
+    let nt = toks.len()
+    var has_contract_spans = false
+    var contract_spans List[SpanPair] = []
     var i = 0
     while i < nt && i < 1000000000 invariant i >= 0 {
-        let prev_blocks = i > 0 && toks[i - 1].text.match(
-            "&&" | "." | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "++"
-        )
-        if !prev_blocks {
-            let r1_end = sl_parse_simple_recv(toks, i)
-            if r1_end > i && r1_end + 1 < nt && toks[r1_end].text == "==" {
+        if toks[i].kind != STK_IDENT {
+            i += 1
+            continue
+        }
+        let r1_end = sl_parse_simple_recv(toks, i)
+        if r1_end > i && r1_end + 1 < nt && toks[r1_end].text == "==" {
+            let prev_blocks = if i > 0 && i - 1 < toks.len() {
+                toks[i - 1].text.match(
+                    "&&" | "." | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "++"
+                )
+            } else {
+                false
+            }
+            if !prev_blocks {
                 let p1_end = sl_parse_match_pat_rhs(toks, r1_end + 1)
-                if p1_end > r1_end + 1 {
+                if p1_end > r1_end + 1 && p1_end >= 0 && p1_end < nt && toks[p1_end].text == "||" {
                     let recv_txt = sl_slice_tokens_text(src, toks, i, r1_end)
                     var pats List[Text] = [sl_slice_tokens_text(src, toks, r1_end + 1, p1_end)]
                     var cur_end = p1_end
@@ -1007,7 +1022,11 @@ pure fn sl_check_s011(
                         pats.push(sl_slice_tokens_text(src, toks, rk_end + 1, pk_end))
                         cur_end = pk_end
                     }
-                    if len(pats) >= 3 && cur_end > i && cur_end <= nt {
+                    if pats.len() >= 3 && cur_end > i && cur_end >= 1 && cur_end <= nt {
+                        if !has_contract_spans {
+                            contract_spans = sl_collect_contract_spans(toks)
+                            has_contract_spans = true
+                        }
                         let st = toks[i].start
                         let ed = toks[cur_end - 1].end
                         if fid >= 0 && st >= 0 && ed >= st
@@ -1018,7 +1037,7 @@ pure fn sl_check_s011(
                                 LintFinding.new(
                                     "S011",
                                     diag.Severity.Warning,
-                                    f"prefer `{recv_txt}.match({pat_preview})` over {len(pats)} chained `==` comparisons (`D-76`)",
+                                    f"prefer `{recv_txt}.match({pat_preview})` over {pats.len()} chained `==` comparisons (`D-76`)",
                                     diag.Span.new(fid, st, ed),
                                     f"use `{recv_txt}.match(...)`",
                                 )
