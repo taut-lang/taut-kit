@@ -3018,7 +3018,7 @@ theorem fmt_s061_overflow_suffix_test_exempt (sfx : OverflowSuffixKind) :
     (sfx ≠ .domainNamed → s061Fires false sfx = true) := by
   cases sfx <;> simp [s061Fires]
 
-/-- Complete 31-rule `S001–S063` style lint catalog & severity totality (`fmt_lint/style_lint.taut`). -/
+/-- Complete 32-rule `S001–S064` style lint catalog & severity totality (`fmt_lint/style_lint.taut`). -/
 inductive DiagSevModel where
   | error | warning | note | help
   deriving DecidableEq
@@ -3030,14 +3030,14 @@ inductive StyleRuleId where
   | s001 | s003 | s004 | s010 | s011 | s012 | s020
   | s040 | s041 | s042 | s043 | s044 | s045 | s046 | s047 | s048 | s049
   | s050 | s051 | s052 | s053 | s054 | s055 | s056 | s057 | s058 | s059
-  | s060 | s061 | s062 | s063
+  | s060 | s061 | s062 | s063 | s064
   deriving DecidableEq
 
 def StyleRuleId.all : List StyleRuleId :=
   [.s001, .s003, .s004, .s010, .s011, .s012, .s020,
    .s040, .s041, .s042, .s043, .s044, .s045, .s046, .s047, .s048, .s049,
    .s050, .s051, .s052, .s053, .s054, .s055, .s056, .s057, .s058, .s059,
-   .s060, .s061, .s062, .s063]
+   .s060, .s061, .s062, .s063, .s064]
 
 def StyleRuleId.defaultSev : StyleRuleId → DiagSevModel
   | .s020 | .s041 | .s042 | .s056 => .error
@@ -3046,12 +3046,12 @@ def StyleRuleId.defaultSev : StyleRuleId → DiagSevModel
 
 def StyleRuleId.strictSev : StyleRuleId → DiagSevModel
   | .s020 | .s041 | .s042 | .s043 | .s044 | .s045 | .s046 | .s049
-  | .s050 | .s051 | .s052 | .s053 | .s054 | .s055 | .s056 | .s060 | .s061 | .s062 | .s063 => .error
+  | .s050 | .s051 | .s052 | .s053 | .s054 | .s055 | .s056 | .s060 | .s061 | .s062 | .s063 | .s064 => .error
   | .s047 => .warning
   | .s001 | .s003 | .s004 | .s010 | .s011 | .s012 | .s040 | .s048 | .s057 | .s058 | .s059 => .warning
 
-theorem fmt_style_catalog_has_31_rules :
-    StyleRuleId.all.length = 31 ∧ ∀ r : StyleRuleId, r ∈ StyleRuleId.all := by
+theorem fmt_style_catalog_has_32_rules :
+    StyleRuleId.all.length = 32 ∧ ∀ r : StyleRuleId, r ∈ StyleRuleId.all := by
   refine ⟨rfl, ?_⟩
   intro r
   cases r <;> simp [StyleRuleId.all]
@@ -3089,6 +3089,10 @@ theorem fmt_style_strict_promotes_s062_warning_to_error :
 
 theorem fmt_style_strict_promotes_s063_warning_to_error :
     StyleRuleId.s063.defaultSev = .warning ∧ StyleRuleId.s063.strictSev = .error := by
+  decide
+
+theorem fmt_style_strict_promotes_s064_warning_to_error :
+    StyleRuleId.s064.defaultSev = .warning ∧ StyleRuleId.s064.strictSev = .error := by
   decide
 
 def fmtFitsWidth (col seg maxW : Nat) : Bool := decide (col + seg ≤ maxW)
@@ -3278,13 +3282,14 @@ theorem fmt_fix_engine_multifile_scope_rejected (f1 f2 : Nat) (hne : f1 ≠ f2) 
 #print axioms fmt_s060_exceeds_iff
 #print axioms fmt_s060_fn_span_loc_pos
 #print axioms fmt_s061_overflow_suffix_test_exempt
-#print axioms fmt_style_catalog_has_31_rules
+#print axioms fmt_style_catalog_has_32_rules
 #print axioms fmt_style_strict_never_downgrades
 #print axioms fmt_style_always_error_rules_preserved
 #print axioms fmt_style_no_rule_is_help_severity
 #print axioms fmt_style_strict_severity_kernel_bounds
 #print axioms fmt_style_strict_promotes_s062_warning_to_error
 #print axioms fmt_style_strict_promotes_s063_warning_to_error
+#print axioms fmt_style_strict_promotes_s064_warning_to_error
 #print axioms fmt_fits_width_monotone
 #print axioms fmt_edit_three_disjoint_len_exact
 #print axioms fmt_edit_overlapping_rejected_negative
@@ -5635,5 +5640,566 @@ theorem verifykit_proof_cov_vacuous_clean_add
 #print axioms verifykit_proof_cov_package_ok_zero_budget_implies_full
 #print axioms verifykit_proof_cov_pct_x10_monotone_denom_anti
 #print axioms verifykit_proof_cov_vacuous_clean_add
+
+-- ============================================================================
+-- Section 24: `S064` (`D-85` Canonical Call-Syntax Tactics & `--fix` Auto-Migrator)
+--             30 Universal Machine-Checked Theorems (`fmt_lint/style_d85_tactics.taut`)
+-- ============================================================================
+
+/-- Closed 24-tactic `D-85` proof tactic repertoire (`fmt_lint/style_d85_tactics.taut::s064_tactic_kind_core`):
+    12 zero-arg tactics + 12 arg-taking tactics. -/
+inductive S064TacticName where
+  | assumption | split | left | right | sym | refl | rfl
+  | omega | simp | bv | trivial | contradiction
+  | intro | intros | induction | cases | rewrite | rw
+  | rewriteBack | rwRev | apply | exact | have_ | reveal
+  deriving DecidableEq
+
+def S064TacticName.all : List S064TacticName :=
+  [.assumption, .split, .left, .right, .sym, .refl, .rfl,
+   .omega, .simp, .bv, .trivial, .contradiction,
+   .intro, .intros, .induction, .cases, .rewrite, .rw,
+   .rewriteBack, .rwRev, .apply, .exact, .have_, .reveal]
+
+inductive S064TacticKindModel where
+  | notTactic
+  | zeroArg
+  | argTaking
+  deriving DecidableEq
+
+def S064TacticKindModel.tag : S064TacticKindModel → Nat
+  | .notTactic => 0
+  | .zeroArg   => 1
+  | .argTaking => 2
+
+def S064TacticKindModel.fromTag : Nat → Option S064TacticKindModel
+  | 0 => some .notTactic
+  | 1 => some .zeroArg
+  | 2 => some .argTaking
+  | _ => none
+
+def S064TacticName.kind : S064TacticName → S064TacticKindModel
+  | .assumption | .split | .left | .right | .sym | .refl | .rfl
+  | .omega | .simp | .bv | .trivial | .contradiction => .zeroArg
+  | .intro | .intros | .induction | .cases | .rewrite | .rw
+  | .rewriteBack | .rwRev | .apply | .exact | .have_ | .reveal => .argTaking
+
+theorem fmt_s064_repertoire_has_24_tactics :
+    S064TacticName.all.length = 24 ∧ ∀ t : S064TacticName, t ∈ S064TacticName.all := by
+  refine ⟨rfl, ?_⟩
+  intro t
+  cases t <;> simp [S064TacticName.all]
+
+theorem fmt_s064_repertoire_partition_12_zero_12_arg :
+    (S064TacticName.all.filter (fun t => t.kind == .zeroArg)).length = 12 ∧
+    (S064TacticName.all.filter (fun t => t.kind == .argTaking)).length = 12 ∧
+    ∀ t : S064TacticName, t.kind = .zeroArg ∨ t.kind = .argTaking := by
+  refine ⟨rfl, rfl, ?_⟩
+  intro t
+  cases t <;> simp [S064TacticName.kind]
+
+theorem fmt_s064_tactic_kind_tag_bijection (k : S064TacticKindModel) (n : Nat) (hn : n ≥ 3) :
+    S064TacticKindModel.fromTag k.tag = some k ∧ S064TacticKindModel.fromTag n = none := by
+  refine ⟨by cases k <;> rfl, ?_⟩
+  match n with
+  | 0 | 1 | 2 => omega
+  | _ + 3 => rfl
+
+/-- Lexical/syntactic enclosing block context for `S064` non-interference proofs. -/
+inductive S064BlockCtx where
+  | normalCode
+  | commentOrString
+  | recordOrEnum
+  | matchBlock
+  | proofBlock
+  | assertByBlock
+  deriving DecidableEq
+
+def S064BlockCtx.isProofCtx : S064BlockCtx → Bool
+  | .proofBlock    => true
+  | .assertByBlock => true
+  | _              => false
+
+theorem fmt_s064_block_ctx_proof_iff (ctx : S064BlockCtx) :
+    ctx.isProofCtx = true ↔ (ctx = .proofBlock ∨ ctx = .assertByBlock) := by
+  cases ctx <;> simp [S064BlockCtx.isProofCtx]
+
+/-- Surface syntax forms of statements checked by `S064`. -/
+inductive S064StmtForm where
+  | canonicalCall  (t : S064TacticName) (args : List (List Nat))
+  | bareIdent      (t : S064TacticName)
+  | whitespaceArgs (t : S064TacticName) (args : List (List Nat))
+  | otherStmt
+  deriving DecidableEq
+
+def S064StmtForm.isCanonical : S064StmtForm → Bool
+  | .canonicalCall _ _  => true
+  | .otherStmt          => true
+  | .bareIdent _        => false
+  | .whitespaceArgs _ _ => false
+
+def S064StmtForm.tacticOpt : S064StmtForm → Option S064TacticName
+  | .canonicalCall t _  => some t
+  | .bareIdent t        => some t
+  | .whitespaceArgs t _ => some t
+  | .otherStmt          => none
+
+structure S064StmtModel where
+  ctx              : S064BlockCtx
+  form             : S064StmtForm
+  hasInlineComment : Bool
+  deriving DecidableEq
+
+def S064StmtModel.fires (s : S064StmtModel) : Bool :=
+  s.ctx.isProofCtx && !s.form.isCanonical
+
+def S064StmtModel.canFix (s : S064StmtModel) : Bool :=
+  if !s.ctx.isProofCtx || s.hasInlineComment then false
+  else
+    match s.form with
+    | .bareIdent t           => t.kind == .zeroArg
+    | .whitespaceArgs t args => (t.kind == .argTaking) && !args.isEmpty
+    | _                      => false
+
+def S064StmtModel.applyFix (s : S064StmtModel) : S064StmtModel :=
+  if !s.ctx.isProofCtx || s.hasInlineComment then s
+  else
+    match s.form with
+    | .bareIdent t =>
+      if t.kind == .zeroArg then { s with form := .canonicalCall t [] } else s
+    | .whitespaceArgs t args =>
+      if (t.kind == .argTaking) && !args.isEmpty then { s with form := .canonicalCall t args } else s
+    | _ => s
+
+theorem fmt_s064_non_interference_normal_code (form : S064StmtForm) (ic : Bool) :
+    let s := S064StmtModel.mk .normalCode form ic
+    s.fires = false ∧ s.canFix = false ∧ s.applyFix = s := by
+  exact ⟨rfl, rfl, rfl⟩
+
+theorem fmt_s064_non_interference_comment_string_record_match (form : S064StmtForm) (ic : Bool) :
+    (S064StmtModel.mk .commentOrString form ic).fires = false ∧
+    (S064StmtModel.mk .commentOrString form ic).applyFix = S064StmtModel.mk .commentOrString form ic ∧
+    (S064StmtModel.mk .recordOrEnum form ic).fires = false ∧
+    (S064StmtModel.mk .recordOrEnum form ic).applyFix = S064StmtModel.mk .recordOrEnum form ic ∧
+    (S064StmtModel.mk .matchBlock form ic).fires = false ∧
+    (S064StmtModel.mk .matchBlock form ic).applyFix = S064StmtModel.mk .matchBlock form ic := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem fmt_s064_canonical_call_never_fires
+    (ctx : S064BlockCtx) (t : S064TacticName) (args : List (List Nat)) (ic : Bool) :
+    let s := S064StmtModel.mk ctx (.canonicalCall t args) ic
+    s.form.isCanonical = true ∧ s.fires = false ∧ s.canFix = false ∧ s.applyFix = s := by
+  cases ctx <;> cases ic <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem fmt_s064_other_stmt_never_fires (ctx : S064BlockCtx) (ic : Bool) :
+    let s := S064StmtModel.mk ctx .otherStmt ic
+    s.form.isCanonical = true ∧ s.fires = false ∧ s.canFix = false ∧ s.applyFix = s := by
+  cases ctx <;> cases ic <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem fmt_s064_bare_ident_rejected_in_proof_ctx (t : S064TacticName) (ic : Bool) :
+    (S064StmtModel.mk .proofBlock (.bareIdent t) ic).fires = true ∧
+    (S064StmtModel.mk .assertByBlock (.bareIdent t) ic).fires = true := by
+  exact ⟨rfl, rfl⟩
+
+theorem fmt_s064_whitespace_args_rejected_in_proof_ctx
+    (t : S064TacticName) (args : List (List Nat)) (ic : Bool) :
+    (S064StmtModel.mk .proofBlock (.whitespaceArgs t args) ic).fires = true ∧
+    (S064StmtModel.mk .assertByBlock (.whitespaceArgs t args) ic).fires = true := by
+  exact ⟨rfl, rfl⟩
+
+theorem fmt_s064_classifier_sound_and_complete (s : S064StmtModel) :
+    s.fires = true ↔ (s.ctx.isProofCtx = true ∧ s.form.isCanonical = false) := by
+  unfold S064StmtModel.fires
+  cases s.ctx.isProofCtx <;> cases s.form.isCanonical <;> simp
+
+/-- Exact models of `fmt_lint/kernels.taut::fmt_s064_*` direct-exported Lean 4 kernels. -/
+def fmtS064IsLegacyKernel
+    (inProof : Bool) (tk : Nat) (hasCallParens isExprOp : Bool) : Bool :=
+  inProof && (decide (tk = 1) || decide (tk = 2)) && !hasCallParens && !isExprOp
+
+def fmtS064CanAutofixKernel
+    (inProof : Bool) (tk : Nat) (hasCallParens hasWsArgs isExprOp hasInlineCmt : Bool) : Bool :=
+  inProof && !hasCallParens && !isExprOp && !hasInlineCmt &&
+    ((decide (tk = 1) && !hasWsArgs) || (decide (tk = 2) && hasWsArgs))
+
+def fmtS064FixSpanValid (st ed docLen : Nat) : Bool :=
+  decide (st < ed) && decide (ed ≤ docLen)
+
+def fmtS064FixAppliedLen (docLen st ed replLen : Nat) : Nat :=
+  docLen - (ed - st) + replLen
+
+def fmtS064FixEditsDisjoint (endA startB : Nat) : Bool :=
+  decide (endA ≤ startB)
+
+def fmtS064SeverityLsp (strict : Bool) : Nat :=
+  if strict then 1 else 2
+
+theorem fmt_s064_kernel_is_legacy_exact_iff
+    (inProof : Bool) (tk : Nat) (hasCallParens isExprOp : Bool) :
+    fmtS064IsLegacyKernel inProof tk hasCallParens isExprOp = true ↔
+      (inProof = true ∧ (tk = 1 ∨ tk = 2) ∧ hasCallParens = false ∧ isExprOp = false) := by
+  unfold fmtS064IsLegacyKernel
+  cases inProof <;> cases hasCallParens <;> cases isExprOp <;> simp
+
+theorem fmt_s064_kernel_can_autofix_implies_legacy
+    (inProof : Bool) (tk : Nat) (hasCallParens hasWsArgs isExprOp hasInlineCmt : Bool)
+    (h : fmtS064CanAutofixKernel inProof tk hasCallParens hasWsArgs isExprOp hasInlineCmt = true) :
+    fmtS064IsLegacyKernel inProof tk hasCallParens isExprOp = true := by
+  unfold fmtS064CanAutofixKernel at h
+  rw [fmt_s064_kernel_is_legacy_exact_iff]
+  cases inProof <;> cases hasCallParens <;> cases isExprOp <;> cases hasInlineCmt <;> cases hasWsArgs
+  all_goals simp at h ⊢
+  · exact Or.inl h
+  · exact Or.inr h
+
+theorem fmt_s064_kernel_inline_comment_blocks_autofix
+    (inProof : Bool) (tk : Nat) (hasCallParens hasWsArgs isExprOp : Bool) :
+    fmtS064CanAutofixKernel inProof tk hasCallParens hasWsArgs isExprOp true = false := by
+  unfold fmtS064CanAutofixKernel
+  cases inProof <;> cases hasCallParens <;> cases isExprOp <;> simp
+
+theorem fmt_s064_fix_zero_arg_sound (ctx : S064BlockCtx) (t : S064TacticName)
+    (hctx : ctx.isProofCtx = true) (hk : t.kind = .zeroArg) :
+    let s := S064StmtModel.mk ctx (.bareIdent t) false
+    s.applyFix = S064StmtModel.mk ctx (.canonicalCall t []) false ∧
+    s.applyFix.form.isCanonical = true ∧
+    s.applyFix.fires = false := by
+  dsimp only
+  have h1 : (S064StmtModel.mk ctx (.bareIdent t) false).applyFix =
+      S064StmtModel.mk ctx (.canonicalCall t []) false := by
+    unfold S064StmtModel.applyFix
+    simp [hctx, hk]
+  rw [h1]
+  refine ⟨rfl, rfl, ?_⟩
+  unfold S064StmtModel.fires S064StmtForm.isCanonical
+  simp
+
+theorem fmt_s064_fix_arg_taking_sound
+    (ctx : S064BlockCtx) (t : S064TacticName) (a : List Nat) (rest : List (List Nat))
+    (hctx : ctx.isProofCtx = true) (hk : t.kind = .argTaking) :
+    let s := S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false
+    s.applyFix = S064StmtModel.mk ctx (.canonicalCall t (a :: rest)) false ∧
+    s.applyFix.form.isCanonical = true ∧
+    s.applyFix.fires = false := by
+  dsimp only
+  have h1 : (S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false).applyFix =
+      S064StmtModel.mk ctx (.canonicalCall t (a :: rest)) false := by
+    unfold S064StmtModel.applyFix
+    simp [hctx, hk]
+  rw [h1]
+  refine ⟨rfl, rfl, ?_⟩
+  unfold S064StmtModel.fires S064StmtForm.isCanonical
+  simp
+
+theorem fmt_s064_fix_clears_can_fix (s : S064StmtModel) :
+    s.applyFix.canFix = false := by
+  rcases s with ⟨ctx, form, ic⟩
+  cases hctx : ctx.isProofCtx <;> cases ic
+  · simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx]
+  · simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx]
+  · cases form with
+    | canonicalCall t args =>
+      simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx]
+    | otherStmt =>
+      simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx]
+    | bareIdent t =>
+      cases hk : t.kind <;> simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx, hk]
+    | whitespaceArgs t args =>
+      cases hk : t.kind <;> cases args <;> simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx, hk]
+  · simp [S064StmtModel.applyFix, S064StmtModel.canFix, hctx]
+
+theorem fmt_s064_fix_idempotent (s : S064StmtModel) :
+    s.applyFix.applyFix = s.applyFix := by
+  rcases s with ⟨ctx, form, ic⟩
+  cases hctx : ctx.isProofCtx <;> cases ic
+  · simp [S064StmtModel.applyFix, hctx]
+  · simp [S064StmtModel.applyFix, hctx]
+  · cases form with
+    | canonicalCall t args =>
+      simp [S064StmtModel.applyFix, hctx]
+    | otherStmt =>
+      simp [S064StmtModel.applyFix, hctx]
+    | bareIdent t =>
+      cases hk : t.kind <;> simp [S064StmtModel.applyFix, hctx, hk]
+    | whitespaceArgs t args =>
+      cases hk : t.kind <;> cases args <;> simp [S064StmtModel.applyFix, hctx, hk]
+  · simp [S064StmtModel.applyFix, hctx]
+
+theorem fmt_s064_fix_canonical_when_fixable (s : S064StmtModel) (hf : s.canFix = true) :
+    s.applyFix.form.isCanonical = true ∧ s.applyFix.fires = false := by
+  rcases s with ⟨ctx, form, ic⟩
+  cases hctx : ctx.isProofCtx <;> cases ic
+  · simp [S064StmtModel.canFix, hctx] at hf
+  · simp [S064StmtModel.canFix, hctx] at hf
+  · cases form with
+    | canonicalCall t args =>
+      simp [S064StmtModel.canFix, hctx] at hf
+    | otherStmt =>
+      simp [S064StmtModel.canFix, hctx] at hf
+    | bareIdent t =>
+      cases hk : t.kind <;> simp [S064StmtModel.canFix, hctx, hk] at hf
+      simp [S064StmtModel.applyFix, S064StmtModel.fires, S064StmtForm.isCanonical, hctx, hk]
+    | whitespaceArgs t args =>
+      cases hk : t.kind <;> cases args <;> simp [S064StmtModel.canFix, hctx, hk] at hf
+      simp [S064StmtModel.applyFix, S064StmtModel.fires, S064StmtForm.isCanonical, hctx, hk]
+  · simp [S064StmtModel.canFix, hctx] at hf
+
+theorem fmt_s064_fix_preserves_ctx_and_tactic_op (s : S064StmtModel) :
+    s.applyFix.ctx = s.ctx ∧
+    s.applyFix.hasInlineComment = s.hasInlineComment ∧
+    s.applyFix.form.tacticOpt = s.form.tacticOpt := by
+  rcases s with ⟨ctx, form, ic⟩
+  cases hctx : ctx.isProofCtx
+  · have hfix : (S064StmtModel.mk ctx form ic).applyFix = S064StmtModel.mk ctx form ic := by
+      unfold S064StmtModel.applyFix
+      simp [hctx]
+    rw [hfix]
+    exact ⟨rfl, rfl, rfl⟩
+  · cases ic
+    · cases form with
+      | canonicalCall t args =>
+        have hfix : (S064StmtModel.mk ctx (.canonicalCall t args) false).applyFix =
+            S064StmtModel.mk ctx (.canonicalCall t args) false := by
+          unfold S064StmtModel.applyFix
+          simp [hctx]
+        rw [hfix]
+        exact ⟨rfl, rfl, rfl⟩
+      | otherStmt =>
+        have hfix : (S064StmtModel.mk ctx .otherStmt false).applyFix =
+            S064StmtModel.mk ctx .otherStmt false := by
+          unfold S064StmtModel.applyFix
+          simp [hctx]
+        rw [hfix]
+        exact ⟨rfl, rfl, rfl⟩
+      | bareIdent t =>
+        cases hk : t.kind
+        · have hfix : (S064StmtModel.mk ctx (.bareIdent t) false).applyFix =
+              S064StmtModel.mk ctx (.bareIdent t) false := by
+            unfold S064StmtModel.applyFix
+            simp [hctx, hk]
+          rw [hfix]
+          exact ⟨rfl, rfl, rfl⟩
+        · have hfix : (S064StmtModel.mk ctx (.bareIdent t) false).applyFix =
+              S064StmtModel.mk ctx (.canonicalCall t []) false := by
+            unfold S064StmtModel.applyFix
+            simp [hctx, hk]
+          rw [hfix]
+          exact ⟨rfl, rfl, rfl⟩
+        · have hfix : (S064StmtModel.mk ctx (.bareIdent t) false).applyFix =
+              S064StmtModel.mk ctx (.bareIdent t) false := by
+            unfold S064StmtModel.applyFix
+            simp [hctx, hk]
+          rw [hfix]
+          exact ⟨rfl, rfl, rfl⟩
+      | whitespaceArgs t args =>
+        cases args with
+        | nil =>
+          cases hk : t.kind <;>
+            (have hfix : (S064StmtModel.mk ctx (.whitespaceArgs t []) false).applyFix =
+                S064StmtModel.mk ctx (.whitespaceArgs t []) false := by
+              unfold S064StmtModel.applyFix; simp [hctx, hk]
+             rw [hfix]; exact ⟨rfl, rfl, rfl⟩)
+        | cons a rest =>
+          cases hk : t.kind
+          · have hfix : (S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false).applyFix =
+                S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false := by
+              unfold S064StmtModel.applyFix; simp [hctx, hk]
+            rw [hfix]; exact ⟨rfl, rfl, rfl⟩
+          · have hfix : (S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false).applyFix =
+                S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false := by
+              unfold S064StmtModel.applyFix; simp [hctx, hk]
+            rw [hfix]; exact ⟨rfl, rfl, rfl⟩
+          · have hfix : (S064StmtModel.mk ctx (.whitespaceArgs t (a :: rest)) false).applyFix =
+                S064StmtModel.mk ctx (.canonicalCall t (a :: rest)) false := by
+              unfold S064StmtModel.applyFix; simp [hctx, hk]
+            rw [hfix]; exact ⟨rfl, rfl, rfl⟩
+    · have hfix : (S064StmtModel.mk ctx form true).applyFix = S064StmtModel.mk ctx form true := by
+        unfold S064StmtModel.applyFix
+        simp [hctx]
+      rw [hfix]
+      exact ⟨rfl, rfl, rfl⟩
+
+def s064FixFile (stmts : List S064StmtModel) : List S064StmtModel :=
+  stmts.map S064StmtModel.applyFix
+
+def s064CountFindings : List S064StmtModel → Nat
+  | []      => 0
+  | s :: ss => (if s.fires then 1 else 0) + s064CountFindings ss
+
+def s064CountFixable : List S064StmtModel → Nat
+  | []      => 0
+  | s :: ss => (if s.canFix then 1 else 0) + s064CountFixable ss
+
+theorem fmt_s064_fix_file_zero_fixable_after_pass1 (stmts : List S064StmtModel) :
+    s064CountFixable (s064FixFile stmts) = 0 := by
+  induction stmts with
+  | nil => rfl
+  | cons hd tl ih =>
+    have hhd : hd.applyFix.canFix = false := fmt_s064_fix_clears_can_fix hd
+    change (if hd.applyFix.canFix = true then 1 else 0) + s064CountFixable (s064FixFile tl) = 0
+    rw [hhd]
+    change 0 + s064CountFixable (s064FixFile tl) = 0
+    rw [Nat.zero_add]
+    exact ih
+
+theorem fmt_s064_fix_file_idempotent (stmts : List S064StmtModel) :
+    s064FixFile (s064FixFile stmts) = s064FixFile stmts := by
+  induction stmts with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [s064FixFile, List.map_cons, fmt_s064_fix_idempotent]
+    exact congrArg (List.cons hd.applyFix) ih
+
+theorem fmt_s064_fix_file_preserves_length (stmts : List S064StmtModel) :
+    (s064FixFile stmts).length = stmts.length := by
+  simp [s064FixFile]
+
+theorem fmt_s064_fix_file_noop_when_clean (stmts : List S064StmtModel)
+    (hclean : s064CountFindings stmts = 0) :
+    s064FixFile stmts = stmts := by
+  induction stmts with
+  | nil => rfl
+  | cons hd tl ih =>
+    cases hf : hd.fires
+    · have htl : s064CountFindings tl = 0 := by
+        change (if hd.fires = true then 1 else 0) + s064CountFindings tl = 0 at hclean
+        rw [hf] at hclean
+        change 0 + s064CountFindings tl = 0 at hclean
+        omega
+      have hfix : hd.applyFix = hd := by
+        rcases hd with ⟨ctx, form, ic⟩
+        unfold S064StmtModel.fires at hf
+        cases hctx : ctx.isProofCtx
+        · simp [S064StmtModel.applyFix, hctx]
+        · rw [hctx] at hf
+          cases form with
+          | canonicalCall t args => simp [S064StmtModel.applyFix, hctx]
+          | otherStmt => simp [S064StmtModel.applyFix, hctx]
+          | bareIdent _ => simp [S064StmtForm.isCanonical] at hf
+          | whitespaceArgs _ _ => simp [S064StmtForm.isCanonical] at hf
+      simp only [s064FixFile, List.map_cons, hfix]
+      exact congrArg (List.cons hd) (ih htl)
+    · exfalso
+      change (if hd.fires = true then 1 else 0) + s064CountFindings tl = 0 at hclean
+      rw [hf] at hclean
+      change 1 + s064CountFindings tl = 0 at hclean
+      omega
+
+theorem fmt_s064_fix_span_valid_iff_and_negatives (st ed d : Nat) :
+    (fmtS064FixSpanValid st ed d = true ↔ (st < ed ∧ ed ≤ d)) ∧
+    fmtS064FixSpanValid st st d = false ∧
+    (d < ed → fmtS064FixSpanValid st ed d = false) := by
+  refine ⟨by simp [fmtS064FixSpanValid], by simp [fmtS064FixSpanValid], ?_⟩
+  intro hoob
+  unfold fmtS064FixSpanValid
+  have hle : ¬ (ed ≤ d) := by omega
+  simp [hle]
+
+theorem fmt_s064_fix_applied_len_exact_and_matches_edit_kernel
+    (d st ed r : Nat) (_h1 : st < ed) (_h2 : ed ≤ d) :
+    fmtS064FixAppliedLen d st ed r = editAppliedLen d st ed r ∧
+    r ≤ fmtS064FixAppliedLen d st ed r := by
+  unfold fmtS064FixAppliedLen editAppliedLen
+  omega
+
+theorem fmt_s064_fix_edits_disjoint_iff_and_overlap_rejected (e1 s2 : Nat) :
+    (fmtS064FixEditsDisjoint e1 s2 = true ↔ e1 ≤ s2) ∧
+    (s2 < e1 → fmtS064FixEditsDisjoint e1 s2 = false) := by
+  refine ⟨by simp [fmtS064FixEditsDisjoint], ?_⟩
+  intro hov
+  unfold fmtS064FixEditsDisjoint
+  have hle : ¬ (e1 ≤ s2) := by omega
+  simp [hle]
+
+def s064ApplyByteReplace (doc : List Nat) (st ed : Nat) (repl : List Nat) : List Nat :=
+  s063Take st doc ++ repl ++ s063Drop ed doc
+
+theorem fmt_s064_byte_replace_preserves_indent_and_trailing_comment
+    (indent legacySlice replSlice trailingComment : List Nat) :
+    s064ApplyByteReplace
+      (indent ++ legacySlice ++ trailingComment)
+      indent.length
+      (indent.length + legacySlice.length)
+      replSlice =
+    indent ++ replSlice ++ trailingComment := by
+  have htake_exact : ∀ (pref rest : List Nat), s063Take pref.length (pref ++ rest) = pref := by
+    intro pref rest
+    induction pref with
+    | nil => rfl
+    | cons hd tl ih =>
+      change hd :: s063Take tl.length (tl ++ rest) = hd :: tl
+      rw [ih]
+  have hdrop_exact : ∀ (pref rest : List Nat), s063Drop pref.length (pref ++ rest) = rest := by
+    intro pref rest
+    induction pref with
+    | nil => rfl
+    | cons _ tl ih =>
+      change s063Drop tl.length (tl ++ rest) = rest
+      rw [ih]
+  unfold s064ApplyByteReplace
+  have hassoc1 : indent ++ legacySlice ++ trailingComment = indent ++ (legacySlice ++ trailingComment) :=
+    List.append_assoc indent legacySlice trailingComment
+  have ht : s063Take indent.length (indent ++ legacySlice ++ trailingComment) = indent := by
+    rw [hassoc1]; exact htake_exact indent (legacySlice ++ trailingComment)
+  have hlen : (indent ++ legacySlice).length = indent.length + legacySlice.length := by
+    simp only [List.length_append]
+  have hd : s063Drop (indent.length + legacySlice.length) (indent ++ legacySlice ++ trailingComment) =
+      trailingComment := by
+    rw [← hlen]; exact hdrop_exact (indent ++ legacySlice) trailingComment
+  rw [ht, hd]
+
+theorem fmt_s064_severity_lsp_exact_and_matches_kernel (strict : Bool) :
+    fmtS064SeverityLsp strict = (if strict then 1 else 2) ∧
+    fmtS064SeverityLsp strict = fmtStyleStrictSeverity 2 true strict := by
+  cases strict <;> decide
+
+theorem fmt_s064_concrete_std_proof_nat_and_logic_controls :
+    (S064StmtModel.mk .proofBlock (.whitespaceArgs .intro [[110]]) false).fires = true ∧
+    (S064StmtModel.mk .proofBlock (.whitespaceArgs .intro [[110]]) false).applyFix =
+      S064StmtModel.mk .proofBlock (.canonicalCall .intro [[110]]) false ∧
+    (S064StmtModel.mk .proofBlock (.whitespaceArgs .intros [[80], [81], [104]]) false).applyFix =
+      S064StmtModel.mk .proofBlock (.canonicalCall .intros [[80], [81], [104]]) false ∧
+    (S064StmtModel.mk .proofBlock (.bareIdent .refl) false).applyFix =
+      S064StmtModel.mk .proofBlock (.canonicalCall .refl []) false ∧
+    (S064StmtModel.mk .assertByBlock (.bareIdent .omega) false).applyFix =
+      S064StmtModel.mk .assertByBlock (.canonicalCall .omega []) false ∧
+    (S064StmtModel.mk .normalCode (.bareIdent .refl) false).fires = false ∧
+    (S064StmtModel.mk .recordOrEnum (.bareIdent .left) false).fires = false ∧
+    (S064StmtModel.mk .matchBlock (.bareIdent .right) false).fires = false ∧
+    (S064StmtModel.mk .commentOrString (.whitespaceArgs .rewrite [[105, 104]]) false).fires = false ∧
+    (S064StmtModel.mk .proofBlock (.canonicalCall .have_ [[104], [120]]) false).fires = false := by
+  decide
+
+-- Axiom audits for Section 24 (30 theorems -> 458 total metatheory theorems)
+#print axioms fmt_s064_repertoire_has_24_tactics
+#print axioms fmt_s064_repertoire_partition_12_zero_12_arg
+#print axioms fmt_s064_tactic_kind_tag_bijection
+#print axioms fmt_s064_block_ctx_proof_iff
+#print axioms fmt_s064_non_interference_normal_code
+#print axioms fmt_s064_non_interference_comment_string_record_match
+#print axioms fmt_s064_canonical_call_never_fires
+#print axioms fmt_s064_other_stmt_never_fires
+#print axioms fmt_s064_bare_ident_rejected_in_proof_ctx
+#print axioms fmt_s064_whitespace_args_rejected_in_proof_ctx
+#print axioms fmt_s064_classifier_sound_and_complete
+#print axioms fmt_s064_kernel_is_legacy_exact_iff
+#print axioms fmt_s064_kernel_can_autofix_implies_legacy
+#print axioms fmt_s064_kernel_inline_comment_blocks_autofix
+#print axioms fmt_s064_fix_zero_arg_sound
+#print axioms fmt_s064_fix_arg_taking_sound
+#print axioms fmt_s064_fix_clears_can_fix
+#print axioms fmt_s064_fix_idempotent
+#print axioms fmt_s064_fix_canonical_when_fixable
+#print axioms fmt_s064_fix_preserves_ctx_and_tactic_op
+#print axioms fmt_s064_fix_file_zero_fixable_after_pass1
+#print axioms fmt_s064_fix_file_idempotent
+#print axioms fmt_s064_fix_file_preserves_length
+#print axioms fmt_s064_fix_file_noop_when_clean
+#print axioms fmt_s064_fix_span_valid_iff_and_negatives
+#print axioms fmt_s064_fix_applied_len_exact_and_matches_edit_kernel
+#print axioms fmt_s064_fix_edits_disjoint_iff_and_overlap_rejected
+#print axioms fmt_s064_byte_replace_preserves_indent_and_trailing_comment
+#print axioms fmt_s064_severity_lsp_exact_and_matches_kernel
+#print axioms fmt_s064_concrete_std_proof_nat_and_logic_controls
 
 end TautKitMetatheory
