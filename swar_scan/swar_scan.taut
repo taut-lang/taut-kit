@@ -1,0 +1,496 @@
+// swar_scan/swar_scan.taut — Consolidated Verified Zero-Heap / Zero-CoW Borrow-Free 64-Bit SWAR Scanners.
+//
+// Shared zero-dependency Layer-0 foundation package reusable across the Taut ecosystem
+// (`taut`, `carve`, `pivot`, `wasmvm`, `taut-lean`, `p9ir`, `keel`, `gantry`, `kova`, `taut-kit`).
+//
+// All bit-twiddle predicates (`swar_has_zero_byte`, `swar_has_byte_eq`, `swar_has_high_bit`, lane masks)
+// are `@mem.no_heap` and strictly borrow-free / carry-free across all 8 byte lanes (`0..=255`).
+// All byte-buffer scanners operate over `inout bs Bytes` with `@mem.no_cow` (zero heap allocation,
+// zero CoW cloning, zero `unsafe`, zero FFI) and exact scalar-reference equivalence proved in
+// `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean`.
+
+import std.collections
+import std.mem
+
+const SWAR_LO7 Int = 0x7F7F7F7F7F7F7F7F
+const SWAR_REP1 Int = 0x0101010101010101
+const SWAR_REP_NL Int = 0x0A0A0A0A0A0A0A0A
+const SWAR_REP_SP Int = 0x2020202020202020
+const SWAR_REP_TAB Int = 0x0909090909090909
+const SWAR_REP_CR Int = 0x0D0D0D0D0D0D0D0D
+const SWAR_REP_QUOTE Int = 0x2222222222222222
+const SWAR_REP_BSLASH Int = 0x5C5C5C5C5C5C5C5C
+const SWAR_REP_STAR Int = 0x2A2A2A2A2A2A2A2A
+const SWAR_REP_UNDER Int = 0x5F5F5F5F5F5F5F5F
+const SWAR_REP_ALPHA_GE Int = 0x1F1F1F1F1F1F1F1F
+const SWAR_REP_ALPHA_LE Int = 0x0505050505050505
+const SWAR_REP_DIGIT_GE Int = 0x5050505050505050
+const SWAR_REP_DIGIT_LE Int = 0x4646464646464646
+
+pure fn swar_read_word(inout bs Bytes, i Int) Int {
+    bs.read_u64_le(i).wrapping_as(Int)
+}
+
+@mem.no_heap
+pure fn swar_zero_lane_mask_impl(w Int) Int {
+    (~(((w & SWAR_LO7).wrapping_add(SWAR_LO7)) | w)) & (~SWAR_LO7)
+}
+
+@mem.no_heap
+pure fn swar_eq_lane_mask_impl(w Int, rep Int) Int {
+    let x = w ^ rep
+    (~(((x & SWAR_LO7).wrapping_add(SWAR_LO7)) | x)) & (~SWAR_LO7)
+}
+
+@mem.no_heap
+pure fn swar_in_range_mask_impl(w Int, rep_ge Int, rep_le Int) Int {
+    ((w & SWAR_LO7).wrapping_add(rep_ge)) & (~((w & SWAR_LO7).wrapping_add(rep_le))) & (~w) & (~SWAR_LO7)
+}
+
+@mem.no_heap
+pure fn swar_ident_lane_mask_impl(w Int) Int {
+    swar_in_range_mask_impl(
+        w | SWAR_REP_SP,
+        SWAR_REP_ALPHA_GE,
+        SWAR_REP_ALPHA_LE,
+    ) | swar_in_range_mask_impl(w, SWAR_REP_DIGIT_GE, SWAR_REP_DIGIT_LE) | swar_eq_lane_mask_impl(w, SWAR_REP_UNDER)
+}
+
+@mem.no_heap
+pure fn swar_horiz_ws_lane_mask_impl(w Int) Int {
+    swar_eq_lane_mask_impl(w, SWAR_REP_SP) | swar_eq_lane_mask_impl(w, SWAR_REP_TAB) | swar_eq_lane_mask_impl(w, SWAR_REP_CR)
+}
+
+@mem.no_heap
+pure fn swar_ascii_ws_lane_mask_impl(w Int) Int {
+    swar_horiz_ws_lane_mask_impl(w) | swar_eq_lane_mask_impl(w, SWAR_REP_NL)
+}
+
+@mem.no_heap
+pure fn swar_has_zero_byte_impl(w UInt64) Bool {
+    swar_zero_lane_mask_impl(w.wrapping_as(Int)) != 0
+}
+
+@mem.no_heap
+pure fn swar_has_byte_eq_impl(w UInt64, b UInt8) Bool {
+    let rep = (b.as(Int) & 255).wrapping_mul(SWAR_REP1)
+    swar_eq_lane_mask_impl(w.wrapping_as(Int), rep) != 0
+}
+
+@mem.no_heap
+pure fn swar_has_high_bit_impl(w UInt64) Bool {
+    (w.wrapping_as(Int) & (~SWAR_LO7)) != 0
+}
+
+/// Borrow-free, carry-free test: returns `true` iff any of the 8 byte lanes in `w` is `0x00`.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_has_zero_byte_iff_exists_zero_lane`.
+@mem.no_heap
+pub pure fn swar_has_zero_byte(w UInt64) Bool {
+    swar_has_zero_byte_impl(w)
+}
+
+/// Borrow-free, carry-free test: returns `true` iff any of the 8 byte lanes in `w` equals `b`.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_has_byte_eq_iff_exists_eq_lane`.
+@mem.no_heap
+pub pure fn swar_has_byte_eq(w UInt64, b UInt8) Bool {
+    swar_has_byte_eq_impl(w, b)
+}
+
+/// Exact high-bit test: returns `true` iff any of the 8 byte lanes in `w` has bit 7 set (`>= 128`).
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_has_high_bit_iff_exists_ge_128`.
+@mem.no_heap
+pub pure fn swar_has_high_bit(w UInt64) Bool {
+    swar_has_high_bit_impl(w)
+}
+
+/// Broadcasts an 8-bit unsigned byte value `b` (`0..=255`) into all 8 lanes of a 64-bit word.
+@mem.no_heap
+pub pure fn swar_broadcast_u8(b Int) Int {
+    (b & 255).wrapping_mul(SWAR_REP1)
+}
+
+/// Borrow-free, carry-free exact per-lane byte equality mask:
+/// bit `(8 * k + 7)` is `1` iff lane `k` of `w` equals lane `k` of `rep`; all other bits are `0`.
+@mem.no_heap
+pub pure fn swar_eq_lane_mask(w Int, rep Int) Int {
+    swar_eq_lane_mask_impl(w, rep)
+}
+
+/// Borrow-free, carry-free exact per-lane ASCII range mask (`lo <= byte_k <= hi`, `0 <= lo <= hi <= 127`):
+/// `rep_ge = broadcast(128 - lo)`, `rep_le = broadcast(127 - hi)`.
+@mem.no_heap
+pub pure fn swar_in_range_mask(w Int, rep_ge Int, rep_le Int) Int {
+    swar_in_range_mask_impl(w, rep_ge, rep_le)
+}
+
+/// Exact borrow-free per-lane `[A-Za-z0-9_]` identifier mask across all 8 lanes of `w`.
+@mem.no_heap
+pub pure fn swar_ident_lane_mask(w Int) Int {
+    swar_ident_lane_mask_impl(w)
+}
+
+/// Exact borrow-free per-lane ASCII whitespace mask (`' '` | `'\t'` | `'\n'` | `'\r'`).
+@mem.no_heap
+pub pure fn swar_ascii_ws_lane_mask(w Int) Int {
+    swar_ascii_ws_lane_mask_impl(w)
+}
+
+/// Exact borrow-free per-lane horizontal whitespace mask (`' '` | `'\t'` | `'\r'`).
+@mem.no_heap
+pub pure fn swar_horiz_ws_lane_mask(w Int) Int {
+    swar_horiz_ws_lane_mask_impl(w)
+}
+
+/// Returns the index (`0..=7`) of the lowest matching lane in `mask`, or `8` if `mask == 0`.
+@mem.no_heap
+pub pure fn swar_first_lane(mask Int) Int
+    ensures result >= 0 && result <= 8
+{
+    if mask == 0 {
+        return 8
+    }
+    let lane = mask.ctz() >> 3
+    if lane >= 0 && lane <= 7 { lane } else { 0 }
+}
+
+/// Returns the exact count (`0..=8`) of matching lanes in a borrow-free `SWAR_HI1` lane mask
+/// via horizontal SWAR byte sum (`((mask & HI1) >> 7) * 0x01..01 >> 56`).
+@mem.no_heap
+pub pure fn swar_count_lanes(mask Int) Int
+    ensures result >= 0 && result <= 8
+{
+    var c = 0
+    if mask != 0 {
+        let bits = (mask & (~SWAR_LO7)).wrapping_as(UInt64) >> 7u64
+        let sum = bits.wrapping_mul(0x0101010101010101u64) >> 56u64
+        let raw_c = sum.wrapping_as(Int) & 15
+        if raw_c >= 0 && raw_c <= 8 {
+            c = raw_c
+        }
+    }
+    c
+}
+
+/// Advances `pos` past contiguous ASCII whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`) in `bs[pos..stop)`
+/// using borrow-free SWAR64 + scalar tail.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_skip_ascii_ws_equiv_scalar`.
+@mem.no_cow
+pub pure fn swar_skip_ascii_ws(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    let hi1 = ~SWAR_LO7
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = swar_read_word(bs, i)
+        if w == SWAR_REP_SP {
+            i += 8
+            continue
+        }
+        let non_ws = (~swar_ascii_ws_lane_mask_impl(w)) & hi1
+        if non_ws != 0 {
+            let lane = swar_first_lane(non_ws)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = bs.get(i).as(Int)
+        if b.match(32 | 9 | 10 | 13) {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Advances `pos` past contiguous horizontal ASCII whitespace (`' '`, `'\t'`, `'\r'`) in `bs[pos..stop)`
+/// using borrow-free SWAR64 + scalar tail.
+@mem.no_cow
+pub pure fn swar_skip_horiz_ws(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    let hi1 = ~SWAR_LO7
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = swar_read_word(bs, i)
+        if w == SWAR_REP_SP {
+            i += 8
+            continue
+        }
+        let non_ws = (~swar_horiz_ws_lane_mask_impl(w)) & hi1
+        if non_ws != 0 {
+            let lane = swar_first_lane(non_ws)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = bs.get(i).as(Int)
+        if b.match(32 | 9 | 13) {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Finds the first index of `target` in `bs[pos..stop)` (or returns clamped `stop` if absent)
+/// using borrow-free SWAR64 + scalar tail.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_find_byte_equiv_scalar`.
+@mem.no_cow
+pub pure fn swar_find_byte(inout bs Bytes, pos Int, stop Int, target UInt8) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    let t_int = target.as(Int) & 255
+    let rep = t_int.wrapping_mul(SWAR_REP1)
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let m = swar_eq_lane_mask_impl(swar_read_word(bs, i), rep)
+        if m != 0 {
+            let lane = swar_first_lane(m)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if bs.get(i).as(Int) == t_int {
+            return i
+        }
+        i += 1
+    }
+    i
+}
+
+/// Finds the first `'\n'` byte (`0x0A`) in `bs[pos..stop)` (or clamped `stop` if absent)
+/// using borrow-free SWAR64 + scalar tail.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_find_newline_equiv_find_byte_10`.
+@mem.no_cow
+pub pure fn swar_find_newline(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let nl = swar_eq_lane_mask_impl(swar_read_word(bs, i), SWAR_REP_NL)
+        if nl != 0 {
+            let lane = swar_first_lane(nl)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if bs.get(i).as(Int) == 10 {
+            return i
+        }
+        i += 1
+    }
+    i
+}
+
+@mem.no_cow
+pure fn swar_is_ascii_range_impl(inout bs Bytes, pos Int, stop Int) Bool {
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    let hi1 = ~SWAR_LO7
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if (swar_read_word(bs, i) & hi1) != 0 {
+            return false
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        if (bs.get(i).as(Int) & 0x80) != 0 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Returns `true` iff every byte in `bs[pos..stop)` is 7-bit ASCII (`< 128`) using SWAR64 + scalar tail.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_is_ascii_range_equiv_scalar`.
+@mem.no_cow
+pub pure fn swar_is_ascii_range(inout bs Bytes, pos Int, stop Int) Bool {
+    swar_is_ascii_range_impl(bs, pos, stop)
+}
+
+/// Advances `pos` past contiguous ASCII identifier tail bytes (`[A-Za-z0-9_]`) in `bs[pos..stop)`
+/// using borrow-free SWAR64 + scalar tail.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_skip_ident_tail_equiv_scalar`.
+@mem.no_cow
+pub pure fn swar_skip_ident_tail(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    let hi1 = ~SWAR_LO7
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let non_id = (~swar_ident_lane_mask_impl(swar_read_word(bs, i))) & hi1
+        if non_id != 0 {
+            let lane = swar_first_lane(non_id)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = bs.get(i).as(Int)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Counts exact `'\n'` occurrences in `bs[pos..stop)` using borrow-free SWAR64 + scalar tail.
+/// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#swar_count_newlines_equiv_scalar`.
+@mem.no_cow
+pub pure fn swar_count_newlines(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    let st = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    var count = 0
+    var i = st
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= st && i <= lim && count >= 0
+    {
+        let nl = swar_eq_lane_mask_impl(swar_read_word(bs, i), SWAR_REP_NL)
+        if nl != 0 {
+            let c = swar_count_lanes(nl)
+            if count <= 1000000000 - c {
+                count += c
+            }
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= st && i <= lim && count >= 0
+    {
+        if bs.get(i).as(Int) == 10 && count < 1000000000 {
+            count += 1
+        }
+        i += 1
+    }
+    count
+}
+
+/// Advances `pos` across plain string bytes stopping at the first `'"'`, `'\\'`, or `'\n'` (or `stop`).
+@mem.no_cow
+pub pure fn swar_scan_string_safe(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = swar_read_word(bs, i)
+        let stop_m = swar_eq_lane_mask_impl(w, SWAR_REP_QUOTE) | swar_eq_lane_mask_impl(w, SWAR_REP_BSLASH) | swar_eq_lane_mask_impl(w, SWAR_REP_NL)
+        if stop_m != 0 {
+            let lane = swar_first_lane(stop_m)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = bs.get(i).as(Int)
+        if b.match(34 | 92 | 10) {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Advances `pos` across `/* ... */` block-comment body bytes stopping at the first `'*'` or `'\n'`.
+@mem.no_cow
+pub pure fn swar_scan_block_comment_safe(inout bs Bytes, pos Int, stop Int) Int
+    ensures result >= 0
+{
+    let n = bs.len()
+    let lim = if stop < 0 { 0 } else if stop > n { n } else { stop }
+    var i = if pos < 0 { 0 } else if pos > lim { lim } else { pos }
+    while i <= lim - 8 && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let w = swar_read_word(bs, i)
+        let stop_m = swar_eq_lane_mask_impl(w, SWAR_REP_STAR) | swar_eq_lane_mask_impl(w, SWAR_REP_NL)
+        if stop_m != 0 {
+            let lane = swar_first_lane(stop_m)
+            if lane >= 0 && lane < 8 && i <= lim - lane {
+                return i + lane
+            }
+            return i
+        }
+        i += 8
+    }
+    while i < lim && i < 1000000000
+        invariant i >= 0 && i <= lim
+    {
+        let b = bs.get(i).as(Int)
+        if b == 42 || b == 10 {
+            break
+        }
+        i += 1
+    }
+    i
+}

@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S064`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S067`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -13,6 +13,8 @@
 //   - `style_enum_layout.taut`: `S055` (`large_enum_variant` enum payload size imbalance detector)
 //   - `style_formal_d85.taut`: `S056` (`d85_legacy_formal_syntax` D-85 formal syntax & OOP `std.proof.pcm` guard)
 //   - `style_d85_tactics.taut`: `S064` (`d85_tactics` D-85 canonical call-syntax tactic rule & `--fix` auto-migrator)
+//   - `style_loop_boilerplate.taut`: `S065` (`c89_index_while`) & `S066` (`loop_alloc_quadratic`)
+//   - `style_bounds_guard.taut`: `S067` (`redundant_bounds_guard`)
 //   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
@@ -201,6 +203,9 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S062" => ["s062", "yellow_file_loc", "yellow_line_ratchet", "shrink_only_ratchet", "all", "style"]
         "S063" => ["s063", "redundant_import_alias", "same_leaf_import_alias", "all", "style"]
         "S064" => ["s064", "d85_tactics", "d85_canonical_tactics", "legacy_tactic_syntax", "all", "style"]
+        "S065" => ["s065", "c89_index_while", "prefer_for_loop", "all", "style"]
+        "S066" => ["s066", "loop_alloc_quadratic", "loop_inefficiency", "loop_front_remove", "loop_invariant_alloc", "all", "style"]
+        "S067" => ["s067", "redundant_bounds_guard", "tautological_clamp", "redundant_clamp", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -247,7 +252,7 @@ pure fn sl_is_suppressed(
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
-/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S064`).
+/// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S067`).
 pub record StyleLinter {
     pub check_s001 Bool
     pub check_s003 Bool
@@ -281,6 +286,9 @@ pub record StyleLinter {
     pub check_s062 Bool
     pub check_s063 Bool
     pub check_s064 Bool
+    pub check_s065 Bool
+    pub check_s066 Bool
+    pub check_s067 Bool
     pub strict     Bool
 }
 
@@ -465,6 +473,9 @@ impl StyleLinter {
             check_s062 = true,
             check_s063 = true,
             check_s064 = true,
+            check_s065 = true,
+            check_s066 = true,
+            check_s067 = true,
             strict = false,
         }
     }
@@ -507,11 +518,14 @@ impl StyleLinter {
             check_s062 = false,
             check_s063 = false,
             check_s064 = false,
+            check_s065 = false,
+            check_s066 = false,
+            check_s067 = false,
             strict = false,
         }
     }
 
-    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S064` Warning -> Error, `S047` Note -> Warning).
+    /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S067` Warning -> Error, `S047` Note -> Warning).
     pub pure fn with_strict(self, strict Bool) StyleLinter
         ensures result.strict == strict
     {
@@ -609,8 +623,15 @@ impl StyleLinter {
                 linter.check_s063 = false
             } else if norm.match("s064" | "d85_tactics" | "d85_canonical_tactics" | "legacy_tactic_syntax") {
                 linter.check_s064 = false
+            } else if norm.match("s065" | "c89_index_while" | "prefer_for_loop") {
+                linter.check_s065 = false
+            } else if norm.match("s066" | "loop_alloc_quadratic" | "loop_inefficiency" | "loop_front_remove" |
+                "loop_invariant_alloc") {
+                linter.check_s066 = false
+            } else if norm.match("s067" | "redundant_bounds_guard" | "tautological_clamp" | "redundant_clamp") {
+                linter.check_s067 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -697,15 +718,22 @@ impl StyleLinter {
                 linter.check_s063 = true
             } else if norm.match("s064" | "d85_tactics" | "d85_canonical_tactics" | "legacy_tactic_syntax") {
                 linter.check_s064 = true
+            } else if norm.match("s065" | "c89_index_while" | "prefer_for_loop") {
+                linter.check_s065 = true
+            } else if norm.match("s066" | "loop_alloc_quadratic" | "loop_inefficiency" | "loop_front_remove" |
+                "loop_invariant_alloc") {
+                linter.check_s066 = true
+            } else if norm.match("s067" | "redundant_bounds_guard" | "tautological_clamp" | "redundant_clamp") {
+                linter.check_s067 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
         Ok(StyleLinter { ..linter, strict = false, max_fn_loc = max_fl })
     }
 
-    /// Canonical rule catalog (`S001`–`S064`).
+    /// Canonical rule catalog (`S001`–`S067`).
     pub pure fn rules() List[LintRule]
         ensures len(result) >= 1
     {
@@ -727,10 +755,31 @@ impl StyleLinter {
                 diag.Severity.Warning,
             )
         )
+        out.push(
+            LintRule.new(
+                "S065",
+                "c89-index-while: disallow simple counted ascending `var i = 0; while i < n { ...; i += 1 }` boilerplate; prefer `for i in 0..n` or `for _, x in xs`",
+                diag.Severity.Warning,
+            )
+        )
+        out.push(
+            LintRule.new(
+                "S066",
+                "loop-alloc-quadratic: disallow O(N^2) `Text` `+`/`+=` concat, `List.remove(0)` front-removal, and loop-invariant `.to_bytes()`/`.chars()` allocations inside loops",
+                diag.Severity.Warning,
+            )
+        )
+        out.push(
+            LintRule.new(
+                "S067",
+                "redundant-bounds-guard: disallow duplicate/negated bounds re-checks inside already-guarded `i >= 0 && i < n` scopes and tautological `if x < 0 { 0 } else { x }` clamps",
+                diag.Severity.Warning,
+            )
+        )
         out
     }
 
-    /// Lints a single file using a precomputed `FileLexCache` (syntax-only rules `S001`–`S064`, zero re-lex).
+    /// Lints a single file using a precomputed `FileLexCache` (syntax-only rules `S001`–`S067`, zero re-lex).
     pub pure fn lint_syntax_only_cached(
         self,
         file_id diag.FileId,
@@ -820,6 +869,46 @@ impl StyleLinter {
         }
         if self.check_s064 {
             sl_check_s064(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
+        }
+        if self.check_s065 {
+            sl_check_s065(
+                fid,
+                file_path,
+                src,
+                toks,
+                self.strict,
+                cache.test_spans,
+                cache.non_runtime_spans,
+                c_allows,
+                r_allows,
+                findings,
+            )
+        }
+        if self.check_s066 {
+            sl_check_s066(
+                fid,
+                file_path,
+                toks,
+                self.strict,
+                cache.test_spans,
+                cache.non_runtime_spans,
+                c_allows,
+                r_allows,
+                findings,
+            )
+        }
+        if self.check_s067 {
+            sl_check_s067(
+                fid,
+                file_path,
+                toks,
+                self.strict,
+                cache.test_spans,
+                cache.non_runtime_spans,
+                c_allows,
+                r_allows,
+                findings,
+            )
         }
         findings
     }

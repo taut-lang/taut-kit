@@ -1,0 +1,774 @@
+// fmt_lint/style_bounds_guard.taut — Redundant Manual Clamp & Tautological Bounds Guard Gate (`S067`).
+//
+// Detects duplicate/negated bounds re-checks inside already-guarded `if i >= 0 && i < B` /
+// `while i >= 0 && i < B` scopes and tautological non-negative clamps (`if x < 0 { 0 } else { x }`)
+// inside `x >= 0` scopes when neither the guarded variable nor its bound has been mutated since the
+// dominating guard (with sound loop back-edge and shadowing invalidation).
+
+import diag
+import std.collections
+
+record S67GuardFact {
+    var_name  Text
+    bound_key Text
+    bound_dep Text
+    scope_end Int
+}
+
+pure fn sl_s67_normalize_bound(toks List[StyleToken], s Int, e Int) (Text, Text) {
+    let nt = toks.len()
+    if s < 0 || e <= s || e > nt || s >= 1000000000 {
+        return ("", "")
+    }
+    let n = e - s
+    if n == 1 {
+        if toks[s].kind == STK_IDENT {
+            return (toks[s].text, toks[s].text)
+        }
+        if toks[s].kind == STK_DEC_INT {
+            return (toks[s].text, "")
+        }
+        return ("", "")
+    }
+    if n == 5 && toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].text == "len"
+        && toks[s + 3].text == "(" && toks[s + 4].text == ")" {
+        return (f"LEN({toks[s].text})", toks[s].text)
+    }
+    if n == 4 && toks[s].text == "len" && toks[s + 1].text == "(" && toks[s + 2].kind == STK_IDENT
+        && toks[s + 3].text == ")" {
+        return (f"LEN({toks[s + 2].text})", toks[s + 2].text)
+    }
+    if n == 3 && toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].kind == STK_IDENT {
+        return (f"{toks[s].text}.{toks[s + 2].text}", toks[s].text)
+    }
+    if n == 7 && toks[s].kind == STK_IDENT && toks[s + 1].text == "." && toks[s + 2].kind == STK_IDENT
+        && toks[s + 3].text == "." && toks[s + 4].text == "len" && toks[s + 5].text == "(" && toks[s + 6].text == ")" {
+        return (f"LEN({toks[s].text}.{toks[s + 2].text})", toks[s].text)
+    }
+    if n == 6 && toks[s].text == "len" && toks[s + 1].text == "(" && toks[s + 2].kind == STK_IDENT
+        && toks[s + 3].text == "." && toks[s + 4].kind == STK_IDENT && toks[s + 5].text == ")" {
+        return (f"LEN({toks[s + 2].text}.{toks[s + 4].text})", toks[s + 2].text)
+    }
+    ("", "")
+}
+
+pure fn sl_s67_unwrap_parens(toks List[StyleToken], s_in Int, e_in Int) (Int, Int) {
+    let nt = toks.len()
+    if s_in < 0 || e_in <= s_in || e_in > nt || e_in >= 1000000000 {
+        return (s_in, e_in)
+    }
+    var s = s_in
+    var e = e_in
+    var g = 0
+    while s + 2 <= e && s >= 0 && s < nt && e > 0 && e <= nt && toks[s].text == "(" && toks[e - 1].text == ")" && g < 8
+        invariant s >= 0 && e >= s && e <= nt && e < 1000000000 && g >= 0 {
+        let mp = sl_find_matching(toks, s, "(", ")")
+        if mp == e - 1 && s + 2 <= e {
+            s += 1
+            e -= 1
+            g += 1
+        } else {
+            break
+        }
+    }
+    (s, e)
+}
+
+// Parses an atomic comparison `[s_raw, e_raw)` into `(kind, var_name, bound_key, bound_dep)`:
+//   1 = NonNeg (`v >= 0`, `0 <= v`, `v > 0`, `0 < v`, `v >= pos_int`)
+//   2 = Neg (`v < 0`, `0 > v`)
+//   3 = UpperLt (`v < B`, `B > v`)
+//   4 = UpperGe (`v >= B`, `B <= v`)
+//   0 = unrecognized
+pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw Int, e_raw Int) (Int, Text, Text, Text) {
+    let nt = toks.len()
+    let (s, e) = sl_s67_unwrap_parens(toks, s_raw, e_raw)
+    if s < 0 || e <= s + 2 || e > nt || e >= 1000000000 {
+        return (0, "", "", "")
+    }
+    var op_idx = -1
+    var pd = 0
+    var bd = 0
+    var k = s
+    while k < e && k < nt && k < 1000000000 invariant k >= s && pd >= 0 && bd >= 0 {
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if pd == 0 && bd == 0 && tk.match("<" | "<=" | ">" | ">=") {
+            if op_idx >= 0 {
+                return (0, "", "", "")
+            }
+            op_idx = k
+        }
+        k += 1
+    }
+    if op_idx <= s || op_idx + 1 >= e {
+        return (0, "", "", "")
+    }
+    let op = toks[op_idx].text
+    let lhs_len = op_idx - s
+    let rhs_len = e - (op_idx + 1)
+
+    if lhs_len == 1 && toks[s].kind == STK_IDENT {
+        let v = toks[s].text
+        if rhs_len == 1 && sl_ab_is_zero_int_tok(toks[op_idx + 1]) {
+            if op == ">=" || op == ">" { return (1, v, "", "") }
+            if op == "<" { return (2, v, "", "") }
+            return (0, "", "", "")
+        }
+        if rhs_len == 1 && sl_ab_is_pos_int_tok(toks[op_idx + 1]) && (op == ">=" || op == ">") {
+            return (1, v, "", "")
+        }
+        let (bk, bdep) = sl_s67_normalize_bound(toks, op_idx + 1, e)
+        if !bk.is_empty() && bk != v {
+            if op == "<" { return (3, v, bk, bdep) }
+            if op == ">=" { return (4, v, bk, bdep) }
+        }
+    }
+    if rhs_len == 1 && toks[op_idx + 1].kind == STK_IDENT {
+        let v = toks[op_idx + 1].text
+        if lhs_len == 1 && sl_ab_is_zero_int_tok(toks[s]) {
+            if op == "<=" || op == "<" { return (1, v, "", "") }
+            if op == ">" { return (2, v, "", "") }
+            return (0, "", "", "")
+        }
+        let (bk, bdep) = sl_s67_normalize_bound(toks, s, op_idx)
+        if !bk.is_empty() && bk != v {
+            if op == ">" { return (3, v, bk, bdep) }
+            if op == "<=" { return (4, v, bk, bdep) }
+        }
+    }
+    (0, "", "", "")
+}
+
+pure fn sl_s67_split_top_bool(toks List[StyleToken], s Int, e Int, op Text) List[SpanPair] {
+    var out List[SpanPair] = []
+    let nt = toks.len()
+    if s < 0 || e <= s || e > nt {
+        return out
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var seg_s = s
+    var k = s
+    while k < e && k < nt && k < 1000000000
+        invariant k >= s && k >= 0 && seg_s >= 0 && pd >= 0 && bd >= 0 && cd >= 0 {
+        let tk = toks[k].text
+        if pd == 0 && bd == 0 && cd == 0 && tk == op {
+            out.push(SpanPair { start = seg_s, end = k })
+            seg_s = k + 1
+        } else if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 }
+        }
+        k += 1
+    }
+    if seg_s < e {
+        out.push(SpanPair { start = seg_s, end = e })
+    }
+    out
+}
+
+pure fn sl_s67_has_top_op(toks List[StyleToken], s Int, e Int, op Text) Bool {
+    let nt = toks.len()
+    if s < 0 || e <= s || e > nt {
+        return false
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var k = s
+    while k < e && k < nt && k < 1000000000 invariant k >= s && pd >= 0 && bd >= 0 && cd >= 0 {
+        let tk = toks[k].text
+        if pd == 0 && bd == 0 && cd == 0 && tk == op {
+            return true
+        }
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "}" {
+            if cd > 0 { cd -= 1 }
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_s67_facts_has_nonneg(facts List[S67GuardFact], v Text) Bool {
+    for _, f in facts {
+        if f.var_name == v {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_s67_facts_has_in_range(facts List[S67GuardFact], v Text, bk Text) Bool {
+    if bk.is_empty() {
+        return false
+    }
+    for _, f in facts {
+        if f.var_name == v && f.bound_key == bk {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_s67_invalidate_var(inout facts List[S67GuardFact], name Text) {
+    if name.is_empty() || facts.len() == 0 {
+        return
+    }
+    var hit = false
+    for _, f in facts {
+        if f.var_name == name || f.bound_dep == name {
+            hit = true
+            break
+        }
+    }
+    if !hit {
+        return
+    }
+    var kept List[S67GuardFact] = []
+    for _, f in facts {
+        if f.var_name != name && f.bound_dep != name {
+            kept.push(f)
+        }
+    }
+    facts = kept
+}
+
+pure fn sl_s67_expire_before(inout facts List[S67GuardFact], cur_idx Int) {
+    if facts.len() == 0 {
+        return
+    }
+    var any_expired = false
+    for _, f in facts {
+        if cur_idx >= f.scope_end {
+            any_expired = true
+            break
+        }
+    }
+    if !any_expired {
+        return
+    }
+    var kept List[S67GuardFact] = []
+    for _, f in facts {
+        if cur_idx < f.scope_end {
+            kept.push(f)
+        }
+    }
+    facts = kept
+}
+
+pure fn sl_s67_invalidate_loop_mutated_facts(toks List[StyleToken], lb Int, rb Int, inout facts List[S67GuardFact]) {
+    if facts.len() == 0 || lb < 0 || lb >= 1000000000 {
+        return
+    }
+    var kept List[S67GuardFact] = []
+    for _, f in facts {
+        let v_mut = sl_ab_var_mutated_in_range(toks, lb + 1, rb, f.var_name)
+        let b_mut = !f.bound_dep.is_empty() && sl_ab_var_mutated_in_range(toks, lb + 1, rb, f.bound_dep)
+        if !v_mut && !b_mut {
+            kept.push(f)
+        }
+    }
+    facts = kept
+}
+
+pure fn sl_s67_push_cond_facts(
+    toks List[StyleToken],
+    cond_s Int,
+    cond_e Int,
+    scope_end Int,
+    inout facts List[S67GuardFact],
+) {
+    if sl_s67_has_top_op(toks, cond_s, cond_e, "||") {
+        return
+    }
+    let parts = sl_s67_split_top_bool(toks, cond_s, cond_e, "&&")
+    var nonneg_vars = collections.Set[Text].new()
+    var uppers List[S67GuardFact] = []
+    for _, sp in parts {
+        let (kind, v, bk, bdep) = sl_s67_parse_atom(toks, sp.start, sp.end)
+        if kind == 1 && !v.is_empty() {
+            nonneg_vars.insert(v)
+            facts.push(S67GuardFact { var_name = v, bound_key = "", bound_dep = "", scope_end })
+        } else if kind == 3 && !v.is_empty() && !bk.is_empty() {
+            uppers.push(S67GuardFact { var_name = v, bound_key = bk, bound_dep = bdep, scope_end })
+        }
+    }
+    for _, u in uppers {
+        if nonneg_vars.contains(u.var_name) || sl_s67_facts_has_nonneg(facts, u.var_name) {
+            facts.push(u)
+        }
+    }
+}
+
+// Matches pure 2-clause range check: `v < 0 || v >= B` -> `(1, v, B)`, `v >= 0 && v < B` -> `(2, v, B)`.
+pure fn sl_s67_match_range_cond(toks List[StyleToken], cond_s Int, cond_e Int) (Int, Text, Text) {
+    if sl_s67_has_top_op(toks, cond_s, cond_e, "||") && !sl_s67_has_top_op(toks, cond_s, cond_e, "&&") {
+        let parts = sl_s67_split_top_bool(toks, cond_s, cond_e, "||")
+        if parts.len() == 2 {
+            let (k0, v0, b0, _) = sl_s67_parse_atom(toks, parts[0].start, parts[0].end)
+            let (k1, v1, b1, _) = sl_s67_parse_atom(toks, parts[1].start, parts[1].end)
+            if k0 == 2 && k1 == 4 && v0 == v1 && !b1.is_empty() {
+                return (1, v0, b1)
+            }
+            if k0 == 4 && k1 == 2 && v0 == v1 && !b0.is_empty() {
+                return (1, v0, b0)
+            }
+        }
+    }
+    if sl_s67_has_top_op(toks, cond_s, cond_e, "&&") && !sl_s67_has_top_op(toks, cond_s, cond_e, "||") {
+        let parts = sl_s67_split_top_bool(toks, cond_s, cond_e, "&&")
+        if parts.len() == 2 {
+            let (k0, v0, b0, _) = sl_s67_parse_atom(toks, parts[0].start, parts[0].end)
+            let (k1, v1, b1, _) = sl_s67_parse_atom(toks, parts[1].start, parts[1].end)
+            if k0 == 1 && k1 == 3 && v0 == v1 && !b1.is_empty() {
+                return (2, v0, b1)
+            }
+            if k0 == 3 && k1 == 1 && v0 == v1 && !b0.is_empty() {
+                return (2, v0, b0)
+            }
+        }
+    }
+    (0, "", "")
+}
+
+// Matches tautological non-negative clamp on `x`:
+//   - `if x < 0 { 0 } else { x }`
+//   - `if x >= 0 { x } else { 0 }`
+//   - `if x < 0 { x = 0 }`
+pure fn sl_s67_match_nonneg_clamp(
+    toks List[StyleToken],
+    cond_s Int,
+    cond_e Int,
+    then_lb Int,
+    then_rb Int,
+    limit Int,
+) (Bool, Text, Int) {
+    let nt = toks.len()
+    if then_lb < 0 || then_rb <= then_lb || then_rb >= nt || then_rb >= 1000000000 {
+        return (false, "", then_rb)
+    }
+    if sl_s67_has_top_op(toks, cond_s, cond_e, "&&") || sl_s67_has_top_op(toks, cond_s, cond_e, "||") {
+        return (false, "", then_rb)
+    }
+    let (kind, v, _, _) = sl_s67_parse_atom(toks, cond_s, cond_e)
+    if v.is_empty() || (kind != 1 && kind != 2) {
+        return (false, "", then_rb)
+    }
+    let has_else = then_rb + 2 < limit && then_rb + 2 < nt
+        && toks[then_rb + 1].kind == STK_IDENT && toks[then_rb + 1].text == "else"
+        && toks[then_rb + 2].text == "{"
+    if has_else {
+        let else_lb = then_rb + 2
+        let else_rb = sl_find_matching(toks, else_lb, "{", "}")
+        if else_rb > else_lb && else_rb < limit && else_rb < nt && else_lb < 1000000000 {
+            let then_single = then_rb == then_lb + 2
+            let else_single = else_rb == else_lb + 2
+            if then_single && else_single && then_lb + 1 < nt && else_lb + 1 < nt {
+                let t0 = toks[then_lb + 1]
+                let e0 = toks[else_lb + 1]
+                if kind == 2 && sl_ab_is_zero_int_tok(t0) && e0.kind == STK_IDENT && e0.text == v {
+                    return (true, v, else_rb)
+                }
+                if kind == 1 && t0.kind == STK_IDENT && t0.text == v && sl_ab_is_zero_int_tok(e0) {
+                    return (true, v, else_rb)
+                }
+            }
+        }
+    } else if kind == 2 && then_rb == then_lb + 4 && then_lb + 3 < nt
+        && toks[then_lb + 1].kind == STK_IDENT && toks[then_lb + 1].text == v
+        && toks[then_lb + 2].text == "=" && sl_ab_is_zero_int_tok(toks[then_lb + 3]) {
+        return (true, v, then_rb)
+    }
+    (false, "", then_rb)
+}
+
+pure fn sl_s67_range_has_if(toks List[StyleToken], s Int, e Int) Bool {
+    let nt = toks.len()
+    if s < 0 || e <= s || e > nt || e >= 1000000000 {
+        return false
+    }
+    var k = s
+    while k < e && k < nt invariant k >= s && k <= e {
+        if toks[k].kind == STK_IDENT && toks[k].text == "if" {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_s67_scan_fn_body(
+    fid Int,
+    toks List[StyleToken],
+    fn_lb Int,
+    fn_rb Int,
+    sev diag.Severity,
+    skip_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    if fn_lb < 0 || fn_rb <= fn_lb || fn_rb > nt || fn_lb >= 1000000000 {
+        return
+    }
+    var facts List[S67GuardFact] = []
+    var i = fn_lb + 1
+    while i < fn_rb && i < nt && i < 1000000000 invariant i >= 0 {
+        sl_s67_expire_before(facts, i)
+        let tk = toks[i].text
+
+        if toks[i].kind == STK_IDENT && tk.match("let" | "var") && i + 1 < fn_rb && i + 1 < nt
+            && toks[i + 1].kind == STK_IDENT {
+            sl_s67_invalidate_var(facts, toks[i + 1].text)
+            i += 1
+            continue
+        }
+
+        if sl_ab_is_while_or_for_head(toks, i) {
+            let is_while = tk == "while"
+            var k = i + 1
+            var pd = 0
+            var bd = 0
+            var cond_end = -1
+            var lb = -1
+            while k < fn_rb && k < nt && k < 1000000000 invariant k >= 0 && pd >= 0 && bd >= 0 {
+                let kt = toks[k].text
+                if kt == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if kt == ")" {
+                    if pd > 0 { pd -= 1 } else { break }
+                } else if kt == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if kt == "]" {
+                    if bd > 0 { bd -= 1 } else { break }
+                } else if pd == 0 && bd == 0 {
+                    if is_while && cond_end < 0 && toks[k].kind == STK_IDENT && kt.match("invariant" | "decreases") {
+                        cond_end = k
+                    } else if kt == "{" {
+                        lb = k
+                        break
+                    } else if kt.match(";" | "}") {
+                        break
+                    }
+                }
+                k += 1
+            }
+            if lb > i && lb < fn_rb {
+                let need_loop_scan = facts.len() > 0 || is_while
+                if need_loop_scan {
+                    let rb = sl_find_matching(toks, lb, "{", "}")
+                    if rb > lb && rb <= fn_rb {
+                        if facts.len() > 0 {
+                            sl_s67_invalidate_loop_mutated_facts(toks, lb, rb, facts)
+                        }
+                        if is_while && sl_s67_range_has_if(toks, lb + 1, rb) {
+                            let ce = if cond_end > i { cond_end } else { lb }
+                            sl_s67_push_cond_facts(toks, i + 1, ce, rb, facts)
+                        }
+                    }
+                }
+            }
+            i += 1
+            continue
+        }
+
+        if toks[i].kind == STK_IDENT && tk == "if" && !(i >= 1 && i > fn_lb && toks[i - 1].text == ".") {
+            var k = i + 1
+            var pd = 0
+            var bd = 0
+            var lb = -1
+            var has_rel = false
+            while k < fn_rb && k < nt && k < 1000000000 invariant k >= 0 && pd >= 0 && bd >= 0 {
+                let kt = toks[k].text
+                if kt == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if kt == ")" {
+                    if pd > 0 { pd -= 1 } else { break }
+                } else if kt == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if kt == "]" {
+                    if bd > 0 { bd -= 1 } else { break }
+                } else if pd == 0 && bd == 0 {
+                    if kt == "{" {
+                        lb = k
+                        break
+                    } else if kt.match(";" | "}") {
+                        break
+                    }
+                }
+                if kt.match(">=" | ">" | "<" | "<=") {
+                    has_rel = true
+                }
+                k += 1
+            }
+            if has_rel && lb > i + 1 && lb >= 1 && lb < fn_rb && lb < nt && lb < 1000000000 {
+                let rb = sl_find_matching(toks, lb, "{", "}")
+                if rb > lb && rb <= fn_rb {
+                    var flagged = false
+
+                    if facts.len() > 0 {
+                        let (rkind, rv, rb_key) = sl_s67_match_range_cond(toks, i + 1, lb)
+                        if rkind > 0 && !rv.is_empty() && !rb_key.is_empty() {
+                            let guarded = sl_s67_facts_has_in_range(facts, rv, rb_key)
+                            if fmt_s067_redundant_bounds_fires(false, guarded, true, false) {
+                                let st_tok = toks[i]
+                                let ed_tok = toks[lb - 1]
+                                if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
+                                    && !sl_span_in_pairs(st_tok.start, ed_tok.end, skip_spans)
+                                    && !sl_is_suppressed("S067", st_tok.start, st_tok.line, comment_allows, range_allows) {
+                                    let desc = if rkind == 1 {
+                                        f"tautologically false bounds re-check on `{rv}` (already guarded by `{rv} >= 0 && {rv} < ...` in enclosing scope)"
+                                    } else {
+                                        f"duplicate bounds re-check on `{rv}` (already guarded by `{rv} >= 0 && {rv} < ...` in enclosing scope)"
+                                    }
+                                    findings.push(
+                                        LintFinding.new(
+                                            "S067",
+                                            sev,
+                                            f"{desc}; remove redundant guard or annotate `// @allow(redundant_bounds_guard: <reason>)`",
+                                            diag.Span.new(fid, st_tok.start, ed_tok.end),
+                                            "remove redundant bounds guard",
+                                        )
+                                    )
+                                    flagged = true
+                                }
+                            }
+                        }
+
+                        if !flagged {
+                            let (
+                                is_clamp,
+                                cv,
+                                clamp_end_raw
+                            ) = sl_s67_match_nonneg_clamp(toks, i + 1, lb, lb, rb, fn_rb)
+                            let clamp_end Int = clamp_end_raw
+                            if is_clamp && !cv.is_empty() {
+                                let guarded_nn = sl_s67_facts_has_nonneg(facts, cv)
+                                if fmt_s067_redundant_clamp_fires(false, guarded_nn, true, false) {
+                                    let st_tok = toks[i]
+                                    let ed_tok = if clamp_end >= 0 && clamp_end < nt {
+                                        toks[clamp_end]
+                                    } else if rb >= 0 && rb < nt {
+                                        toks[rb]
+                                    } else {
+                                        toks[i]
+                                    }
+                                    if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
+                                        && !sl_span_in_pairs(st_tok.start, ed_tok.end, skip_spans)
+                                        && !sl_is_suppressed(
+                                        "S067",
+                                        st_tok.start,
+                                        st_tok.line,
+                                        comment_allows,
+                                        range_allows
+                                    ) {
+                                        findings.push(
+                                            LintFinding.new(
+                                                "S067",
+                                                sev,
+                                                f"tautological non-negative clamp on `{cv}` (already guaranteed `{cv} >= 0` by enclosing guard); use `{cv}` directly or annotate `// @allow(redundant_bounds_guard: <reason>)`",
+                                                diag.Span.new(fid, st_tok.start, ed_tok.end),
+                                                f"simplify redundant clamp to `{cv}`",
+                                            )
+                                        )
+                                        flagged = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !flagged && sl_s67_range_has_if(toks, lb + 1, rb) {
+                        sl_s67_push_cond_facts(toks, i + 1, lb, rb, facts)
+                    }
+                    i = lb + 1
+                    continue
+                }
+            }
+        }
+
+        if facts.len() > 0 && toks[i].kind == STK_IDENT && sl_ab_is_var_mutated_at(toks, i, tk) {
+            sl_s67_invalidate_var(facts, tk)
+        }
+
+        i += 1
+    }
+}
+
+pure fn sl_s67_scan_block_fns(
+    fid Int,
+    toks List[StyleToken],
+    start_idx Int,
+    end_idx Int,
+    sev diag.Severity,
+    skip_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+)
+    ensures len(findings) >= 0
+{
+    let nt = toks.len()
+    if start_idx < 0 || end_idx <= start_idx || end_idx > nt {
+        return
+    }
+    var depth = 0
+    var i = start_idx
+    while i < end_idx && i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
+        let tk = toks[i].text
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "impl" {
+            var p = i + 1
+            while p < end_idx && p < 1000000000 && toks[p].text != "{" && toks[p].text != ";" invariant p >= 0 {
+                p += 1
+            }
+            if p < end_idx && toks[p].text == "{" {
+                let rb = sl_find_matching(toks, p, "{", "}")
+                if rb > p && rb < end_idx && rb < 1000000000 {
+                    sl_s67_scan_block_fns(
+                        fid,
+                        toks,
+                        p + 1,
+                        rb,
+                        sev,
+                        skip_spans,
+                        comment_allows,
+                        range_allows,
+                        findings,
+                    )
+                    i = rb + 1
+                    continue
+                }
+            }
+        }
+        if depth == 0 && toks[i].kind == STK_IDENT && tk == "fn" && i + 1 < end_idx
+            && toks[i + 1].kind == STK_IDENT {
+            var lp = i + 2
+            if lp < end_idx && toks[lp].text == "[" {
+                let grb = sl_find_matching(toks, lp, "[", "]")
+                if grb > lp && grb < end_idx { lp = grb + 1 }
+            }
+            if lp < end_idx && toks[lp].text == "(" {
+                let rp = sl_find_matching(toks, lp, "(", ")")
+                if rp > lp && rp < end_idx {
+                    var p = rp + 1
+                    var pd = 0
+                    var bd = 0
+                    while p < end_idx && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 && i >= 0 {
+                        let pt = toks[p].text
+                        if pt == "(" {
+                            if pd < 1000000 { pd += 1 }
+                        } else if pt == ")" {
+                            if pd > 0 { pd -= 1 }
+                        } else if pt == "[" {
+                            if bd < 1000000 { bd += 1 }
+                        } else if pt == "]" {
+                            if bd > 0 { bd -= 1 }
+                        } else if pd == 0 && bd == 0 && pt == "{" {
+                            let rb = sl_find_matching(toks, p, "{", "}")
+                            if rb > p && rb <= end_idx && rb < 1000000000 {
+                                sl_s67_scan_fn_body(
+                                    fid,
+                                    toks,
+                                    p,
+                                    rb,
+                                    sev,
+                                    skip_spans,
+                                    comment_allows,
+                                    range_allows,
+                                    findings,
+                                )
+                                i = rb
+                            }
+                            break
+                        } else if pd == 0 && bd == 0 && pt == ";" {
+                            break
+                        }
+                        p += 1
+                    }
+                }
+            }
+        }
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+        } else if tk == "}" {
+            if depth > 0 { depth -= 1 }
+        }
+        i += 1
+    }
+}
+
+pure fn sl_check_s067(
+    fid Int,
+    file_path Text,
+    toks List[StyleToken],
+    strict Bool,
+    test_spans List[SpanPair],
+    non_runtime_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    inout findings List[LintFinding],
+) {
+    if sl_is_test_file_path(file_path) {
+        return
+    }
+    let sev = if fmt_s065_s067_severity_lsp(strict) == 1 { diag.Severity.Error } else { diag.Severity.Warning }
+    var skip_spans = test_spans
+    for _, sp in non_runtime_spans {
+        skip_spans.push(sp)
+    }
+    sl_s67_scan_block_fns(fid, toks, 0, toks.len(), sev, skip_spans, comment_allows, range_allows, findings)
+}
+
+/// Public single-file helper for `S067` (`redundant_bounds_guard`).
+pub pure fn check_redundant_bounds_guards(
+    file_id diag.FileId,
+    file_path Text,
+    src Text,
+    strict Bool,
+) List[LintFinding]
+    ensures result.len() >= 0
+{
+    let cache = FileLexCache.from_source(src)
+    var findings List[LintFinding] = []
+    sl_check_s067(
+        file_id.raw(),
+        file_path,
+        cache.lexed.tokens,
+        strict,
+        cache.test_spans,
+        cache.non_runtime_spans,
+        cache.lexed.comment_allow,
+        cache.range_allows,
+        findings,
+    )
+    findings
+}

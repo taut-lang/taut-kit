@@ -1,10 +1,11 @@
 # taut-kit 1-Way Module Layering Architecture DAG (`lint_style --dag-config arch_dag.txt`)
 #
-# Layer 0 (Leaf Foundation Packages): diag, cli_kit, coro_kit, verifykit, kova_sdk
-# Layer 1 (Composed Foundation Packages): fmt_lint (-> diag), testkit (-> verifykit), kova_kbc (-> kova_sdk)
+# Layer 0 (Leaf Foundation Packages): swar_scan, diag, cli_kit, coro_kit, verifykit, kova_sdk
+# Layer 1 (Composed Foundation Packages): fmt_lint (-> diag, swar_scan), testkit (-> verifykit), kova_kbc (-> kova_sdk)
 # Layer 2 (CLI Tools): tools.* (-> Layer 0/1)
 
 # Foundation packages must never depend on CLI tools
+forbid swar_scan -> tools # leaf foundation package must not depend on CLI tools
 forbid diag -> tools # leaf foundation package must not depend on CLI tools
 forbid cli_kit -> tools # leaf foundation package must not depend on CLI tools
 forbid coro_kit -> tools # leaf foundation package must not depend on CLI tools
@@ -15,6 +16,14 @@ forbid verifykit -> tools # verification library must not depend on CLI tools
 forbid testkit -> tools # test harness library must not depend on CLI tools
 
 # Leaf foundation packages remain strictly isolated from higher-layer packages
+forbid swar_scan -> diag # swar_scan is a zero-dep Layer 0 leaf package
+forbid swar_scan -> cli_kit # swar_scan is a zero-dep Layer 0 leaf package
+forbid swar_scan -> coro_kit # swar_scan is a zero-dep Layer 0 leaf package
+forbid swar_scan -> verifykit # swar_scan is a zero-dep Layer 0 leaf package
+forbid swar_scan -> kova_sdk # swar_scan is a zero-dep Layer 0 leaf package
+forbid swar_scan -> fmt_lint # swar_scan is Layer 0 and must not depend on fmt_lint
+forbid swar_scan -> testkit # swar_scan is Layer 0 and must not depend on testkit
+forbid swar_scan -> kova_kbc # swar_scan is Layer 0 and must not depend on kova_kbc
 forbid diag -> fmt_lint # diag is Layer 0 and must not depend on fmt_lint
 forbid kova_sdk -> kova_kbc # kova_sdk is canonical and must not depend on compatibility shim kova_kbc
 forbid verifykit -> testkit # verifykit is Layer 0 and must not depend on testkit

@@ -200,7 +200,9 @@ impl VerificationReceipt {
         tb.finish()
     }
 
-    pub pure fn to_markdown(self) Text {
+    pub pure fn to_markdown(self) Text
+        ensures result.len() >= 0
+    {
         let tb = text.TextBuilder.new()
         let status = if self.is_clean() {
             "CLEAN"
@@ -227,10 +229,8 @@ impl VerificationReceipt {
             tb.push("**Trust Boundaries**: none\n")
         } else {
             tb.push("**Trust Boundaries**:\n")
-            var i = 0
-            while i < len(self.trust_boundaries) {
-                tb.push("- `" ++ self.trust_boundaries[i] ++ "`\n")
-                i += 1
+            for _, tb_item in self.trust_boundaries {
+                tb.push("- `" ++ tb_item ++ "`\n")
             }
         }
         tb.finish()

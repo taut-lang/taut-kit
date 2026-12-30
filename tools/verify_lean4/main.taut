@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 345 direct-exported obligations and all 504 metatheory theorems (849 total).
+// with exact independent inventories for all 363 direct-exported obligations and all 561 metatheory theorems (924 total).
 
 import std.os.args
 import std.os.env
@@ -115,6 +115,16 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl___p8__Span_merge_ensures_0",
         "taut_obl_utf8_seq_byte_len_ensures_0",
         "taut_obl_utf8_seq_utf16_len_ensures_0",
+        "taut_obl_swar_clamp_stop_ensures_0",
+        "taut_obl_swar_clamp_stop_ensures_1",
+        "taut_obl_swar_clamp_pos_ensures_0",
+        "taut_obl_swar_clamp_pos_ensures_1",
+        "taut_obl_swar_chunk_in_bounds_ensures_0",
+        "taut_obl_swar_lane_offset_valid_ensures_0",
+        "taut_obl_swar_is_ascii_byte_ensures_0",
+        "taut_obl_swar_is_ascii_ws_byte_ensures_0",
+        "taut_obl_swar_is_horiz_ws_byte_ensures_0",
+        "taut_obl_swar_is_ident_tail_byte_ensures_0",
         "taut_obl_fmt_indent_advance_ensures_0",
         "taut_obl_fmt_fits_width_ensures_0",
         "taut_obl_edit_span_valid_ensures_0",
@@ -145,6 +155,14 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl_fmt_s064_fix_edits_disjoint_ensures_0",
         "taut_obl_fmt_s064_severity_lsp_ensures_0",
         "taut_obl_fmt_s064_severity_lsp_ensures_1",
+        "taut_obl_fmt_s065_fires_ensures_0",
+        "taut_obl_fmt_s066_text_plus_fires_ensures_0",
+        "taut_obl_fmt_s066_front_remove_fires_ensures_0",
+        "taut_obl_fmt_s066_loop_inv_alloc_fires_ensures_0",
+        "taut_obl_fmt_s067_redundant_bounds_fires_ensures_0",
+        "taut_obl_fmt_s067_redundant_clamp_fires_ensures_0",
+        "taut_obl_fmt_s065_s067_severity_lsp_ensures_0",
+        "taut_obl_fmt_s065_s067_severity_lsp_ensures_1",
         "taut_obl_FixEngine_add_edit_for_file_frame",
         "taut_obl_FixEngine_register_rule_frame",
         "taut_obl_FixEngine_register_rule_ensures_0",
@@ -944,6 +962,68 @@ pure fn metatheory_tier3_velocity_theorems() List[Text] {
     ]
 }
 
+pure fn metatheory_anti_boilerplate_and_swar_theorems() List[Text] {
+    [
+        "TautKitAntiBoilerplateAndSwarSoundness.anyLane8_eq_true_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.natBitXor_lt_pow2",
+        "TautKitAntiBoilerplateAndSwarSoundness.natBitXor_eq_zero_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.swarByteHighBit_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_scan_first_equiv_scalar",
+        "TautKitAntiBoilerplateAndSwarSoundness.scalar_scan_first_le_len",
+        "TautKitAntiBoilerplateAndSwarSoundness.scalar_scan_first_spec",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_zero_byte_lane_carry_free",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_zero_byte_lane_bit7_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_zero_byte_iff_exists_zero_lane",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_zero_byte_all_nonzero_false",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_zero_byte_mycroft_adjacent_isolation",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_byte_eq_iff_exists_eq_lane",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_byte_eq_zero_reduces_to_has_zero",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_byte_eq_broadcast_self_true",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_byte_eq_broadcast_distinct_false",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_high_bit_iff_exists_ge_128",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_high_bit_all_ascii_false",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_has_high_bit_single_non_ascii_true",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_clamp_bounds_order",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_clamp_in_range_identity",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_find_byte_equiv_scalar",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_find_byte_bounds",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_find_byte_found_matches_and_minimal",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_find_newline_equiv_find_byte_10",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_skip_ascii_ws_equiv_scalar",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_skip_ascii_ws_bounds",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_skip_ident_tail_equiv_scalar",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_skip_ident_tail_bounds",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_is_ascii_range_equiv_scalar",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_is_ascii_range_rejects_high_byte_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_count_newlines_equiv_scalar_and_bounds",
+        "TautKitAntiBoilerplateAndSwarSoundness.swar_arch_dag_layer0_swar_scan_sound_and_acyclic",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_fires_exact_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_custom_step_never_fires",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_descending_or_non_lt_never_fires",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_branch_dependent_inc_never_fires",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_used_after_loop_never_fires",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_continue_in_loop_never_fires",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_explicit_invariant_never_fires",
+        "TautKitAntiBoilerplateAndSwarSoundness.s065_test_file_and_nonzero_init_exempt",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_text_plus_fires_exact_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_numeric_add_never_fires_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_quote_builder_exempt_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_front_remove_fires_exact_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_front_remove_non_zero_or_map_exempt_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_loop_inv_alloc_fires_exact_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_loop_local_or_mutated_recv_exempt_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.s066_findings_monotone_on_loop_nesting",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_redundant_bounds_fires_exact_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_mutated_var_or_container_never_fires_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_unguarded_bounds_check_never_fires_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_dominated_range_tautology",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_redundant_clamp_fires_exact_iff",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_dominated_clamp_identity",
+        "TautKitAntiBoilerplateAndSwarSoundness.s067_mutated_clamp_var_never_fires_negative",
+        "TautKitAntiBoilerplateAndSwarSoundness.fmt_style_catalog_v12_has_35_rules_and_strict_monotone",
+    ]
+}
+
 pub fn main() Int
     ensures result == 0 || result == 1
 {
@@ -982,6 +1062,7 @@ pub fn main() Int
     cfg.add_prod_target_with_inventory("kova_sdk/tiered_jit.taut", kova_sdk_obligations())
     cfg.add_prod_target_with_inventory("verifykit/kernels.taut", verifykit_obligations())
     cfg.add_metatheory_file("proofs/lean4/TautKitMetatheory.lean")
+    cfg.add_metatheory_file("proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean")
     let groups List[List[Text]] = [
         metatheory_core_theorems(),
         metatheory_kova_kbc_theorems(),
@@ -991,6 +1072,7 @@ pub fn main() Int
         metatheory_coro_diag_cli_testkit_theorems(),
         metatheory_proof_coverage_and_contracts_theorems(),
         metatheory_tier3_velocity_theorems(),
+        metatheory_anti_boilerplate_and_swar_theorems(),
     ]
     for _, grp in groups {
         for _, thm in grp {
@@ -998,8 +1080,8 @@ pub fn main() Int
         }
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 345
-    cfg.min_metatheory_thms = 504
+    cfg.min_exported_obligations = 363
+    cfg.min_metatheory_thms = 561
     cfg.require_all_declared_theorems = true
 
     match cfg.run_with_jobs(jobs) {

@@ -127,20 +127,20 @@ fn test_swar64_scanners_all_tail_lengths_0_to_24_and_sourcemap_parity() {
 
         // swar_skip_horiz_ws
         let ws_src = f"{spaces}Z"
-        let ws_raw = Bytes.from_text(ws_src)
+        var ws_raw = Bytes.from_text(ws_src)
         assert fmt_lint.swar_skip_horiz_ws(ws_raw, 0, ws_raw.len()) == pad_len
         assert verifykit.vk_swar_skip_taut_ws(ws_raw, 0, ws_raw.len()) == pad_len
 
         // swar_scan_ident_end
         let id_src = f"{ident}!"
-        let id_raw = Bytes.from_text(id_src)
+        var id_raw = Bytes.from_text(id_src)
         assert fmt_lint.swar_scan_ident_end(id_raw, 0, id_raw.len()) == pad_len
         assert verifykit.vk_swar_scan_taut_ident_end(id_raw, 0, id_raw.len()) == pad_len
         assert verifykit.vk_swar_scan_lean_ident_end(id_raw, 0, id_raw.len()) == pad_len
 
         // swar_scan_to_newline + swar_count_newlines + SourceMap line starts
         let nl_src = f"{body}\n{body}\n{body}"
-        let nl_raw = Bytes.from_text(nl_src)
+        var nl_raw = Bytes.from_text(nl_src)
         assert fmt_lint.swar_scan_to_newline(nl_raw, 0, nl_raw.len()) == pad_len
         assert verifykit.vk_swar_scan_to_newline(nl_raw, 0, nl_raw.len()) == pad_len
         assert fmt_lint.swar_count_newlines(nl_raw, 0, nl_raw.len()) == 2
@@ -157,11 +157,11 @@ fn test_swar64_scanners_all_tail_lengths_0_to_24_and_sourcemap_parity() {
 
         // swar_scan_string_safe + swar_scan_block_comment_safe
         let q_src = f"{body}\\\"end"
-        let q_raw = Bytes.from_text(q_src)
+        var q_raw = Bytes.from_text(q_src)
         assert fmt_lint.swar_scan_string_safe(q_raw, 0, q_raw.len()) == pad_len
         assert verifykit.vk_swar_scan_string_quote_or_esc(q_raw, 0, q_raw.len()) == pad_len
         let bc_src = f"{body}*/"
-        let bc_raw = Bytes.from_text(bc_src)
+        var bc_raw = Bytes.from_text(bc_src)
         assert fmt_lint.swar_scan_block_comment_safe(bc_raw, 0, bc_raw.len()) == pad_len
         assert verifykit.vk_swar_scan_to_star(bc_raw, 0, bc_raw.len()) == pad_len
 
@@ -170,7 +170,7 @@ fn test_swar64_scanners_all_tail_lengths_0_to_24_and_sourcemap_parity() {
 
     // Consecutive newlines (10 in a row — spans >1 SWAR chunk with every lane = '\n')
     let ten_nl = "\n\n\n\n\n\n\n\n\n\n"
-    let ten_raw = Bytes.from_text(ten_nl)
+    var ten_raw = Bytes.from_text(ten_nl)
     assert fmt_lint.swar_count_newlines(ten_raw, 0, ten_raw.len()) == 10
     let sf10 = diag.SourceFile.new(0, "nl.taut", ten_nl)
     assert sf10.line_count() == 11

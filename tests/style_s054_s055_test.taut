@@ -9,8 +9,15 @@ import fmt_lint
 
 @test
 fn test_style_s054_loop_linear_scan_and_clone() {
-    let linter = fmt_lint.StyleLinter.default()
-    let strict_linter = fmt_lint.StyleLinter.default().with_strict(true)
+    // Isolate S054 from S065 (`c89_index_while`): fixtures intentionally exercise plain `while` loops.
+    let linter = match fmt_lint.StyleLinter.default().with_allow(["S065"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            fmt_lint.StyleLinter.none()
+        }
+    }
+    let strict_linter = linter.with_strict(true)
     let fid = diag.FileId.from(0)
 
     // Positive 1: List parameter, typed local, inferred `[...]` literal, `List.new()`, `self.field`, `rec.field`,

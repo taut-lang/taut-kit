@@ -3,7 +3,8 @@
 #   LOCKED_100 <name> <path> ffi_max=<N>  — permanently locked at 100.0% safe coverage (0 non-FFI gaps, 0 W0466)
 #   ALLOWLIST <name> <fn_name>            — shrink-only allowlist (NEVER add entries, NEVER downgrade LOCKED_100, NEVER raise ffi_max)
 #
-# ALL 13/13 non-test targets in `taut-kit` are 100.0% safe certified (`0` ALLOWLIST entries; 19 audited FFI boundaries).
+# ALL 14/14 non-test targets in `taut-kit` are 100.0% safe certified (`0` ALLOWLIST entries; 19 audited FFI boundaries).
+LOCKED_100 swar_scan swar_scan ffi_max=0
 LOCKED_100 diag diag ffi_max=0
 LOCKED_100 cli_kit cli_kit ffi_max=0
 LOCKED_100 coro_kit coro_kit ffi_max=0

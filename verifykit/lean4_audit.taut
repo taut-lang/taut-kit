@@ -222,12 +222,10 @@ pure fn is_valid_sha256_digest(s Text) Bool {
     if !verifykit_sha256_hex_len_valid(s.len()) {
         return false
     }
-    var i = 0
-    while i < 64 {
+    for i in 0..64 {
         if !is_hex_lower_or_digit(s.byte_at(i)) {
             return false
         }
-        i += 1
     }
     true
 }
