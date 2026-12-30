@@ -1,4 +1,4 @@
-// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S067`).
+// fmt_lint/style_lint.taut — Unified Pure-Taut Idiomatic Style Linter Orchestrator, Rule Registry & Suppressions (`S001`–`S068`).
 //
 // Composes cohesive sibling passes in `fmt_lint/`:
 //   - `style_lex.taut`: comment/string/raw-string/f-string-safe lexer & span helpers
@@ -15,6 +15,7 @@
 //   - `style_d85_tactics.taut`: `S064` (`d85_tactics` D-85 canonical call-syntax tactic rule & `--fix` auto-migrator)
 //   - `style_loop_boilerplate.taut`: `S065` (`c89_index_while`) & `S066` (`loop_alloc_quadratic`)
 //   - `style_bounds_guard.taut`: `S067` (`redundant_bounds_guard`)
+//   - `style_d89_primitives.taut`: `S068` (`legacy_uppercase_primitive`, opt-in D-89 migrator & `--fix`)
 //   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
@@ -206,6 +207,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S065" => ["s065", "c89_index_while", "prefer_for_loop", "all", "style"]
         "S066" => ["s066", "loop_alloc_quadratic", "loop_inefficiency", "loop_front_remove", "loop_invariant_alloc", "all", "style"]
         "S067" => ["s067", "redundant_bounds_guard", "tautological_clamp", "redundant_clamp", "all", "style"]
+        "S068" => ["s068", "legacy_uppercase_primitive", "d89", "d89_lowercase_primitives", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -289,6 +291,7 @@ pub record StyleLinter {
     pub check_s065 Bool
     pub check_s066 Bool
     pub check_s067 Bool
+    pub check_s068 Bool
     pub strict     Bool
 }
 
@@ -476,6 +479,7 @@ impl StyleLinter {
             check_s065 = true,
             check_s066 = true,
             check_s067 = true,
+            check_s068 = false,
             strict = false,
         }
     }
@@ -521,8 +525,16 @@ impl StyleLinter {
             check_s065 = false,
             check_s066 = false,
             check_s067 = false,
+            check_s068 = false,
             strict = false,
         }
+    }
+
+    /// Enables or disables opt-in `S068` (`legacy_uppercase_primitive`, D-89 migrator).
+    pub pure fn with_migrate_d89(self, enable Bool) StyleLinter
+        ensures result.check_s068 == enable
+    {
+        StyleLinter { ..self, check_s068 = enable }
     }
 
     /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S067` Warning -> Error, `S047` Note -> Warning).
@@ -630,12 +642,69 @@ impl StyleLinter {
                 linter.check_s066 = false
             } else if norm.match("s067" | "redundant_bounds_guard" | "tautological_clamp" | "redundant_clamp") {
                 linter.check_s067 = false
+            } else if norm.match("s068" | "legacy_uppercase_primitive" | "d89" | "d89_lowercase_primitives") {
+                linter.check_s068 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
         Ok(StyleLinter { ..linter, strict = self.strict, max_fn_loc = max_fl })
+    }
+
+    /// Enables the specified rule IDs/slugs on top of this linter (supports `--enable S068`, fail-closed on unknown rules).
+    pub pure fn with_enable(self, rule_ids List[Text]) Result[StyleLinter, Text]
+        ensures match result { Ok(l) => l.max_fn_loc >= 0, Err(_) => true }
+    {
+        let extra = StyleLinter.from_rule_filter(rule_ids)?
+        let eff_max = if self.max_fn_loc > 0 {
+            self.max_fn_loc
+        } else if extra.max_fn_loc > 0 {
+            extra.max_fn_loc
+        } else {
+            0
+        }
+        Ok(
+            StyleLinter {
+                check_s001 = self.check_s001 || extra.check_s001,
+                check_s003 = self.check_s003 || extra.check_s003,
+                check_s004 = self.check_s004 || extra.check_s004,
+                check_s010 = self.check_s010 || extra.check_s010,
+                check_s011 = self.check_s011 || extra.check_s011,
+                check_s012 = self.check_s012 || extra.check_s012,
+                check_s020 = self.check_s020 || extra.check_s020,
+                check_s041 = self.check_s041 || extra.check_s041,
+                check_s042 = self.check_s042 || extra.check_s042,
+                check_s043 = self.check_s043 || extra.check_s043,
+                check_s044 = self.check_s044 || extra.check_s044,
+                check_s045 = self.check_s045 || extra.check_s045,
+                check_s046 = self.check_s046 || extra.check_s046,
+                check_s047 = self.check_s047 || extra.check_s047,
+                check_s048 = self.check_s048 || extra.check_s048,
+                check_s049 = self.check_s049 || extra.check_s049,
+                check_s050 = self.check_s050 || extra.check_s050,
+                check_s051 = self.check_s051 || extra.check_s051,
+                check_s052 = self.check_s052 || extra.check_s052,
+                check_s053 = self.check_s053 || extra.check_s053,
+                check_s054 = self.check_s054 || extra.check_s054,
+                check_s055 = self.check_s055 || extra.check_s055,
+                check_s056 = self.check_s056 || extra.check_s056,
+                check_s057 = self.check_s057 || extra.check_s057,
+                check_s058 = self.check_s058 || extra.check_s058,
+                check_s059 = self.check_s059 || extra.check_s059,
+                check_s060 = self.check_s060 || extra.check_s060,
+                max_fn_loc = eff_max,
+                check_s061 = self.check_s061 || extra.check_s061,
+                check_s062 = self.check_s062 || extra.check_s062,
+                check_s063 = self.check_s063 || extra.check_s063,
+                check_s064 = self.check_s064 || extra.check_s064,
+                check_s065 = self.check_s065 || extra.check_s065,
+                check_s066 = self.check_s066 || extra.check_s066,
+                check_s067 = self.check_s067 || extra.check_s067,
+                check_s068 = self.check_s068 || extra.check_s068,
+                strict = self.strict,
+            }
+        )
     }
 
     /// Builds a `StyleLinter` enabling only the specified rule IDs/slugs (fail-closed on unknown rules).
@@ -725,8 +794,10 @@ impl StyleLinter {
                 linter.check_s066 = true
             } else if norm.match("s067" | "redundant_bounds_guard" | "tautological_clamp" | "redundant_clamp") {
                 linter.check_s067 = true
+            } else if norm.match("s068" | "legacy_uppercase_primitive" | "d89" | "d89_lowercase_primitives") {
+                linter.check_s068 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -775,6 +846,13 @@ impl StyleLinter {
                 "redundant-bounds-guard: disallow duplicate/negated bounds re-checks inside already-guarded `i >= 0 && i < n` scopes and tautological `if x < 0 { 0 } else { x }` clamps",
                 diag.Severity.Warning,
             )
+        )
+        out.push(
+            LintRule.new(
+                "S068",
+                "legacy-uppercase-primitive: opt-in D-89 migrator rewriting runtime scalar primitives (`Int`->`int`, `UInt8`->`u8`, `Float32`->`f32`, `Bool`->`bool`, etc.) outside proof/ghost/strings/comments/dots [auto-fix]",
+                diag.Severity.Warning,
+            ).with_enabled(false)
         )
         out
     }
@@ -909,6 +987,9 @@ impl StyleLinter {
                 r_allows,
                 findings,
             )
+        }
+        if self.check_s068 {
+            sl_check_s068(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
         }
         findings
     }

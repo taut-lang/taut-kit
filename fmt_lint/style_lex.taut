@@ -776,16 +776,82 @@ pure fn sl_lex(src Text) LexOutput {
             continue
         }
 
-        // Loop label `'outer` (SWAR64 8-byte scan via `swar_scan`)
-        if b == 39 && i + 1 < n && sl_is_ident_start(raw.get(i + 1).as(Int)) {
-            let st = i
-            let sline = line
-            i = swar_scan.swar_skip_ident_tail(raw, i + 2, n)
-            if st >= 0 && i >= st && i <= n {
-                toks.push(StyleToken { kind = STK_LABEL, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
-                last_code_line = sline
+        // Char literal `'a'`, `'\n'`, `'\x41'`, `'\u{...}'`, or loop label `'outer`
+        if b == 39 && i + 1 < n {
+            let b1 = raw.get(i + 1).as(Int)
+            // Escaped char literal `'\...'`
+            if b1 == 92 {
+                let st = i
+                let sline = line
+                var p = i + 2
+                if p < n {
+                    let esc = raw.get(p).as(Int)
+                    p += 1
+                    if esc == 120 && p + 2 <= n {
+                        p += 2
+                    } else if esc == 117 && p < n && raw.get(p).as(Int) == 123 {
+                        p += 1
+                        while p < n && p < st + 16 && raw.get(p).as(Int) != 125 && raw.get(p).as(Int) != 10
+                            invariant p >= 0
+                        {
+                            p += 1
+                        }
+                        if p < n && raw.get(p).as(Int) == 125 {
+                            p += 1
+                        }
+                    }
+                }
+                if p < n && raw.get(p).as(Int) == 39 {
+                    let ed = p + 1
+                    if st >= 0 && ed >= st && ed <= n {
+                        toks.push(StyleToken { kind = STK_BYTE_LIT, text = src[st..ed], start = st, end = ed, line = sline, has_suffix = false })
+                        last_code_line = sline
+                    }
+                    i = ed
+                    continue
+                }
             }
-            continue
+            // Single-byte ASCII char literal `'x'` (excludes `'`, `\n`, `\r`)
+            if b1 != 39 && b1 != 10 && b1 != 13 && i + 2 < n && raw.get(i + 2).as(Int) == 39 {
+                let st = i
+                let ed = i + 3
+                let sline = line
+                if st >= 0 && ed >= st && ed <= n {
+                    toks.push(StyleToken { kind = STK_BYTE_LIT, text = src[st..ed], start = st, end = ed, line = sline, has_suffix = false })
+                    last_code_line = sline
+                }
+                i = ed
+                continue
+            }
+            // Multi-byte UTF-8 char literal `'α'`
+            if b1 >= 128 {
+                var p = i + 2
+                while p < n && p < i + 5 && (raw.get(p).as(Int) & 192) == 128 invariant p >= 0 {
+                    p += 1
+                }
+                if p < n && raw.get(p).as(Int) == 39 {
+                    let st = i
+                    let ed = p + 1
+                    let sline = line
+                    if st >= 0 && ed >= st && ed <= n {
+                        toks.push(StyleToken { kind = STK_BYTE_LIT, text = src[st..ed], start = st, end = ed, line = sline, has_suffix = false })
+                        last_code_line = sline
+                    }
+                    i = ed
+                    continue
+                }
+            }
+            // Loop label `'outer` (SWAR64 8-byte scan via `swar_scan`)
+            if sl_is_ident_start(b1) {
+                let st = i
+                let sline = line
+                i = swar_scan.swar_skip_ident_tail(raw, i + 2, n)
+                if st >= 0 && i >= st && i <= n {
+                    toks.push(StyleToken { kind = STK_LABEL, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                    last_code_line = sline
+                }
+                continue
+            }
         }
 
         // Multi-char & single-char punctuation / operators (zero-alloc static table)

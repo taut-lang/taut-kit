@@ -1071,8 +1071,10 @@ impl KbcModuleBuilder {
             return Err(f"KBC module `{self.module_name}` data blob count {nd} exceeds u16 limit 65535")
         }
         let has_data_reloc_ext = kbc_validate_module_data_blobs(self.module_name, self.data_blobs)?
+        discard kbc_validate_module_rc2_builders(self.module_name, self.pinned_reg_count, self.funcs)?
         let has_facts = self.has_facts()
-        let use_v2 = has_facts || self.force_v2
+        let has_mstk = self.has_max_stack()
+        let use_v2 = has_facts || has_mstk || self.force_v2
         let base_flags = if has_data_reloc_ext {
             KBC_FLAG_EXT_META | KBC_FLAG_DATA_RELOC_EXT
         } else {
@@ -1122,9 +1124,8 @@ impl KbcModuleBuilder {
             self.data_blobs,
             has_data_reloc_ext,
         )
-        if has_facts {
-            kbc.push_facts_section(all_mapped_facts)
-        }
+        if has_facts { kbc.push_facts_section(all_mapped_facts) }
+        if has_mstk { kbc_push_max_stack_section(kbc, self.funcs) }
         Ok(kbc.finish())
     }
 }

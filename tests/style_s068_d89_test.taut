@@ -1,0 +1,324 @@
+// tests/style_s068_d89_test.taut — Comprehensive Positive, Negative, Opt-In & Idempotence Tests
+// for `S068` (`legacy_uppercase_primitive`, D-89 AST/Token-Safe Lowercase Primitive Migrator).
+
+import diag
+import fmt_lint
+
+@test
+fn test_s068_kernels_and_19_scalar_bijection() {
+    // 1. `@verify.checkfree` kernel positive & negative controls
+    assert !fmt_lint.fmt_s068_prim_id_valid(0)
+    assert fmt_lint.fmt_s068_prim_id_valid(1)
+    assert fmt_lint.fmt_s068_prim_id_valid(19)
+    assert !fmt_lint.fmt_s068_prim_id_valid(20)
+
+    assert fmt_lint.fmt_s068_should_rewrite(1, true, false, false) // runtime `Int`
+    assert !fmt_lint.fmt_s068_should_rewrite(1, true, true, false) // mathematical `Int` in proof/ghost
+    assert fmt_lint.fmt_s068_should_rewrite(7, true, true, false)  // machine `UInt8`
+    assert !fmt_lint.fmt_s068_should_rewrite(1, true, false, true) // after `.` (`ExprKind.Int`)
+    assert !fmt_lint.fmt_s068_should_rewrite(17, true, false, true) // after `.` (`Val.Bool`)
+    assert !fmt_lint.fmt_s068_should_rewrite(1, false, false, false) // non-type position
+    assert !fmt_lint.fmt_s068_should_rewrite(0, true, false, false)  // non-primitive (`Text`)
+
+    assert fmt_lint.fmt_s068_can_autofix(true, false, true, true)
+    assert !fmt_lint.fmt_s068_can_autofix(true, true, true, true)  // inline comment blocks fix
+    assert !fmt_lint.fmt_s068_can_autofix(true, false, false, true) // invalid span
+    assert !fmt_lint.fmt_s068_can_autofix(true, false, true, false) // overlapping span
+    assert fmt_lint.fmt_s068_fix_span_valid(4, 9, 20)
+    assert !fmt_lint.fmt_s068_fix_span_valid(4, 4, 20)
+    assert !fmt_lint.fmt_s068_fix_span_valid(4, 21, 20)
+    assert fmt_lint.fmt_s068_fix_applied_len(20, 4, 9, 2) == 17
+    assert fmt_lint.fmt_s068_fix_edits_disjoint(9, 9)
+    assert fmt_lint.fmt_s068_fix_edits_disjoint(9, 12)
+    assert !fmt_lint.fmt_s068_fix_edits_disjoint(10, 9)
+    assert fmt_lint.fmt_s068_severity_lsp(false) == 2
+    assert fmt_lint.fmt_s068_severity_lsp(true) == 1
+
+    // 2. Exact 19-scalar legacy -> lowercase mapping
+    let pairs List[(Text, Text)] = [
+        ("Int", "int"),
+        ("Int8", "i8"),
+        ("Int16", "i16"),
+        ("Int32", "i32"),
+        ("Int64", "i64"),
+        ("ISize", "isize"),
+        ("UInt8", "u8"),
+        ("UInt16", "u16"),
+        ("UInt32", "u32"),
+        ("UInt64", "u64"),
+        ("USize", "usize"),
+        ("Float16", "f16"),
+        ("BFloat16", "bf16"),
+        ("Float32", "f32"),
+        ("Float64", "f64"),
+        ("Float", "float"),
+        ("Bool", "bool"),
+        ("Byte", "byte"),
+        ("Char", "char"),
+    ]
+    var idx = 0
+    while idx < pairs.len() {
+        let legacy = pairs[idx].0
+        let canon = pairs[idx].1
+        assert fmt_lint.s068_legacy_prim_id(legacy) == idx + 1
+        assert fmt_lint.s068_canonical_prim_name(legacy) == canon
+        assert fmt_lint.s068_legacy_prim_id(canon) == 0
+        assert fmt_lint.s068_canonical_prim_name(canon) == ""
+        idx += 1
+    }
+
+    // 3. Composite & mathematical types MUST NEVER be in the D-89 primitive table
+    let preserved List[Text] = [
+        "Text", "List", "Map", "Set", "Bytes", "Option", "Result", "Ptr", "MutPtr",
+        "Nat", "Rat", "Real", "Prop", "SpecView", "GhostSeq", "GhostMap", "GhostSet", "GhostMultiset",
+    ]
+    for _, nm in preserved {
+        assert fmt_lint.s068_legacy_prim_id(nm) == 0
+        assert fmt_lint.s068_canonical_prim_name(nm) == ""
+    }
+}
+
+@test
+fn test_s068_opt_in_default_disabled_and_activation_modes() {
+    let fid = diag.FileId.from(0)
+    let src = "pub fn add(x Int, y UInt8) Bool {\n    let z = x.as(Int32)\n    z > y.as(Int32)\n}\n"
+
+    // Default `StyleLinter.new()` / `StyleLinter.default()` MUST emit 0 S068 findings!
+    let def_linter = fmt_lint.StyleLinter.new()
+    assert !def_linter.check_s068
+    let def_findings = def_linter.lint_file(fid, src)
+    for _, f in def_findings {
+        assert f.rule_id != "S068"
+    }
+
+    // Opt-in via `with_migrate_d89(true)`
+    let mig_linter = def_linter.with_migrate_d89(true)
+    assert mig_linter.check_s068
+    var s68_cnt = 0
+    for _, f in mig_linter.lint_file(fid, src) {
+        if f.rule_id == "S068" {
+            assert f.severity == diag.Severity.Warning
+            s68_cnt += 1
+        }
+    }
+    assert s68_cnt == 5
+
+    // Opt-in via `with_enable(["S068"])` & disable via `with_allow(["S068"])`
+    match def_linter.with_enable(["S068"]) {
+        Ok(en) => {
+            assert en.check_s068
+            match en.with_allow(["S068"]) {
+                Ok(dis) => { assert !dis.check_s068 }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // Opt-in via `from_rule_filter(["S068"])` + `--strict` severity promotion
+    match fmt_lint.StyleLinter.from_rule_filter(["S068"]) {
+        Ok(only_s68) => {
+            let w_fs = only_s68.lint_file(fid, src)
+            assert w_fs.len() == 5
+            for _, f in w_fs { assert f.rule_id == "S068" && f.severity == diag.Severity.Warning }
+            let e_fs = only_s68.with_strict(true).lint_file(fid, src)
+            assert e_fs.len() == 5
+            for _, f in e_fs { assert f.rule_id == "S068" && f.severity == diag.Severity.Error }
+        }
+        Err(_) => { assert false }
+    }
+    assert fmt_lint.StyleLinter.from_rule_filter(["legacy_uppercase_primitive"]).is_ok()
+    assert fmt_lint.StyleLinter.from_rule_filter(["d89"]).is_ok()
+}
+
+@test
+fn test_s068_ast_safe_rewrite_guards_and_idempotence() {
+    let fid = diag.FileId.from(0)
+    let only_s68 = match fmt_lint.StyleLinter.from_rule_filter(["S068"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let input = """// Comment mentioning Int UInt8 Float32 Bool must stay untouched!
+/* Block comment with Int64 Char Byte must stay untouched! */
+@ffi.repr(UInt8)
+pub enum ExprKind {
+    Int = 0
+    Bool = 1
+}
+
+pub enum Val {
+    Int(Int)
+    Bool(Bool)
+    TextVal(Text)
+}
+
+pub record Metrics {
+    pub count Int
+    pub ratio Float32
+    pub ptr   Ptr[UInt8]
+    pub mptr  MutPtr[Byte]
+    pub name  Text
+    pub tags  List[Float64]
+    pub index Map[Text, USize]
+}
+
+pub type Fd = Int where self >= 0
+pub alias Half = Float16
+pub alias BrainHalf = BFloat16
+pub alias Offset = ISize
+pub alias Small = Int8
+pub alias Short = Int16
+pub alias Word = UInt16
+pub alias DWord = UInt32
+pub alias QWord = UInt64
+pub alias GenericFloat = Float
+pub alias CodePoint = Char
+
+pub const LIMIT Int64 = 1024
+
+pub fn compute(x Int, flag Bool, xs List[Float32], raw Ptr[UInt8]) Result[Bool, Text] {
+    let s1 = "Int UInt8 Bool Float32"
+    let s2 = f"type=Int val={x} Bool"
+    let s3 = c"Int"
+    let s4 = b"Bool"
+    let ch Char = 'I'
+    let k = ExprKind.Int
+    let v = Val.Bool(true)
+    let a = x.as(UInt8)
+    let b = x.as!(Int32)
+    let c = x.as?(Float64)
+    let d = x.wrapping_as(UInt64)
+    let sz = UInt32.type.size
+    let mx = Int.max_value()
+    let mn = Int64.min_value()
+    var opt Option[Int] = None
+    var buf Bytes = Bytes.new(0)
+    ghost let g Int = 0
+    proof {
+        let m Int = 0
+        assert m == 0
+    }
+    Ok(flag)
+}
+
+pub proof fn add_zero(n Int) Int {
+    n
+}
+
+pub ghost fn ghost_id(x Int) Int {
+    x
+}
+
+pub fn with_spec(v SpecView[Int]) Int {
+    0
+}
+"""
+
+    let expected = """// Comment mentioning Int UInt8 Float32 Bool must stay untouched!
+/* Block comment with Int64 Char Byte must stay untouched! */
+@ffi.repr(u8)
+pub enum ExprKind {
+    Int = 0
+    Bool = 1
+}
+
+pub enum Val {
+    Int(int)
+    Bool(bool)
+    TextVal(Text)
+}
+
+pub record Metrics {
+    pub count int
+    pub ratio f32
+    pub ptr   Ptr[u8]
+    pub mptr  MutPtr[byte]
+    pub name  Text
+    pub tags  List[f64]
+    pub index Map[Text, usize]
+}
+
+pub type Fd = int where self >= 0
+pub alias Half = f16
+pub alias BrainHalf = bf16
+pub alias Offset = isize
+pub alias Small = i8
+pub alias Short = i16
+pub alias Word = u16
+pub alias DWord = u32
+pub alias QWord = u64
+pub alias GenericFloat = float
+pub alias CodePoint = char
+
+pub const LIMIT i64 = 1024
+
+pub fn compute(x int, flag bool, xs List[f32], raw Ptr[u8]) Result[bool, Text] {
+    let s1 = "Int UInt8 Bool Float32"
+    let s2 = f"type=Int val={x} Bool"
+    let s3 = c"Int"
+    let s4 = b"Bool"
+    let ch char = 'I'
+    let k = ExprKind.Int
+    let v = Val.Bool(true)
+    let a = x.as(u8)
+    let b = x.as!(i32)
+    let c = x.as?(f64)
+    let d = x.wrapping_as(u64)
+    let sz = u32.type.size
+    let mx = int.max_value()
+    let mn = i64.min_value()
+    var opt Option[int] = None
+    var buf Bytes = Bytes.new(0)
+    ghost let g Int = 0
+    proof {
+        let m Int = 0
+        assert m == 0
+    }
+    Ok(flag)
+}
+
+pub proof fn add_zero(n Int) Int {
+    n
+}
+
+pub ghost fn ghost_id(x Int) Int {
+    x
+}
+
+pub fn with_spec(v SpecView[Int]) int {
+    0
+}
+"""
+
+    // Pass 1: exact AST-safe rewrite
+    let res1 = match only_s68.fix_file(fid, input) {
+        Ok(r) => r
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert res1.patched_src == expected
+    assert res1.applied_fixes == 36
+    assert res1.findings.len() == 0
+
+    // Pass 2: exact byte-identical idempotence!
+    let res2 = match only_s68.fix_file(fid, res1.patched_src) {
+        Ok(r) => r
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert res2.applied_fixes == 0
+    assert res2.patched_src == res1.patched_src
+    assert res2.findings.len() == 0
+
+    // Suppressions: `// lint:allow(S068)` and `// @allow(S068: reason)`
+    let sup_src = "let x Int = 0 // lint:allow(S068)\n// @allow(S068: legacy ABI mirror)\nlet y UInt8 = 1u8\n"
+    assert fmt_lint.check_d89_lowercase_primitives(fid, sup_src, true).len() == 0
+}

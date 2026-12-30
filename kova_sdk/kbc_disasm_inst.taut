@@ -383,6 +383,7 @@ pure fn disasm_validate_intrin_types(
 
 pure fn disasm_intrin_inst(
     tb text.TextBuilder,
+    pinned_reg_count Int,
     f KbcDecodedFunc,
     idx Int,
     flags Int,
@@ -395,6 +396,11 @@ pure fn disasm_intrin_inst(
     let intr = match KbcIntrin.from_int(extra) {
         Some(k) => k
         None => { return Err(f"unknown .kbc intrinsic id {extra} in {ctx}") }
+    }
+    if pinned_reg_count < 0 || pinned_reg_count > 4
+        || !kbc_intrin_pinned_slot_in_bounds(extra, pinned_reg_count)
+    {
+        return Err(f"intrin.{intr.kir_name()} pinned slot out of range (pinned_regs={pinned_reg_count}) in {ctx}")
     }
     let exp_arity = intr.arity()
     if a1 != exp_arity {
@@ -1129,7 +1135,18 @@ pure fn disasm_instruction(
             discard disasm_v128_and_atomic_inst(tb, f, idx, inst, ctx)?
         }
         .Intrin => {
-            discard disasm_intrin_inst(tb, f, idx, inst.flags, inst.ty, inst.extra, inst.arg0, inst.arg1, ctx)?
+            discard disasm_intrin_inst(
+                tb,
+                m.pinned_reg_count,
+                f,
+                idx,
+                inst.flags,
+                inst.ty,
+                inst.extra,
+                inst.arg0,
+                inst.arg1,
+                ctx,
+            )?
         }
         .TargetOp => {
             discard disasm_target_op_inst(tb, m, f, idx, inst.flags, inst.ty, inst.extra, inst.arg0, inst.arg1, ctx)?

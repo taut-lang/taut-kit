@@ -142,6 +142,28 @@ pub fn main() Int
         "check_redundant_bounds_guards",
         "Lean4:Metatheory+S067BoundsGuard"
     )
+    // Opt-in D-89 AST/Token-Safe Lowercase Primitive Migrator (`S068`) kernels & entry points
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_prim_id_valid", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_should_rewrite", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_can_autofix", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_fix_span_valid", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_fix_applied_len", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_fix_edits_disjoint", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/kernels.taut", "fmt_s068_severity_lsp", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/style_d89_primitives.taut", "s068_legacy_prim_id_core", "Lean4:Metatheory+S068D89Primitives")
+    manifest.add(
+        "fmt_lint/style_d89_primitives.taut",
+        "s068_canonical_prim_name_core",
+        "Lean4:Metatheory+S068D89Primitives"
+    )
+    manifest.add("fmt_lint/style_d89_primitives.taut", "sl_check_s068", "Lean4:Metatheory+S068D89Primitives")
+    manifest.add(
+        "fmt_lint/style_d89_primitives.taut",
+        "check_d89_lowercase_primitives",
+        "Lean4:Metatheory+S068D89Primitives"
+    )
+    manifest.add("fmt_lint/style_lint.taut", "StyleLinter.with_migrate_d89", "Lean4:DirectExport+S068D89Primitives")
+    manifest.add("fmt_lint/style_lint.taut", "StyleLinter.with_enable", "Lean4:Metatheory+S068D89Primitives")
     // Direct-production `@verify.checkfree` Lean 4 exported kernels (`kova_sdk/kernels.taut`, re-exported via `kova_kbc`)
     manifest.add("kova_sdk/kernels.taut", "jit_tier_valid", "Lean4:DirectExport+TieredJIT")
     manifest.add("kova_sdk/kernels.taut", "jit_next_tier", "Lean4:DirectExport+TieredJIT")
@@ -173,6 +195,19 @@ pub fn main() Int
     manifest.add("kova_sdk/kernels.taut", "kbc_reader_can_advance", "Lean4:DirectExport+KbcReader")
     manifest.add("kova_sdk/kernels.taut", "target_caps_tier_for_width", "Lean4:DirectExport+TargetCaps")
     manifest.add("kova_sdk/kernels.taut", "target_caps_fp_mode_allows_contract", "Lean4:DirectExport+DEF295")
+    manifest.add("kova_sdk/kernels.taut", "kbc_pinned_reg_count_valid", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_pinned_reg_slot_valid", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_intrin_pinned_slot_in_bounds", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_sym_flags_known_valid", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_sym_has_preserve_most", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_sym_has_c_entry", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kernels.taut", "kbc_max_stack_budget_valid", "Lean4:DirectExport+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kbc_rc2.taut", "kbc_validate_module_rc2_builders", "Lean4:Metatheory+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kbc_rc2.taut", "kbc_validate_decoded_module_rc2", "Lean4:Metatheory+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kbc_rc2.taut", "kbc_decode_max_stack_section", "Lean4:Metatheory+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kbc_rc2.taut", "KbcBuilder.with_preserve_most", "Lean4:Metatheory+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kbc_rc2.taut", "KbcBuilder.with_preserve_all", "Lean4:Metatheory+KbcRc2RegAbi")
+    manifest.add("kova_sdk/kbc_rc2.taut", "KbcBuilder.with_c_entry", "Lean4:Metatheory+KbcRc2RegAbi")
     manifest.add("kova_sdk/libkova_ffi.taut", "LibKova.close", "Lean4:Metatheory+DEF292_DEF304")
     manifest.add("kova_sdk/target_caps.taut", "FpContractMode.allows_fma_contraction", "Lean4:Metatheory+DEF295")
     manifest.add("kova_sdk/kbc_facts.taut", "KbcFact.authorizes_fma_contraction", "Lean4:Metatheory+DEF295")

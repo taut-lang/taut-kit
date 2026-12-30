@@ -177,6 +177,7 @@ pure fn disasm_format_func(m KbcDecodedModule, f KbcDecodedFunc) Result[Text, Te
     if (f.sym_flags & K_SYM_RETURNS_TWICE) != 0 { tb.push("returns_twice ") }
     if (f.sym_flags & K_SYM_NAKED) != 0 { tb.push("naked ") }
     if (f.sym_flags & K_SYM_USED) != 0 { tb.push("used ") }
+    if (f.sym_flags & K_SYM_C_ENTRY) != 0 { tb.push("c_entry ") }
     if f.is_extern { tb.push("extern ") }
     tb.push("fn @")
     tb.push(f.name)
@@ -225,6 +226,11 @@ pure fn disasm_format_func(m KbcDecodedModule, f KbcDecodedFunc) Result[Text, Te
     if f.section_name.len() > 0 {
         tb.push(" section ")
         disasm_push_escaped_bytes(tb, f.section_name.to_bytes())
+    }
+    if f.max_stack_bytes >= 0 {
+        tb.push(" max_stack(")
+        tb.push(Text.from_int(f.max_stack_bytes))
+        tb.push(")")
     }
     if f.is_extern {
         tb.push("\n")
