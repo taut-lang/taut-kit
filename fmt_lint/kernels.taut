@@ -428,3 +428,100 @@ pub pure fn fmt_s065_s067_severity_lsp(strict Bool) Int
 {
     if strict { 1 } else { 2 }
 }
+
+/// Pure `S068` (`D-89` legacy uppercase primitive) ID validity kernel (`1..=19`, `0 = non-primitive`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_kernel_prim_id_valid_iff`.
+@verify.checkfree
+pub pure fn fmt_s068_prim_id_valid(prim_id Int) Bool
+    ensures result == (prim_id >= 1 && prim_id <= 19)
+{
+    prim_id >= 1 && prim_id <= 19
+}
+
+/// Pure `S068` (`D-89` AST/token-safe primitive migrator) decision kernel:
+/// rewrites iff `prim_id` is one of the 19 runtime scalars (`1..=19`), located in a type/cast/assoc
+/// target position (`in_type_or_target_ctx`), NOT after `.` (`!after_dot`, blocking `ExprKind.Int`
+/// / `MirType.Int` / `Val.Bool`), and NOT mathematical `Int` (`prim_id == 1`) inside `proof fn` /
+/// `proof { ... }` / `ghost` / `SpecView[...]` (`in_math_ctx`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_kernel_should_rewrite_exact_iff`.
+@verify.checkfree
+pub pure fn fmt_s068_should_rewrite(
+    prim_id Int,
+    in_type_or_target_ctx Bool,
+    in_math_ctx Bool,
+    after_dot Bool,
+) Bool
+    requires prim_id >= 0 && prim_id <= 64
+    ensures result == (
+    prim_id >= 1
+    && prim_id <= 19
+    && in_type_or_target_ctx
+    && !after_dot
+    && !(prim_id == 1 && in_math_ctx)
+)
+{
+    prim_id >= 1 && prim_id <= 19 && in_type_or_target_ctx && !after_dot && !(prim_id == 1 && in_math_ctx)
+}
+
+/// Pure `S068` safe `--fix` eligibility kernel: permits emitting a `TextEdit` iff rewrite fires,
+/// no inline comment overlaps the edit span, span bounds are valid, and span is strictly disjoint
+/// from all earlier edits.
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_can_autofix_implies_should_rewrite`.
+@verify.checkfree
+pub pure fn fmt_s068_can_autofix(
+    should_rewrite Bool,
+    has_inline_comment Bool,
+    span_valid Bool,
+    disjoint Bool,
+) Bool
+    ensures result == (should_rewrite && !has_inline_comment && span_valid && disjoint)
+{
+    should_rewrite && !has_inline_comment && span_valid && disjoint
+}
+
+/// Pure `S068` rewrite span validator (`[start, end)` strictly non-empty within `[0, doc_len]`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_fix_span_valid_iff_and_negatives`.
+@verify.checkfree
+pub pure fn fmt_s068_fix_span_valid(start Int, end Int, doc_len Int) Bool
+    requires start >= 0 && start <= 1073741824
+    requires end >= 0 && end <= 1073741824
+    requires doc_len >= 0 && doc_len <= 1073741824
+    ensures result == (start < end && end <= doc_len)
+{
+    start < end && end <= doc_len
+}
+
+/// Pure `S068` primitive-rewrite output document length kernel (`doc_len - (end - start) + repl_len`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_fix_applied_len_exact_and_nonincreasing`.
+@verify.checkfree
+pub pure fn fmt_s068_fix_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
+    requires doc_len >= 1 && doc_len <= 536870912
+    requires start >= 0 && start <= 536870912 && end >= 0 && end <= 536870912
+    requires start < end && end <= doc_len
+    requires repl_len >= 2 && repl_len <= 536870912
+    ensures result == doc_len - (end - start) + repl_len
+    ensures result >= repl_len
+{
+    doc_len - (end - start) + repl_len
+}
+
+/// Pure `S068` consecutive primitive-edit disjointness predicate (`end_a <= start_b`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_fix_edits_disjoint_iff_and_overlap_rejected`.
+@verify.checkfree
+pub pure fn fmt_s068_fix_edits_disjoint(end_a Int, start_b Int) Bool
+    requires end_a >= 0 && end_a <= 1073741824
+    requires start_b >= 0 && start_b <= 1073741824
+    ensures result == (end_a <= start_b)
+{
+    end_a <= start_b
+}
+
+/// Pure `S068` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_default_opt_in_disabled_and_severity_lsp`.
+@verify.checkfree
+pub pure fn fmt_s068_severity_lsp(strict Bool) Int
+    ensures result == (if strict { 1 } else { 2 })
+    ensures result >= 1 && result <= 2
+{
+    if strict { 1 } else { 2 }
+}

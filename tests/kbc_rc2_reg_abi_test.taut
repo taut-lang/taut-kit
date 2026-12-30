@@ -1,0 +1,247 @@
+// tests/kbc_rc2_reg_abi_test.taut — Strict FTDD Regression Tests for `.kbc` v2 `RC-2` Register-ABI
+// Parity (`pinned_reg_count`, `K_SYM_PRESERVE_MOST`, `K_SYM_C_ENTRY`, `K_SYM_UNNAMED_ADDR`,
+// `pinned_get`/`pinned_set` Module Bounds, & `.kbc` v2 `MSTK` Max-Stack Section) across both
+// `kova_sdk` and the zero-duplication `kova_kbc` compatibility shim.
+
+import kova_kbc
+import kova_sdk
+
+@test
+fn test_kbc_rc2_kernels_and_constants_parity() {
+    // 1. Canonical wire constants matching `kova/ir/{types,binary}.taut` (`96e366e`) bit-for-bit
+    assert kova_sdk.K_MAX_PINNED_REGS == 4 && kova_kbc.K_MAX_PINNED_REGS == 4
+    assert kova_sdk.K_SYM_PRESERVE_MOST == 64 && kova_kbc.K_SYM_PRESERVE_MOST == 64
+    assert kova_sdk.K_SYM_PRESERVE_ALL == 128 && kova_kbc.K_SYM_PRESERVE_ALL == 128
+    assert kova_sdk.K_SYM_PRESERVE_MASK == 192 && kova_kbc.K_SYM_PRESERVE_MASK == 192
+    assert kova_sdk.K_SYM_UNNAMED_ADDR == 8192 && kova_kbc.K_SYM_UNNAMED_ADDR == 8192
+    assert kova_sdk.K_SYM_C_ENTRY == 16384 && kova_kbc.K_SYM_C_ENTRY == 16384
+    assert kova_sdk.K_SYM_KNOWN_MASK == 32767 && kova_kbc.K_SYM_KNOWN_MASK == 32767
+    assert kova_sdk.KBC_MAX_STACK_SECTION_TAG == 0x4b54534d && kova_kbc.KBC_MAX_STACK_SECTION_TAG == 0x4b54534d
+
+    // 2. `@verify.checkfree` RC-2 kernel positive & negative controls
+    assert kova_sdk.kbc_pinned_reg_count_valid(0)
+    assert kova_sdk.kbc_pinned_reg_count_valid(2)
+    assert kova_sdk.kbc_pinned_reg_count_valid(4)
+    assert !kova_sdk.kbc_pinned_reg_count_valid(-1)
+    assert !kova_sdk.kbc_pinned_reg_count_valid(5)
+
+    assert !kova_sdk.kbc_pinned_reg_slot_valid(0, 0)
+    assert kova_sdk.kbc_pinned_reg_slot_valid(0, 2)
+    assert kova_sdk.kbc_pinned_reg_slot_valid(1, 2)
+    assert !kova_sdk.kbc_pinned_reg_slot_valid(2, 2)
+    assert !kova_sdk.kbc_pinned_reg_slot_valid(-1, 2)
+
+    assert kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_PINNED_GET, 2)
+    assert kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_PINNED_GET + 1, 2)
+    assert !kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_PINNED_GET + 2, 2)
+    assert kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_PINNED_SET + 1, 2)
+    assert !kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_PINNED_SET + 2, 2)
+    assert !kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_PINNED_GET, 0)
+    assert kova_sdk.kbc_intrin_pinned_slot_in_bounds(kova_sdk.K_INTRIN_SMULH, 0)
+
+    assert kova_sdk.kbc_sym_flags_known_valid(0)
+    assert kova_sdk.kbc_sym_flags_known_valid(kova_sdk.K_SYM_C_ENTRY | kova_sdk.K_SYM_PRESERVE_MOST)
+    assert kova_sdk.kbc_sym_flags_known_valid(32767)
+    assert !kova_sdk.kbc_sym_flags_known_valid(-1)
+    assert !kova_sdk.kbc_sym_flags_known_valid(32768)
+
+    assert kova_sdk.kbc_sym_has_preserve_most(kova_sdk.K_SYM_PRESERVE_MOST)
+    assert kova_sdk.kbc_sym_has_preserve_most(kova_sdk.K_SYM_C_ENTRY | kova_sdk.K_SYM_PRESERVE_MOST)
+    assert !kova_sdk.kbc_sym_has_preserve_most(kova_sdk.K_SYM_C_ENTRY)
+    assert kova_sdk.kbc_sym_has_c_entry(kova_sdk.K_SYM_C_ENTRY)
+    assert kova_sdk.kbc_sym_has_c_entry(kova_sdk.K_SYM_C_ENTRY | kova_sdk.K_SYM_PRESERVE_MOST)
+    assert !kova_sdk.kbc_sym_has_c_entry(kova_sdk.K_SYM_PRESERVE_MOST)
+
+    assert kova_sdk.kbc_max_stack_budget_valid(-1)
+    assert kova_sdk.kbc_max_stack_budget_valid(0)
+    assert kova_sdk.kbc_max_stack_budget_valid(4096)
+    assert !kova_sdk.kbc_max_stack_budget_valid(-2)
+}
+
+@test
+fn test_kbc_rc2_roundtrip_wire_and_kir_disasm_parity() {
+    // 1. Build a realistic RC-2 module via `kova_kbc` shim:
+    //    - `pinned_regs 2`
+    //    - fn 0: `c_entry` + `max_stack(4096)` reading slot 0, writing slot 1, calling fn 1
+    //    - fn 1: `local` + `preserve(most)` cold helper reading slot 1
+    var f_entry = kova_kbc.KbcBuilder.new("c_api_entry", [kova_kbc.K_TY_I64], [kova_kbc.K_TY_I64])
+    .with_c_entry()
+    .with_max_stack_bytes(4096)
+    assert f_entry.has_c_entry() && !f_entry.has_preserve_most() && f_entry.max_stack_budget() == 4096
+    let p0 = match f_entry.try_emit_pinned_get(0, kova_kbc.K_TY_I64) {
+        Ok(v) => v
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let sum = f_entry.emit_binop(kova_kbc.K_OP_ADD, kova_kbc.K_TY_I64, f_entry.param_vid(0), p0)
+    assert f_entry.try_emit_pinned_set(1, sum).is_ok()
+    let call_res = f_entry.emit_call(1, kova_kbc.K_TY_I64, [])
+    f_entry.emit_ret1(call_res)
+
+    var f_cold = kova_kbc.KbcBuilder.new("cold_helper", [], [kova_kbc.K_TY_I64])
+    .with_sym_flags(kova_kbc.K_SYM_LINK_LOCAL)
+    .with_preserve_most()
+    assert f_cold.has_preserve_most() && !f_cold.has_c_entry() && f_cold.max_stack_budget() == -1
+    let p1 = match f_cold.try_emit_pinned_get(1, kova_kbc.K_TY_I64) {
+        Ok(v) => v
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    f_cold.emit_ret1(p1)
+
+    var modb = match kova_kbc.KbcModuleBuilder.new("rc2_abi_mod").try_with_pinned_regs(2) {
+        Ok(m) => m
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    discard modb.add_func(f_entry)
+    discard modb.add_func(f_cold)
+    assert modb.has_max_stack()
+    assert modb.verify_rc2_abi().is_ok()
+
+    // 2. Encode -> validate v2 header -> decode -> verify exact RC-2 fields
+    let raw = match modb.encode() {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let hdr = match kova_kbc.KbcHeaderInfo.validate(raw) {
+        Ok(h) => h
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert hdr.version == 2 && hdr.fn_count == 2
+    assert (hdr.flags & kova_kbc.KBC_FLAG_EXT_META) != 0
+
+    let dec = match kova_kbc.KbcDecodedModule.decode(raw) {
+        Ok(m) => m
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert dec.version == 2
+    assert dec.pinned_reg_count == 2
+    assert dec.funcs.len() == 2
+    assert dec.funcs[0].has_c_entry() && !dec.funcs[0].has_preserve_most()
+    assert dec.funcs[0].has_max_stack() && dec.funcs[0].max_stack_bytes == 4096
+    assert dec.funcs[1].has_preserve_most() && !dec.funcs[1].has_c_entry()
+    assert !dec.funcs[1].has_max_stack() && dec.funcs[1].max_stack_bytes == -1
+
+    // 3. Disassemble to KIR text & verify exact parity with `kova/ir/printer.taut` (`96e366e`)
+    let kir = match kova_kbc.KbcDisasm.disassemble_module(raw) {
+        Ok(t) => t
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert kir.contains("pinned_regs 2\n")
+    assert kir.contains("c_entry fn @c_api_entry(i64) -> (i64) cc(c) max_stack(4096) {\n")
+    assert kir.contains("local fn @cold_helper() -> (i64) cc(c) preserve(most) {\n")
+    assert kir.contains("intrin.pinned_get.i64 0")
+    assert kir.contains("intrin.pinned_set 1, ")
+    assert kir.contains("intrin.pinned_get.i64 1")
+}
+
+@test
+fn test_kbc_rc2_fail_closed_negative_controls() {
+    // 1. Out-of-range `pinned_reg_count` rejected fail-closed
+    assert kova_sdk.KbcModuleBuilder.new("bad").try_with_pinned_regs(-1).is_err()
+    assert kova_sdk.KbcModuleBuilder.new("bad").try_with_pinned_regs(5).is_err()
+
+    // 2. Out-of-range `max_stack_bytes` rejected fail-closed
+    let fb_mstk = kova_sdk.KbcBuilder.new("bad_stk", [], [])
+    assert fb_mstk.try_with_max_stack_bytes(-2).is_err()
+    assert fb_mstk.try_with_max_stack_bytes(-1).is_ok()
+    assert fb_mstk.try_with_max_stack_bytes(0).is_ok()
+
+    // 3. Out-of-range `pinned_get` / `pinned_set` slots (> 3 or < 0) rejected at builder emit
+    var fb_oob = kova_sdk.KbcBuilder.new("bad_slot", [], [])
+    assert fb_oob.try_emit_pinned_get(-1, kova_sdk.K_TY_I64).is_err()
+    assert fb_oob.try_emit_pinned_get(4, kova_sdk.K_TY_I64).is_err()
+    let c0 = fb_oob.const_i64(7)
+    assert fb_oob.try_emit_pinned_set(4, c0).is_err()
+
+    // 4. Module-scoped pinned slot bounds: slot 1 rejected when `pinned_reg_count == 1`, slot 0 rejected when `0`
+    var fb_slot1 = kova_sdk.KbcBuilder.new("uses_slot1", [], [kova_sdk.K_TY_I64])
+    let v1 = fb_slot1.emit_pinned_get(1, kova_sdk.K_TY_I64)
+    fb_slot1.emit_ret1(v1)
+    var mod_p1 = kova_sdk.KbcModuleBuilder.new("too_few_pinned").with_pinned_regs(1)
+    discard mod_p1.add_func(fb_slot1)
+    assert mod_p1.verify_rc2_abi().is_err()
+    assert mod_p1.encode().is_err()
+
+    var fb_slot0 = kova_sdk.KbcBuilder.new("uses_slot0", [], [kova_sdk.K_TY_I64])
+    let v0 = fb_slot0.emit_pinned_get(0, kova_sdk.K_TY_I64)
+    fb_slot0.emit_ret1(v0)
+    var mod_p0 = kova_sdk.KbcModuleBuilder.new("zero_pinned").with_pinned_regs(0)
+    discard mod_p0.add_func(fb_slot0)
+    assert mod_p0.verify_rc2_abi().is_err()
+    assert mod_p0.encode().is_err()
+
+    // 5. Unknown `sym_flags` bit (`1 << 15 = 32768`) rejected on encode
+    var fb_bad_sf = kova_sdk.KbcBuilder.new("bad_sf", [], []).with_sym_flags(32768)
+    fb_bad_sf.emit_ret_void()
+    var mod_bad_sf = kova_sdk.KbcModuleBuilder.new("bad_sf_mod")
+    discard mod_bad_sf.add_func(fb_bad_sf)
+    assert mod_bad_sf.encode().is_err()
+
+    // 6. Wire-level tamper: valid `pinned_regs = 2` module with slot 1 -> mutate `pinned_reg_count` to `1`
+    //    or `5` in raw `.kbc` bytes -> `KbcDecodedModule.decode` MUST fail closed!
+    var fb_ok = kova_sdk.KbcBuilder.new("ok_slot1", [], [kova_sdk.K_TY_I64]).with_max_stack_bytes(256)
+    let ok_v = fb_ok.emit_pinned_get(1, kova_sdk.K_TY_I64)
+    fb_ok.emit_ret1(ok_v)
+    var mod_ok = kova_sdk.KbcModuleBuilder.new("tamper_mod").with_pinned_regs(2)
+    discard mod_ok.add_func(fb_ok)
+    let good_bytes = match mod_ok.encode() {
+        Ok(bs) => bs
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert kova_sdk.KbcDecodedModule.decode(good_bytes).is_ok()
+
+    // Locate the trailing `MSTK` tag (`good_bytes.len() - 12`) and corrupt `max_stack_bytes` to `-2`
+    let mlen = good_bytes.len()
+    assert mlen >= 12
+    var bad_mstk = good_bytes
+    bad_mstk[mlen - 4] = 0xFEu8
+    bad_mstk[mlen - 3] = 0xFFu8
+    bad_mstk[mlen - 2] = 0xFFu8
+    bad_mstk[mlen - 1] = 0xFFu8
+    assert kova_sdk.KbcDecodedModule.decode(bad_mstk).is_err()
+
+    // Corrupt `MSTK` magic tag -> fail closed
+    var bad_tag = good_bytes
+    bad_tag[mlen - 12] = 0x58u8
+    assert kova_sdk.KbcDecodedModule.decode(bad_tag).is_err()
+
+    // Corrupt `pinned_reg_count` byte in `EXT_META` (lies 24 bytes before `MSTK` for 1-fn module:
+    // 4B pinned + 16B fn_ext_meta + 4B target_op_names = 24B before `MSTK`) from `2` -> `1` and `2` -> `5`
+    let pin_off = mlen - 12 - 24
+    assert pin_off >= 20 && good_bytes[pin_off] == 2u8
+    var tampered_pin1 = good_bytes
+    tampered_pin1[pin_off] = 1u8
+    assert kova_sdk.KbcDecodedModule.decode(tampered_pin1).is_err()
+
+    var tampered_pin5 = good_bytes
+    tampered_pin5[pin_off] = 5u8
+    assert kova_sdk.KbcDecodedModule.decode(tampered_pin5).is_err()
+
+    // Corrupt `sym_flags` in `EXT_META` (`pin_off + 4`) to set unknown bit 15 (`0x8000`) -> fail closed
+    var tampered_sf = good_bytes
+    tampered_sf[pin_off + 5] = 0x80u8
+    assert kova_sdk.KbcDecodedModule.decode(tampered_sf).is_err()
+}

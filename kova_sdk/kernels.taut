@@ -498,3 +498,87 @@ pub pure fn target_caps_fp_mode_allows_contract(mode_tag Int, has_hw_fma Bool) B
 {
     mode_tag == 1 && has_hw_fma
 }
+
+/// Validates a `.kbc` RC-2 module `pinned_reg_count` (`0..=4`, matching `kova/ir/verify.taut`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_pinned_reg_count_valid_iff`.
+@verify.checkfree
+pub pure fn kbc_pinned_reg_count_valid(count Int) Bool
+    ensures result == (count >= 0 && count <= 4)
+{
+    count >= 0 && count <= 4
+}
+
+/// Validates a `.kbc` RC-2 pinned register slot index strictly against the module's declared
+/// `pinned_reg_count` (`0 <= slot < pinned_reg_count`, `0 <= pinned_reg_count <= 4`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_pinned_slot_valid_iff`.
+@verify.checkfree
+pub pure fn kbc_pinned_reg_slot_valid(slot Int, pinned_reg_count Int) Bool
+    requires pinned_reg_count >= 0 && pinned_reg_count <= 4
+    ensures result == (slot >= 0 && slot < pinned_reg_count)
+{
+    slot >= 0 && slot < pinned_reg_count
+}
+
+/// Validates that any `.kbc` `OP_INTRIN` instruction targeting `K_INTRIN_PINNED_GET` (`40..=43`)
+/// or `K_INTRIN_PINNED_SET` (`44..=47`) addresses a slot strictly `< pinned_reg_count`.
+/// Non-pinned intrinsics always pass (`true`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_intrin_pinned_get_bounds_exact_iff`.
+@verify.checkfree
+pub pure fn kbc_intrin_pinned_slot_in_bounds(intrin_id Int, pinned_reg_count Int) Bool
+    requires pinned_reg_count >= 0 && pinned_reg_count <= 4
+    ensures result == (
+    if intrin_id >= 40 && intrin_id <= 43 {
+        (intrin_id - 40) < pinned_reg_count
+    } else if intrin_id >= 44 && intrin_id <= 47 {
+        (intrin_id - 44) < pinned_reg_count
+    } else {
+        true
+    }
+)
+{
+    if intrin_id >= 40 && intrin_id <= 43 {
+        (intrin_id - 40) < pinned_reg_count
+    } else if intrin_id >= 44 && intrin_id <= 47 {
+        (intrin_id - 44) < pinned_reg_count
+    } else {
+        true
+    }
+}
+
+/// Validates `.kbc` RC-2 function/data `sym_flags` fail-closed against `K_SYM_KNOWN_MASK` (`0..=32767`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_flags_known_valid_iff`.
+@verify.checkfree
+pub pure fn kbc_sym_flags_known_valid(sym_flags Int) Bool
+    ensures result == (sym_flags >= 0 && sym_flags <= 32767)
+{
+    sym_flags >= 0 && sym_flags <= 32767
+}
+
+/// Checks whether `K_SYM_PRESERVE_MOST` (`bit 6 = 64`) is set in validated `sym_flags`.
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_preserve_most_iff_bit6`.
+@verify.checkfree
+pub pure fn kbc_sym_has_preserve_most(sym_flags Int) Bool
+    requires sym_flags >= 0 && sym_flags <= 32767
+    ensures result == (((sym_flags / 64) % 2) == 1)
+{
+    ((sym_flags / 64) % 2) == 1
+}
+
+/// Checks whether `K_SYM_C_ENTRY` (`bit 14 = 16384`) is set in validated `sym_flags`.
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_iff_bit14`.
+@verify.checkfree
+pub pure fn kbc_sym_has_c_entry(sym_flags Int) Bool
+    requires sym_flags >= 0 && sym_flags <= 32767
+    ensures result == (((sym_flags / 16384) % 2) == 1)
+{
+    ((sym_flags / 16384) % 2) == 1
+}
+
+/// Validates `.kbc` v2 `MSTK` per-function `@mem.max_stack(N)` budget (`-1 = unset`, `0..=2147483647`).
+/// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_max_stack_budget_valid_iff`.
+@verify.checkfree
+pub pure fn kbc_max_stack_budget_valid(budget Int) Bool
+    ensures result == (budget >= -1 && budget <= 2147483647)
+{
+    budget >= -1 && budget <= 2147483647
+}

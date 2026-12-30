@@ -1,0 +1,296 @@
+// kova_sdk/kbc_rc2.taut — `.kbc` v2 `RC-2` Register-ABI Support (`pinned_reg_count`, `K_SYM_PRESERVE_MOST`,
+// `K_SYM_C_ENTRY`, `pinned_get`/`pinned_set` Module Bounds, & `.kbc` v2 `MSTK` Max-Stack Section).
+//
+// 100% bit-exact parity with `kova/ir/{binary,types,module,printer,verify_insts}.taut` (`kova#99` RC-2).
+// Delegates all safety predicates to the Lean 4-verified `@verify.checkfree` kernels in `kova_sdk/kernels.taut`.
+
+import std.verify
+
+/// Fail-closed RC-2 validation across all functions in a `KbcModuleBuilder` before `.kbc` emission:
+///   1. `pinned_reg_count` in `0..=4` (`kbc_pinned_reg_count_valid`),
+///   2. every function's `sym_flags` in `0..=K_SYM_KNOWN_MASK` (`kbc_sym_flags_known_valid`),
+///   3. every function's `max_stack_bytes` in `-1..=2147483647` (`kbc_max_stack_budget_valid`),
+///   4. every `K_OP_INTRIN` targeting `K_INTRIN_PINNED_GET..3` or `K_INTRIN_PINNED_SET..3`
+///      satisfies `slot < pinned_reg_count` (`kbc_intrin_pinned_slot_in_bounds`).
+pure fn kbc_validate_module_rc2_builders(
+    module_name Text,
+    pinned_reg_count Int,
+    funcs List[KbcBuilder],
+) Result[Bool, Text] {
+    if !kbc_pinned_reg_count_valid(pinned_reg_count) {
+        return Err(
+            f"KBC module `{module_name}` invalid pinned_reg_count {pinned_reg_count} (expected 0..={K_MAX_PINNED_REGS})"
+        )
+    }
+    var fi = 0
+    while fi < funcs.len()
+        invariant fi >= 0 && fi <= funcs.len()
+    {
+        let fb = funcs[fi]
+        if !kbc_sym_flags_known_valid(fb.sym_flags) {
+            return Err(
+                f"KBC module `{module_name}` fn `{fb.fn_name}` invalid sym_flags {fb.sym_flags} (allowed 0..={K_SYM_KNOWN_MASK})"
+            )
+        }
+        if !kbc_max_stack_budget_valid(fb.max_stack_bytes) {
+            return Err(
+                f"KBC module `{module_name}` fn `{fb.fn_name}` invalid max_stack_bytes {fb.max_stack_bytes} (expected -1 or 0..=2147483647)"
+            )
+        }
+        var bi = 0
+        while bi < fb.blk_insts.len()
+            invariant bi >= 0 && bi <= fb.blk_insts.len()
+        {
+            let binsts = fb.blk_insts[bi]
+            var ii = 0
+            while ii < binsts.len()
+                invariant ii >= 0 && ii <= binsts.len()
+            {
+                let ins = binsts[ii]
+                if ins.op.as(Int) == K_OP_INTRIN {
+                    let iid = ins.extra.as(Int)
+                    if !kbc_intrin_pinned_slot_in_bounds(iid, pinned_reg_count) {
+                        let slot = if iid >= K_INTRIN_PINNED_GET && iid <= K_INTRIN_PINNED_GET_3 {
+                            iid - K_INTRIN_PINNED_GET
+                        } else {
+                            iid - K_INTRIN_PINNED_SET
+                        }
+                        return Err(
+                            f"KBC module `{module_name}` fn `{fb.fn_name}` bb{bi}: pinned slot {slot} out of range (pinned_regs={pinned_reg_count})"
+                        )
+                    }
+                }
+                ii += 1
+            }
+            bi += 1
+        }
+        fi += 1
+    }
+    Ok(true)
+}
+
+/// Emits the `.kbc` v2 trailing `MSTK` section (`"MSTK"` LE + `fn_count` + `max_stack_bytes` per fn)
+/// matching `kova/ir/binary.taut` bit-for-bit.
+pure fn kbc_push_max_stack_section(inout kbc KbcStreamBuf, funcs List[KbcBuilder])
+    ensures kbc.buf.len() >= 0
+{
+    kbc.push_u32_pair_le(KBC_MAX_STACK_SECTION_TAG, funcs.len())
+    var fi = 0
+    while fi < funcs.len()
+        invariant fi >= 0 && fi <= funcs.len()
+    {
+        kbc.push_u32_le(funcs[fi].max_stack_bytes & 0xffffffff)
+        fi += 1
+    }
+}
+
+/// Decodes the optional `.kbc` v2 trailing `MSTK` section fail-closed, matching `kova/ir/binary.taut` bit-for-bit.
+pure fn kbc_decode_max_stack_section(inout r KbcReader, inout funcs List[KbcDecodedFunc]) Result[Bool, Text] {
+    let mtag = r.next_u32_le()?
+    if mtag != KBC_MAX_STACK_SECTION_TAG {
+        return Err(f"corrupted .kbc v2 trailing section tag {mtag} (expected MSTK)")
+    }
+    let m_fn_cnt = r.next_u32_le()?
+    if m_fn_cnt != funcs.len() {
+        return Err(f"corrupted .kbc max_stack function count {m_fn_cnt} != {funcs.len()}")
+    }
+    var mfi = 0
+    while mfi < m_fn_cnt && mfi < funcs.len()
+        invariant mfi >= 0 && mfi <= m_fn_cnt && mfi <= funcs.len()
+    {
+        let mb = r.next_i32_le()?
+        if !kbc_max_stack_budget_valid(mb) {
+            return Err(f"corrupted negative max_stack budget {mb} in .kbc")
+        }
+        var f = funcs[mfi]
+        f.max_stack_bytes = mb
+        funcs[mfi] = f
+        mfi += 1
+    }
+    Ok(true)
+}
+
+/// Fail-closed RC-2 validation across every decoded function in a `.kbc` v1/v2 module:
+/// enforces `pinned_reg_count` in `0..=4`, `sym_flags` in `0..=K_SYM_KNOWN_MASK`,
+/// `max_stack_bytes >= -1`, and `slot < pinned_reg_count` on every `KbcOp.Intrin` pinned access.
+pure fn kbc_validate_decoded_module_rc2(
+    mod_name Text,
+    pinned_reg_count Int,
+    funcs List[KbcDecodedFunc],
+) Result[Bool, Text] {
+    if !kbc_pinned_reg_count_valid(pinned_reg_count) {
+        return Err(
+            f".kbc module `{mod_name}` invalid pinned_reg_count {pinned_reg_count} (expected 0..={K_MAX_PINNED_REGS})"
+        )
+    }
+    var fi = 0
+    while fi < funcs.len()
+        invariant fi >= 0 && fi <= funcs.len()
+    {
+        let f = funcs[fi]
+        if !kbc_sym_flags_known_valid(f.sym_flags) {
+            return Err(
+                f".kbc fn `@{f.name}` invalid sym_flags {f.sym_flags} (allowed 0..={K_SYM_KNOWN_MASK})"
+            )
+        }
+        if !kbc_max_stack_budget_valid(f.max_stack_bytes) {
+            return Err(f".kbc fn `@{f.name}` invalid max_stack_bytes {f.max_stack_bytes}")
+        }
+        var ii = 0
+        while ii < f.insts.len()
+            invariant ii >= 0 && ii <= f.insts.len()
+        {
+            let ins = f.insts[ii]
+            if ins.op == KbcOp.Intrin {
+                if !kbc_intrin_pinned_slot_in_bounds(ins.extra, pinned_reg_count) {
+                    let slot = if ins.extra >= K_INTRIN_PINNED_GET && ins.extra <= K_INTRIN_PINNED_GET_3 {
+                        ins.extra - K_INTRIN_PINNED_GET
+                    } else {
+                        ins.extra - K_INTRIN_PINNED_SET
+                    }
+                    return Err(
+                        f"fn `@{f.name}` inst #{ii}: pinned slot {slot} out of range (pinned_regs={pinned_reg_count})"
+                    )
+                }
+            }
+            ii += 1
+        }
+        fi += 1
+    }
+    Ok(true)
+}
+
+impl KbcBuilder {
+    pure fn with_sym_flag_bit(self, bit Int) KbcBuilder {
+        KbcBuilder { ..self, sym_flags = self.sym_flags | bit }
+    }
+
+    /// Marks this function with `K_SYM_PRESERVE_MOST` (`preserve(most)` cold-path register preservation).
+    /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal`.
+    pub pure fn with_preserve_most(self) KbcBuilder {
+        self.with_sym_flag_bit(K_SYM_PRESERVE_MOST)
+    }
+
+    /// Marks this function with `K_SYM_PRESERVE_ALL` (`preserve(all)` full register preservation).
+    /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal`.
+    pub pure fn with_preserve_all(self) KbcBuilder {
+        self.with_sym_flag_bit(K_SYM_PRESERVE_ALL)
+    }
+
+    /// Marks this function as an RC-2 `c_entry` C-ABI boundary (`K_SYM_C_ENTRY`), preserving active
+    /// module `pinned_regs` across external C callers.
+    /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal`.
+    pub pure fn with_c_entry(self) KbcBuilder {
+        self.with_sym_flag_bit(K_SYM_C_ENTRY)
+    }
+
+    /// Attaches a static `@mem.max_stack(N)` call-graph WCSU byte budget (`-1` = unset, `>= 0` = budget).
+    pub pure fn with_max_stack_bytes(self, max_bytes Int) KbcBuilder
+        requires max_bytes >= -1 && max_bytes <= 2147483647
+        ensures result.max_stack_bytes == max_bytes
+    {
+        KbcBuilder { ..self, max_stack_bytes = max_bytes }
+    }
+
+    /// Fail-closed `@mem.max_stack(N)` setter returning `Err` on invalid budget `< -1` or `> Int32.max`.
+    pub pure fn try_with_max_stack_bytes(self, max_bytes Int) Result[KbcBuilder, Text]
+        ensures match result {
+        Ok(b) => b.max_stack_bytes == max_bytes && b.max_stack_bytes >= -1
+        Err(_) => true
+    }
+    {
+        if max_bytes < -1 || max_bytes > 2147483647 || !kbc_max_stack_budget_valid(max_bytes) {
+            return Err(
+                f"KBC fn `{self.fn_name}` invalid max_stack_bytes {max_bytes} (expected -1 or 0..=2147483647)"
+            )
+        }
+        Ok(KbcBuilder { ..self, max_stack_bytes = max_bytes })
+    }
+
+    pub pure fn max_stack_budget(self) Int { self.max_stack_bytes }
+
+    pub pure fn has_preserve_most(self) Bool {
+        let sf = self.sym_flags
+        sf >= 0 && sf <= 32767 && kbc_sym_has_preserve_most(sf)
+    }
+
+    pub pure fn has_c_entry(self) Bool {
+        let sf = self.sym_flags
+        sf >= 0 && sf <= 32767 && kbc_sym_has_c_entry(sf)
+    }
+
+    /// Fail-closed `intrin.pinned_get` emitter validating slot `0..=3` and non-void result type.
+    pub pure fn try_emit_pinned_get(inout self, slot Int, ty Int) Result[Int, Text]
+        ensures match result {
+        Ok(vid) => vid >= 0
+        Err(_) => true
+    }
+    {
+        if !kbc_pinned_reg_slot_valid(slot, K_MAX_PINNED_REGS) {
+            let msg = f"KBC try_emit_pinned_get failed in `{self.fn_name}`: slot {slot} outside 0..=3"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        let vid Int = self.try_emit_intrin(K_INTRIN_PINNED_GET + slot, ty, [])?
+        if vid < 0 {
+            return Err(f"KBC try_emit_pinned_get failed in `{self.fn_name}`: negative vreg")
+        }
+        Ok(vid)
+    }
+
+    /// Fail-closed `intrin.pinned_set` emitter validating slot `0..=3` and operand vreg.
+    pub pure fn try_emit_pinned_set(inout self, slot Int, val_vid Int) Result[Int, Text]
+        ensures match result {
+        Ok(vid) => vid >= 0
+        Err(_) => true
+    }
+    {
+        if !kbc_pinned_reg_slot_valid(slot, K_MAX_PINNED_REGS) {
+            let msg = f"KBC try_emit_pinned_set failed in `{self.fn_name}`: slot {slot} outside 0..=3"
+            self.errors.push(msg)
+            return Err(msg)
+        }
+        let vid Int = self.try_emit_intrin(K_INTRIN_PINNED_SET + slot, K_TY_VOID, [val_vid])?
+        if vid < 0 {
+            return Err(f"KBC try_emit_pinned_set failed in `{self.fn_name}`: negative vreg")
+        }
+        Ok(vid)
+    }
+}
+
+impl KbcModuleBuilder {
+    /// Fail-closed `pinned_reg_count` setter validating `0..=4` via `kbc_pinned_reg_count_valid`.
+    pub pure fn try_with_pinned_regs(self, count Int) Result[KbcModuleBuilder, Text]
+        ensures match result {
+        Ok(m) => m.pinned_reg_count == count && m.pinned_reg_count >= 0 && m.pinned_reg_count <= 4
+        Err(_) => true
+    }
+    {
+        if count < 0 || count > 4 || !kbc_pinned_reg_count_valid(count) {
+            return Err(
+                f"KBC module `{self.module_name}` invalid pinned_reg_count {count} (expected 0..={K_MAX_PINNED_REGS})"
+            )
+        }
+        Ok(KbcModuleBuilder { ..self, pinned_reg_count = count })
+    }
+
+    /// Returns `true` iff any function in this module carries a `@mem.max_stack(N)` budget (`>= 0`).
+    pub pure fn has_max_stack(self) Bool {
+        var fi = 0
+        while fi < self.funcs.len()
+            invariant fi >= 0 && fi <= self.funcs.len()
+        {
+            if self.funcs[fi].max_stack_bytes >= 0 {
+                return true
+            }
+            fi += 1
+        }
+        false
+    }
+
+    /// Fail-closed RC-2 ABI pre-flight audit checking `pinned_reg_count`, `sym_flags`,
+    /// `max_stack_bytes`, and every `pinned_get`/`pinned_set` slot against `pinned_reg_count`.
+    pub pure fn verify_rc2_abi(self) Result[Bool, Text] {
+        kbc_validate_module_rc2_builders(self.module_name, self.pinned_reg_count, self.funcs)
+    }
+}

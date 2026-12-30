@@ -37,6 +37,7 @@ pub record KbcBuilder {
     next_vid       KbcVReg
     errors         List[Text]
     facts          List[KbcFact]
+    max_stack_bytes Int
 }
 
 impl KbcBuilder {
@@ -64,6 +65,7 @@ impl KbcBuilder {
             next_vid = KbcVReg.zero(),
             errors = [],
             facts = [],
+            max_stack_bytes = -1,
         }
         var pi = 0
         while pi < len(param_tys)
@@ -101,6 +103,7 @@ impl KbcBuilder {
             next_vid = KbcVReg.zero(),
             errors = [],
             facts = [],
+            max_stack_bytes = -1,
         }
     }
 

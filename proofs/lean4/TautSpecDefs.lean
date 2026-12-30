@@ -542,6 +542,12 @@ def CORO_SEARCH_SPACE_2D : String := "coro_frame:partitioned_ptr_prefix_2d_v1"
 def CORO_COST_MODEL_BYTES : String := "cost-v1:frame_bytes"
 def CORO_FALLBACK_REASON_60 : String := "suspend_state_count_exceeds_60_bitmask_limit"
 
+inductive CompactTextTag where
+  | Inline
+  | Heap
+  deriving Inhabited, DecidableEq
+open CompactTextTag
+
 inductive CoroCostVerdict where
   | OptimalWithinZero
   | ProvenImprovement

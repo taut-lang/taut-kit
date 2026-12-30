@@ -48,6 +48,7 @@ jobs:
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitD89KbcRc2Soundness.lean
 
       - name: Check Taut Formatting
         run: taut fmt --check swar_scan diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
@@ -78,13 +79,15 @@ jobs:
           taut check tests/tier3_swar_parallel_kbc_test.taut
           taut check tests/swar_scan_test.taut
           taut check tests/style_s065_s067_test.taut
+          taut check tests/style_s068_d89_test.taut
+          taut check tests/kbc_rc2_reg_abi_test.taut
           taut check tools/check_pins/main.taut
           taut check tools/verify_lean4/main.taut
           taut check tools/doctest/main.taut
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
-      - name: OOP, Idiomatic Style (S001–S067), Modular LOC & Arch DAG Gate
+      - name: OOP, Idiomatic Style (S001–S068), Modular LOC & Arch DAG Gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -100,7 +103,7 @@ jobs:
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
-      - name: Marmot Source Token-Hash Pins (184/184 + --self-test) & A-12 Proof-Coverage Ratchet Lock
+      - name: Marmot Source Token-Hash Pins (210/210 + --self-test) & A-12 Proof-Coverage Ratchet Lock
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -168,6 +171,7 @@ jobs:
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitD89KbcRc2Soundness.lean
 
       - name: Restore cached Lean 4 v4.36.0 (`elan`) toolchain
         id: elan_cache
@@ -214,8 +218,10 @@ jobs:
           taut check tests/tier3_swar_parallel_kbc_test.taut
           taut check tests/swar_scan_test.taut
           taut check tests/style_s065_s067_test.taut
+          taut check tests/style_s068_d89_test.taut
+          taut check tests/kbc_rc2_reg_abi_test.taut
 
-      - name: Tier-3 Direct-Production Lean 4 Proof Audit (363 Direct + 561 Metatheory = 924 Thms, 0 sorry), Pins (184/184) & A-12 Proof-Coverage Ratchet
+      - name: Tier-3 Direct-Production Lean 4 Proof Audit (381 Direct + 623 Metatheory = 1004 Thms, 0 sorry), Pins (210/210) & A-12 Proof-Coverage Ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -299,6 +305,7 @@ jobs:
           echo "taut-lean worker smoke PASS: $TAUT_LEAN_BIN"
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitMetatheory.lean
           "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean
+          "$TAUT_LEAN_BIN" verify-file --strict --no-cache proofs/lean4/TautKitD89KbcRc2Soundness.lean
 
       - name: Verify, Pins, Unit Tests & DocTests
         run: |
@@ -326,6 +333,8 @@ jobs:
           taut check tests/tier3_swar_parallel_kbc_test.taut
           taut check tests/swar_scan_test.taut
           taut check tests/style_s065_s067_test.taut
+          taut check tests/style_s068_d89_test.taut
+          taut check tests/kbc_rc2_reg_abi_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
           taut test tests/ --backend kova
@@ -383,6 +392,8 @@ jobs:
           taut check tests/tier3_swar_parallel_kbc_test.taut; Check-Exit "check tier3_swar_parallel_kbc_test"
           taut check tests/swar_scan_test.taut; Check-Exit "check swar_scan_test"
           taut check tests/style_s065_s067_test.taut; Check-Exit "check style_s065_s067_test"
+          taut check tests/style_s068_d89_test.taut; Check-Exit "check style_s068_d89_test"
+          taut check tests/kbc_rc2_reg_abi_test.taut; Check-Exit "check kbc_rc2_reg_abi_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"

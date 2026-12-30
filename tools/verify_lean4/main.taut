@@ -1,5 +1,5 @@
 // tools/verify_lean4/main.taut — Dogfoods `verifykit.Lean4AuditConfig` & `verify_lake_workspace`
-// with exact independent inventories for all 363 direct-exported obligations and all 561 metatheory theorems (924 total).
+// with exact independent inventories for all direct-exported obligations and all metatheory theorems.
 
 import std.os.args
 import std.os.env
@@ -163,6 +163,15 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl_fmt_s067_redundant_clamp_fires_ensures_0",
         "taut_obl_fmt_s065_s067_severity_lsp_ensures_0",
         "taut_obl_fmt_s065_s067_severity_lsp_ensures_1",
+        "taut_obl_fmt_s068_prim_id_valid_ensures_0",
+        "taut_obl_fmt_s068_should_rewrite_ensures_0",
+        "taut_obl_fmt_s068_can_autofix_ensures_0",
+        "taut_obl_fmt_s068_fix_span_valid_ensures_0",
+        "taut_obl_fmt_s068_fix_applied_len_ensures_0",
+        "taut_obl_fmt_s068_fix_applied_len_ensures_1",
+        "taut_obl_fmt_s068_fix_edits_disjoint_ensures_0",
+        "taut_obl_fmt_s068_severity_lsp_ensures_0",
+        "taut_obl_fmt_s068_severity_lsp_ensures_1",
         "taut_obl_FixEngine_add_edit_for_file_frame",
         "taut_obl_FixEngine_register_rule_frame",
         "taut_obl_FixEngine_register_rule_ensures_0",
@@ -179,6 +188,7 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl_FnSpanInfo_exceeds_ensures_0",
         "taut_obl_DagAuditReport_is_ok_ensures_0",
         "taut_obl_StyleLinter_with_strict_ensures_0",
+        "taut_obl_StyleLinter_with_migrate_d89_ensures_0",
     ]
 }
 
@@ -291,6 +301,14 @@ pure fn kova_sdk_obligations() List[Text] {
         "taut_obl_target_caps_tier_for_width_ensures_0",
         "taut_obl_target_caps_tier_for_width_ensures_1",
         "taut_obl_target_caps_fp_mode_allows_contract_ensures_0",
+        "taut_obl_kbc_pinned_reg_count_valid_ensures_0",
+        "taut_obl_kbc_pinned_reg_slot_valid_ensures_0",
+        "taut_obl_kbc_intrin_pinned_slot_in_bounds_ensures_0",
+        "taut_obl_kbc_sym_flags_known_valid_ensures_0",
+        "taut_obl_kbc_sym_has_preserve_most_ensures_0",
+        "taut_obl_kbc_sym_has_c_entry_ensures_0",
+        "taut_obl_kbc_max_stack_budget_valid_ensures_0",
+        "taut_obl_KbcBuilder_with_max_stack_bytes_ensures_0",
         "taut_obl_KirFuncBuilder_new_block_frame",
         "taut_obl_KirFuncBuilder_new_block_ensures_0",
         "taut_obl_KirFuncBuilder_select_block_frame",
@@ -1024,6 +1042,73 @@ pure fn metatheory_anti_boilerplate_and_swar_theorems() List[Text] {
     ]
 }
 
+pure fn metatheory_d89_and_kbc_rc2_theorems() List[Text] {
+    [
+        "TautKitD89KbcRc2Soundness.red_formal_naive_regex_corrupts_enum_variant_exprkind_int",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_regex_corrupts_string_and_comment_literals",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_regex_corrupts_proof_fn_math_int",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_overlapping_fix_spans_corrupt_doc",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_kbc_unvalidated_pinned_count_overflow",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_kbc_oob_pinned_slot_exceeds_module_count",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_kbc_unknown_sym_flags_corrupt_abi",
+        "TautKitD89KbcRc2Soundness.red_formal_naive_kbc_negative_max_stack_corrupts_mstk",
+        "TautKitD89KbcRc2Soundness.d89_prim_repertoire_count_19",
+        "TautKitD89KbcRc2Soundness.d89_prim_id_bijection",
+        "TautKitD89KbcRc2Soundness.d89_prim_id_out_of_range_none",
+        "TautKitD89KbcRc2Soundness.d89_lookup_legacy_exact_roundtrip",
+        "TautKitD89KbcRc2Soundness.d89_lookup_canonical_is_none",
+        "TautKitD89KbcRc2Soundness.d89_legacy_name_injective",
+        "TautKitD89KbcRc2Soundness.d89_canonical_name_injective",
+        "TautKitD89KbcRc2Soundness.d89_legacy_and_canonical_names_disjoint",
+        "TautKitD89KbcRc2Soundness.d89_composite_types_never_in_table",
+        "TautKitD89KbcRc2Soundness.d89_math_proof_types_never_in_table",
+        "TautKitD89KbcRc2Soundness.d89_rewrite_strictly_never_increases_length",
+        "TautKitD89KbcRc2Soundness.d89_int_is_unique_math_guarded_prim",
+        "TautKitD89KbcRc2Soundness.d89_fixed_width_ints_and_floats_complete",
+        "TautKitD89KbcRc2Soundness.d89_concrete_19_mappings_exact",
+        "TautKitD89KbcRc2Soundness.s068_kernel_prim_id_valid_iff",
+        "TautKitD89KbcRc2Soundness.s068_kernel_should_rewrite_exact_iff",
+        "TautKitD89KbcRc2Soundness.s068_after_dot_never_rewrites",
+        "TautKitD89KbcRc2Soundness.s068_non_type_ctx_never_rewrites",
+        "TautKitD89KbcRc2Soundness.s068_math_ctx_blocks_int_only",
+        "TautKitD89KbcRc2Soundness.s068_math_ctx_allows_fixed_width_machine_scalars",
+        "TautKitD89KbcRc2Soundness.s068_non_code_tokens_never_rewritten",
+        "TautKitD89KbcRc2Soundness.s068_can_autofix_implies_should_rewrite",
+        "TautKitD89KbcRc2Soundness.s068_inline_comment_blocks_autofix",
+        "TautKitD89KbcRc2Soundness.s068_fix_span_valid_iff_and_negatives",
+        "TautKitD89KbcRc2Soundness.s068_fix_applied_len_exact_and_nonincreasing",
+        "TautKitD89KbcRc2Soundness.s068_fix_edits_disjoint_iff_and_overlap_rejected",
+        "TautKitD89KbcRc2Soundness.s068_token_rewrite_clears_finding",
+        "TautKitD89KbcRc2Soundness.s068_token_rewrite_idempotent",
+        "TautKitD89KbcRc2Soundness.s068_file_fix_clears_all_findings",
+        "TautKitD89KbcRc2Soundness.s068_file_fix_idempotent",
+        "TautKitD89KbcRc2Soundness.s068_file_fix_preserves_length_and_noop_when_clean",
+        "TautKitD89KbcRc2Soundness.s068_default_opt_in_disabled_and_severity_lsp",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_reg_count_valid_iff",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_reg_count_rejects_negative_and_gt4",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_slot_valid_iff",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_slot_zero_count_rejects_all",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_slot_monotone_in_count",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_slot_implies_le_3",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_intrin_pinned_get_bounds_exact_iff",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_intrin_pinned_set_bounds_exact_iff",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_intrin_non_pinned_always_in_bounds",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_pinned_get_set_id_disjoint",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_sym_flags_known_valid_iff",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_sym_flags_bit_positions_distinct",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_sym_preserve_most_iff_bit6",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_sym_c_entry_iff_bit14",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_sym_c_entry_and_preserve_most_orthogonal",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_c_entry_preserves_active_pinned_count",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_max_stack_budget_valid_iff",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_mstk_tag_exact_ascii_le",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_v2_auto_upgrade_on_facts_or_mstk",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_mstk_trailer_roundtrip_length",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_ext_meta_header_wire_layout_parity",
+        "TautKitD89KbcRc2Soundness.kbc_rc2_kir_printer_parity_c_entry_preserve_pinned",
+    ]
+}
+
 pub fn main() Int
     ensures result == 0 || result == 1
 {
@@ -1063,6 +1148,7 @@ pub fn main() Int
     cfg.add_prod_target_with_inventory("verifykit/kernels.taut", verifykit_obligations())
     cfg.add_metatheory_file("proofs/lean4/TautKitMetatheory.lean")
     cfg.add_metatheory_file("proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean")
+    cfg.add_metatheory_file("proofs/lean4/TautKitD89KbcRc2Soundness.lean")
     let groups List[List[Text]] = [
         metatheory_core_theorems(),
         metatheory_kova_kbc_theorems(),
@@ -1073,6 +1159,7 @@ pub fn main() Int
         metatheory_proof_coverage_and_contracts_theorems(),
         metatheory_tier3_velocity_theorems(),
         metatheory_anti_boilerplate_and_swar_theorems(),
+        metatheory_d89_and_kbc_rc2_theorems(),
     ]
     for _, grp in groups {
         for _, thm in grp {
@@ -1080,8 +1167,8 @@ pub fn main() Int
         }
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 363
-    cfg.min_metatheory_thms = 561
+    cfg.min_exported_obligations = 381
+    cfg.min_metatheory_thms = 623
     cfg.require_all_declared_theorems = true
 
     match cfg.run_with_jobs(jobs) {
