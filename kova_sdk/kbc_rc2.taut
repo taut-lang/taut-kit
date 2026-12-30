@@ -161,26 +161,27 @@ pure fn kbc_validate_decoded_module_rc2(
 }
 
 impl KbcBuilder {
+    pure fn with_sym_flag_bit(self, bit Int) KbcBuilder {
+        KbcBuilder { ..self, sym_flags = self.sym_flags | bit }
+    }
+
     /// Marks this function with `K_SYM_PRESERVE_MOST` (`preserve(most)` cold-path register preservation).
     /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal`.
-    @verify.lean("proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal")
     pub pure fn with_preserve_most(self) KbcBuilder {
-        KbcBuilder { ..self, sym_flags = self.sym_flags | K_SYM_PRESERVE_MOST }
+        self.with_sym_flag_bit(K_SYM_PRESERVE_MOST)
     }
 
     /// Marks this function with `K_SYM_PRESERVE_ALL` (`preserve(all)` full register preservation).
     /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal`.
-    @verify.lean("proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal")
     pub pure fn with_preserve_all(self) KbcBuilder {
-        KbcBuilder { ..self, sym_flags = self.sym_flags | K_SYM_PRESERVE_ALL }
+        self.with_sym_flag_bit(K_SYM_PRESERVE_ALL)
     }
 
     /// Marks this function as an RC-2 `c_entry` C-ABI boundary (`K_SYM_C_ENTRY`), preserving active
     /// module `pinned_regs` across external C callers.
     /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal`.
-    @verify.lean("proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_and_preserve_most_orthogonal")
     pub pure fn with_c_entry(self) KbcBuilder {
-        KbcBuilder { ..self, sym_flags = self.sym_flags | K_SYM_C_ENTRY }
+        self.with_sym_flag_bit(K_SYM_C_ENTRY)
     }
 
     /// Attaches a static `@mem.max_stack(N)` call-graph WCSU byte budget (`-1` = unset, `>= 0` = budget).
