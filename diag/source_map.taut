@@ -6,35 +6,35 @@ import std.text
 
 /// Zero-cost nominal handle identifying a file registered in a `SourceMap`.
 @derive(Eq, Ord, Hash, Display)
-pub type FileId = Int where self >= 0
+pub type FileId = int where self >= 0
 
 /// Half-open byte span `[start, end)` within a registered `SourceFile`.
 pub record Span {
-    pub file_id Int
-    pub start   Int
-    pub end     Int
+    pub file_id int
+    pub start   int
+    pub end     int
 } where file_id >= 0 && start >= 0 && end >= start
 
 impl Span {
-    pub pure fn new(file_id Int, start Int, end Int) Span
+    pub pure fn new(file_id int, start int, end int) Span
         requires file_id >= 0 && start >= 0 && end >= start
     {
         Span { file_id, start, end }
     }
 
-    pub pure fn point(file_id Int, offset Int) Span
+    pub pure fn point(file_id int, offset int) Span
         requires file_id >= 0 && offset >= 0
     {
         Span { file_id, start = offset, end = offset }
     }
 
-    pub pure fn len(self) Int
+    pub pure fn len(self) int
         ensures result >= 0
     {
         if self.end >= self.start { self.end - self.start } else { 0 }
     }
 
-    pub pure fn is_empty(self) Bool {
+    pub pure fn is_empty(self) bool {
         self.start == self.end
     }
 
@@ -59,37 +59,37 @@ impl Span {
 
 /// 1-indexed human-readable line & column location derived from a byte offset.
 pub record LineCol {
-    pub line Int
-    pub col  Int
+    pub line int
+    pub col  int
 } where line >= 1 && col >= 1
 
 /// Registered source file with precomputed 0-based byte offsets for every line start.
 pub record SourceFile {
-    pub id          Int
+    pub id          int
     pub path        Text
     pub content     Text
-    pub line_starts List[Int]
+    pub line_starts List[int]
 }
 
-const DIAG_SWAR_LO7 Int = 0x7F7F7F7F7F7F7F7F
-const DIAG_SWAR_HI1 Int = -9187201950435737472
-const DIAG_SWAR_NL Int = 0x0A0A0A0A0A0A0A0A
+const DIAG_SWAR_LO7 int = 0x7F7F7F7F7F7F7F7F
+const DIAG_SWAR_HI1 int = -9187201950435737472
+const DIAG_SWAR_NL int = 0x0A0A0A0A0A0A0A0A
 
-pure fn diag_swar_nl_mask(w Int) Int {
+pure fn diag_swar_nl_mask(w int) int {
     (~((((w ^ DIAG_SWAR_NL) & DIAG_SWAR_LO7).wrapping_add(DIAG_SWAR_LO7)) | (w ^ DIAG_SWAR_NL))) & DIAG_SWAR_HI1
 }
 
-pure fn compute_line_starts(src Text) List[Int]
+pure fn compute_line_starts(src Text) List[int]
     ensures result.len() >= 1
 {
-    var starts List[Int] = [0]
+    var starts List[int] = [0]
     let raw = Bytes.from_text(src)
     let n = raw.len()
     var i = 0
     while i <= n - 8 && i < 1000000000
         invariant i >= 0 && i <= n && starts.len() >= 1
     {
-        var m = diag_swar_nl_mask(raw.read_u64_le(i).wrapping_as(Int))
+        var m = diag_swar_nl_mask(raw.read_u64_le(i).wrapping_as(int))
         while m != 0
             invariant i >= 0 && i <= n && starts.len() >= 1
         {
@@ -104,7 +104,7 @@ pure fn compute_line_starts(src Text) List[Int]
     while i < n && i < 1000000000
         invariant i >= 0 && i <= n && starts.len() >= 1
     {
-        if raw.get(i).as(Int) == 10 {
+        if raw.get(i).as(int) == 10 {
             starts.push(i + 1)
         }
         i += 1
@@ -113,7 +113,7 @@ pure fn compute_line_starts(src Text) List[Int]
 }
 
 impl SourceFile {
-    pub pure fn new(id Int, path Text, content Text) SourceFile
+    pub pure fn new(id int, path Text, content Text) SourceFile
         requires id >= 0
         ensures result.id == id
     {
@@ -125,12 +125,12 @@ impl SourceFile {
         }
     }
 
-    pub pure fn line_count(self) Int {
+    pub pure fn line_count(self) int {
         len(self.line_starts)
     }
 
     /// Binary-searches `line_starts` to map byte `offset` to 1-indexed `LineCol`.
-    pub pure fn lookup_line_col(self, offset Int) LineCol
+    pub pure fn lookup_line_col(self, offset int) LineCol
         ensures result.line >= 1 && result.col >= 1
     {
         let clamped = if offset < 0 {
@@ -175,7 +175,7 @@ impl SourceFile {
     }
 
     /// Returns the exclusive byte end of 0-indexed `line_idx` excluding trailing `\r` / `\n`.
-    pub pure fn line_content_end(self, line_idx Int) Int
+    pub pure fn line_content_end(self, line_idx int) int
         ensures result >= 0
     {
         let n = len(self.line_starts)
@@ -198,7 +198,7 @@ impl SourceFile {
     /// Maps a 0-indexed LSP `(line, utf16_character)` position to a clamped UTF-8 byte offset,
     /// honoring UTF-16 code units (BMP = 1 unit, supplementary plane = 2 units) and clamping
     /// oversized columns to the line's content end (excluding `\r`/`\n`).
-    pub pure fn offset_from_utf16(self, line Int, utf16_col Int) Int
+    pub pure fn offset_from_utf16(self, line int, utf16_col int) int
         ensures result >= 0
     {
         let total = self.content.len()
@@ -244,7 +244,7 @@ impl SourceFile {
     }
 
     /// Maps a UTF-8 byte `offset` to a 0-indexed LSP `(line, utf16_character)` pair.
-    pub pure fn lookup_utf16_pos(self, offset Int) (Int, Int)
+    pub pure fn lookup_utf16_pos(self, offset int) (int, int)
         ensures result.0 >= 0 && result.1 >= 0
     {
         let total = self.content.len()
@@ -287,7 +287,7 @@ impl SourceFile {
     }
 
     /// Extracts the 1-indexed source line text (without trailing `\r` or `\n`).
-    pub pure fn line_text(self, line_no Int) Text
+    pub pure fn line_text(self, line_no int) Text
         ensures result.len() >= 0
     {
         let n = len(self.line_starts)
@@ -327,7 +327,7 @@ impl SourceMap {
         SourceMap.new()
     }
 
-    pub fn add_file(inout self, path Text, content Text) Int
+    pub fn add_file(inout self, path Text, content Text) int
         ensures result >= 0
     {
         let id = len(self.files)
@@ -337,11 +337,11 @@ impl SourceMap {
         id
     }
 
-    pub pure fn file_count(self) Int {
+    pub pure fn file_count(self) int {
         len(self.files)
     }
 
-    pub pure fn get_file(self, file_id Int) Option[SourceFile] {
+    pub pure fn get_file(self, file_id int) Option[SourceFile] {
         if file_id >= 0 && file_id < len(self.files) {
             Some(self.files[file_id])
         } else {
@@ -371,7 +371,7 @@ impl SourceMap {
         }
     }
 
-    pub pure fn lookup_span_start_utf16(self, span Span) (Int, Int)
+    pub pure fn lookup_span_start_utf16(self, span Span) (int, int)
         ensures result.0 >= 0 && result.1 >= 0
     {
         let (l, c) = match self.get_file(span.file_id) {
@@ -383,7 +383,7 @@ impl SourceMap {
         (line, col)
     }
 
-    pub pure fn lookup_span_end_utf16(self, span Span) (Int, Int)
+    pub pure fn lookup_span_end_utf16(self, span Span) (int, int)
         ensures result.0 >= 0 && result.1 >= 0
     {
         let (l, c) = match self.get_file(span.file_id) {
@@ -398,7 +398,7 @@ impl SourceMap {
 
 impl Default for SourceMap {}
 
-pure fn utf8_seq_byte_len(lead_byte Int) Int
+pure fn utf8_seq_byte_len(lead_byte int) int
     ensures result >= 1 && result <= 4
 {
     if lead_byte >= 240 && lead_byte <= 247 {
@@ -412,7 +412,7 @@ pure fn utf8_seq_byte_len(lead_byte Int) Int
     }
 }
 
-pure fn utf8_seq_utf16_len(lead_byte Int) Int
+pure fn utf8_seq_utf16_len(lead_byte int) int
     ensures result >= 1 && result <= 2
 {
     if lead_byte >= 240 && lead_byte <= 247 {

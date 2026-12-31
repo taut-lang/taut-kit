@@ -8,17 +8,17 @@ import std.ffi
 import std.text
 
 /// Maximum total stack-slot allocation cursor (1 GiB - 16B so 16-byte ABI frame alignment stays <= 1 GiB).
-pub const MAX_KIR_STACK_BYTES Int = 1073741808
+pub const MAX_KIR_STACK_BYTES int = 1073741808
 
 /// Zero-cost nominal handle for a KIR SSA virtual register (`%vN`).
 @derive(Eq, Ord, Hash, Display)
-pub type VRegId = Int where self >= 0
+pub type VRegId = int where self >= 0
 
 /// Zero-cost nominal handle for a basic block inside a `KirFuncBuilder`.
 @derive(Eq, Ord, Hash, Display)
-pub type BlockId = Int where self >= 0
+pub type BlockId = int where self >= 0
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum KirType {
     I8 = 0
     I16 = 1
@@ -48,7 +48,7 @@ impl KirType {
         self.label()
     }
 
-    pub pure fn byte_size(self) Int {
+    pub pure fn byte_size(self) int {
         match self {
             KirType.Void => 0
             KirType.I8 => 1
@@ -61,7 +61,7 @@ impl KirType {
         }
     }
 
-    pub pure fn byte_align(self) Int {
+    pub pure fn byte_align(self) int {
         match self {
             KirType.Void => 1
             KirType.I8 => 1
@@ -74,7 +74,7 @@ impl KirType {
         }
     }
 
-    pub pure fn is_atomic_cas_ty(self) Bool {
+    pub pure fn is_atomic_cas_ty(self) bool {
         match self {
             KirType.I8 | KirType.I16 | KirType.I32 | KirType.I64 | KirType.Ptr => true
             KirType.F32 | KirType.F64 | KirType.Void => false
@@ -85,12 +85,12 @@ impl KirType {
 impl Display for KirType {}
 
 pub record KirVal {
-    pub id Int
+    pub id int
     pub ty KirType
 } where id >= 0
 
 impl KirVal {
-    pub pure fn new(id Int, ty KirType) KirVal
+    pub pure fn new(id int, ty KirType) KirVal
         requires id >= 0
     {
         KirVal { id, ty }
@@ -108,17 +108,17 @@ impl KirVal {
 }
 
 pub record KirStackSlot {
-    pub id     Int
+    pub id     int
     pub name   Text
-    pub offset Int
-    pub size   Int
-    pub align  Int
+    pub offset int
+    pub size   int
+    pub align  int
 } where id >= 0 && offset >= 0 && size >= 0
 
 pub record KirBlock {
     pub label      Text
     pub insts      List[Text]
-    pub terminated Bool
+    pub terminated bool
 }
 
 pub record KirExternDecl {
@@ -130,14 +130,14 @@ pub record KirExternDecl {
 /// Strongly-typed SSA function builder emitting deterministic Kova KIR text.
 pub record KirFuncBuilder {
     name          Text
-    is_exported   Bool
+    is_exported   bool
     param_vals    List[KirVal]
     ret_ty        KirType
-    next_vreg     Int
-    stack_cursor  Int
+    next_vreg     int
+    stack_cursor  int
     stack_slots   List[KirStackSlot]
     blocks        List[KirBlock]
-    current_block Int
+    current_block int
     errors        List[Text]
 }
 
@@ -164,7 +164,7 @@ impl KirFuncBuilder {
         }
     }
 
-    pub pure fn with_export(self, exported Bool) KirFuncBuilder {
+    pub pure fn with_export(self, exported bool) KirFuncBuilder {
         KirFuncBuilder {
             name = self.name,
             is_exported = exported,
@@ -179,7 +179,7 @@ impl KirFuncBuilder {
         }
     }
 
-    pub pure fn param(self, idx Int) Option[KirVal]
+    pub pure fn param(self, idx int) Option[KirVal]
         ensures match result {
         Some(_) => idx >= 0 && idx < len(self.param_vals)
         None => true
@@ -196,7 +196,7 @@ impl KirFuncBuilder {
         Some(self.param_vals[idx])
     }
 
-    pub pure fn has_errors(self) Bool {
+    pub pure fn has_errors(self) bool {
         len(self.errors) > 0
     }
 
@@ -204,7 +204,7 @@ impl KirFuncBuilder {
         self.errors
     }
 
-    pub pure fn is_current_block_terminated(self) Bool
+    pub pure fn is_current_block_terminated(self) bool
         ensures result || len(self.blocks) > 0
     {
         var term = true
@@ -228,7 +228,7 @@ impl KirFuncBuilder {
 
     /// Allocates an aligned stack slot using verified `kir_stack_slot_align`, failing closed on
     /// frame overflow (`> MAX_KIR_STACK_BYTES`), invalid size/align, or emission into a terminated block.
-    pub fn alloc_stack_slot(inout self, name Text, size Int, align Int) Result[KirStackSlot, Text]
+    pub fn alloc_stack_slot(inout self, name Text, size int, align int) Result[KirStackSlot, Text]
         ensures match result {
         Ok(slot) => slot.offset >= 0 && slot.size >= 0
         Err(_) => true
@@ -279,7 +279,7 @@ impl KirFuncBuilder {
         Ok(slot)
     }
 
-    pub pure fn frame_size_bytes(self) Int {
+    pub pure fn frame_size_bytes(self) int {
         let cur = if self.stack_cursor >= 0 && self.stack_cursor <= 1073741824 {
             self.stack_cursor
         } else {
@@ -288,7 +288,7 @@ impl KirFuncBuilder {
         kir_frame_total_bytes(cur)
     }
 
-    pub fn new_block(inout self, label Text) Int
+    pub fn new_block(inout self, label Text) int
         ensures result >= 0
     {
         let idx = len(self.blocks)
@@ -296,7 +296,7 @@ impl KirFuncBuilder {
         idx
     }
 
-    pub fn select_block(inout self, idx Int) Bool
+    pub fn select_block(inout self, idx int) bool
         ensures len(self.blocks) >= 0
     {
         if idx >= 0 && idx < len(self.blocks) {
@@ -315,7 +315,7 @@ impl KirFuncBuilder {
         BlockId.from(b)
     }
 
-    pub fn select_block_id(inout self, bid BlockId) Bool
+    pub fn select_block_id(inout self, bid BlockId) bool
         ensures len(self.blocks) >= 0
     {
         self.select_block(bid.raw())
@@ -351,7 +351,7 @@ impl KirFuncBuilder {
         }
     }
 
-    pub fn emit_const_i64(inout self, value Int) KirVal
+    pub fn emit_const_i64(inout self, value int) KirVal
         ensures result.id >= 0
     {
         let v = self.fresh_val(KirType.I64)
@@ -467,7 +467,7 @@ impl KirFuncBuilder {
     }
 
     /// Validates that zero builder errors occurred, stack frame is within bounds, and every block is terminated.
-    pub pure fn validate(self) Result[Bool, Text]
+    pub pure fn validate(self) Result[bool, Text]
         ensures match result {
         Ok(_) => self.stack_cursor >= 0 && self.stack_cursor <= 1073741808
         Err(_) => true
@@ -553,7 +553,7 @@ impl KirModuleBuilder {
         self.functions.push(func)
     }
 
-    pub pure fn function_count(self) Int {
+    pub pure fn function_count(self) int {
         len(self.functions)
     }
 

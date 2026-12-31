@@ -7,35 +7,35 @@ import std.text
 
 // ELF32 & Kova target-pack wire constants aligned with `kova/target/pack.taut` & `backend/obj/elf32.taut`.
 // lint_style:allow(S047)
-pub const KBC_ELF_CLASS_32          Int = 1
-pub const KBC_ELF_CLASS_64          Int = 2
-pub const KBC_ELF_EM_ARM            Int = 40
-pub const KBC_ELF_EM_X86_64         Int = 62
-pub const KBC_ELF_EM_XTENSA         Int = 94
-pub const KBC_ELF_EM_AARCH64        Int = 183
-pub const KBC_ELF_EM_RISCV          Int = 243
-pub const KBC_ELF_EF_ARM_EABI_VER5  Int = 0x05000000
+pub const KBC_ELF_CLASS_32          int = 1
+pub const KBC_ELF_CLASS_64          int = 2
+pub const KBC_ELF_EM_ARM            int = 40
+pub const KBC_ELF_EM_X86_64         int = 62
+pub const KBC_ELF_EM_XTENSA         int = 94
+pub const KBC_ELF_EM_AARCH64        int = 183
+pub const KBC_ELF_EM_RISCV          int = 243
+pub const KBC_ELF_EF_ARM_EABI_VER5  int = 0x05000000
 
 // lint_style:allow(S047)
-pub const KBC_OBJ_FMT_MACHO64 Int = 1
-pub const KBC_OBJ_FMT_ELF64   Int = 2
-pub const KBC_OBJ_FMT_ELF32   Int = 3
-pub const KBC_OBJ_FMT_COFF64  Int = 4
+pub const KBC_OBJ_FMT_MACHO64 int = 1
+pub const KBC_OBJ_FMT_ELF64   int = 2
+pub const KBC_OBJ_FMT_ELF32   int = 3
+pub const KBC_OBJ_FMT_COFF64  int = 4
 
 // lint_style:allow(S047)
-pub const KBC_TARGET_ID_DARWIN_ARM64 Int = 1
-pub const KBC_TARGET_ID_RISCV32      Int = 2
-pub const KBC_TARGET_ID_XTENSA       Int = 3
-pub const KBC_TARGET_ID_WASM32       Int = 4
-pub const KBC_TARGET_ID_LINUX_AMD64  Int = 5
-pub const KBC_TARGET_ID_WIN_AMD64    Int = 6
-pub const KBC_TARGET_ID_LINUX_ARM64  Int = 7
-pub const KBC_TARGET_ID_LINUX_RV64   Int = 9
-pub const KBC_TARGET_ID_WIN_ARM64    Int = 10
-pub const KBC_TARGET_ID_DARWIN_AMD64 Int = 11
-pub const KBC_TARGET_ID_ARM32_THUMB  Int = 12
+pub const KBC_TARGET_ID_DARWIN_ARM64 int = 1
+pub const KBC_TARGET_ID_RISCV32      int = 2
+pub const KBC_TARGET_ID_XTENSA       int = 3
+pub const KBC_TARGET_ID_WASM32       int = 4
+pub const KBC_TARGET_ID_LINUX_AMD64  int = 5
+pub const KBC_TARGET_ID_WIN_AMD64    int = 6
+pub const KBC_TARGET_ID_LINUX_ARM64  int = 7
+pub const KBC_TARGET_ID_LINUX_RV64   int = 9
+pub const KBC_TARGET_ID_WIN_ARM64    int = 10
+pub const KBC_TARGET_ID_DARWIN_AMD64 int = 11
+pub const KBC_TARGET_ID_ARM32_THUMB  int = 12
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum TargetOs {
     MacOs = 0
     Linux = 1
@@ -44,7 +44,7 @@ pub enum TargetOs {
     Freestanding = 4
 }
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum TargetArch {
     Arm64 = 0
     X86_64 = 1
@@ -55,7 +55,7 @@ pub enum TargetArch {
 }
 
 impl TargetArch {
-    pub pure fn pointer_bytes(self) Int
+    pub pure fn pointer_bytes(self) int
         ensures result == 4 || result == 8
     {
         match self {
@@ -64,7 +64,7 @@ impl TargetArch {
         }
     }
 
-    pub pure fn stack_align(self) Int
+    pub pure fn stack_align(self) int
         ensures result == 8 || result == 16
     {
         match self {
@@ -74,7 +74,7 @@ impl TargetArch {
     }
 }
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum ObjectFormat {
     MachO = 0
     Elf = 1
@@ -104,7 +104,7 @@ impl Display for ObjectFormat {}
 /// Complete Kova `.kbc` v1 target matrix covering hosted 64-bit targets, Wasm32, and freestanding
 /// 32-bit ELF32 targets (`riscv32`, `arm32`/`thumbv7m`/`thumbv7em`, `xtensa`) in lockstep with
 /// `kova/backend/pipeline/driver.taut`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcTarget {
     DarwinArm64 = 1
@@ -151,18 +151,18 @@ impl KbcTarget {
             Ok(KbcTarget.Wasm32)
         } else if s.match(
             "riscv32" | "rv32" | "riscv32i" | "riscv32im" | "riscv32imac" | "riscv32-none" | "riscv32-elf"
-            | "riscv32-none-elf" | "riscv32-unknown-none-elf"
+                | "riscv32-none-elf" | "riscv32-unknown-none-elf"
         ) {
             Ok(KbcTarget.Riscv32)
         } else if s.match(
             "thumbv7em" | "thumbv7em-none-eabi" | "thumbv7em-unknown-none-eabi" | "armv7em" | "armv7em-none-eabi"
-            | "armv7em-none-eabihf" | "armv7-unknown-none-eabihf" | "cortex-m4" | "cortex-m7"
+                | "armv7em-none-eabihf" | "armv7-unknown-none-eabihf" | "cortex-m4" | "cortex-m7"
         ) {
             Ok(KbcTarget.Arm32Thumbv7em)
         } else if s.match(
             "arm32" | "arm32-elf" | "arm32-none-eabi" | "arm32-unknown-none-eabi" | "arm32-thumb2" | "arm32-thumbv7m"
-            | "thumb2" | "thumbv7m" | "thumbv7m-none-eabi" | "thumbv7m-unknown-none-eabi" | "armv7m"
-            | "armv7m-none-eabi" | "cortex-m3"
+                | "thumb2" | "thumbv7m" | "thumbv7m-none-eabi" | "thumbv7m-unknown-none-eabi" | "armv7m"
+                | "armv7m-none-eabi" | "cortex-m3"
         ) {
             Ok(KbcTarget.Arm32Thumbv7m)
         } else if s.match("xtensa" | "esp32s3" | "xtensa-esp32s3") {
@@ -188,7 +188,7 @@ impl KbcTarget {
     }
 
     /// Returns the exact Kova C-ABI wire `target_id` (`1..=12`, matching `kova/backend/pipeline/driver.taut`).
-    pub pure fn kova_target_id(self) Int
+    pub pure fn kova_target_id(self) int
         ensures result >= 1 && result <= 12
     {
         match self {
@@ -206,7 +206,7 @@ impl KbcTarget {
         }
     }
 
-    pub pure fn pointer_bytes(self) Int
+    pub pure fn pointer_bytes(self) int
         ensures result == 4 || result == 8
     {
         match self {
@@ -225,7 +225,7 @@ impl KbcTarget {
         }
     }
 
-    pub pure fn stack_align(self) Int
+    pub pure fn stack_align(self) int
         ensures result == 8 || result == 16
     {
         match self {
@@ -253,7 +253,7 @@ impl KbcTarget {
         }
     }
 
-    pub pure fn is_elf32(self) Bool {
+    pub pure fn is_elf32(self) bool {
         match self {
             .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => true
             .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
@@ -261,7 +261,7 @@ impl KbcTarget {
         }
     }
 
-    pub pure fn is_freestanding(self) Bool {
+    pub pure fn is_freestanding(self) bool {
         match self {
             .Riscv32 | .Xtensa | .Arm32Thumbv7m | .Arm32Thumbv7em => true
             .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64
@@ -269,7 +269,7 @@ impl KbcTarget {
         }
     }
 
-    pub pure fn is_32bit(self) Bool {
+    pub pure fn is_32bit(self) bool {
         match self {
             .Riscv32 | .Xtensa | .Wasm32 | .Arm32Thumbv7m | .Arm32Thumbv7em => true
             .DarwinArm64 | .DarwinAmd64 | .LinuxAmd64 | .LinuxArm64 | .LinuxRiscv64 | .WindowsAmd64 | .WindowsArm64 => false
@@ -277,7 +277,7 @@ impl KbcTarget {
     }
 
     /// Returns ELF class (`KBC_ELF_CLASS_32 = 1`, `KBC_ELF_CLASS_64 = 2`), or `0` for non-ELF formats.
-    pub pure fn elf_class(self) Int
+    pub pure fn elf_class(self) int
         ensures result == 0 || result == 1 || result == 2
     {
         match self {
@@ -289,7 +289,7 @@ impl KbcTarget {
 
     /// Returns ELF `e_machine` code (`EM_RISCV = 243`, `EM_ARM = 40`, `EM_XTENSA = 94`,
     /// `EM_X86_64 = 62`, `EM_AARCH64 = 183`), or `0` for non-ELF targets.
-    pub pure fn elf_machine(self) Int
+    pub pure fn elf_machine(self) int
         ensures result >= 0
     {
         match self {
@@ -303,7 +303,7 @@ impl KbcTarget {
     }
 
     /// Returns ELF `e_flags` (`EF_ARM_EABI_VER5 = 0x05000000` on ARM32 EABI, `0` otherwise).
-    pub pure fn elf_flags(self) Int
+    pub pure fn elf_flags(self) int
         ensures result >= 0
     {
         match self {
@@ -478,15 +478,15 @@ impl TargetTriple {
             Ok(TargetTriple.wasm32())
         } else if s.match(
             "riscv32" | "rv32" | "riscv32i" | "riscv32im" | "riscv32imac" | "riscv32-none" | "riscv32-elf"
-            | "riscv32-none-elf" | "riscv32-unknown-none-elf"
+                | "riscv32-none-elf" | "riscv32-unknown-none-elf"
         ) {
             Ok(TargetTriple.freestanding_riscv32())
         } else if s.match(
             "arm32" | "arm32-elf" | "arm32-none-eabi" | "arm32-unknown-none-eabi" | "arm32-thumb2" | "arm32-thumbv7m"
-            | "thumb2" | "thumbv7m" | "thumbv7em" | "thumbv7m-none-eabi" | "thumbv7em-none-eabi"
-            | "thumbv7m-unknown-none-eabi" | "thumbv7em-unknown-none-eabi" | "armv7m" | "armv7em"
-            | "armv7m-none-eabi" | "armv7em-none-eabi" | "armv7em-none-eabihf" | "armv7-unknown-none-eabihf"
-            | "cortex-m3" | "cortex-m4" | "cortex-m7"
+                | "thumb2" | "thumbv7m" | "thumbv7em" | "thumbv7m-none-eabi" | "thumbv7em-none-eabi"
+                | "thumbv7m-unknown-none-eabi" | "thumbv7em-unknown-none-eabi" | "armv7m" | "armv7em"
+                | "armv7m-none-eabi" | "armv7em-none-eabi" | "armv7em-none-eabihf" | "armv7-unknown-none-eabihf"
+                | "cortex-m3" | "cortex-m4" | "cortex-m7"
         ) {
             Ok(TargetTriple.freestanding_arm32())
         } else {
@@ -547,15 +547,15 @@ impl TargetTriple {
         self.name()
     }
 
-    pub pure fn pointer_bytes(self) Int {
+    pub pure fn pointer_bytes(self) int {
         self.arch.pointer_bytes()
     }
 
-    pub pure fn stack_align(self) Int {
+    pub pure fn stack_align(self) int {
         self.arch.stack_align()
     }
 
-    pub pure fn is_elf32(self) Bool {
+    pub pure fn is_elf32(self) bool {
         match self.os {
             TargetOs.Freestanding => match self.arch {
                 TargetArch.Riscv32 | TargetArch.Arm32 => true
@@ -565,7 +565,7 @@ impl TargetTriple {
         }
     }
 
-    pub pure fn is_freestanding(self) Bool {
+    pub pure fn is_freestanding(self) bool {
         match self.os {
             TargetOs.Freestanding => true
             TargetOs.MacOs | TargetOs.Linux | TargetOs.Windows | TargetOs.Wasm => false

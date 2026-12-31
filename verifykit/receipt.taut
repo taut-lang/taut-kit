@@ -10,23 +10,22 @@ import std.text
 pure fn receipt_json_str(s Text) Text
     ensures result.len() >= 0
 {
-    let esc = json.escape_string(s)
-    "\"" ++ esc ++ "\""
+    json.JsonValue.JStr(s).stringify()
 }
 
 pub record VerificationReceipt {
     pub project             Text
     pub version             Text
     pub commit_sha          Text
-    pub l0_fast             Int
-    pub l1_z3               Int
-    pub l2_modelcheck       Int
-    pub l3_lean4_direct     Int
-    pub l3_lean4_metatheory Int
-    pub pins_verified       Int
-    pub unknown_obligations Int
+    pub l0_fast             int
+    pub l1_z3               int
+    pub l2_modelcheck       int
+    pub l3_lean4_direct     int
+    pub l3_lean4_metatheory int
+    pub pins_verified       int
+    pub unknown_obligations int
     pub trust_boundaries    List[Text]
-    pub executed            Bool
+    pub executed            bool
 } where l0_fast >= 0
     && l1_z3 >= 0
     && l2_modelcheck >= 0
@@ -55,13 +54,13 @@ impl VerificationReceipt {
 
     pub pure fn with_layers(
         self,
-        l0_fast Int,
-        l1_z3 Int,
-        l2_modelcheck Int,
-        l3_lean4_direct Int,
-        l3_lean4_metatheory Int,
-        pins_verified Int,
-        unknown_obligations Int,
+        l0_fast int,
+        l1_z3 int,
+        l2_modelcheck int,
+        l3_lean4_direct int,
+        l3_lean4_metatheory int,
+        pins_verified int,
+        unknown_obligations int,
     ) VerificationReceipt
         requires l0_fast >= 0
         && l1_z3 >= 0
@@ -103,7 +102,7 @@ impl VerificationReceipt {
     }
 
     /// Explicitly marks whether verification evidence was executed (required before `is_clean()` can be true).
-    pub pure fn with_executed(self, executed Bool) VerificationReceipt
+    pub pure fn with_executed(self, executed bool) VerificationReceipt
         ensures result.executed == executed
     {
         VerificationReceipt {
@@ -128,14 +127,14 @@ impl VerificationReceipt {
         self.trust_boundaries.push(boundary)
     }
 
-    pub pure fn has_evidence(self) Bool
+    pub pure fn has_evidence(self) bool
         ensures result == (
         self.l0_fast > 0
-        || self.l1_z3 > 0
-        || self.l2_modelcheck > 0
-        || self.l3_lean4_direct > 0
-        || self.l3_lean4_metatheory > 0
-        || self.pins_verified > 0
+            || self.l1_z3 > 0
+            || self.l2_modelcheck > 0
+            || self.l3_lean4_direct > 0
+            || self.l3_lean4_metatheory > 0
+            || self.pins_verified > 0
     )
     {
         verifykit_receipt_has_evidence(
@@ -150,7 +149,7 @@ impl VerificationReceipt {
 
     /// Returns `true` iff verification actually executed, zero unknown obligations remain,
     /// and zero trust boundaries were recorded.
-    pub pure fn is_clean(self) Bool
+    pub pure fn is_clean(self) bool
         ensures result == (self.executed && self.unknown_obligations == 0 && len(self.trust_boundaries) == 0)
     {
         verifykit_receipt_is_clean(self.executed, self.unknown_obligations, len(self.trust_boundaries))

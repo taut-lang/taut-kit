@@ -2,7 +2,7 @@
 
 import std.text
 
-pure fn repeat_str(s Text, count Int) Text {
+pure fn repeat_str(s Text, count int) Text {
     let tb = text.TextBuilder.new()
     var i = 0
     while i < count {
@@ -15,7 +15,7 @@ pure fn repeat_str(s Text, count Int) Text {
 pub record Table {
     headers     List[Text]
     rows        List[List[Text]]
-    use_unicode Bool
+    use_unicode bool
 }
 
 impl Table {
@@ -27,7 +27,7 @@ impl Table {
         }
     }
 
-    pub pure fn with_unicode(self, enabled Bool) Table {
+    pub pure fn with_unicode(self, enabled bool) Table {
         Table {
             headers = self.headers,
             rows = self.rows,
@@ -41,13 +41,13 @@ impl Table {
         self.rows.push(cells)
     }
 
-    pub pure fn row_count(self) Int {
+    pub pure fn row_count(self) int {
         len(self.rows)
     }
 
-    pure fn col_widths(self) List[Int] {
+    pure fn col_widths(self) List[int] {
         let ncols = len(self.headers)
-        var widths List[Int] = []
+        var widths List[int] = []
         for _, h in self.headers {
             widths.push(h.len())
         }
@@ -64,7 +64,7 @@ impl Table {
         widths
     }
 
-    pure fn render_border(widths List[Int], left Text, mid Text, right Text, fill Text) Text {
+    pure fn render_border(widths List[int], left Text, mid Text, right Text, fill Text) Text {
         let tb = text.TextBuilder.new()
         tb.push(left)
         for i, w in widths {
@@ -80,7 +80,7 @@ impl Table {
         tb.finish()
     }
 
-    pure fn render_row(cells List[Text], widths List[Int], vbar Text) Text {
+    pure fn render_row(cells List[Text], widths List[int], vbar Text) Text {
         let tb = text.TextBuilder.new()
         tb.push(vbar)
         for i, w in widths {
@@ -130,13 +130,13 @@ impl Table {
 }
 
 pub record ProgressBar {
-    total       Int
-    width       Int
-    use_unicode Bool
+    total       int
+    width       int
+    use_unicode bool
 } where total >= 0 && width >= 1 && width <= 200
 
 impl ProgressBar {
-    pub pure fn new(total Int, width Int) ProgressBar
+    pub pure fn new(total int, width int) ProgressBar
         requires total >= 0 && width >= 1 && width <= 200
     {
         ProgressBar {
@@ -146,7 +146,7 @@ impl ProgressBar {
         }
     }
 
-    pub pure fn with_unicode(self, enabled Bool) ProgressBar {
+    pub pure fn with_unicode(self, enabled bool) ProgressBar {
         ProgressBar {
             total = self.total,
             width = self.width,
@@ -154,7 +154,7 @@ impl ProgressBar {
         }
     }
 
-    pure fn scale_progress(done Int, scale Int, total Int) Int
+    pure fn scale_progress(done int, scale int, total int) int
         requires done >= 0 && scale >= 0 && scale <= 1000 && total > 0 && done <= total
     {
         if done == total {
@@ -177,7 +177,7 @@ impl ProgressBar {
         if scale > 0 && raw >= scale { scale - 1 } else { raw }
     }
 
-    pub pure fn render(self, done Int, label Text) Text
+    pub pure fn render(self, done int, label Text) Text
         ensures result.len() >= 0
     {
         let clamped_done = if done < 0 {

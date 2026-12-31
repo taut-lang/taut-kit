@@ -23,21 +23,21 @@ pure fn sl_scalar_literal_suffix(ty_name Text) Text {
     }
 }
 
-pure fn sl_is_float_type_name(ty_name Text) Bool {
+pure fn sl_is_float_type_name(ty_name Text) bool {
     ty_name.match("Float16" | "BFloat16" | "Float32" | "Float64")
 }
 
-pure fn sl_is_unsigned_type_name(ty_name Text) Bool {
+pure fn sl_is_unsigned_type_name(ty_name Text) bool {
     ty_name.match("UInt8" | "UInt16" | "UInt32" | "UInt64" | "USize")
 }
 
-pure fn sl_is_wrapping_int_type(ty_name Text) Bool {
+pure fn sl_is_wrapping_int_type(ty_name Text) bool {
     ty_name.match(
         "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "ISize" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "USize"
     )
 }
 
-pure fn sl_is_unary_minus_before(toks List[StyleToken], idx Int) Bool {
+pure fn sl_is_unary_minus_before(toks List[StyleToken], idx int) bool {
     if idx <= 0 || idx >= len(toks) {
         return false
     }
@@ -58,7 +58,7 @@ pure fn sl_is_unary_minus_before(toks List[StyleToken], idx Int) Bool {
     false
 }
 
-pure fn sl_s003_group_no_wrapping_ops(toks List[StyleToken], start Int, end Int) Bool {
+pure fn sl_s003_group_no_wrapping_ops(toks List[StyleToken], start int, end int) bool {
     let nt = len(toks)
     if start < 0 || end < start || end > nt {
         return false
@@ -92,7 +92,7 @@ pure fn sl_s003_group_no_wrapping_ops(toks List[StyleToken], start Int, end Int)
     true
 }
 
-pure fn sl_is_s003_single_postfix_expr(toks List[StyleToken], start Int, end Int) Bool {
+pure fn sl_is_s003_single_postfix_expr(toks List[StyleToken], start int, end int) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -180,7 +180,7 @@ pure fn sl_collect_wrapping_spans(toks List[StyleToken]) List[SpanPair] {
     spans
 }
 
-pure fn sl_digit_value(b Int) Int {
+pure fn sl_digit_value(b int) int {
     if b >= 48 && b <= 57 {
         b - 48
     } else if b >= 65 && b <= 70 {
@@ -192,7 +192,7 @@ pure fn sl_digit_value(b Int) Int {
     }
 }
 
-pure fn sl_int_lit_fits_type(kind Int, lit Text, ty_name Text) Bool {
+pure fn sl_int_lit_fits_type(kind int, lit Text, ty_name Text) bool {
     let n = lit.len()
     let radix_i = if kind == STK_HEX_INT {
         16
@@ -209,7 +209,7 @@ pure fn sl_int_lit_fits_type(kind Int, lit Text, ty_name Text) Bool {
     if start_i >= n {
         return false
     }
-    let radix = radix_i.as(UInt64)
+    let radix = radix_i.as(u64)
     let u64_max = 0xFFFFFFFFFFFFFFFFu64
     var acc = 0u64
     var digits = 0
@@ -224,7 +224,7 @@ pure fn sl_int_lit_fits_type(kind Int, lit Text, ty_name Text) Bool {
         if dv < 0 || dv >= radix_i {
             return false
         }
-        let du = dv.as(UInt64)
+        let du = dv.as(u64)
         let max_acc = wrapping { (u64_max - du) / radix }
         if acc > max_acc {
             return false
@@ -252,7 +252,7 @@ pure fn sl_int_lit_fits_type(kind Int, lit Text, ty_name Text) Bool {
 }
 
 pure fn sl_check_s003(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
@@ -314,7 +314,7 @@ pure fn sl_check_s003(
 }
 
 pure fn sl_check_s001(
-    fid Int,
+    fid int,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
@@ -370,7 +370,7 @@ pure fn sl_check_s001(
     }
 }
 
-pure fn sl_distinct_delete_range(src Text, start Int, end Int) SpanPair {
+pure fn sl_distinct_delete_range(src Text, start int, end int) SpanPair {
     let n = src.len()
     if start < 0 || end < start || end > n {
         return SpanPair { start = 0, end = 0 }
@@ -397,7 +397,7 @@ pure fn sl_distinct_delete_range(src Text, start Int, end Int) SpanPair {
 }
 
 pure fn sl_check_s004(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],

@@ -13,7 +13,7 @@ import diag
 
 /// Returns `true` iff `toks[brace_idx]` (`{`) opens a record literal (`Foo { ... }` / `pkg.Foo[T] { ... }`),
 /// accurately excluding `fn ... RetType {`, `if x == Enum.V {`, `requires ... {`, and `impl/record/enum` headers.
-pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx Int) Bool {
+pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx int) bool {
     let nt = len(toks)
     if brace_idx <= 0 || brace_idx >= nt || !sl_is_record_literal_open(toks, brace_idx) {
         return false
@@ -31,8 +31,8 @@ pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx Int) Bool {
     }
     if toks[p].text.match(
         "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "ISize" | "USize"
-        | "Float" | "Float16" | "BFloat16" | "Float32" | "Float64" | "Bool" | "Text" | "Bytes" | "Unit" | "Option"
-        | "Result" | "List"
+            | "Float" | "Float16" | "BFloat16" | "Float32" | "Float64" | "Bool" | "Text" | "Bytes" | "Unit" | "Option"
+            | "Result" | "List"
     ) {
         return false
     }
@@ -46,7 +46,7 @@ pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx Int) Bool {
     }
     let prev = toks[head - 1]
     if prev.text.match(")" | "/" | "record" | "enum" | "trait" | "impl" | "union" | "for" | "match" | "while" | "if"
-        | "fn" | "where" | "requires" | "ensures" | "invariant" | "decreases") {
+            | "fn" | "where" | "requires" | "ensures" | "invariant" | "decreases") {
         return false
     }
     if prev.text.match("=" | "(" | "[" | "{" | "," | ";" | "=>" | "return" | "??" | "else") {
@@ -72,7 +72,7 @@ pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx Int) Bool {
         }
         if toks[k].kind == STK_IDENT {
             if tk.match("fn" | "impl" | "trait" | "record" | "enum" | "union" | "if" | "while" | "for" | "match"
-                | "requires" | "ensures" | "invariant" | "where" | "decreases") {
+                    | "requires" | "ensures" | "invariant" | "where" | "decreases") {
                 return false
             }
             if tk.match("return" | "let" | "var" | "else") {
@@ -87,7 +87,7 @@ pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx Int) Bool {
 /// Returns `true` when `idx` sits directly inside call/paren/bracket arguments (`(...)` or `[...]`)
 /// or directly inside a record literal (`Foo { ... }`). Returns `false` for normal statement blocks
 /// or top-level code.
-pure fn sl_is_inside_call_or_record_lit(toks List[StyleToken], idx Int) Bool {
+pure fn sl_is_inside_call_or_record_lit(toks List[StyleToken], idx int) bool {
     let nt = len(toks)
     if idx <= 0 || idx > nt {
         return false
@@ -126,15 +126,15 @@ pure fn sl_is_inside_call_or_record_lit(toks List[StyleToken], idx Int) Bool {
 // S058: `prefer-method-push` (`xs = push(xs, v)` -> `xs.push(v)`)
 // ---------------------------------------------------------------------------
 
-pure fn sl_s58_is_disallowed_lhs_ident(s Text) Bool {
+pure fn sl_s58_is_disallowed_lhs_ident(s Text) bool {
     s.match(
         "let" | "var" | "const" | "fn" | "pub" | "if" | "else" | "while" | "for" | "in" | "match" | "return"
-        | "break" | "continue" | "assert" | "discard" | "record" | "enum" | "trait" | "impl" | "type" | "alias"
-        | "import" | "true" | "false" | "where" | "requires" | "ensures" | "invariant"
+            | "break" | "continue" | "assert" | "discard" | "record" | "enum" | "trait" | "impl" | "type" | "alias"
+            | "import" | "true" | "false" | "where" | "requires" | "ensures" | "invariant"
     )
 }
 
-pure fn sl_s58_tokens_equal(toks List[StyleToken], a_start Int, a_end Int, b_start Int, b_end Int) Bool {
+pure fn sl_s58_tokens_equal(toks List[StyleToken], a_start int, a_end int, b_start int, b_end int) bool {
     let nt = toks.len()
     let alen = a_end - a_start
     if alen <= 0 || alen != b_end - b_start || a_start < 0 || a_end > nt || b_start < 0 || b_end > nt {
@@ -153,7 +153,7 @@ pure fn sl_s58_tokens_equal(toks List[StyleToken], a_start Int, a_end Int, b_sta
 }
 
 pure fn sl_check_s058(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
@@ -209,7 +209,7 @@ pure fn sl_check_s058(
                     }
 
                     if lhs_valid {
-                        var commas List[Int] = []
+                        var commas List[int] = []
                         var pd = 0
                         var bd = 0
                         var cd = 0
@@ -240,14 +240,14 @@ pure fn sl_check_s058(
                         var arg2_end = -1
                         var comma_idx = -1
                         if commas.len() == 1 {
-                            let c0 Int = commas[0]
+                            let c0 int = commas[0]
                             comma_idx = c0
                             arg1_end = comma_idx
                             arg2_start = comma_idx + 1
                             arg2_end = rp
                         } else if commas.len() == 2 {
-                            let c0 Int = commas[0]
-                            let c1 Int = commas[1]
+                            let c0 int = commas[0]
+                            let c1 int = commas[1]
                             if c1 == rp - 1 {
                                 comma_idx = c0
                                 arg1_end = comma_idx
@@ -297,7 +297,7 @@ pure fn sl_check_s058(
 // S059: `prefer-method-len` (`len(xs)` -> `xs.len()`, Scheme A Warning)
 // ---------------------------------------------------------------------------
 
-pure fn sl_s59_has_shadowed_len(toks List[StyleToken]) Bool {
+pure fn sl_s59_has_shadowed_len(toks List[StyleToken]) bool {
     let nt = toks.len()
     var depth = 0
     var i = 0
@@ -371,7 +371,7 @@ pure fn sl_s59_collect_len_method_spans(toks List[StyleToken]) List[SpanPair] {
 ///   - `0`: skip (empty, multi-arg, statement/block/multi-line)
 ///   - `1`: simple postfix receiver (`xs`, `a.b`, `a[i]`, `foo()`, `(e)`, `"s"`, `[1]`) -> `<arg>.len()`
 ///   - `2`: complex single-line expression (`a ++ b`, `opt ?? d`) -> `(<arg>).len()`
-pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start Int, arg_end Int) Int {
+pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start int, arg_end int) int {
     let nt = toks.len()
     if arg_start < 0 || arg_end <= arg_start || arg_end > nt {
         return 0
@@ -434,7 +434,7 @@ pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start Int, arg_end Int) I
     } else if first.kind == STK_IDENT
         && !first.text.match(
         "if" | "else" | "match" | "while" | "for" | "let" | "var" | "const" | "fn" | "return" | "unsafe" | "wrapping"
-        | "comptime" | "ghost" | "proof"
+            | "comptime" | "ghost" | "proof"
     ) {
         p += 1
         is_postfix = true
@@ -486,7 +486,7 @@ pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start Int, arg_end Int) I
 }
 
 pure fn sl_check_s059(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],

@@ -17,16 +17,16 @@ pub const KBC_WIRE_SCHEMA_SHA256 Text = "31a64dfa311098af6c04072cfa44f73ab56b133
 
 /// Canonical KBC v1 wire schema major version & table cardinality constants.
 // lint_style:allow(S047)
-pub const KBC_WIRE_SCHEMA_VERSION Int = 1
+pub const KBC_WIRE_SCHEMA_VERSION int = 1
 
 /// Upper tag bounds of the canonical KBC v1 wire tables.
-pub const KBC_MAX_WIRE_TYPE_TAG Int = 16
-pub const KBC_MAX_OPCODE_TAG    Int = 102
-pub const KBC_MAX_INTRIN_TAG    Int = 120
+pub const KBC_MAX_WIRE_TYPE_TAG int = 16
+pub const KBC_MAX_OPCODE_TAG    int = 102
+pub const KBC_MAX_INTRIN_TAG    int = 120
 
 /// Exact cardinality of canonical KBC v1 opcode and intrinsic tables.
-pub const KBC_KNOWN_OPCODE_COUNT Int = 74
-pub const KBC_KNOWN_INTRIN_COUNT Int = 114
+pub const KBC_KNOWN_OPCODE_COUNT int = 74
+pub const KBC_KNOWN_INTRIN_COUNT int = 114
 
 pure fn schema_append_enum_headers(tb text.TextBuilder) {
     tb.push(f"schema={KBC_WIRE_SCHEMA_ID}\n")
@@ -152,7 +152,7 @@ pub pure fn kbc_schema_checksum() Text
 }
 
 /// Counts registered opcodes in `KbcOp` (`0..=KBC_MAX_OPCODE_TAG`).
-pub pure fn kbc_schema_opcode_count() Int {
+pub pure fn kbc_schema_opcode_count() int {
     var cnt = 0
     var i = 0
     while i <= KBC_MAX_OPCODE_TAG {
@@ -163,7 +163,7 @@ pub pure fn kbc_schema_opcode_count() Int {
 }
 
 /// Counts registered intrinsics in `KbcIntrin` (`0..=KBC_MAX_INTRIN_TAG`).
-pub pure fn kbc_schema_intrin_count() Int {
+pub pure fn kbc_schema_intrin_count() int {
     var cnt = 0
     var i = 0
     while i <= KBC_MAX_INTRIN_TAG {
@@ -175,7 +175,7 @@ pub pure fn kbc_schema_intrin_count() Int {
 
 /// Verifies fail-closed that a downstream compiler's pinned schema ID and SHA-256 checksum match
 /// the live canonical `kova_sdk` / `kova_kbc` wire schema.
-pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum Text) Result[Bool, Text]
+pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum Text) Result[bool, Text]
     ensures match result {
     Ok(_) => expected_schema_id.len() > 0 && expected_checksum.len() > 0
     Err(_) => true
@@ -203,9 +203,9 @@ pub pure fn kbc_verify_schema_parity(expected_schema_id Text, expected_checksum 
 /// Verifies downstream compiler `(opcode_tag, enum_name)` and `(intrin_tag, kir_name, arity)` tables
 /// against the canonical `kova_sdk` wire registry fail-closed on any tag, mnemonic, or arity drift.
 pub pure fn kbc_verify_wire_table_tags(
-    op_tags List[(Int, Text)],
-    intrin_tags List[(Int, Text, Int)],
-) Result[Bool, Text]
+    op_tags List[(int, Text)],
+    intrin_tags List[(int, Text, int)],
+) Result[bool, Text]
     ensures match result {
     Ok(_) => len(op_tags) >= 0 && len(intrin_tags) >= 0
     Err(_) => true

@@ -11,7 +11,7 @@ import diag
 /// Skips zero or more stacked attributes `@ident(.ident)*[(...)]` within `[start, limit)`.
 /// Stops strictly after the dotted attribute path / optional `(...)` so paren-less attributes
 /// like `@serde.skip` or `@ddl.primary_key` NEVER swallow the following `pub` / field / param tokens.
-pure fn sl_s68_skip_attrs(toks List[StyleToken], start Int, limit Int) Int {
+pure fn sl_s68_skip_attrs(toks List[StyleToken], start int, limit int) int {
     let nt = toks.len()
     let stop = if limit < nt { limit } else { nt }
     var p = if start >= 0 { start } else { 0 }
@@ -42,9 +42,9 @@ pure fn sl_s68_skip_attrs(toks List[StyleToken], start Int, limit Int) Int {
 /// declaration's `[...]` generic parameter list without ever rewriting parameter names.
 pure fn sl_s68_mark_generic_params(
     toks List[StyleToken],
-    open_b Int,
-    close_b Int,
-    inout marks List[Bool],
+    open_b int,
+    close_b int,
+    inout marks List[bool],
 ) {
     let nt = toks.len()
     if open_b < 0 || close_b <= open_b || close_b >= nt {
@@ -134,7 +134,7 @@ pure fn sl_s68_mark_generic_params(
 }
 
 /// Returns `true` iff `prev` can immediately precede an opening closure pipe `|params|`.
-pure fn sl_s68_is_closure_prev_tok(prev StyleToken) Bool {
+pure fn sl_s68_is_closure_prev_tok(prev StyleToken) bool {
     if prev.kind == STK_PUNCT {
         return prev.text.match("(" | "[" | "{" | "," | "=" | ":" | ";" | "->" | "=>" | "??" | "?" | "&&" | "||" | "!")
     }
@@ -146,7 +146,7 @@ pure fn sl_s68_is_closure_prev_tok(prev StyleToken) Bool {
 
 /// Marks typed closure parameters `|x Int, y UInt8|` while strictly rejecting bitwise OR `x | y`
 /// and leading-pipe match arms `| Int | Bool =>` (via `allow_unnamed = false`).
-pure fn sl_s68_mark_closure_params(toks List[StyleToken], open_pipe Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_closure_params(toks List[StyleToken], open_pipe int, inout marks List[bool]) {
     let nt = toks.len()
     if open_pipe < 0 || open_pipe >= nt || toks[open_pipe].text != "|" {
         return
@@ -168,7 +168,7 @@ pure fn sl_s68_mark_closure_params(toks List[StyleToken], open_pipe Int, inout m
                 break
             }
             if tk.match("{" | "}" | ";" | "=>" | "==" | "!=" | "<=" | ">=" | "&&" | "||" | "+" | "-"
-                | "*" | "/" | "%" | "&" | "^" | "<<" | ">>" | ".." | "..=" | "=") {
+                    | "*" | "/" | "%" | "&" | "^" | "<<" | ">>" | ".." | "..=" | "=") {
                 return
             }
             if cur.line > open_line + 16 {
@@ -198,7 +198,7 @@ pure fn sl_s68_mark_closure_params(toks List[StyleToken], open_pipe Int, inout m
 
 /// Marks typed quantifier binders `forall x Int, y UInt64 { ... }` / `exists v: Bool { ... }`
 /// without touching range quantifiers (`forall i in 0..n`) or ordinary `exists` identifiers.
-pure fn sl_s68_mark_quantifier_binders(toks List[StyleToken], kw_idx Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_quantifier_binders(toks List[StyleToken], kw_idx int, inout marks List[bool]) {
     let nt = toks.len()
     if kw_idx < 0 || kw_idx + 2 >= nt {
         return
@@ -250,9 +250,9 @@ pure fn sl_s68_mark_quantifier_binders(toks List[StyleToken], kw_idx Int, inout 
 /// Marks type arguments inside `@gpu.specialize(k = Float16, k2 = Float32)` parentheses.
 pure fn sl_s68_mark_specialize_args(
     toks List[StyleToken],
-    open_p Int,
-    close_p Int,
-    inout marks List[Bool],
+    open_p int,
+    close_p int,
+    inout marks List[bool],
 ) {
     let nt = toks.len()
     if open_p < 0 || close_p <= open_p || close_p >= nt {
@@ -291,7 +291,7 @@ pure fn sl_s68_mark_specialize_args(
 }
 
 /// Marks type arguments in `@ffi.repr(T)`, `@gpu.specialize(k = T, ...)`, and `@file(ffi.repr(T), ...)`.
-pure fn sl_s68_mark_attr_type_args(toks List[StyleToken], at_idx Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_attr_type_args(toks List[StyleToken], at_idx int, inout marks List[bool]) {
     let nt = toks.len()
     if at_idx < 0 || at_idx >= nt || toks[at_idx].text != "@" {
         return
@@ -345,21 +345,21 @@ pure fn sl_s68_mark_attr_type_args(toks List[StyleToken], at_idx Int, inout mark
 
 /// Shared single-token `S068` finding/edit emitter gated by the Lean 4-verified `fmt_s068_*` kernels.
 pure fn sl_s68_emit_token_finding(
-    fid Int,
-    slen Int,
+    fid int,
+    slen int,
     tok_text Text,
-    st Int,
-    ed Int,
-    line Int,
-    pid Int,
-    in_type Bool,
-    in_math Bool,
-    after_dot Bool,
+    st int,
+    ed int,
+    line int,
+    pid int,
+    in_type bool,
+    in_math bool,
+    after_dot bool,
     sev diag.Severity,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
-    inout last_fix_end Int,
+    inout last_fix_end int,
     inout findings List[LintFinding],
 ) {
     if fid < 0 || pid < 1 || pid > 19 {
@@ -412,15 +412,15 @@ pure fn sl_s68_emit_token_finding(
 /// literal text, escaped `{{`/`}}`, inner string literals, and top-level `:fmt_spec` suffixes)
 /// and emits exact document-offset `S068` findings & disjoint `TextEdit`s.
 pure fn sl_s68_scan_fstring_interps(
-    fid Int,
-    slen Int,
+    fid int,
+    slen int,
     tok StyleToken,
     sev diag.Severity,
     outer_math_spans List[SpanPair],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
-    inout last_fix_end Int,
+    inout last_fix_end int,
     inout findings List[LintFinding],
 ) {
     let raw = tok.text

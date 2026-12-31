@@ -18,7 +18,7 @@ import std.verify
 
 /// Counts lines identically to `len(src.splitlines())` / POSIX `wc -l` (for newline-terminated files)
 /// using borrow-free SWAR64 `popcnt` newline counting.
-pub pure fn count_source_lines(src Text) Int
+pub pure fn count_source_lines(src Text) int
     ensures result >= 0
 {
     let n = src.len()
@@ -40,7 +40,7 @@ pub pure fn check_max_file_loc(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    max_lines Int,
+    max_lines int,
 ) Option[LintFinding]
     ensures match result { Some(f) => f.rule_id.len() >= 0, None => true }
 {
@@ -75,16 +75,16 @@ pub record DagForbidRule {
     pub from_prefix Text
     pub to_prefix   Text
     pub reason      Text
-    pub line        Int
+    pub line        int
 }
 
 pub record ArchDagConfig {
     pub rules         List[DagForbidRule]
-    pub forbid_cycles Bool
+    pub forbid_cycles bool
     pub excludes      List[Text]
 }
 
-pure fn dag_is_valid_prefix(s Text) Bool {
+pure fn dag_is_valid_prefix(s Text) bool {
     let n = s.len()
     if n == 0 || n > 256 {
         return false
@@ -111,7 +111,7 @@ pure fn dag_is_valid_prefix(s Text) Bool {
     true
 }
 
-pure fn dag_find_sub(s Text, needle Text) Int
+pure fn dag_find_sub(s Text, needle Text) int
     ensures result >= -1 && result < s.len()
 {
     let n = s.len()
@@ -224,9 +224,9 @@ impl ArchDagConfig {
 
 pub record ExtractedImport {
     pub target Text
-    pub line   Int
-    pub start  Int
-    pub end    Int
+    pub line   int
+    pub start  int
+    pub end    int
 }
 
 /// Extracts all top-level (`brace_depth == 0`) `import` / `pub import` targets directly from
@@ -344,7 +344,7 @@ pub pure fn module_name_for_path(rel_path Text) Text
 }
 
 /// Exact dotted-segment prefix match (`a.b` matches `a` and `a.b`, NOT `a_other`; normalizes `-` to `_`).
-pure fn dag_prefix_matches_core(module_name Text, prefix Text) Bool {
+pure fn dag_prefix_matches_core(module_name Text, prefix Text) bool {
     if module_name.is_empty() || prefix.is_empty() {
         return false
     }
@@ -353,11 +353,11 @@ pure fn dag_prefix_matches_core(module_name Text, prefix Text) Bool {
     nm == np || nm.starts_with(f"{np}.")
 }
 
-pub pure fn dag_prefix_matches(module_name Text, prefix Text) Bool {
+pub pure fn dag_prefix_matches(module_name Text, prefix Text) bool {
     dag_prefix_matches_core(module_name, prefix)
 }
 
-pure fn dag_path_is_excluded(rel_path Text, excludes List[Text]) Bool {
+pure fn dag_path_is_excluded(rel_path Text, excludes List[Text]) bool {
     var s = sl_norm_path_slashes(rel_path.trim())
     while s.starts_with("./") && s.len() > 2 invariant s.len() >= 0 {
         s = s[2..s.len()]
@@ -387,23 +387,23 @@ pure fn dag_path_is_excluded(rel_path Text, excludes List[Text]) Bool {
 pub record DagViolation {
     pub kind          Text
     pub file_path     Text
-    pub line          Int
-    pub start         Int
-    pub end           Int
+    pub line          int
+    pub start         int
+    pub end           int
     pub from_module   Text
     pub import_target Text
     pub message       Text
 }
 
 pub record DagAuditReport {
-    pub packages_checked Int
-    pub files_checked    Int
-    pub edges_checked    Int
+    pub packages_checked int
+    pub files_checked    int
+    pub edges_checked    int
     pub violations       List[DagViolation]
 }
 
 impl DagAuditReport {
-    pub pure fn is_ok(self) Bool
+    pub pure fn is_ok(self) bool
         ensures result == (len(self.violations) == 0)
     {
         len(self.violations) == 0
@@ -412,9 +412,9 @@ impl DagAuditReport {
 
 record DagEdgeWitness {
     file_path     Text
-    line          Int
-    start         Int
-    end           Int
+    line          int
+    start         int
+    end           int
     from_module   Text
     import_target Text
 }
@@ -453,7 +453,7 @@ pure fn dag_sort_unique_texts(items List[Text]) List[Text] {
     uniq
 }
 
-pure fn dag_sort_unique_ints(items List[Int]) List[Int] {
+pure fn dag_sort_unique_ints(items List[int]) List[int] {
     var arr = items
     let n = len(arr)
     var i = 1
@@ -471,7 +471,7 @@ pure fn dag_sort_unique_ints(items List[Int]) List[Int] {
         arr[j] = key
         i += 1
     }
-    var uniq List[Int] = []
+    var uniq List[int] = []
     for _, x in arr {
         if len(uniq) == 0 || uniq[len(uniq) - 1] != x {
             uniq.push(x)
@@ -480,7 +480,7 @@ pure fn dag_sort_unique_ints(items List[Int]) List[Int] {
     uniq
 }
 
-pure fn dag_resolve_local_pkg_idx(imp_target Text, node_index collections.Map[Text, Int]) Int {
+pure fn dag_resolve_local_pkg_idx(imp_target Text, node_index collections.Map[Text, int]) int {
     let norm = dag_norm_ident_dashes(imp_target)
     match node_index.get(norm) {
         Some(idx) => { return idx }
@@ -502,7 +502,7 @@ pure fn dag_resolve_local_pkg_idx(imp_target Text, node_index collections.Map[Te
     -1
 }
 
-pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List[Int]] {
+pure fn dag_tarjan_nontrivial_sccs(num_nodes int, adj List[List[int]]) List[List[int]] {
     let nn = if num_nodes <= 0 {
         0
     } else if num_nodes < 1000000 {
@@ -510,9 +510,9 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
     } else {
         1000000
     }
-    var disc List[Int] = []
-    var low List[Int] = []
-    var on_stack List[Bool] = []
+    var disc List[int] = []
+    var low List[int] = []
+    var on_stack List[bool] = []
     var init_i = 0
     while init_i < nn invariant init_i >= 0 && init_i <= nn && len(disc) == init_i && len(low) == init_i
         && len(on_stack) == init_i {
@@ -522,9 +522,9 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
         init_i += 1
     }
 
-    var tarjan_stack List[Int] = []
+    var tarjan_stack List[int] = []
     var next_idx = 0
-    var sccs List[List[Int]] = []
+    var sccs List[List[int]] = []
 
     var start = 0
     while start < nn invariant start >= 0 && len(disc) == nn && len(low) == nn && len(on_stack) == nn && next_idx >= 0 {
@@ -532,8 +532,8 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
             start += 1
             continue
         }
-        var call_u List[Int] = [start]
-        var call_ei List[Int] = [0]
+        var call_u List[int] = [start]
+        var call_ei List[int] = [0]
         disc[start] = next_idx
         low[start] = next_idx
         if next_idx < 1000000000 { next_idx += 1 }
@@ -545,8 +545,8 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
             invariant steps >= 0 && len(disc) == nn && len(low) == nn && len(on_stack) == nn && next_idx >= 0 {
             steps += 1
             let top = len(call_u) - 1
-            let u Int = call_u[top]
-            let ei Int = call_ei[top]
+            let u int = call_u[top]
+            let ei int = call_ei[top]
             if u < 0 || u >= nn || u >= len(adj) {
                 discard call_u.pop()
                 discard call_ei.pop()
@@ -555,7 +555,7 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
             let nbrs = adj[u]
             if ei >= 0 && ei < len(nbrs) {
                 if ei < 1000000000 { call_ei[top] = ei + 1 }
-                let v Int = nbrs[ei]
+                let v int = nbrs[ei]
                 if v >= 0 && v < nn {
                     if disc[v] == -1 {
                         disc[v] = next_idx
@@ -573,18 +573,18 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
                 discard call_u.pop()
                 discard call_ei.pop()
                 if len(call_u) > 0 {
-                    let parent Int = call_u[len(call_u) - 1]
+                    let parent int = call_u[len(call_u) - 1]
                     if parent >= 0 && parent < nn && low[u] < low[parent] {
                         low[parent] = low[u]
                     }
                 }
                 if low[u] == disc[u] {
-                    var comp List[Int] = []
+                    var comp List[int] = []
                     var pop_guard = 0
                     while len(tarjan_stack) > 0 && pop_guard < 1000000
                         invariant pop_guard >= 0 && len(on_stack) == nn {
                         pop_guard += 1
-                        let w Int = tarjan_stack[len(tarjan_stack) - 1]
+                        let w int = tarjan_stack[len(tarjan_stack) - 1]
                         discard tarjan_stack.pop()
                         if w >= 0 && w < nn {
                             on_stack[w] = false
@@ -606,9 +606,9 @@ pure fn dag_tarjan_nontrivial_sccs(num_nodes Int, adj List[List[Int]]) List[List
 }
 
 pure fn dag_extract_scc_cycle_violation(
-    comp List[Int],
+    comp List[int],
     nodes List[Text],
-    adj List[List[Int]],
+    adj List[List[int]],
     edge_witnesses collections.Map[Text, DagEdgeWitness],
 ) DagViolation {
     let num_nodes = len(nodes)
@@ -625,14 +625,14 @@ pure fn dag_extract_scc_cycle_violation(
             message = "import cycle detected (violates `forbid_cycles`)",
         }
     }
-    var in_comp = collections.Set[Int].new()
+    var in_comp = collections.Set[int].new()
     for _, idx in comp {
         in_comp.insert(idx)
     }
-    let root Int = comp[0]
+    let root int = comp[0]
 
-    var prev List[Int] = []
-    var visited List[Bool] = []
+    var prev List[int] = []
+    var visited List[bool] = []
     var init_i = 0
     while init_i < nn invariant init_i >= 0 && init_i <= nn && len(prev) == init_i && len(visited) == init_i {
         prev.push(-1)
@@ -640,13 +640,13 @@ pure fn dag_extract_scc_cycle_violation(
         init_i += 1
     }
 
-    var queue List[Int] = []
+    var queue List[int] = []
     if root >= 0 && root < len(adj) {
         let root_nbrs = adj[root]
         var rni = 0
         while rni < len(root_nbrs) && rni < 1000000
             invariant rni >= 0 && len(prev) == nn && len(visited) == nn {
-            let v Int = root_nbrs[rni]
+            let v int = root_nbrs[rni]
             if v >= 0 && v < nn && in_comp.contains(v) && !visited[v] {
                 visited[v] = true
                 prev[v] = root
@@ -660,14 +660,14 @@ pure fn dag_extract_scc_cycle_violation(
     var qh = 0
     while qh < len(queue) && qh < 1000000
         invariant qh >= 0 && len(prev) == nn && len(visited) == nn {
-        let cur Int = queue[qh]
+        let cur int = queue[qh]
         qh += 1
         if cur >= 0 && cur < len(adj) {
             let cur_nbrs = adj[cur]
             var cni = 0
             while cni < len(cur_nbrs) && cni < 1000000
                 invariant cni >= 0 && len(prev) == nn && len(visited) == nn {
-                let nxt Int = cur_nbrs[cni]
+                let nxt int = cur_nbrs[cni]
                 if nxt == root {
                     closer = cur
                     break
@@ -685,7 +685,7 @@ pure fn dag_extract_scc_cycle_violation(
         }
     }
 
-    var rev_chain List[Int] = []
+    var rev_chain List[int] = []
     if closer >= 0 {
         var cur = closer
         var guard = 0
@@ -706,7 +706,7 @@ pure fn dag_extract_scc_cycle_violation(
     }
     var ri = len(rev_chain) - 1
     while ri >= 0 && ri < len(rev_chain) invariant ri >= -1 && ri < len(rev_chain) {
-        let node_id Int = rev_chain[ri]
+        let node_id int = rev_chain[ri]
         if node_id >= 0 && node_id < num_nodes {
             tb.push(" -> ")
             tb.push(nodes[node_id])
@@ -812,8 +812,8 @@ impl ArchDagConfig {
 
         // Phase 2: Check `forbid_cycles` via deterministic iterative Tarjan SCC.
         if self.forbid_cycles && nn >= 2 {
-            var node_index = collections.Map[Text, Int].new()
-            var adj_raw List[List[Int]] = []
+            var node_index = collections.Map[Text, int].new()
+            var adj_raw List[List[int]] = []
             var ni = 0
             while ni < nn invariant ni >= 0 && ni <= nn && adj_raw.len() == ni {
                 node_index.set(nodes[ni], ni)
@@ -826,7 +826,7 @@ impl ArchDagConfig {
             while pfi < parsed_files.len() && pfi < 1000000 invariant pfi >= 0 && adj_raw.len() == nn {
                 let pf = parsed_files[pfi]
                 pfi += 1
-                let src_idx Int = node_index.get(pf.pkg_norm) ?? -1
+                let src_idx int = node_index.get(pf.pkg_norm) ?? -1
                 if src_idx < 0 || src_idx >= nn {
                     continue
                 }
@@ -837,7 +837,7 @@ impl ArchDagConfig {
                     if imp.target == "std" || imp.target.starts_with("std.") {
                         continue
                     }
-                    let dst_idx Int = dag_resolve_local_pkg_idx(imp.target, node_index)
+                    let dst_idx int = dag_resolve_local_pkg_idx(imp.target, node_index)
                     if dst_idx >= 0 && dst_idx < nn && dst_idx != src_idx {
                         var row = adj_raw[src_idx]
                         row.push(dst_idx)
@@ -864,7 +864,7 @@ impl ArchDagConfig {
                 }
             }
 
-            var adj List[List[Int]] = []
+            var adj List[List[int]] = []
             var ai = 0
             while ai < nn invariant ai >= 0 && adj_raw.len() == nn {
                 adj.push(dag_sort_unique_ints(adj_raw[ai]))

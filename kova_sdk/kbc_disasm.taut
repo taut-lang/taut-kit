@@ -9,10 +9,10 @@ import std.text
 
 /// Pure, fail-closed `.kbc` v1 binary-to-KIR v0.1 text disassembler.
 pub record KbcDisasm {
-    pub deterministic_vregs Bool
+    pub deterministic_vregs bool
 }
 
-pure fn disasm_hex_nibble(n Int) Text {
+pure fn disasm_hex_nibble(n int) Text {
     let d = n & 15
     match d {
         0 => "0", 1 => "1", 2 => "2", 3 => "3", 4 => "4", 5 => "5", 6 => "6", 7 => "7"
@@ -27,7 +27,7 @@ pure fn disasm_push_escaped_bytes(tb text.TextBuilder, raw Bytes) {
     while i < n
         invariant i >= 0 && i <= n
     {
-        let b = raw[i].as(Int)
+        let b = raw[i].as(int)
         if b == 10 {
             tb.push("\\n")
         } else if b == 13 {
@@ -50,7 +50,7 @@ pure fn disasm_push_escaped_bytes(tb text.TextBuilder, raw Bytes) {
     tb.push("\"")
 }
 
-pure fn disasm_push_param_attr(tb text.TextBuilder, m KbcDecodedModule, pa Int, ctx Text) Result[Bool, Text] {
+pure fn disasm_push_param_attr(tb text.TextBuilder, m KbcDecodedModule, pa int, ctx Text) Result[bool, Text] {
     if (pa & K_PATTR_NOALIAS) != 0 { tb.push("noalias ") }
     if (pa & K_PATTR_HAS_CTX) != 0 {
         let slot = (pa >> K_PATTR_CTX_SHIFT) & 3
@@ -87,7 +87,7 @@ pure fn disasm_push_param_attr(tb text.TextBuilder, m KbcDecodedModule, pa Int, 
     Ok(true)
 }
 
-pure fn disasm_push_dbg_vars(tb text.TextBuilder, f KbcDecodedFunc, val_id Int) {
+pure fn disasm_push_dbg_vars(tb text.TextBuilder, f KbcDecodedFunc, val_id int) {
     var i = 0
     while i < f.dbg_vars.len()
         invariant i >= 0 && i <= f.dbg_vars.len()
@@ -111,7 +111,7 @@ pure fn disasm_push_dbg_vars(tb text.TextBuilder, f KbcDecodedFunc, val_id Int) 
     }
 }
 
-pure fn disasm_push_relocs(tb text.TextBuilder, db KbcDecodedDataBlob) Result[Bool, Text]
+pure fn disasm_push_relocs(tb text.TextBuilder, db KbcDecodedDataBlob) Result[bool, Text]
     ensures match result {
     Ok(_) => db.relocs.len() >= 0
     Err(_) => true
@@ -247,7 +247,7 @@ pure fn disasm_format_func_blocks(
     tb text.TextBuilder,
     m KbcDecodedModule,
     f KbcDecodedFunc,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     var b = 0
     let nb = f.blocks.len()
     let ni = f.insts.len()
@@ -307,7 +307,7 @@ pure fn disasm_format_func_blocks(
     Ok(true)
 }
 
-pure fn disasm_format_cabi_decls(tb text.TextBuilder, m KbcDecodedModule) Result[Bool, Text] {
+pure fn disasm_format_cabi_decls(tb text.TextBuilder, m KbcDecodedModule) Result[bool, Text] {
     var csi = 0
     while csi < m.cabi_structs.len()
         invariant csi >= 0 && csi <= m.cabi_structs.len()
@@ -378,7 +378,7 @@ pure fn disasm_format_cabi_decls(tb text.TextBuilder, m KbcDecodedModule) Result
     Ok(true)
 }
 
-pure fn disasm_format_data_blobs(tb text.TextBuilder, m KbcDecodedModule) Result[Bool, Text] {
+pure fn disasm_format_data_blobs(tb text.TextBuilder, m KbcDecodedModule) Result[bool, Text] {
     var di = 0
     while di < m.data_blobs.len()
         invariant di >= 0 && di <= m.data_blobs.len()
@@ -475,7 +475,7 @@ impl KbcDisasm {
     }
 
     /// Formats a single function from a decoded `KbcDecodedModule` into KIR v0.1 text fail-closed.
-    pub pure fn disassemble_func(m KbcDecodedModule, fn_idx Int) Result[Text, Text]
+    pub pure fn disassemble_func(m KbcDecodedModule, fn_idx int) Result[Text, Text]
         ensures match result {
         Ok(t) => t.len() >= 0
         Err(_) => true

@@ -24,7 +24,7 @@ pure fn sl_norm_path_slashes(raw Text) Text {
     tb.finish()
 }
 
-pure fn sl_is_test_file_path(file_path Text) Bool {
+pure fn sl_is_test_file_path(file_path Text) bool {
     if file_path.is_empty() {
         return false
     }
@@ -50,7 +50,7 @@ pure fn sl_is_test_file_path(file_path Text) Bool {
     false
 }
 
-pure fn sl_is_pal_os_file_path(file_path Text) Bool {
+pure fn sl_is_pal_os_file_path(file_path Text) bool {
     if file_path.is_empty() {
         return false
     }
@@ -69,7 +69,7 @@ pure fn sl_is_pal_os_file_path(file_path Text) Bool {
         || norm == "pal_unix.taut"
 }
 
-pure fn sl_is_compiler_domain_path(file_path Text) Bool {
+pure fn sl_is_compiler_domain_path(file_path Text) bool {
     if file_path.is_empty() {
         return false
     }
@@ -77,20 +77,20 @@ pure fn sl_is_compiler_domain_path(file_path Text) Bool {
     for _, seg in norm.split("/") {
         if seg.match(
             "verify"
-            | "mir"
-            | "ir"
-            | "emit"
-            | "codegen"
-            | "sema"
-            | "opt"
-            | "vm"
-            | "engine"
-            | "backend"
-            | "compiler"
-            | "lean_kernel"
-            | "mod_simt"
-            | "arch"
-            | "kova_sdk"
+                | "mir"
+                | "ir"
+                | "emit"
+                | "codegen"
+                | "sema"
+                | "opt"
+                | "vm"
+                | "engine"
+                | "backend"
+                | "compiler"
+                | "lean_kernel"
+                | "mod_simt"
+                | "arch"
+                | "kova_sdk"
         ) {
             return true
         }
@@ -98,7 +98,7 @@ pure fn sl_is_compiler_domain_path(file_path Text) Bool {
     false
 }
 
-pure fn sl_is_soundness_compiler_path(file_path Text) Bool {
+pure fn sl_is_soundness_compiler_path(file_path Text) bool {
     if file_path.is_empty() {
         return false
     }
@@ -111,7 +111,7 @@ pure fn sl_is_soundness_compiler_path(file_path Text) Bool {
     false
 }
 
-pure fn sl_is_pascal_ident(s Text) Bool {
+pure fn sl_is_pascal_ident(s Text) bool {
     let n = s.len()
     if n < 2 || !sl_is_ascii_upper(s.byte_at(0)) {
         return false
@@ -129,7 +129,7 @@ pure fn sl_is_pascal_ident(s Text) Bool {
     has_lower
 }
 
-pure fn sl_is_all_caps_const(s Text) Bool {
+pure fn sl_is_all_caps_const(s Text) bool {
     let n = s.len()
     if n < 3 || !sl_is_ascii_upper(s.byte_at(0)) {
         return false
@@ -148,7 +148,7 @@ pure fn sl_is_all_caps_const(s Text) Bool {
     has_us
 }
 
-pure fn sl_is_opcode_tag_const(s Text) Bool {
+pure fn sl_is_opcode_tag_const(s Text) bool {
     if !sl_is_all_caps_const(s) {
         return false
     }
@@ -170,53 +170,53 @@ pure fn sl_is_opcode_tag_const(s Text) Bool {
         || s.starts_with("CC_")
 }
 
-pure fn sl_is_known_compiler_enum(name Text) Bool {
+pure fn sl_is_known_compiler_enum(name Text) bool {
     name.match(
         "ExprKind"
-        | "StmtKind"
-        | "TyKind"
-        | "DeclKind"
-        | "MirOpKind"
-        | "MirTermKind"
-        | "MirTypeKind"
-        | "BinOpKind"
-        | "UnOpKind"
-        | "AssignOpKind"
-        | "PatKind"
-        | "TypeKind"
-        | "AliasKind"
-        | "CowMutMode"
-        | "ClauseStatus"
-        | "ClauseKind"
-        | "FnClauseKind"
-        | "PrecondKind"
-        | "DiagCode"
-        | "ProofTier"
-        | "SymKind"
-        | "LinearState"
-        | "GatePolarity"
-        | "L0BvOp"
-        | "Arch"
-        | "KirType"
-        | "KirOp"
-        | "TargetOs"
-        | "TargetArch"
-        | "ObjectFormat"
-        | "JitTier"
-        | "KbcTarget"
-        | "KovaTargetId"
-        | "KovaOptLevel"
-        | "LibKovaStatus"
-        | "KbcType"
-        | "KbcMemOrder"
-        | "SuspendEffect"
-        | "CoroModel"
-        | "Severity"
-        | "JsonValue"
+            | "StmtKind"
+            | "TyKind"
+            | "DeclKind"
+            | "MirOpKind"
+            | "MirTermKind"
+            | "MirTypeKind"
+            | "BinOpKind"
+            | "UnOpKind"
+            | "AssignOpKind"
+            | "PatKind"
+            | "TypeKind"
+            | "AliasKind"
+            | "CowMutMode"
+            | "ClauseStatus"
+            | "ClauseKind"
+            | "FnClauseKind"
+            | "PrecondKind"
+            | "DiagCode"
+            | "ProofTier"
+            | "SymKind"
+            | "LinearState"
+            | "GatePolarity"
+            | "L0BvOp"
+            | "Arch"
+            | "KirType"
+            | "KirOp"
+            | "TargetOs"
+            | "TargetArch"
+            | "ObjectFormat"
+            | "JitTier"
+            | "KbcTarget"
+            | "KovaTargetId"
+            | "KovaOptLevel"
+            | "LibKovaStatus"
+            | "KbcType"
+            | "KbcMemOrder"
+            | "SuspendEffect"
+            | "CoroModel"
+            | "Severity"
+            | "JsonValue"
     )
 }
 
-pure fn sl_find_item_body_end(toks List[StyleToken], attr_end_idx Int) Int {
+pure fn sl_find_item_body_end(toks List[StyleToken], attr_end_idx int) int {
     let nt = len(toks)
     if attr_end_idx < 0 {
         return 0
@@ -342,12 +342,12 @@ pure fn sl_collect_posix_guarded_spans(toks List[StyleToken]) List[SpanPair] {
 }
 
 record MatchArmInfo {
-    pat_start Int
-    pat_end   Int
-    arrow_idx Int
+    pat_start int
+    pat_end   int
+    arrow_idx int
 }
 
-pure fn sl_collect_pattern_backwards(toks List[StyleToken], seg_start Int, end_excl Int) Int
+pure fn sl_collect_pattern_backwards(toks List[StyleToken], seg_start int, end_excl int) int
     ensures result >= 0 && result <= len(toks)
 {
     let nt = len(toks)
@@ -431,8 +431,8 @@ pure fn sl_collect_pattern_backwards(toks List[StyleToken], seg_start Int, end_e
 
 pure fn sl_push_arm_info(
     toks List[StyleToken],
-    seg_start Int,
-    arrow_idx Int,
+    seg_start int,
+    arrow_idx int,
     inout arms List[MatchArmInfo],
 ) {
     let nt = len(toks)
@@ -494,7 +494,7 @@ pure fn sl_push_arm_info(
     arms.push(MatchArmInfo { pat_start, pat_end, arrow_idx })
 }
 
-pure fn sl_extract_match_arms(toks List[StyleToken], lb Int, rb Int) List[MatchArmInfo] {
+pure fn sl_extract_match_arms(toks List[StyleToken], lb int, rb int) List[MatchArmInfo] {
     var arms List[MatchArmInfo] = []
     let nt = len(toks)
     if lb < 0 || rb < lb || lb >= nt {
@@ -534,7 +534,7 @@ pure fn sl_extract_match_arms(toks List[StyleToken], lb Int, rb Int) List[MatchA
     arms
 }
 
-pure fn sl_find_match_open_brace(toks List[StyleToken], match_idx Int) Int
+pure fn sl_find_match_open_brace(toks List[StyleToken], match_idx int) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -667,7 +667,7 @@ pure fn sl_collect_enum_typed_vars(
     }
 }
 
-pure fn sl_arm_top_level_wildcard_tok(toks List[StyleToken], arm MatchArmInfo) Int
+pure fn sl_arm_top_level_wildcard_tok(toks List[StyleToken], arm MatchArmInfo) int
     ensures result >= -1 && result < len(toks)
 {
     if arm.pat_start < 0 {
@@ -696,14 +696,14 @@ pure fn sl_arm_top_level_wildcard_tok(toks List[StyleToken], arm MatchArmInfo) I
 
 pure fn sl_classify_match_as_closed_enum(
     toks List[StyleToken],
-    match_idx Int,
-    lb Int,
+    match_idx int,
+    lb int,
     arms List[MatchArmInfo],
     enum_names collections.Set[Text],
     variant_names collections.Set[Text],
     enum_vars collections.Set[Text],
-    is_compiler_path Bool,
-) Bool {
+    is_compiler_path bool,
+) bool {
     let nt = len(toks)
     var has_closed_enum_arm = false
     var opcode_const_arms = 0
@@ -711,7 +711,7 @@ pure fn sl_classify_match_as_closed_enum(
     var has_non_wildcard_arm = false
 
     for _, arm in arms {
-        let ks Int = arm.pat_start
+        let ks int = arm.pat_start
         if ks < 0 {
             continue
         }
@@ -769,8 +769,8 @@ pure fn sl_classify_match_as_closed_enum(
                         let seg3 = toks[k + 4].text
                         if !seg2.match("Option" | "Result")
                             && (enum_names.contains(seg2)
-                            || sl_is_known_compiler_enum(seg2)
-                            || (sl_is_pascal_ident(seg2) && sl_is_pascal_ident(seg3))) {
+                                || sl_is_known_compiler_enum(seg2)
+                                || (sl_is_pascal_ident(seg2) && sl_is_pascal_ident(seg3))) {
                             has_closed_enum_arm = true
                         }
                         k += 5
@@ -778,8 +778,8 @@ pure fn sl_classify_match_as_closed_enum(
                     }
                     if !seg1.match("Option" | "Result")
                         && (enum_names.contains(seg1)
-                        || sl_is_known_compiler_enum(seg1)
-                        || (sl_is_pascal_ident(seg1) && sl_is_pascal_ident(seg2))) {
+                            || sl_is_known_compiler_enum(seg1)
+                            || (sl_is_pascal_ident(seg1) && sl_is_pascal_ident(seg2))) {
                         has_closed_enum_arm = true
                     } else if sl_is_opcode_tag_const(seg2) {
                         if opcode_const_arms < 1000000 { opcode_const_arms += 1 }
@@ -823,8 +823,8 @@ pure fn sl_check_s049_package(
     file_ids List[diag.FileId],
     file_paths List[Text],
     caches List[FileLexCache],
-    n Int,
-    strict Bool,
+    n int,
+    strict bool,
     inout findings List[LintFinding],
 ) {
     var enum_names = collections.Set[Text].new()

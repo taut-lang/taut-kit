@@ -8,7 +8,7 @@
 import std.core.{Default, Display, TryFrom}
 import std.ffi
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum SuspendEffect {
     Plain = 0
     StaticParam = 1
@@ -16,7 +16,7 @@ pub enum SuspendEffect {
 }
 
 impl SuspendEffect {
-    pub pure fn to_int(self) Int
+    pub pure fn to_int(self) int
         ensures result >= 0 && result <= 2
     {
         match self {
@@ -26,7 +26,7 @@ impl SuspendEffect {
         }
     }
 
-    pub pure fn from_int(v Int) SuspendEffect {
+    pub pure fn from_int(v int) SuspendEffect {
         if v <= 0 {
             SuspendEffect.Plain
         } else if v >= 2 {
@@ -36,7 +36,7 @@ impl SuspendEffect {
         }
     }
 
-    pub pure fn try_from(v Int) Option[SuspendEffect] {
+    pub pure fn try_from(v int) Option[SuspendEffect] {
         match v {
             0 => Some(SuspendEffect.Plain)
             1 => Some(SuspendEffect.StaticParam)
@@ -59,25 +59,25 @@ impl SuspendEffect {
 }
 
 impl Display for SuspendEffect {}
-impl TryFrom[Int] for SuspendEffect {}
+impl TryFrom[int] for SuspendEffect {}
 
 /// Directed call edge in the interprocedural call graph.
 /// `callback_id == -1` indicates a direct non-HOF call; `callback_id >= 0` passes `callback_id`
 /// to `callee_id`; any `callback_id < -1` or `>= len(fn_names)` is an invalid/unresolved callback.
 pub record CallEdge {
-    pub caller_id   Int
-    pub callee_id   Int
-    pub callback_id Int
+    pub caller_id   int
+    pub callee_id   int
+    pub callback_id int
 }
 
 pub record EffectAnalysis {
-    pub effects    List[Int]
-    pub iterations Int
-    pub converged  Bool
+    pub effects    List[int]
+    pub iterations int
+    pub converged  bool
 }
 
 impl EffectAnalysis {
-    pure fn effect_of_core(self, fn_id Int) SuspendEffect {
+    pure fn effect_of_core(self, fn_id int) SuspendEffect {
         if fn_id < 0 || fn_id >= len(self.effects) {
             return SuspendEffect.MaySuspend
         }
@@ -92,11 +92,11 @@ impl EffectAnalysis {
     }
 
     /// Returns the inferred suspension effect for `fn_id`, failing safe to `MaySuspend` if out of bounds.
-    pub pure fn effect_of(self, fn_id Int) SuspendEffect {
+    pub pure fn effect_of(self, fn_id int) SuspendEffect {
         self.effect_of_core(fn_id)
     }
 
-    pure fn needs_frame_core(self, fn_id Int) Bool {
+    pure fn needs_frame_core(self, fn_id int) bool {
         if fn_id < 0 || fn_id >= len(self.effects) {
             return true
         }
@@ -104,11 +104,11 @@ impl EffectAnalysis {
     }
 
     /// Returns `true` iff `fn_id` may suspend (or is out-of-bounds/unknown) and requires a state frame.
-    pub pure fn needs_frame(self, fn_id Int) Bool {
+    pub pure fn needs_frame(self, fn_id int) bool {
         self.needs_frame_core(fn_id)
     }
 
-    pub pure fn plain_count(self) Int
+    pub pure fn plain_count(self) int
         ensures result >= 0
     {
         var c = 0
@@ -124,7 +124,7 @@ impl EffectAnalysis {
         c
     }
 
-    pub pure fn suspending_count(self) Int
+    pub pure fn suspending_count(self) int
         ensures result >= 0
     {
         var c = 0
@@ -144,7 +144,7 @@ impl EffectAnalysis {
 /// Interprocedural call graph for Stage 1 `MaySuspend` fixed-point inference.
 pub record CallGraph {
     fn_names        List[Text]
-    initial_effects List[Int]
+    initial_effects List[int]
     edges           List[CallEdge]
 }
 
@@ -161,7 +161,7 @@ impl CallGraph {
         CallGraph.new()
     }
 
-    pub fn add_fn(inout self, name Text, base_effect SuspendEffect) Int
+    pub fn add_fn(inout self, name Text, base_effect SuspendEffect) int
         ensures result >= 0
     {
         let id = len(self.fn_names)
@@ -170,7 +170,7 @@ impl CallGraph {
         id
     }
 
-    pub fn add_call(inout self, caller_id Int, callee_id Int)
+    pub fn add_call(inout self, caller_id int, callee_id int)
         ensures len(self.edges) == old(len(self.edges)) + 1
     {
         self.edges.push(CallEdge {
@@ -182,7 +182,7 @@ impl CallGraph {
 
     /// Registers a higher-order call `caller` -> `callee(callback)` where a `StaticParam` callee
     /// propagates `callback`'s effect rather than unconditionally infecting `caller`.
-    pub fn add_hof_call(inout self, caller_id Int, callee_id Int, callback_id Int)
+    pub fn add_hof_call(inout self, caller_id int, callee_id int, callback_id int)
         ensures len(self.edges) == old(len(self.edges)) + 1
     {
         // Preserve `-1` exclusively for direct `add_call`; negative HOF callback IDs are invalid (`-2`).
@@ -195,7 +195,7 @@ impl CallGraph {
     }
 
     /// Validates that every call edge references valid function IDs in `[0, len(fn_names))`.
-    pub pure fn validate_edges(self) Result[Bool, Text]
+    pub pure fn validate_edges(self) Result[bool, Text]
         ensures match result {
         Ok(_) => len(self.initial_effects) >= 0
         Err(e) => e.len() >= 0

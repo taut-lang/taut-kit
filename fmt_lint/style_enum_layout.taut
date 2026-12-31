@@ -22,38 +22,38 @@ import diag
 import std.collections
 import std.text
 
-const S55_MAX_SIZE Int = 1000000000
+const S55_MAX_SIZE int = 1000000000
 
 record S55Layout {
-    size  Int
-    align Int
+    size  int
+    align int
 }
 
 record S55RecordDecl {
     name      Text
-    is_ghost  Bool
-    is_packed Bool
+    is_ghost  bool
+    is_packed bool
     field_tys List[Text]
 }
 
 record S55VariantDecl {
     name        Text
-    start       Int
-    end         Int
-    line        Int
+    start       int
+    end         int
+    line        int
     payload_tys List[Text]
 }
 
 record S55EnumDecl {
     name         Text
-    file_idx     Int
-    fid          Int
-    start        Int
-    end          Int
-    line         Int
-    decl_line    Int
-    is_ghost     Bool
-    has_ffi_repr Bool
+    file_idx     int
+    fid          int
+    start        int
+    end          int
+    line         int
+    decl_line    int
+    is_ghost     bool
+    has_ffi_repr bool
     ffi_repr_ty  Text
     variants     List[S55VariantDecl]
 }
@@ -62,10 +62,10 @@ record S55Catalog {
     records    collections.Map[Text, S55RecordDecl]
     enums      collections.Map[Text, S55EnumDecl]
     aliases    collections.Map[Text, Text]
-    const_ints collections.Map[Text, Int]
+    const_ints collections.Map[Text, int]
 }
 
-pure fn sl_s55_align_up(val Int, align Int) Int {
+pure fn sl_s55_align_up(val int, align int) int {
     if val <= 0 {
         return 0
     }
@@ -80,7 +80,7 @@ pure fn sl_s55_align_up(val Int, align Int) Int {
     if val <= S55_MAX_SIZE - pad { val + pad } else { S55_MAX_SIZE }
 }
 
-pure fn sl_s55_sat_add(a Int, b Int) Int {
+pure fn sl_s55_sat_add(a int, b int) int {
     if a <= 0 {
         return if b <= 0 { 0 } else if b > S55_MAX_SIZE { S55_MAX_SIZE } else { b }
     }
@@ -90,7 +90,7 @@ pure fn sl_s55_sat_add(a Int, b Int) Int {
     if a <= S55_MAX_SIZE - b { a + b } else { S55_MAX_SIZE }
 }
 
-pure fn sl_s55_sat_mul(a Int, b Int) Int {
+pure fn sl_s55_sat_mul(a int, b int) int {
     if a <= 0 || b <= 0 {
         return 0
     }
@@ -101,7 +101,7 @@ pure fn sl_s55_sat_mul(a Int, b Int) Int {
     }
 }
 
-pure fn sl_s55_join_type_tokens(toks List[StyleToken], start Int, end Int) Text {
+pure fn sl_s55_join_type_tokens(toks List[StyleToken], start int, end int) Text {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return ""
@@ -124,7 +124,7 @@ pure fn sl_s55_join_type_tokens(toks List[StyleToken], start Int, end Int) Text 
     tb.finish()
 }
 
-pure fn sl_s55_parse_uint_lit(raw Text) Option[Int] {
+pure fn sl_s55_parse_uint_lit(raw Text) Option[int] {
     let s = raw.trim()
     let n = s.len()
     if n == 0 || n > 64 {
@@ -199,7 +199,7 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[Int] {
     if saw_digit { Some(acc) } else { None }
 }
 
-pure fn sl_s55_eval_array_len(raw Text, const_ints collections.Map[Text, Int]) Option[Int] {
+pure fn sl_s55_eval_array_len(raw Text, const_ints collections.Map[Text, int]) Option[int] {
     let s = raw.trim()
     if s.is_empty() {
         return None
@@ -235,7 +235,7 @@ pure fn sl_s55_eval_array_len(raw Text, const_ints collections.Map[Text, Int]) O
     None
 }
 
-pure fn sl_s55_split_top_level(s Text, sep_byte Int) List[Text] {
+pure fn sl_s55_split_top_level(s Text, sep_byte int) List[Text] {
     var out List[Text] = []
     let n = s.len()
     var bd = 0
@@ -272,7 +272,7 @@ pure fn sl_s55_split_top_level(s Text, sep_byte Int) List[Text] {
     out
 }
 
-pure fn sl_s55_find_top_level_byte(s Text, target_byte Int) Int
+pure fn sl_s55_find_top_level_byte(s Text, target_byte int) int
     ensures result >= -1 && result < s.len()
 {
     let n = s.len()
@@ -297,17 +297,17 @@ pure fn sl_s55_find_top_level_byte(s Text, target_byte Int) Int
     -1
 }
 
-pure fn sl_s55_is_niche_ptr_type(ty Text) Bool {
+pure fn sl_s55_is_niche_ptr_type(ty Text) bool {
     let head = sl_s54_type_head(ty.trim())
     head.match("Text" | "Bytes" | "List" | "Ptr" | "MutPtr" | "CStr" | "Box")
 }
 
 pure fn sl_s55_sum_fields_layout(
     field_tys List[Text],
-    packed Bool,
+    packed bool,
     cat S55Catalog,
     visiting collections.Set[Text],
-    depth Int,
+    depth int,
 ) S55Layout {
     var off = 0
     var max_al = 1
@@ -328,7 +328,7 @@ pure fn sl_s55_estimate_type(
     raw_ty Text,
     cat S55Catalog,
     visiting collections.Set[Text],
-    depth Int,
+    depth int,
 ) S55Layout {
     let ty = raw_ty.trim()
     let n = ty.len()
@@ -412,29 +412,29 @@ pure fn sl_s55_estimate_type(
     }
     if head.match(
         "Int"
-        | "Int64"
-        | "UInt64"
-        | "Float"
-        | "Float64"
-        | "USize"
-        | "ISize"
-        | "Char"
-        | "CSize"
-        | "CLong"
-        | "CULong"
-        | "Ptr"
-        | "MutPtr"
-        | "CStr"
-        | "Text"
-        | "Bytes"
-        | "List"
-        | "TextBuilder"
-        | "Box"
-        | "AtomicInt"
-        | "AtomicBool"
-        | "Mutex"
-        | "Channel"
-        | "Cell"
+            | "Int64"
+            | "UInt64"
+            | "Float"
+            | "Float64"
+            | "USize"
+            | "ISize"
+            | "Char"
+            | "CSize"
+            | "CLong"
+            | "CULong"
+            | "Ptr"
+            | "MutPtr"
+            | "CStr"
+            | "Text"
+            | "Bytes"
+            | "List"
+            | "TextBuilder"
+            | "Box"
+            | "AtomicInt"
+            | "AtomicBool"
+            | "Mutex"
+            | "Channel"
+            | "Cell"
     ) {
         return S55Layout { size = 8, align = 8 }
     }
@@ -541,7 +541,7 @@ pure fn sl_s55_estimate_type(
     S55Layout { size = 8, align = 8 }
 }
 
-pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool, Bool, Text) {
+pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx int) (bool, bool, bool, Text) {
     var is_ghost = false
     var is_packed = false
     var has_ffi_repr = false
@@ -625,7 +625,7 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx Int) (Bool, Bool,
     (is_ghost, is_packed, has_ffi_repr, ffi_repr_ty)
 }
 
-pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[Text] {
+pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb int, rb int) List[Text] {
     var out List[Text] = []
     let nt = len(toks)
     if lb < 0 || rb <= lb || rb > nt {
@@ -730,7 +730,7 @@ pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb Int, rb Int) List[T
     out
 }
 
-pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb Int, rb Int) List[S55VariantDecl] {
+pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb int, rb int) List[S55VariantDecl] {
     var out List[S55VariantDecl] = []
     let nt = len(toks)
     if lb < 0 || rb <= lb || rb > nt {
@@ -813,11 +813,11 @@ pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb Int, rb Int) List[S
 }
 
 pure fn sl_s55_collect_file_decls(
-    fi Int,
-    fid Int,
+    fi int,
+    fid int,
     toks List[StyleToken],
     skip_spans List[SpanPair],
-    is_test_file Bool,
+    is_test_file bool,
     inout cat S55Catalog,
     inout enum_list List[S55EnumDecl],
 ) {
@@ -955,8 +955,8 @@ pure fn sl_check_s055_package(
     file_ids List[diag.FileId],
     file_paths List[Text],
     caches List[FileLexCache],
-    n Int,
-    strict Bool,
+    n int,
+    strict bool,
     inout findings List[LintFinding],
 ) {
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
@@ -964,7 +964,7 @@ pure fn sl_check_s055_package(
         records = collections.Map[Text, S55RecordDecl].new(),
         enums = collections.Map[Text, S55EnumDecl].new(),
         aliases = collections.Map[Text, Text].new(),
-        const_ints = collections.Map[Text, Int].new(),
+        const_ints = collections.Map[Text, int].new(),
     }
     var enum_list List[S55EnumDecl] = []
     var nn = n
@@ -1025,7 +1025,7 @@ pure fn sl_check_s055_package(
         let delta = max_bytes - min_bytes
         let ratio_bad = min_bytes == 0 || (min_bytes <= S55_MAX_SIZE / 4 && max_bytes >= 4 * min_bytes)
         if max_bytes >= 256 && ratio_bad && delta >= 192 {
-            let e_fidx Int = en.file_idx
+            let e_fidx int = en.file_idx
             if e_fidx >= 0 && e_fidx < caches.len() && max_v_idx >= 0 && max_v_idx < en.variants.len() {
                 let max_v = en.variants[max_v_idx]
                 let c_allows = caches[e_fidx].lexed.comment_allow
@@ -1033,9 +1033,9 @@ pure fn sl_check_s055_package(
                 let sup = sl_is_suppressed("S055", en.start, en.line, c_allows, r_allows)
                     || sl_is_suppressed("S055", en.start, en.decl_line, c_allows, r_allows)
                     || sl_is_suppressed("S055", max_v.start, max_v.line, c_allows, r_allows)
-                let e_fid Int = en.fid
-                let mv_st Int = max_v.start
-                let mv_ed Int = max_v.end
+                let e_fid int = en.fid
+                let mv_st int = max_v.start
+                let mv_ed int = max_v.end
                 if !sup && e_fid >= 0 && mv_st >= 0 && mv_ed >= mv_st {
                     findings.push(
                         LintFinding.new(

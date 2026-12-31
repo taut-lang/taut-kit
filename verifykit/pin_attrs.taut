@@ -18,15 +18,15 @@ pub record PinAttrSpec {
     pub attr_name    Text
 }
 
-pure fn is_verify_lean_attr_name(name Text) Bool {
+pure fn is_verify_lean_attr_name(name Text) bool {
     name == "verify.lean" || name == "lean" || name.ends_with(".verify.lean")
 }
 
-pure fn is_verify_pin_attr_name(name Text) Bool {
+pure fn is_verify_pin_attr_name(name Text) bool {
     name == "verify.pin" || name.ends_with(".verify.pin")
 }
 
-pure fn find_first_byte(s Text, needle Int) Int {
+pure fn find_first_byte(s Text, needle int) int {
     let n = s.len()
     var i = 0
     while i < n && i < 1000000 {
@@ -83,11 +83,11 @@ impl PinAttrSpec {
         Ok(parsed.spec)
     }
 
-    pub pure fn is_lean_target(self) Bool {
+    pub pure fn is_lean_target(self) bool {
         self.lean_file.is_some() && self.lean_theorem.is_some()
     }
 
-    pub pure fn is_canonical_lean(self) Bool
+    pub pure fn is_canonical_lean(self) bool
         ensures !result || self.attr_name.len() > 0
     {
         if self.attr_name.len() == 0 {
@@ -96,7 +96,7 @@ impl PinAttrSpec {
         self.attr_name == "verify.lean" || self.attr_name == "lean" || self.attr_name.ends_with(".verify.lean")
     }
 
-    pub pure fn is_legacy_pin(self) Bool
+    pub pure fn is_legacy_pin(self) bool
         ensures !result || self.attr_name.len() > 0
     {
         if self.attr_name.len() == 0 {
@@ -127,7 +127,7 @@ impl DiscoveredPin {
 
 record AttrParseOutcome {
     spec     Option[PinAttrSpec]
-    next_idx Int
+    next_idx int
 }
 
 pure fn unescape_pin_string_tok(tok Text) Option[Text]
@@ -166,10 +166,10 @@ pure fn unescape_pin_string_tok(tok Text) Option[Text]
     Some(tb.finish())
 }
 
-pure fn split_attr_arg_ranges(toks List[Text], start Int, end Int) List[(Int, Int)]
+pure fn split_attr_arg_ranges(toks List[Text], start int, end int) List[(int, int)]
     ensures len(result) >= 0
 {
-    var out List[(Int, Int)] = []
+    var out List[(int, int)] = []
     let lim = if end < len(toks) { end } else { len(toks) }
     if start < 0 || start >= lim {
         return out
@@ -213,9 +213,9 @@ pure fn split_attr_arg_ranges(toks List[Text], start Int, end Int) List[(Int, In
 pure fn parse_legacy_verify_pin_args(
     toks List[Text],
     attr_name Text,
-    has_parens Bool,
-    args_start Int,
-    args_end Int,
+    has_parens bool,
+    args_start int,
+    args_end int,
 ) Result[PinAttrSpec, Text]
     ensures match result {
     Ok(spec) => spec.proof_ref.len() >= 0
@@ -308,8 +308,8 @@ pure fn parse_legacy_verify_pin_args(
 
 pure fn try_parse_pin_binding_attr_at(
     toks List[Text],
-    at_idx Int,
-    limit Int,
+    at_idx int,
+    limit int,
 ) Result[AttrParseOutcome, Text]
     ensures match result {
     Ok(o) => o.next_idx >= 0
@@ -503,14 +503,14 @@ pub record NativePinAuditConfig {
     pub pins_manifest   Text
     pub scan_paths      List[Text]
     pub lean_files      List[Text]
-    pub strict_wired    Bool
-    pub update_pins     Bool
+    pub strict_wired    bool
+    pub update_pins     bool
     pub report_json_out Text
     pub taut_bin        Text
 }
 
 pub record NativePinAuditResult {
-    pub exit_code Int
+    pub exit_code int
     pub stdout    Text
     pub stderr    Text
 }
@@ -543,11 +543,11 @@ impl NativePinAuditConfig {
         self.lean_files.push(path)
     }
 
-    pub pure fn with_strict_wired(self, strict Bool) NativePinAuditConfig {
+    pub pure fn with_strict_wired(self, strict bool) NativePinAuditConfig {
         NativePinAuditConfig { ..self, strict_wired = strict }
     }
 
-    pub pure fn with_update_pins(self, update Bool) NativePinAuditConfig {
+    pub pure fn with_update_pins(self, update bool) NativePinAuditConfig {
         NativePinAuditConfig { ..self, update_pins = update }
     }
 

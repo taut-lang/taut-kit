@@ -14,62 +14,62 @@ import std.verify
 
 // Exact 128-bit Kova ISA feature bits (`feat_lo`, `0..=34`) matching `kova/target/pack.taut` verbatim.
 // lint_style:allow(S047)
-pub const FEAT_MUL       Int = 1 << 0
-pub const FEAT_SDIV      Int = 1 << 1
-pub const FEAT_UDIV      Int = 1 << 2
-pub const FEAT_REM       Int = 1 << 3
-pub const FEAT_OVF_FLAGS Int = 1 << 4
-pub const FEAT_CMOV      Int = 1 << 5
-pub const FEAT_BARRIER   Int = 1 << 6
-pub const FEAT_LSE       Int = 1 << 7  // AArch64 LSE single-inst atomics (LDADDAL/CASAL)
-pub const FEAT_RVC       Int = 1 << 8  // RISC-V 16-bit compressed instructions (C)
-pub const FEAT_ZBB       Int = 1 << 9  // RISC-V basic bitmanip (CLZ/CTZ/CPOP/REV8/ROL/ROR)
-pub const FEAT_FMA       Int = 1 << 10 // Hardware fused multiply-add (MADD/FMA3)
-pub const FEAT_BMI1      Int = 1 << 11 // x86_64 BMI1 (TZCNT/ANDN/BLSI/BEXTR) — independent of POPCNT/LZCNT (DEF-296)
-pub const FEAT_AVX2      Int = 1 << 12 // x86_64 VEX 256-bit AVX2/FMA3
-pub const FEAT_HWLOOP    Int = 1 << 13 // Xtensa zero-overhead hardware loops
-pub const FEAT_ESP_PIE   Int = 1 << 14 // ESP32-S3 PIE 128-bit AI SIMD
-pub const FEAT_FP16      Int = 1 << 15 // IEEE-754 binary16
-pub const FEAT_BF16      Int = 1 << 16 // BFloat16
-pub const FEAT_DENSITY   Int = 1 << 17 // Xtensa 16-bit Density (.N)
-pub const FEAT_IN_ORDER  Int = 1 << 18 // In-order issue core
-pub const FEAT_SIMD128   Int = 1 << 19 // Portable 128-bit SIMD (NEON / SSE2-4.2 / Wasm128 / RVV / ESP-PIE)
-pub const FEAT_SSE42     Int = 1 << 20 // x86_64 SSE4.1 / SSE4.2 (PMULLD, PEXTRD, CRC32, ROUND)
-pub const FEAT_BMI2      Int = 1 << 21 // x86_64 BMI2 (SHLX/SHRX/SARX/MULX/PDEP/PEXT)
-pub const FEAT_AES       Int = 1 << 22 // Hardware AES (AArch64 Crypto / x86 AES-NI / RV Zkn)
-pub const FEAT_CLMUL     Int = 1 << 23 // Carryless multiply (AArch64 PMULL / x86 PCLMULQDQ / RV Zbc/Zbkc)
-pub const FEAT_SHA256    Int = 1 << 24 // Hardware SHA-256 (AArch64 SHA2 / x86 SHA / RV Zknh)
-pub const FEAT_CRC32     Int = 1 << 25 // Hardware CRC32 (AArch64 CRC32 / x86 SSE4.2 CRC32)
-pub const FEAT_DOTPROD   Int = 1 << 26 // AArch64 SDOT/UDOT / x86 AVX-VNNI
-pub const FEAT_ZBA       Int = 1 << 27 // RISC-V Address Generation (SH1ADD/SH2ADD/SH3ADD)
-pub const FEAT_ZBS       Int = 1 << 28 // RISC-V Single-Bit Manipulation (BSET/BCLR/BINV/BEXT)
-pub const FEAT_RVV       Int = 1 << 29 // RISC-V Vector 1.0 (RVV)
-pub const FEAT_MAC16     Int = 1 << 30 // Xtensa MAC16 DSP multiply-accumulate
-pub const FEAT_AVX512    Int = 1 << 31 // x86_64 EVEX AVX-512F/VL
-pub const FEAT_SVE       Int = 1 << 32 // AArch64 SVE/SVE2 scalable vectors
-pub const FEAT_POPCNT    Int = 1 << 33 // x86_64 POPCNT (CPUID.01H:ECX[23]: F3 0F B8) — DEF-296 independent!
-pub const FEAT_LZCNT     Int = 1 << 34 // x86_64 ABM/LZCNT (CPUID.80000001H:ECX[5]: F3 0F BD) — DEF-296 independent!
+pub const FEAT_MUL       int = 1 << 0
+pub const FEAT_SDIV      int = 1 << 1
+pub const FEAT_UDIV      int = 1 << 2
+pub const FEAT_REM       int = 1 << 3
+pub const FEAT_OVF_FLAGS int = 1 << 4
+pub const FEAT_CMOV      int = 1 << 5
+pub const FEAT_BARRIER   int = 1 << 6
+pub const FEAT_LSE       int = 1 << 7  // AArch64 LSE single-inst atomics (LDADDAL/CASAL)
+pub const FEAT_RVC       int = 1 << 8  // RISC-V 16-bit compressed instructions (C)
+pub const FEAT_ZBB       int = 1 << 9  // RISC-V basic bitmanip (CLZ/CTZ/CPOP/REV8/ROL/ROR)
+pub const FEAT_FMA       int = 1 << 10 // Hardware fused multiply-add (MADD/FMA3)
+pub const FEAT_BMI1      int = 1 << 11 // x86_64 BMI1 (TZCNT/ANDN/BLSI/BEXTR) — independent of POPCNT/LZCNT (DEF-296)
+pub const FEAT_AVX2      int = 1 << 12 // x86_64 VEX 256-bit AVX2/FMA3
+pub const FEAT_HWLOOP    int = 1 << 13 // Xtensa zero-overhead hardware loops
+pub const FEAT_ESP_PIE   int = 1 << 14 // ESP32-S3 PIE 128-bit AI SIMD
+pub const FEAT_FP16      int = 1 << 15 // IEEE-754 binary16
+pub const FEAT_BF16      int = 1 << 16 // BFloat16
+pub const FEAT_DENSITY   int = 1 << 17 // Xtensa 16-bit Density (.N)
+pub const FEAT_IN_ORDER  int = 1 << 18 // In-order issue core
+pub const FEAT_SIMD128   int = 1 << 19 // Portable 128-bit SIMD (NEON / SSE2-4.2 / Wasm128 / RVV / ESP-PIE)
+pub const FEAT_SSE42     int = 1 << 20 // x86_64 SSE4.1 / SSE4.2 (PMULLD, PEXTRD, CRC32, ROUND)
+pub const FEAT_BMI2      int = 1 << 21 // x86_64 BMI2 (SHLX/SHRX/SARX/MULX/PDEP/PEXT)
+pub const FEAT_AES       int = 1 << 22 // Hardware AES (AArch64 Crypto / x86 AES-NI / RV Zkn)
+pub const FEAT_CLMUL     int = 1 << 23 // Carryless multiply (AArch64 PMULL / x86 PCLMULQDQ / RV Zbc/Zbkc)
+pub const FEAT_SHA256    int = 1 << 24 // Hardware SHA-256 (AArch64 SHA2 / x86 SHA / RV Zknh)
+pub const FEAT_CRC32     int = 1 << 25 // Hardware CRC32 (AArch64 CRC32 / x86 SSE4.2 CRC32)
+pub const FEAT_DOTPROD   int = 1 << 26 // AArch64 SDOT/UDOT / x86 AVX-VNNI
+pub const FEAT_ZBA       int = 1 << 27 // RISC-V Address Generation (SH1ADD/SH2ADD/SH3ADD)
+pub const FEAT_ZBS       int = 1 << 28 // RISC-V Single-Bit Manipulation (BSET/BCLR/BINV/BEXT)
+pub const FEAT_RVV       int = 1 << 29 // RISC-V Vector 1.0 (RVV)
+pub const FEAT_MAC16     int = 1 << 30 // Xtensa MAC16 DSP multiply-accumulate
+pub const FEAT_AVX512    int = 1 << 31 // x86_64 EVEX AVX-512F/VL
+pub const FEAT_SVE       int = 1 << 32 // AArch64 SVE/SVE2 scalable vectors
+pub const FEAT_POPCNT    int = 1 << 33 // x86_64 POPCNT (CPUID.01H:ECX[23]: F3 0F B8) — DEF-296 independent!
+pub const FEAT_LZCNT     int = 1 << 34 // x86_64 ABM/LZCNT (CPUID.80000001H:ECX[5]: F3 0F BD) — DEF-296 independent!
 
 // Canonical Kova architecture IDs matching `kova/target/pack.taut` & `kova/target/caps.taut`.
 // lint_style:allow(S047)
-pub const KOVA_ARCH_AARCH64 Int = 1
-pub const KOVA_ARCH_RISCV32 Int = 2
-pub const KOVA_ARCH_XTENSA  Int = 3
-pub const KOVA_ARCH_X86_64  Int = 4
-pub const KOVA_ARCH_RISCV64 Int = 5
-pub const KOVA_ARCH_ARM32   Int = 6
-pub const KOVA_ARCH_X86_32  Int = 7
-pub const KOVA_ARCH_WASM32  Int = 8
+pub const KOVA_ARCH_AARCH64 int = 1
+pub const KOVA_ARCH_RISCV32 int = 2
+pub const KOVA_ARCH_XTENSA  int = 3
+pub const KOVA_ARCH_X86_64  int = 4
+pub const KOVA_ARCH_RISCV64 int = 5
+pub const KOVA_ARCH_ARM32   int = 6
+pub const KOVA_ARCH_X86_32  int = 7
+pub const KOVA_ARCH_WASM32  int = 8
 
 // lint_style:allow(S047)
-pub const KOVA_ENDIAN_LITTLE    Int = 0
-pub const KOVA_ENDIAN_BIG       Int = 1
-pub const KOVA_LITPOOL_NONE     Int = 0
-pub const KOVA_LITPOOL_BACKWARD Int = 1
-pub const KOVA_LITPOOL_BIDIR    Int = 2
+pub const KOVA_ENDIAN_LITTLE    int = 0
+pub const KOVA_ENDIAN_BIG       int = 1
+pub const KOVA_LITPOOL_NONE     int = 0
+pub const KOVA_LITPOOL_BACKWARD int = 1
+pub const KOVA_LITPOOL_BIDIR    int = 2
 
 /// Closed `@ffi.repr(UInt8)` architecture selector covering all 8 Kova targets.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum TargetCapArch {
     AArch64 = 1
@@ -106,7 +106,7 @@ impl TargetCapArch {
         }
     }
 
-    pub pure fn arch_id(self) Int
+    pub pure fn arch_id(self) int
         ensures result >= 1 && result <= 8
     {
         match self {
@@ -123,7 +123,7 @@ impl TargetCapArch {
 }
 
 /// Closed vector capability tier matching `kova/ir/opt_caps.taut::TargetCapTier`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum TargetCapTier {
     Scalar  = 0
@@ -132,7 +132,7 @@ pub enum TargetCapTier {
 }
 
 /// Closed backend lowering disposition matching `kova/target/caps.taut::IntrinLowerPlan`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum LoweringPath {
     Native            = 0
@@ -141,18 +141,18 @@ pub enum LoweringPath {
 }
 
 impl LoweringPath {
-    pub pure fn is_supported(self) Bool {
+    pub pure fn is_supported(self) bool {
         match self {
             .Native | .LegalizeKir => true
             .RejectUnsupported => false
         }
     }
 
-    pub pure fn is_native(self) Bool {
+    pub pure fn is_native(self) bool {
         self == LoweringPath.Native
     }
 
-    pure fn from_plan_code_core(code Int) LoweringPath {
+    pure fn from_plan_code_core(code int) LoweringPath {
         if code == 0 {
             LoweringPath.Native
         } else if code == 1 {
@@ -162,7 +162,7 @@ impl LoweringPath {
         }
     }
 
-    pub pure fn from_plan_code(code Int) LoweringPath {
+    pub pure fn from_plan_code(code int) LoweringPath {
         LoweringPath.from_plan_code_core(code)
     }
 }
@@ -172,7 +172,7 @@ impl LoweringPath {
 ///   - `ContractAllowed`: source `FLAG_CONTRACT`/`FLAG_FAST_FP` fusion authorization (requires HW FMA)
 ///   - `FiniteOnly`: value property (`FiniteFloat`) — NEVER authorizes FMA contraction or reassociation!
 ///   - `ErrorBound`: explicit ULP error budget (`ErrorBoundUlp`) — NEVER authorizes silent FMA contraction!
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum FpContractMode {
     StrictSingleRoundingFma = 0
@@ -182,7 +182,7 @@ pub enum FpContractMode {
 }
 
 impl FpContractMode {
-    pub pure fn requires_single_rounding(self) Bool {
+    pub pure fn requires_single_rounding(self) bool {
         match self {
             .StrictSingleRoundingFma => true
             .ContractAllowed | .FiniteOnly | .ErrorBound => false
@@ -190,7 +190,7 @@ impl FpContractMode {
     }
 
     /// `DEF-295`: explicit single-rounding `INTRIN_FMA` MUST NEVER fall back to double-rounded `FMUL + FADD`.
-    pub pure fn allows_double_rounding_fallback(self) Bool {
+    pub pure fn allows_double_rounding_fallback(self) bool {
         match self {
             .StrictSingleRoundingFma => false
             .ContractAllowed | .FiniteOnly | .ErrorBound => false
@@ -200,7 +200,7 @@ impl FpContractMode {
     /// Returns `true` iff this mode authorizes fusing `FMUL + FADD` into hardware FMA.
     /// `FiniteOnly` and `ErrorBound` strictly NEVER authorize contraction!
     /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_def295_fp_contract_mode_separation`.
-    pub pure fn allows_fma_contraction(self, has_hw_fma Bool) Bool {
+    pub pure fn allows_fma_contraction(self, has_hw_fma bool) bool {
         match self {
             .ContractAllowed => has_hw_fma
             .StrictSingleRoundingFma | .FiniteOnly | .ErrorBound => false
@@ -208,7 +208,7 @@ impl FpContractMode {
     }
 
     /// Returns `true` iff this mode is a value/error property that forbids FMA contraction (`FiniteOnly`, `ErrorBound`).
-    pub pure fn forbids_fma_contraction(self) Bool {
+    pub pure fn forbids_fma_contraction(self) bool {
         match self {
             .FiniteOnly | .ErrorBound => true
             .StrictSingleRoundingFma | .ContractAllowed => false
@@ -217,7 +217,7 @@ impl FpContractMode {
 }
 
 /// Closed optimizer feature query tag (`0..=20`) matching `kova/ir/opt_caps.taut::CapFeatureKind`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum CapFeatureKind {
     Vec128           = 0
@@ -245,8 +245,8 @@ pub enum CapFeatureKind {
 
 /// 128-bit ISA capability bitmask matching `kova/target/pack.taut::TargetCaps.{feat_lo, feat_hi}`.
 pub record TargetFeatureFlags {
-    pub feat_lo Int
-    pub feat_hi Int
+    pub feat_lo int
+    pub feat_hi int
 }
 
 impl TargetFeatureFlags {
@@ -254,54 +254,54 @@ impl TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = 0, feat_hi = 0 }
     }
 
-    pub pure fn from_lo(feat_lo Int) TargetFeatureFlags {
+    pub pure fn from_lo(feat_lo int) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo, feat_hi = 0 }
     }
 
-    pub pure fn from_bits(feat_lo Int, feat_hi Int) TargetFeatureFlags {
+    pub pure fn from_bits(feat_lo int, feat_hi int) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo, feat_hi }
     }
 
-    pure fn has_core(self, mask Int) Bool {
+    pure fn has_core(self, mask int) bool {
         if mask == 0 { return false }
         (self.feat_lo & mask) == mask
     }
 
-    pub pure fn has(self, mask Int) Bool {
+    pub pure fn has(self, mask int) bool {
         self.has_core(mask)
     }
 
-    pure fn has_any_core(self, mask Int) Bool {
+    pure fn has_any_core(self, mask int) bool {
         if mask == 0 { return false }
         (self.feat_lo & mask) != 0
     }
 
-    pub pure fn has_any(self, mask Int) Bool {
+    pub pure fn has_any(self, mask int) bool {
         self.has_any_core(mask)
     }
 
-    pure fn has_hi_core(self, mask Int) Bool {
+    pure fn has_hi_core(self, mask int) bool {
         if mask == 0 { return false }
         (self.feat_hi & mask) == mask
     }
 
-    pub pure fn has_hi(self, mask Int) Bool {
+    pub pure fn has_hi(self, mask int) bool {
         self.has_hi_core(mask)
     }
 
-    pure fn with_feat_core(self, mask Int) TargetFeatureFlags {
+    pure fn with_feat_core(self, mask int) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = self.feat_lo | mask, feat_hi = self.feat_hi }
     }
 
-    pub pure fn with_feat(self, mask Int) TargetFeatureFlags {
+    pub pure fn with_feat(self, mask int) TargetFeatureFlags {
         self.with_feat_core(mask)
     }
 
-    pure fn without_feat_core(self, mask Int) TargetFeatureFlags {
+    pure fn without_feat_core(self, mask int) TargetFeatureFlags {
         TargetFeatureFlags { feat_lo = self.feat_lo & (~mask), feat_hi = self.feat_hi }
     }
 
-    pub pure fn without_feat(self, mask Int) TargetFeatureFlags {
+    pub pure fn without_feat(self, mask int) TargetFeatureFlags {
         self.without_feat_core(mask)
     }
 
@@ -322,36 +322,36 @@ impl TargetFeatureFlags {
     }
 
     // Explicit DEF-296 independent x86-64 bitmanip accessors
-    pure fn has_bit_lo_core(self, bit Int) Bool {
+    pure fn has_bit_lo_core(self, bit int) bool {
         if self.feat_lo == 0 { false } else { (self.feat_lo & bit) != 0 }
     }
-    pub pure fn has_popcnt(self) Bool { self.has_bit_lo_core(FEAT_POPCNT) }
-    pub pure fn has_bmi1(self) Bool { self.has_bit_lo_core(FEAT_BMI1) }
-    pub pure fn has_lzcnt(self) Bool { self.has_bit_lo_core(FEAT_LZCNT) }
-    pub pure fn has_fma(self) Bool { self.has_bit_lo_core(FEAT_FMA) }
-    pub pure fn has_simd128(self) Bool { self.has_bit_lo_core(FEAT_SIMD128) }
-    pub pure fn has_avx2(self) Bool { self.has_bit_lo_core(FEAT_AVX2) }
-    pub pure fn has_sse42(self) Bool { self.has_bit_lo_core(FEAT_SSE42) }
-    pub pure fn has_zbb(self) Bool { self.has_bit_lo_core(FEAT_ZBB) }
+    pub pure fn has_popcnt(self) bool { self.has_bit_lo_core(FEAT_POPCNT) }
+    pub pure fn has_bmi1(self) bool { self.has_bit_lo_core(FEAT_BMI1) }
+    pub pure fn has_lzcnt(self) bool { self.has_bit_lo_core(FEAT_LZCNT) }
+    pub pure fn has_fma(self) bool { self.has_bit_lo_core(FEAT_FMA) }
+    pub pure fn has_simd128(self) bool { self.has_bit_lo_core(FEAT_SIMD128) }
+    pub pure fn has_avx2(self) bool { self.has_bit_lo_core(FEAT_AVX2) }
+    pub pure fn has_sse42(self) bool { self.has_bit_lo_core(FEAT_SSE42) }
+    pub pure fn has_zbb(self) bool { self.has_bit_lo_core(FEAT_ZBB) }
 }
 
 /// Microarchitectural latency & code-size cost estimate for a lowered intrinsic (Axis 3 of `TargetCaps`).
 pub record CostEstimate {
-    pub latency_cycles Int // Estimated cycles, or -1 if unsupported
-    pub code_bytes     Int // Estimated lowered code footprint in bytes, or -1 if unsupported
-    pub is_in_order    Bool
+    pub latency_cycles int // Estimated cycles, or -1 if unsupported
+    pub code_bytes     int // Estimated lowered code footprint in bytes, or -1 if unsupported
+    pub is_in_order    bool
 }
 
 impl CostEstimate {
-    pub pure fn new(latency_cycles Int, code_bytes Int, is_in_order Bool) CostEstimate {
+    pub pure fn new(latency_cycles int, code_bytes int, is_in_order bool) CostEstimate {
         CostEstimate { latency_cycles, code_bytes, is_in_order }
     }
 
-    pub pure fn unsupported(is_in_order Bool) CostEstimate {
+    pub pure fn unsupported(is_in_order bool) CostEstimate {
         CostEstimate { latency_cycles = -1, code_bytes = -1, is_in_order }
     }
 
-    pub pure fn is_supported(self) Bool {
+    pub pure fn is_supported(self) bool {
         self.latency_cycles >= 0
     }
 }
@@ -361,68 +361,68 @@ impl CostEstimate {
 ///   2. Implemented backend lowering path (`has_backend_path`, `kir_legalizable`, `path`)
 ///   3. Microarchitectural cost (`cost`)
 pub record IntrinCapQuery {
-    pub req_feat_lo      Int
-    pub has_isa_feat     Bool
-    pub has_backend_path Bool
-    pub kir_legalizable  Bool
+    pub req_feat_lo      int
+    pub has_isa_feat     bool
+    pub has_backend_path bool
+    pub kir_legalizable  bool
     pub cost             CostEstimate
     pub path             LoweringPath
 }
 
 impl IntrinCapQuery {
-    pub pure fn microarch_cost(self) Int {
+    pub pure fn microarch_cost(self) int {
         self.cost.latency_cycles
     }
 
-    pub pure fn is_supported(self) Bool {
+    pub pure fn is_supported(self) bool {
         self.path.is_supported()
     }
 
-    pub pure fn is_native(self) Bool {
+    pub pure fn is_native(self) bool {
         self.path == LoweringPath.Native
     }
 
-    pub pure fn is_legalized(self) Bool {
+    pub pure fn is_legalized(self) bool {
         self.path == LoweringPath.LegalizeKir
     }
 }
 
 /// Target-independent optimizer capability view matching `kova/ir/opt_caps.taut::TargetOptCaps`.
 pub record TargetOptCaps {
-    pub simd_bytes              Int
-    pub has_v128_f64x2          Bool
-    pub has_v128_f32x4          Bool
-    pub has_v128_i32x4          Bool
-    pub has_v128_i64x2          Bool
-    pub has_v128_u8x16          Bool
-    pub has_v128_fma            Bool
-    pub has_v128_fma_elem       Bool
-    pub has_scalar_fma          Bool
-    pub has_bswap32             Bool
-    pub has_unaligned_load32    Bool
-    pub has_ror32               Bool
-    pub has_shifted_alu         Bool
-    pub has_sext_idx_mem        Bool
-    pub has_post_index_mem      Bool
-    pub preferred_unroll_factor Int
-    pub gpr_count               Int
-    pub fpr_count               Int
-    pub is_in_order             Bool
-    pub has_v128_bitselect      Bool
-    pub has_v128_sdot           Bool
-    pub has_v128_cmpeq_mask16   Bool
-    pub has_hw_fsqrt            Bool
-    pub has_hw_fabs             Bool
-    pub has_hw_fround           Bool
-    pub has_hw_fminmax          Bool
-    pub has_hw_popcnt           Bool
-    pub has_hw_clz              Bool
-    pub has_hw_ctz              Bool
-    pub has_hw_clz_ctz          Bool
-    pub has_hw_crc32c           Bool
-    pub has_hw_aes              Bool
-    pub has_hw_sha256           Bool
-    pub has_hw_clmul            Bool
+    pub simd_bytes              int
+    pub has_v128_f64x2          bool
+    pub has_v128_f32x4          bool
+    pub has_v128_i32x4          bool
+    pub has_v128_i64x2          bool
+    pub has_v128_u8x16          bool
+    pub has_v128_fma            bool
+    pub has_v128_fma_elem       bool
+    pub has_scalar_fma          bool
+    pub has_bswap32             bool
+    pub has_unaligned_load32    bool
+    pub has_ror32               bool
+    pub has_shifted_alu         bool
+    pub has_sext_idx_mem        bool
+    pub has_post_index_mem      bool
+    pub preferred_unroll_factor int
+    pub gpr_count               int
+    pub fpr_count               int
+    pub is_in_order             bool
+    pub has_v128_bitselect      bool
+    pub has_v128_sdot           bool
+    pub has_v128_cmpeq_mask16   bool
+    pub has_hw_fsqrt            bool
+    pub has_hw_fabs             bool
+    pub has_hw_fround           bool
+    pub has_hw_fminmax          bool
+    pub has_hw_popcnt           bool
+    pub has_hw_clz              bool
+    pub has_hw_ctz              bool
+    pub has_hw_clz_ctz          bool
+    pub has_hw_crc32c           bool
+    pub has_hw_aes              bool
+    pub has_hw_sha256           bool
+    pub has_hw_clmul            bool
 }
 
 impl TargetOptCaps {
@@ -465,7 +465,7 @@ impl TargetOptCaps {
         }
     }
 
-    pub pure fn has_v128(self) Bool
+    pub pure fn has_v128(self) bool
         ensures result == (self.simd_bytes >= 16)
     {
         self.simd_bytes >= 16
@@ -481,25 +481,25 @@ impl TargetOptCaps {
         }
     }
 
-    pub pure fn can_contract_scalar_fma(self, inst_flags Int) Bool {
+    pub pure fn can_contract_scalar_fma(self, inst_flags int) bool {
         if inst_flags < 0 || inst_flags > 65535 {
             return false
         }
         target_caps_fma_contract_allowed(self.has_scalar_fma, inst_flags)
     }
 
-    pure fn can_contract_v128_fma_core(self, inst_flags Int) Bool {
+    pure fn can_contract_v128_fma_core(self, inst_flags int) bool {
         if inst_flags < 0 || inst_flags > 65535 || self.simd_bytes < 16 {
             return false
         }
         target_caps_fma_contract_allowed(self.has_v128_fma, inst_flags)
     }
 
-    pub pure fn can_contract_v128_fma(self, inst_flags Int) Bool {
+    pub pure fn can_contract_v128_fma(self, inst_flags int) bool {
         self.can_contract_v128_fma_core(inst_flags)
     }
 
-    pure fn has_feature_core(self, feat CapFeatureKind) Bool {
+    pure fn has_feature_core(self, feat CapFeatureKind) bool {
         match feat {
             .Vec128 => self.simd_bytes >= 16
             .Vec128F32 => self.simd_bytes >= 16 && self.has_v128_f32x4
@@ -525,70 +525,70 @@ impl TargetOptCaps {
         }
     }
 
-    pub pure fn has_feature(self, feat CapFeatureKind) Bool {
+    pub pure fn has_feature(self, feat CapFeatureKind) bool {
         self.has_feature_core(feat)
     }
 }
 
 /// Unified read-only hardware capability profile across all 8 Kova targets (`OPT-06`, `DEF-295`, `DEF-296`).
 pub record TargetCaps {
-    pub arch_id                   Int
-    pub ptr_bytes                 Int
-    pub endian                    Int
-    pub min_inst_bytes            Int
-    pub legal_int_mask            Int
+    pub arch_id                   int
+    pub ptr_bytes                 int
+    pub endian                    int
+    pub min_inst_bytes            int
+    pub legal_int_mask            int
     pub features                  TargetFeatureFlags
     pub tier                      TargetCapTier
     // Vector SIMD capabilities
-    pub has_v128                  Bool
-    pub vec_width_bytes           Int
-    pub has_v128_f32              Bool
-    pub has_v128_f64              Bool
-    pub has_v128_fma              Bool
-    pub has_v128_fma_elem         Bool
-    pub has_v128_bitselect        Bool
-    pub has_v128_sdot             Bool
-    pub has_v128_cmpeq_mask16     Bool
-    pub autovec_enabled           Bool
+    pub has_v128                  bool
+    pub vec_width_bytes           int
+    pub has_v128_f32              bool
+    pub has_v128_f64              bool
+    pub has_v128_fma              bool
+    pub has_v128_fma_elem         bool
+    pub has_v128_bitselect        bool
+    pub has_v128_sdot             bool
+    pub has_v128_cmpeq_mask16     bool
+    pub autovec_enabled           bool
     // Scalar FP capabilities
-    pub has_hw_f32                Bool
-    pub has_hw_f64                Bool
-    pub has_hw_fcmp               Bool
-    pub has_hw_fsqrt              Bool
-    pub has_hw_fabs               Bool
-    pub has_hw_fround             Bool
-    pub has_hw_fminmax            Bool
-    pub has_hw_fcopysign          Bool
-    pub has_hw_fma                Bool
+    pub has_hw_f32                bool
+    pub has_hw_f64                bool
+    pub has_hw_fcmp               bool
+    pub has_hw_fsqrt              bool
+    pub has_hw_fabs               bool
+    pub has_hw_fround             bool
+    pub has_hw_fminmax            bool
+    pub has_hw_fcopysign          bool
+    pub has_hw_fma                bool
     // Bitmanip & Crypto capabilities (DEF-296: POPCNT / CLZ / CTZ independent!)
-    pub has_hw_popcnt             Bool
-    pub has_hw_clz                Bool
-    pub has_hw_ctz                Bool
-    pub has_hw_clz_ctz            Bool
-    pub has_hw_bitrev             Bool
-    pub has_hw_bswap              Bool
-    pub has_hw_rot                Bool
-    pub has_hw_mulh               Bool
-    pub has_hw_int_minmax         Bool
-    pub has_hw_crc32c             Bool
-    pub has_hw_aes                Bool
-    pub has_hw_sha256             Bool
-    pub has_hw_clmul              Bool
+    pub has_hw_popcnt             bool
+    pub has_hw_clz                bool
+    pub has_hw_ctz                bool
+    pub has_hw_clz_ctz            bool
+    pub has_hw_bitrev             bool
+    pub has_hw_bswap              bool
+    pub has_hw_rot                bool
+    pub has_hw_mulh               bool
+    pub has_hw_int_minmax         bool
+    pub has_hw_crc32c             bool
+    pub has_hw_aes                bool
+    pub has_hw_sha256             bool
+    pub has_hw_clmul              bool
     // Codegen & microarchitecture traits
-    pub supports_narrow_bitops_hw Bool
-    pub is_soft64                 Bool
-    pub has_unaligned_load32      Bool
-    pub has_shifted_alu           Bool
-    pub has_sext_idx_mem          Bool
-    pub has_post_index_mem        Bool
-    pub preferred_unroll_factor   Int
-    pub gpr_count                 Int
-    pub fpr_count                 Int
-    pub is_in_order               Bool
-    pub has_sse42_x64             Bool
+    pub supports_narrow_bitops_hw bool
+    pub is_soft64                 bool
+    pub has_unaligned_load32      bool
+    pub has_shifted_alu           bool
+    pub has_sext_idx_mem          bool
+    pub has_post_index_mem        bool
+    pub preferred_unroll_factor   int
+    pub gpr_count                 int
+    pub fpr_count                 int
+    pub is_in_order               bool
+    pub has_sse42_x64             bool
 } where ptr_bytes >= 4 && ptr_bytes <= 8 && vec_width_bytes >= 0
 
-pure fn caps_tier_for_width(vec_width_bytes Int) TargetCapTier {
+pure fn caps_tier_for_width(vec_width_bytes int) TargetCapTier {
     if vec_width_bytes >= 32 {
         TargetCapTier.Simd256
     } else if vec_width_bytes >= 16 {
@@ -599,13 +599,13 @@ pure fn caps_tier_for_width(vec_width_bytes Int) TargetCapTier {
 }
 
 pure fn base_target_caps(
-    arch_id Int,
-    ptr_bytes Int,
-    min_inst_bytes Int,
-    legal_int_mask Int,
+    arch_id int,
+    ptr_bytes int,
+    min_inst_bytes int,
+    legal_int_mask int,
     features TargetFeatureFlags,
-    gpr_count Int,
-    fpr_count Int,
+    gpr_count int,
+    fpr_count int,
 ) TargetCaps
     requires ptr_bytes >= 4 && ptr_bytes <= 8
 {
@@ -794,7 +794,7 @@ pure fn build_x86_32_target_caps(features TargetFeatureFlags) TargetCaps {
     }
 }
 
-pure fn build_rv_target_caps(arch_id Int, features TargetFeatureFlags) TargetCaps {
+pure fn build_rv_target_caps(arch_id int, features TargetFeatureFlags) TargetCaps {
     let is64 = arch_id == KOVA_ARCH_RISCV64
     let zbb = features.has_zbb()
     let pb = if is64 { 8 } else { 4 }
@@ -837,7 +837,7 @@ pure fn build_rv_target_caps(arch_id Int, features TargetFeatureFlags) TargetCap
     }
 }
 
-pure fn build_scalar_mcu_target_caps(arch_id Int, features TargetFeatureFlags) TargetCaps {
+pure fn build_scalar_mcu_target_caps(arch_id int, features TargetFeatureFlags) TargetCaps {
     let is_arm32 = arch_id == KOVA_ARCH_ARM32
     let is_xt = arch_id == KOVA_ARCH_XTENSA
     let min_b = if is_arm32 { 2 } else if features.has(FEAT_DENSITY) { 2 } else { 3 }
@@ -895,7 +895,7 @@ pure fn build_wasm32_target_caps(features TargetFeatureFlags) TargetCaps {
     }
 }
 
-pure fn target_caps_supports_v128_or_crypto(caps TargetCaps, iid Int) Option[Bool] {
+pure fn target_caps_supports_v128_or_crypto(caps TargetCaps, iid int) Option[bool] {
     if iid == K_INTRIN_V128_CMPEQ_MASK16 {
         return Some(
             caps.has_v128_cmpeq_mask16 || caps.arch_id == KOVA_ARCH_RISCV64 || caps.arch_id == KOVA_ARCH_RISCV32
@@ -929,19 +929,19 @@ pure fn target_caps_supports_v128_or_crypto(caps TargetCaps, iid Int) Option[Boo
         if caps.arch_id == KOVA_ARCH_X86_32 {
             return Some(iid.match(
                     K_INTRIN_V128_LOAD | K_INTRIN_V128_STORE
-                    | K_INTRIN_V128_SPLAT_F32 | K_INTRIN_V128_SPLAT_F64 | K_INTRIN_V128_SPLAT_I8
-                    | K_INTRIN_V128_ADD_I64 | K_INTRIN_V128_SUB_I32
-                    | K_INTRIN_V128_SUB_F32 | K_INTRIN_V128_MUL_F32 | K_INTRIN_V128_DIV_F32
-                    | K_INTRIN_V128_ADD_F64 | K_INTRIN_V128_SUB_F64 | K_INTRIN_V128_MUL_F64 | K_INTRIN_V128_DIV_F64
-                    | K_INTRIN_V128_AND | K_INTRIN_V128_OR | K_INTRIN_V128_XOR
-                    | K_INTRIN_V128_CMPEQ_I32 | K_INTRIN_V128_CMPGT_I32
-                    | K_INTRIN_V128_CMPEQ_F32 | K_INTRIN_V128_CMPGT_F32 | K_INTRIN_V128_CMPGE_F32
-                    | K_INTRIN_V128_CMPEQ_F64 | K_INTRIN_V128_CMPGT_F64 | K_INTRIN_V128_CMPGE_F64
-                    | K_INTRIN_V128_BITSELECT | K_INTRIN_V128_FMA_F32 | K_INTRIN_V128_FMA_F64
-                    | K_INTRIN_V128_REDUCE_ADD_I32 | K_INTRIN_V128_REDUCE_ADD_F32 | K_INTRIN_V128_REDUCE_ADD_F64
-                    | K_INTRIN_V128_EXTRACT_F64_LO | K_INTRIN_V128_EXTRACT_F64_HI
-                    | K_INTRIN_V128_EXTRACT_F32_0 | K_INTRIN_V128_EXTRACT_F32_1
-                    | K_INTRIN_V128_EXTRACT_F32_2 | K_INTRIN_V128_EXTRACT_F32_3
+                        | K_INTRIN_V128_SPLAT_F32 | K_INTRIN_V128_SPLAT_F64 | K_INTRIN_V128_SPLAT_I8
+                        | K_INTRIN_V128_ADD_I64 | K_INTRIN_V128_SUB_I32
+                        | K_INTRIN_V128_SUB_F32 | K_INTRIN_V128_MUL_F32 | K_INTRIN_V128_DIV_F32
+                        | K_INTRIN_V128_ADD_F64 | K_INTRIN_V128_SUB_F64 | K_INTRIN_V128_MUL_F64 | K_INTRIN_V128_DIV_F64
+                        | K_INTRIN_V128_AND | K_INTRIN_V128_OR | K_INTRIN_V128_XOR
+                        | K_INTRIN_V128_CMPEQ_I32 | K_INTRIN_V128_CMPGT_I32
+                        | K_INTRIN_V128_CMPEQ_F32 | K_INTRIN_V128_CMPGT_F32 | K_INTRIN_V128_CMPGE_F32
+                        | K_INTRIN_V128_CMPEQ_F64 | K_INTRIN_V128_CMPGT_F64 | K_INTRIN_V128_CMPGE_F64
+                        | K_INTRIN_V128_BITSELECT | K_INTRIN_V128_FMA_F32 | K_INTRIN_V128_FMA_F64
+                        | K_INTRIN_V128_REDUCE_ADD_I32 | K_INTRIN_V128_REDUCE_ADD_F32 | K_INTRIN_V128_REDUCE_ADD_F64
+                        | K_INTRIN_V128_EXTRACT_F64_LO | K_INTRIN_V128_EXTRACT_F64_HI
+                        | K_INTRIN_V128_EXTRACT_F32_0 | K_INTRIN_V128_EXTRACT_F32_1
+                        | K_INTRIN_V128_EXTRACT_F32_2 | K_INTRIN_V128_EXTRACT_F32_3
             ))
         }
         return Some(true)
@@ -949,7 +949,7 @@ pure fn target_caps_supports_v128_or_crypto(caps TargetCaps, iid Int) Option[Boo
     None
 }
 
-pure fn target_caps_estimate_cost(is_in_order Bool, path LoweringPath, iid Int, bw Int) CostEstimate {
+pure fn target_caps_estimate_cost(is_in_order bool, path LoweringPath, iid int, bw int) CostEstimate {
     match path {
         .Native => {
             let lat = match iid {

@@ -4,7 +4,7 @@ import std.os.env
 import std.os.io
 import testkit
 
-pub fn main() Int
+pub fn main() int
     ensures result >= 0 && result <= 1
 {
     let cwd = env.Env.cwd()

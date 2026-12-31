@@ -6,10 +6,10 @@ import diag
 pub record StyleFixResult {
     pub patched_src   Text
     pub findings      List[LintFinding]
-    pub applied_fixes Int
+    pub applied_fixes int
 }
 
-pure fn sl_finding_gt(a LintFinding, b LintFinding) Bool {
+pure fn sl_finding_gt(a LintFinding, b LintFinding) bool {
     if a.span.file_id != b.span.file_id {
         return a.span.file_id > b.span.file_id
     }

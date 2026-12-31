@@ -12,19 +12,19 @@ import std.collections
 import std.text
 
 record ParsePatResult {
-    matched  Bool
-    kind     Int
+    matched  bool
+    kind     int
     binding  Text
-    next_idx Int
+    next_idx int
 }
 
 // Pattern kinds for S010/S012 match arms
-const PAT_SOME Int = 1
-const PAT_NONE Int = 2
-const PAT_OK Int = 3
-const PAT_ERR Int = 4
+const PAT_SOME int = 1
+const PAT_NONE int = 2
+const PAT_OK int = 3
+const PAT_ERR int = 4
 
-pure fn sl_parse_variant_pat_exact(toks List[StyleToken], start Int, end Int) ParsePatResult {
+pure fn sl_parse_variant_pat_exact(toks List[StyleToken], start int, end int) ParsePatResult {
     let fail = ParsePatResult { matched = false, kind = 0, binding = "", next_idx = start }
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
@@ -64,7 +64,7 @@ pure fn sl_parse_variant_pat_exact(toks List[StyleToken], start Int, end Int) Pa
     fail
 }
 
-pure fn sl_find_arm2_pat_start(toks List[StyleToken], body1_start Int, arrow2 Int) Int
+pure fn sl_find_arm2_pat_start(toks List[StyleToken], body1_start int, arrow2 int) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -92,7 +92,7 @@ pure fn sl_find_arm2_pat_start(toks List[StyleToken], body1_start Int, arrow2 In
     -1
 }
 
-pure fn sl_body_is_single_ident(toks List[StyleToken], start Int, end Int, ident Text, allow_braces Bool) Bool {
+pure fn sl_body_is_single_ident(toks List[StyleToken], start int, end int, ident Text, allow_braces bool) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -109,7 +109,7 @@ pure fn sl_body_is_single_ident(toks List[StyleToken], start Int, end Int, ident
     false
 }
 
-pure fn sl_body_is_simple_default_expr(toks List[StyleToken], start Int, end Int) Bool {
+pure fn sl_body_is_simple_default_expr(toks List[StyleToken], start int, end int) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -145,7 +145,7 @@ pure fn sl_body_is_simple_default_expr(toks List[StyleToken], start Int, end Int
     pd == 0 && bd == 0
 }
 
-pure fn sl_body_is_return_err(toks List[StyleToken], start Int, end Int, err_ident Text) Bool {
+pure fn sl_body_is_return_err(toks List[StyleToken], start int, end int, err_ident Text) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -174,7 +174,7 @@ pure fn sl_body_is_return_err(toks List[StyleToken], start Int, end Int, err_ide
         && toks[p + 3].text == ")"
 }
 
-pure fn sl_has_top_level_coalesce(toks List[StyleToken], start Int, end Int) Bool {
+pure fn sl_has_top_level_coalesce(toks List[StyleToken], start int, end int) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -205,7 +205,7 @@ pure fn sl_has_top_level_coalesce(toks List[StyleToken], start Int, end Int) Boo
     false
 }
 
-pure fn sl_has_top_level_low_prec_for_coalesce(toks List[StyleToken], start Int, end Int) Bool {
+pure fn sl_has_top_level_low_prec_for_coalesce(toks List[StyleToken], start int, end int) bool {
     let nt = toks.len()
     if start < 0 || end <= start || end > nt {
         return false
@@ -236,7 +236,7 @@ pure fn sl_has_top_level_low_prec_for_coalesce(toks List[StyleToken], start Int,
     false
 }
 
-pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx Int, close_idx Int) Bool {
+pure fn sl_match_needs_coalesce_parens(toks List[StyleToken], match_idx int, close_idx int) bool {
     let nt = toks.len()
     if match_idx > 0 && match_idx <= nt {
         let prev = toks[match_idx - 1].text
@@ -270,11 +270,11 @@ record S010TypeContext {
     option_fns  collections.Set[Text]
 }
 
-pure fn sl_s010_is_known_result_call(qualifier Text, callee Text) Bool {
+pure fn sl_s010_is_known_result_call(qualifier Text, callee Text) bool {
     if qualifier == "fs"
         && callee.match(
         "read" | "read_bytes" | "write" | "write_bytes" | "lstat" | "open" | "openat" | "write_fd" | "read_fd"
-        | "close_fd" | "metadata" | "canonicalize" | "read_link" | "create_dir" | "remove_file" | "rename"
+            | "close_fd" | "metadata" | "canonicalize" | "read_link" | "create_dir" | "remove_file" | "rename"
     ) {
         return true
     }
@@ -287,8 +287,8 @@ pure fn sl_s010_is_known_result_call(qualifier Text, callee Text) Bool {
     }
     callee.match(
         "apply" | "apply_for_file" | "apply_to_file_id" | "apply_edit_batch" | "fix_file" | "hash_fn_tokens"
-        | "from_rule_filter" | "with_allow" | "verify_text" | "verify_file" | "verify_pinned_lean_theorems"
-        | "from_hex" | "from_utf8" | "parse_int" | "parse_u64" | "parse_float" | "try_parse"
+            | "from_rule_filter" | "with_allow" | "verify_text" | "verify_file" | "verify_pinned_lean_theorems"
+            | "from_hex" | "from_utf8" | "parse_int" | "parse_u64" | "parse_float" | "try_parse"
     )
 }
 
@@ -354,7 +354,7 @@ pure fn sl_s010_collect_type_ctx(toks List[StyleToken]) S010TypeContext {
     S010TypeContext { result_vars, option_vars, result_fns, option_fns }
 }
 
-pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int
+pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx int) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -374,9 +374,9 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int
             if lp > 0 {
                 let before = toks[lp - 1]
                 let can_callee = (before.kind == STK_IDENT
-                    && !before.text.match(
+                        && !before.text.match(
                         "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "in" | "assert"
-                        | "discard" | "pub" | "fn"
+                            | "discard" | "pub" | "fn"
                 )) || before.text.match("]" | "?" | "!")
                 if can_callee {
                     p = lp - 1
@@ -393,9 +393,9 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int
             if lb > 0 {
                 let before = toks[lb - 1]
                 let can_base = (before.kind == STK_IDENT
-                    && !before.text.match(
+                        && !before.text.match(
                         "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "in" | "assert"
-                        | "discard"
+                            | "discard"
                 )) || before.text.match(")" | "]")
                 if can_base {
                     p = lb - 1
@@ -414,7 +414,7 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int
         if toks[p].kind == STK_IDENT {
             if tk.match(
                 "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "fn" | "in" | "pub"
-                | "assert" | "discard"
+                    | "assert" | "discard"
             ) {
                 return -1
             }
@@ -446,10 +446,10 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx Int) Int
 
 pure fn sl_s010_recv_is_result(
     toks List[StyleToken],
-    recv_start Int,
-    dot_idx Int,
+    recv_start int,
+    dot_idx int,
     ctx S010TypeContext,
-) Bool {
+) bool {
     let nt = toks.len()
     if recv_start < 0 || dot_idx <= recv_start || dot_idx > nt {
         return true
@@ -525,7 +525,7 @@ pure fn sl_s010_recv_is_result(
 }
 
 pure fn sl_check_s010_unwrap_or(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
@@ -624,11 +624,11 @@ pure fn sl_check_s010_unwrap_or(
 }
 
 pure fn sl_check_s010_s012(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    check_s010 Bool,
-    check_s012 Bool,
+    check_s010 bool,
+    check_s012 bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
@@ -680,7 +680,7 @@ pure fn sl_check_s010_s012(
                 let rb = sl_find_matching(toks, lb, "{", "}")
                 if rb > lb + 1 && rb < nt {
                     // Collect top-level `=>` positions inside `{ ... }`
-                    var arrows List[Int] = []
+                    var arrows List[int] = []
                     var d_paren = 0
                     var d_brack = 0
                     var d_brace = 0
@@ -706,8 +706,8 @@ pure fn sl_check_s010_s012(
                     }
 
                     if len(arrows) == 2 {
-                        let a1 Int = arrows[0]
-                        let a2 Int = arrows[1]
+                        let a1 int = arrows[0]
+                        let a2 int = arrows[1]
                         if a1 > lb && a1 < rb && a2 > a1 && a2 < rb {
                             let p1 = sl_parse_variant_pat_exact(toks, lb + 1, a1)
                             if p1.matched {
@@ -835,7 +835,7 @@ pure fn sl_check_s010_s012(
     }
 }
 
-pure fn sl_parse_simple_recv(toks List[StyleToken], pos Int) Int
+pure fn sl_parse_simple_recv(toks List[StyleToken], pos int) int
     ensures result >= -1 && result <= len(toks)
 {
     let nt = len(toks)
@@ -845,7 +845,7 @@ pure fn sl_parse_simple_recv(toks List[StyleToken], pos Int) Int
     let first = toks[pos].text
     if first.match(
         "if" | "else" | "while" | "for" | "in" | "match" | "return" | "let" | "var" | "true" | "false"
-        | "pub" | "fn" | "pure" | "requires" | "ensures" | "where" | "invariant" | "assert" | "discard"
+            | "pub" | "fn" | "pure" | "requires" | "ensures" | "where" | "invariant" | "assert" | "discard"
     ) {
         return -1
     }
@@ -857,7 +857,7 @@ pure fn sl_parse_simple_recv(toks List[StyleToken], pos Int) Int
     p
 }
 
-pure fn sl_parse_match_pat_rhs(toks List[StyleToken], pos Int) Int
+pure fn sl_parse_match_pat_rhs(toks List[StyleToken], pos int) int
     ensures result >= -1 && result <= len(toks)
 {
     let nt = len(toks)
@@ -971,7 +971,7 @@ pure fn sl_collect_contract_spans(toks List[StyleToken]) List[SpanPair] {
 }
 
 pure fn sl_check_s011(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],

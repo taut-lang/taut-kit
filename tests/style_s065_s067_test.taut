@@ -24,7 +24,7 @@
 import diag
 import fmt_lint
 
-pure fn count_rule(findings List[fmt_lint.LintFinding], rule_id Text) Int {
+pure fn count_rule(findings List[fmt_lint.LintFinding], rule_id Text) int {
     var c = 0
     for _, f in findings {
         if f.rule_id == rule_id {

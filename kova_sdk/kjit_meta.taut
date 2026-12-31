@@ -9,23 +9,23 @@ import std.os.vmem
 /// Per-function entry decoded from a KJIT v1 binary metadata table.
 pub record KjitFuncEntry {
     pub name      Text
-    pub code_off  Int
-    pub code_size Int
+    pub code_off  int
+    pub code_size int
 } where code_off >= 0 && code_size >= 0
 
 /// Validated KJIT v1 raw machine-code blob & entry-point offset returned by `jit_compile_kbc`.
 pub record KjitCompiledBlob {
     pub code        Bytes
-    pub fn0_offset  Int
-    pub fn_count    Int
-    pub reloc_count Int
+    pub fn0_offset  int
+    pub fn_count    int
+    pub reloc_count int
 } where fn0_offset >= 0 && fn_count >= 1 && reloc_count == 0
 
 /// Multi-function KJIT v1 compiled module with full per-function entry offsets for `wasmvm` / `pivot`.
 pub record KjitCompiledModule {
     pub code        Bytes
     pub funcs       List[KjitFuncEntry]
-    pub reloc_count Int
+    pub reloc_count int
 } where reloc_count == 0
 
 fn publish_raw_code_exec(code Bytes) Result[vmem.ExecCodeMem, LibKovaError]
@@ -64,7 +64,7 @@ fn publish_raw_code_exec(code Bytes) Result[vmem.ExecCodeMem, LibKovaError]
 impl KjitCompiledBlob {
     /// Validates and parses a KJIT v1 binary metadata buffer (`meta`) paired with `code_len` bytes.
     /// Returns `(fn_count, reloc_count, fn0_offset)` on success, or a structured `LibKovaError`.
-    pub pure fn parse_v1_meta(meta Bytes, code_len Int) Result[(Int, Int, Int), LibKovaError]
+    pub pure fn parse_v1_meta(meta Bytes, code_len int) Result[(int, int, int), LibKovaError]
         ensures match result {
         Ok(_) => code_len > 0 && len(meta) >= 32
         Err(_) => true
@@ -107,7 +107,7 @@ impl KjitCompiledBlob {
 
 impl KjitCompiledModule {
     /// Parses all `N` function entries `(name, code_off, code_size)` from a KJIT v1 binary metadata buffer.
-    pub pure fn parse_v1_funcs(meta Bytes, code_len Int) Result[List[KjitFuncEntry], LibKovaError]
+    pub pure fn parse_v1_funcs(meta Bytes, code_len int) Result[List[KjitFuncEntry], LibKovaError]
         ensures match result {
         Ok(_) => code_len > 0 && len(meta) >= 20
         Err(_) => true
@@ -163,7 +163,7 @@ impl KjitCompiledModule {
         Ok(out)
     }
 
-    pub pure fn func_offset(self, idx Int) Option[Int]
+    pub pure fn func_offset(self, idx int) Option[int]
         ensures match result {
         Some(off) => off >= 0 && idx >= 0 && idx < len(self.funcs)
         None => true

@@ -9,18 +9,18 @@ import std.text
 
 /// 1-based inclusive changed-line interval `[start, end]`.
 pub record LineRange {
-    pub start Int
-    pub end   Int
+    pub start int
+    pub end   int
 } where start >= 1 && end >= start
 
 impl LineRange {
-    pub pure fn new(start Int, end Int) LineRange
+    pub pure fn new(start int, end int) LineRange
         requires start >= 1 && end >= start
     {
         LineRange { start, end }
     }
 
-    pub pure fn contains(self, line_no Int) Bool {
+    pub pure fn contains(self, line_no int) bool {
         line_no >= self.start && line_no <= self.end
     }
 }
@@ -55,7 +55,7 @@ pure fn inc_normalize_path(raw Text) Text {
     s
 }
 
-pure fn inc_parse_nonneg_int(s Text) Option[Int] {
+pure fn inc_parse_nonneg_int(s Text) Option[int] {
     let n = s.len()
     if n == 0 || n > 12 {
         return None
@@ -257,7 +257,7 @@ impl IncrementalFilter {
         filt
     }
 
-    pub pure fn has_file(self, raw_path Text) Bool
+    pub pure fn has_file(self, raw_path Text) bool
         ensures !result || raw_path.len() > 0
     {
         if raw_path.len() == 0 {
@@ -273,7 +273,7 @@ impl IncrementalFilter {
         }
     }
 
-    pub pure fn matches_line(self, raw_path Text, line_no Int) Bool
+    pub pure fn matches_line(self, raw_path Text, line_no int) bool
         ensures !result || raw_path.len() > 0
     {
         if raw_path.len() == 0 {
@@ -298,7 +298,7 @@ impl IncrementalFilter {
 
     /// Returns `true` iff `raw_path` is a full-file change OR any diff hunk interval overlaps
     /// the inclusive 1-based line range `[start_line, end_line]` (used by `S060` function-level gating).
-    pub pure fn intersects_range(self, raw_path Text, start_line Int, end_line Int) Bool
+    pub pure fn intersects_range(self, raw_path Text, start_line int, end_line int) bool
         ensures !result || (start_line >= 1 && end_line >= start_line && raw_path.len() > 0)
     {
         if start_line < 1 || end_line < start_line || raw_path.len() == 0 {
@@ -334,7 +334,7 @@ impl IncrementalFilter {
         inc_sort_unique_paths(tauts)
     }
 
-    pub pure fn changed_file_count(self) Int
+    pub pure fn changed_file_count(self) int
         ensures result >= 0
     {
         len(self.changed_taut_files())

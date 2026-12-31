@@ -18,11 +18,11 @@ import std.verify
 
 /// Zero-cost nominal memory-region handle (`-1` = `KBC_NO_MEM_REGION`, `>= 0` = valid region).
 @derive(Eq, Ord, Hash, Display)
-pub type KbcMemRegionId = Int where self >= -1
+pub type KbcMemRegionId = int where self >= -1
 
 /// Zero-cost nominal memory-version counter (`>= 0`).
 @derive(Eq, Ord, Hash, Display)
-pub type KbcMemVersionId = Int where self >= 0
+pub type KbcMemVersionId = int where self >= 0
 
 pub const KBC_NO_MEM_REGION KbcMemRegionId  = KbcMemRegionId.from(-1)
 pub const KBC_MEM_VER_ZERO  KbcMemVersionId = KbcMemVersionId.from(0)
@@ -31,19 +31,19 @@ pub const KBC_CERT_DIGEST_PREFIX Text = "kbc-cert-sha256:"
 pub const KBC_CERT_AUTO_PREFIX   Text = "kbc-cert-sha256:auto:"
 
 impl KbcMemRegionId {
-    pub pure fn from_int(i Int) KbcMemRegionId {
+    pub pure fn from_int(i int) KbcMemRegionId {
         if i >= -1 && i <= 2147483647 { KbcMemRegionId.from(i) } else { KbcMemRegionId.from(-1) }
     }
 
-    pub pure fn is_valid(self) Bool {
+    pub pure fn is_valid(self) bool {
         self.raw() >= 0
     }
 
-    pub pure fn is_none(self) Bool {
+    pub pure fn is_none(self) bool {
         self.raw() < 0
     }
 
-    pub pure fn as_int(self) Int
+    pub pure fn as_int(self) int
         ensures result >= -1
     {
         self.raw()
@@ -51,11 +51,11 @@ impl KbcMemRegionId {
 }
 
 impl KbcMemVersionId {
-    pub pure fn from_int(i Int) KbcMemVersionId {
+    pub pure fn from_int(i int) KbcMemVersionId {
         if i >= 0 && i <= 2147483647 { KbcMemVersionId.from(i) } else { KbcMemVersionId.from(0) }
     }
 
-    pub pure fn as_int(self) Int
+    pub pure fn as_int(self) int
         ensures result >= 0
     {
         self.raw()
@@ -63,7 +63,7 @@ impl KbcMemVersionId {
 }
 
 /// Closed `.kbc` v2 `FACT` target scope tag (`0 = SsaVal`, `1 = MemRegion`) matching `kova/ir/facts.taut`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcFactTargetKind {
     SsaVal    = 0
@@ -80,7 +80,7 @@ impl KbcFactTargetKind {
 }
 
 /// Closed `.kbc` v2 `FACT` predicate kind (`0..=5`) matching `kova/ir/facts.taut::KirFactKind` byte-for-byte.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum ProofFactKind {
     IntRange         = 0
@@ -106,7 +106,7 @@ impl ProofFactKind {
         }
     }
 
-    pub pure fn requires_mem_region(self) Bool {
+    pub pure fn requires_mem_region(self) bool {
         match self {
             .DisjointRegion | .MemIntRange => true
             .IntRange | .NoSignedOverflow | .FiniteFloat | .ErrorBoundUlp => false
@@ -115,7 +115,7 @@ impl ProofFactKind {
 }
 
 /// Closed `.kbc` v2 `FACT` provenance / evidence source tag (`0..=3`) matching `kova/ir/facts.taut::FactEvidenceKind`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcFactEvidenceKind {
     FrontendReceipt    = 0
@@ -138,18 +138,18 @@ impl KbcFactEvidenceKind {
 /// Scoped proof-carrying `.kbc` v2 `FACT` record matching `kova/ir/facts.taut::KirFact` verbatim.
 pub record KbcFact {
     pub target_kind   KbcFactTargetKind
-    pub ssa_val       Int             // `-1` for `DisjointRegion`; builder vreg pre-encode, flat InstIdx post-decode
+    pub ssa_val       int             // `-1` for `DisjointRegion`; builder vreg pre-encode, flat InstIdx post-decode
     pub mem_region    KbcMemRegionId  // `KBC_NO_MEM_REGION` for `SsaVal`; `>= 0` for `MemRegion`
     pub mem_version   KbcMemVersionId // `0` for `SsaVal`; region version for `MemRegion`
-    pub valid_bb      Int             // Dominating CFG block ID (`>= 0`)
+    pub valid_bb      int             // Dominating CFG block ID (`>= 0`)
     pub kind          ProofFactKind
-    pub val0          Int             // `lo` / `max_ulp` / `other_region`
-    pub val1          Int             // `hi` / `0`
+    pub val0          int             // `lo` / `max_ulp` / `other_region`
+    pub val1          int             // `hi` / `0`
     pub evidence_kind KbcFactEvidenceKind
     pub evidence_tag  Text            // Non-empty provenance tag or sealed `kbc-cert-sha256:<64-hex>:<origin>`
 }
 
-pure fn kbc_fact_is_lower_hex_char(b Int) Bool {
+pure fn kbc_fact_is_lower_hex_char(b int) bool {
     (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
 }
 
@@ -167,18 +167,18 @@ pure fn kbc_fact_compute_cert_hex(fn_name Text, fact KbcFact, origin Text) Text
     s.push_u32_le(fact.mem_region.as_int())
     s.push_u32_le(fact.mem_version.as_int())
     s.push_u32_le(fact.valid_bb)
-    s.push_u64_le(fact.val0.wrapping_as(UInt64))
-    s.push_u64_le(fact.val1.wrapping_as(UInt64))
+    s.push_u64_le(fact.val0.wrapping_as(u64))
+    s.push_u64_le(fact.val1.wrapping_as(u64))
     s.push_text_lp(origin)
     crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(s.finish()))
 }
 
 impl KbcFact {
     pub pure fn int_range(
-        ssa_val Int,
-        valid_bb Int,
-        lo Int,
-        hi Int,
+        ssa_val int,
+        valid_bb int,
+        lo int,
+        hi int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) KbcFact {
@@ -197,8 +197,8 @@ impl KbcFact {
     }
 
     pub pure fn no_signed_overflow(
-        ssa_val Int,
-        valid_bb Int,
+        ssa_val int,
+        valid_bb int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) KbcFact {
@@ -217,8 +217,8 @@ impl KbcFact {
     }
 
     pub pure fn finite_float(
-        ssa_val Int,
-        valid_bb Int,
+        ssa_val int,
+        valid_bb int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) KbcFact {
@@ -237,9 +237,9 @@ impl KbcFact {
     }
 
     pub pure fn error_bound_ulp(
-        ssa_val Int,
-        valid_bb Int,
-        max_ulp Int,
+        ssa_val int,
+        valid_bb int,
+        max_ulp int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) KbcFact {
@@ -261,7 +261,7 @@ impl KbcFact {
         mem_region KbcMemRegionId,
         mem_version KbcMemVersionId,
         other_region KbcMemRegionId,
-        valid_bb Int,
+        valid_bb int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) KbcFact {
@@ -280,12 +280,12 @@ impl KbcFact {
     }
 
     pub pure fn mem_int_range(
-        base_ptr Int,
+        base_ptr int,
         mem_region KbcMemRegionId,
         mem_version KbcMemVersionId,
-        valid_bb Int,
-        lo Int,
-        hi Int,
+        valid_bb int,
+        lo int,
+        hi int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) KbcFact {
@@ -303,7 +303,7 @@ impl KbcFact {
         }
     }
 
-    pure fn equals_core(self, other KbcFact) Bool {
+    pure fn equals_core(self, other KbcFact) bool {
         if self.ssa_val != other.ssa_val || self.valid_bb != other.valid_bb
             || self.val0 != other.val0 || self.val1 != other.val1 {
             return false
@@ -316,13 +316,13 @@ impl KbcFact {
             && self.evidence_tag == other.evidence_tag
     }
 
-    pub pure fn equals(self, other KbcFact) Bool {
+    pub pure fn equals(self, other KbcFact) bool {
         self.equals_core(other)
     }
 
     /// Strict `A-11 v2` / `DEF-295` FP separation: neither `FiniteFloat` nor `ErrorBoundUlp`
     /// authorizes source `FLAG_CONTRACT` FMA contraction!
-    pub pure fn authorizes_fma_contraction(self) Bool
+    pub pure fn authorizes_fma_contraction(self) bool
         ensures !result
     {
         discard self.kind
@@ -330,7 +330,7 @@ impl KbcFact {
     }
 
     /// Strict `A-11 v2` / `DEF-295` FP separation: proof facts never authorize fast-FP reassociation.
-    pub pure fn authorizes_fast_fp_reassoc(self) Bool
+    pub pure fn authorizes_fast_fp_reassoc(self) bool
         ensures !result
     {
         discard self.kind
@@ -361,7 +361,7 @@ impl KbcFact {
 
     /// Verifies a sealed `kbc-cert-sha256:<64-hex>:<origin>` tag fail-closed; non-sealed Kova tags
     /// (e.g. `"sha256:..."`, `"dom:bb0"`, `"guard:..."`) pass iff non-empty.
-    pub pure fn verify_evidence_digest(self, fn_name Text) Result[Bool, Text]
+    pub pure fn verify_evidence_digest(self, fn_name Text) Result[bool, Text]
         ensures match result {
         Ok(_) => self.evidence_tag.len() > 0
         Err(_) => true
@@ -403,7 +403,7 @@ impl KbcFact {
     /// Filters `facts` across a potentially memory-writing instruction fail-closed (`kova/ir/facts.taut`).
     pub pure fn invalidate_on_write(
         facts List[KbcFact],
-        may_write Bool,
+        may_write bool,
         written_region KbcMemRegionId,
     ) List[KbcFact]
         ensures len(result) >= 0 && (may_write || len(result) == len(facts))
@@ -432,7 +432,7 @@ pure fn kbc_regions_proved_disjoint(
     facts List[KbcFact],
     reg_a KbcMemRegionId,
     reg_b KbcMemRegionId,
-) Bool {
+) bool {
     if !reg_a.is_valid() || !reg_b.is_valid() || reg_a == reg_b {
         return false
     }
@@ -471,10 +471,10 @@ impl KbcBuilder {
 
     pub pure fn add_int_range_fact(
         inout self,
-        ssa_vid Int,
-        valid_bb Int,
-        lo Int,
-        hi Int,
+        ssa_vid int,
+        valid_bb int,
+        lo int,
+        hi int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) {
@@ -483,8 +483,8 @@ impl KbcBuilder {
 
     pub pure fn add_no_signed_overflow_fact(
         inout self,
-        ssa_vid Int,
-        valid_bb Int,
+        ssa_vid int,
+        valid_bb int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) {
@@ -493,8 +493,8 @@ impl KbcBuilder {
 
     pub pure fn add_finite_float_fact(
         inout self,
-        ssa_vid Int,
-        valid_bb Int,
+        ssa_vid int,
+        valid_bb int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) {
@@ -503,9 +503,9 @@ impl KbcBuilder {
 
     pub pure fn add_error_bound_ulp_fact(
         inout self,
-        ssa_vid Int,
-        valid_bb Int,
-        max_ulp Int,
+        ssa_vid int,
+        valid_bb int,
+        max_ulp int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) {
@@ -514,10 +514,10 @@ impl KbcBuilder {
 
     pub pure fn add_disjoint_region_fact(
         inout self,
-        mem_region Int,
-        mem_version Int,
-        other_region Int,
-        valid_bb Int,
+        mem_region int,
+        mem_version int,
+        other_region int,
+        valid_bb int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) {
@@ -533,12 +533,12 @@ impl KbcBuilder {
 
     pub pure fn add_mem_int_range_fact(
         inout self,
-        base_ptr_vid Int,
-        mem_region Int,
-        mem_version Int,
-        valid_bb Int,
-        lo Int,
-        hi Int,
+        base_ptr_vid int,
+        mem_region int,
+        mem_version int,
+        valid_bb int,
+        lo int,
+        hi int,
         evidence_kind KbcFactEvidenceKind,
         evidence_tag Text,
     ) {
@@ -555,8 +555,8 @@ impl KbcBuilder {
     }
 
     pub pure fn facts(self) List[KbcFact] { self.facts }
-    pub pure fn fact_count(self) Int { self.facts.len() }
-    pub pure fn has_facts(self) Bool { self.facts.len() > 0 }
+    pub pure fn fact_count(self) int { self.facts.len() }
+    pub pure fn has_facts(self) bool { self.facts.len() > 0 }
     pub pure fn clear_facts(inout self)
         ensures len(self.facts) == 0
     { self.facts = [] }
@@ -566,11 +566,11 @@ impl KbcBuilder {
 /// bit-width bounds, target-kind consistency, and sealed certificate digest integrity fail-closed.
 pure fn validate_kbc_fact_against_layout(
     fn_name Text,
-    nb Int,
+    nb int,
     inst_tys List[KbcWireType],
     fact KbcFact,
-    fact_idx Int,
-) Result[Int, Text]
+    fact_idx int,
+) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     let ni = inst_tys.len()
@@ -600,7 +600,7 @@ pure fn validate_kbc_fact_against_layout(
                         return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` integer fact targets non-integer %v{fact.ssa_val}")
                     }
                     let bw = ty.int_bit_width()
-                    if !kbc_fact_bounds_valid(fact.kind.tag().as(Int), bw, fact.val0, fact.val1, -1) {
+                    if !kbc_fact_bounds_valid(fact.kind.tag().as(int), bw, fact.val0, fact.val1, -1) {
                         return Err(
                             f"KBC fact[{fact_idx}] in `@{fn_name}` malformed i{bw} bounds [{fact.val0}, {fact.val1}]"
                         )
@@ -610,7 +610,7 @@ pure fn validate_kbc_fact_against_layout(
                     if !ty.is_float() {
                         return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` float fact targets non-float %v{fact.ssa_val}")
                     }
-                    if !kbc_fact_bounds_valid(fact.kind.tag().as(Int), 64, fact.val0, fact.val1, -1) {
+                    if !kbc_fact_bounds_valid(fact.kind.tag().as(int), 64, fact.val0, fact.val1, -1) {
                         return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` malformed float fact payload ({fact.val0})")
                     }
                 }
@@ -636,7 +636,7 @@ pure fn validate_kbc_fact_against_layout(
                     return Err(f"KBC fact[{fact_idx}] in `@{fn_name}` MemIntRange base %v{fact.ssa_val} must be pointer type")
                 }
             }
-            if !kbc_fact_bounds_valid(fact.kind.tag().as(Int), 64, fact.val0, fact.val1, fact.mem_region.as_int()) {
+            if !kbc_fact_bounds_valid(fact.kind.tag().as(int), 64, fact.val0, fact.val1, fact.mem_region.as_int()) {
                 return Err(
                     f"KBC fact[{fact_idx}] in `@{fn_name}` malformed MemRegion payload ({fact.val0}, {fact.val1})"
                 )
@@ -649,16 +649,16 @@ pure fn validate_kbc_fact_against_layout(
 /// Computes the exact BFS block-order (`old_to_new`), flat vreg map (`vid_to_flat`), and serialized
 /// instruction types matching `KbcBuilder.encode_body` so builder facts remap deterministically.
 record KbcBuilderFlatLayout {
-    nb          Int
-    old_to_new  List[Int]
-    vid_to_flat List[Int]
+    nb          int
+    old_to_new  List[int]
+    vid_to_flat List[int]
     flat_tys    List[KbcWireType]
 }
 
-pure fn kbc_compute_builder_bfs_order(fb KbcBuilder) List[Int] {
+pure fn kbc_compute_builder_bfs_order(fb KbcBuilder) List[int] {
     let nb_orig = fb.blk_insts.len()
     var visited = List.filled(nb_orig, false)
-    var order List[Int] = []
+    var order List[int] = []
     if nb_orig > 0 && visited.len() > 0 {
         order.push(0)
         visited[0] = true
@@ -671,19 +671,19 @@ pure fn kbc_compute_builder_bfs_order(fb KbcBuilder) List[Int] {
         qh += 1
         if b >= 0 && b < fb.blk_insts.len() && fb.blk_insts[b].len() > 0 {
             let term = fb.blk_insts[b][fb.blk_insts[b].len() - 1]
-            let mk = term.mode.as(Int)
+            let mk = term.mode.as(int)
             if mk == MK_JMP {
-                let tb = term.extra.as(Int)
+                let tb = term.extra.as(int)
                 if tb >= 0 && tb < visited.len() && !visited[tb] {
                     visited[tb] = true
                     order.push(tb)
                 }
             } else if mk == MK_BR {
-                let bdi = term.a1.as(Int)
+                let bdi = term.a1.as(int)
                 if bdi >= 0 && bdi < fb.br_descs.len() {
                     let bd = fb.br_descs[bdi]
-                    let tb = bd.tbb.as(Int)
-                    let fbb = bd.fbb.as(Int)
+                    let tb = bd.tbb.as(int)
+                    let fbb = bd.fbb.as(int)
                     if tb >= 0 && tb < visited.len() && !visited[tb] {
                         visited[tb] = true
                         order.push(tb)
@@ -694,23 +694,23 @@ pure fn kbc_compute_builder_bfs_order(fb KbcBuilder) List[Int] {
                     }
                 }
             } else if mk == MK_SWITCH {
-                let sdi = term.a1.as(Int)
+                let sdi = term.a1.as(int)
                 if sdi >= 0 && sdi < fb.sw_descs.len() {
                     let sd = fb.sw_descs[sdi]
-                    let db = sd.def_bb.as(Int)
+                    let db = sd.def_bb.as(int)
                     if db >= 0 && db < visited.len() && !visited[db] {
                         visited[db] = true
                         order.push(db)
                     }
-                    let ss = sd.start.as(Int)
-                    let sc = sd.cnt.as(Int)
+                    let ss = sd.start.as(int)
+                    let sc = sd.cnt.as(int)
                     var si = 0
                     while si < sc && si < 1000000
                         invariant si >= 0
                     {
-                        let sw_idx Int = if ss >= 0 && ss <= 1000000000 { ss + si } else { -1 }
+                        let sw_idx int = if ss >= 0 && ss <= 1000000000 { ss + si } else { -1 }
                         if sw_idx >= 0 && sw_idx < fb.sw_bbs.len() {
-                            let cb = fb.sw_bbs[sw_idx].as(Int)
+                            let cb = fb.sw_bbs[sw_idx].as(int)
                             if cb >= 0 && cb < visited.len() && !visited[cb] {
                                 visited[cb] = true
                                 order.push(cb)
@@ -730,7 +730,7 @@ pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
     let order = kbc_compute_builder_bfs_order(fb)
     var old_to_new = List.filled(nb_orig, -1)
     for oi, ob in order {
-        let ob_i Int = ob
+        let ob_i int = ob
         if ob_i >= 0 && ob_i < old_to_new.len() { old_to_new[ob_i] = oi }
     }
     let raw_next = fb.next_vid.id()
@@ -739,12 +739,12 @@ pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
     var flat_tys List[KbcWireType] = []
     var flat_total = 0
     for _, ob in order {
-        let ob_i Int = ob
+        let ob_i int = ob
         if ob_i >= 0 && ob_i < fb.blk_param_vids.len() {
             let pvs = fb.blk_param_vids[ob_i]
             let ptys = if ob_i < fb.blk_param_tys.len() { fb.blk_param_tys[ob_i] } else { [] }
             for p_idx, pv in pvs {
-                let pv_i Int = pv
+                let pv_i int = pv
                 let pty_raw = if p_idx >= 0 && p_idx < ptys.len() { ptys[p_idx] } else { K_TY_VOID }
                 let wt = KbcWireType.from_int(pty_raw) ?? KbcWireType.Void
                 if pty_raw != K_TY_VOID && pv_i >= 0 && pv_i < vid_to_flat.len() {
@@ -757,10 +757,10 @@ pure fn kbc_compute_builder_flat_layout(fb KbcBuilder) KbcBuilderFlatLayout {
         if ob_i >= 0 && ob_i < fb.blk_insts.len() {
             let blk_is = fb.blk_insts[ob_i]
             for _, ins in blk_is {
-                let iv Int = ins.vid.as(Int)
-                let ty_raw = ins.ty.as(Int)
+                let iv int = ins.vid.as(int)
+                let ty_raw = ins.ty.as(int)
                 let wt = KbcWireType.from_int(ty_raw) ?? KbcWireType.Void
-                let is_val = ty_raw != K_TY_VOID && !kbc_is_terminator_op(ins.op.as(Int))
+                let is_val = ty_raw != K_TY_VOID && !kbc_is_terminator_op(ins.op.as(int))
                 if is_val && iv >= 0 && iv < vid_to_flat.len() {
                     vid_to_flat[iv] = flat_total
                 }
@@ -842,8 +842,8 @@ impl KbcStreamBuf {
             self.push_u32_le(cf.mem_region.as_int())
             self.push_u32_le(cf.mem_version.as_int())
             self.push_u32_le(cf.valid_bb)
-            self.push_u64_le(cf.val0.wrapping_as(UInt64))
-            self.push_u64_le(cf.val1.wrapping_as(UInt64))
+            self.push_u64_le(cf.val0.wrapping_as(u64))
+            self.push_u64_le(cf.val1.wrapping_as(u64))
             self.push_text_lp(cf.evidence_tag)
             i += 1
         }
@@ -945,7 +945,7 @@ pure fn decode_func_facts_bytes(inout r KbcReader, f KbcDecodedFunc) Result[List
 pure fn decode_module_facts_section(
     inout r KbcReader,
     inout funcs List[KbcDecodedFunc],
-) Result[Int, Text]
+) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     let ftag = r.next_u32_le()?
@@ -970,7 +970,7 @@ pure fn decode_module_facts_section(
 }
 
 /// Formats one `.kbc` v2 `FACT` record as a deterministic KIR comment line for `KbcDisasm`.
-pure fn disasm_format_one_fact(tb text.TextBuilder, idx Int, fact KbcFact) {
+pure fn disasm_format_one_fact(tb text.TextBuilder, idx int, fact KbcFact) {
     tb.push("  ; fact[")
     tb.push(Text.from_int(idx))
     tb.push("] bb")

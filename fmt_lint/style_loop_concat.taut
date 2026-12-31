@@ -13,10 +13,10 @@ import diag
 import std.collections
 
 record LoopRange {
-    kw_idx  Int
-    lb      Int
-    rb      Int
-    kw_line Int
+    kw_idx  int
+    lb      int
+    rb      int
+    kw_line int
 }
 
 pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
@@ -68,7 +68,7 @@ pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
     out
 }
 
-pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
+pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx int) bool {
     let nt = len(toks)
     if brace_idx <= 0 || brace_idx >= nt {
         return false
@@ -112,7 +112,7 @@ pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx Int) Bool {
 
 // Walks backward from `idx` to find the innermost enclosing `{` at balanced `()`/`[]` depth.
 // Returns `-1` if `idx` is inside `(...)` or `[...]` (e.g. function call arguments or list literal).
-pure fn sl_find_enclosing_open_brace(toks List[StyleToken], idx Int) Int
+pure fn sl_find_enclosing_open_brace(toks List[StyleToken], idx int) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -149,12 +149,12 @@ pure fn sl_find_enclosing_open_brace(toks List[StyleToken], idx Int) Int
     -1
 }
 
-pure fn sl_is_quote_type_name(name Text) Bool {
+pure fn sl_is_quote_type_name(name Text) bool {
     name.match("QuoteItems" | "QuoteMatchArms" | "QuoteStmts" | "QuoteExpr" | "QuoteType" | "QuotePat" | "QuoteTokens")
 }
 
 // Checks whether `var_name` is initialized from `quote ...` or typed as `Quote*` in the enclosing function body.
-pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx Int, var_name Text) Bool {
+pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx int, var_name Text) bool {
     let nt = len(toks)
     if eq_idx < 0 || eq_idx >= nt {
         return false
@@ -219,12 +219,12 @@ pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx Int, var_nam
     false
 }
 
-pure fn sl_tok_is_rhs_cont_prev(tk Text) Bool {
+pure fn sl_tok_is_rhs_cont_prev(tk Text) bool {
     tk.match("++" | "+" | "-" | "*" | "/" | "%" | "." | "?" | "??" | "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" |
         ">=" | "|")
 }
 
-pure fn sl_find_assign_rhs_end(toks List[StyleToken], rhs_start Int, limit_rb Int) Int
+pure fn sl_find_assign_rhs_end(toks List[StyleToken], rhs_start int, limit_rb int) int
     ensures result >= 0 && result <= len(toks)
 {
     let nt = len(toks)
@@ -272,11 +272,11 @@ pure fn sl_find_assign_rhs_end(toks List[StyleToken], rhs_start Int, limit_rb In
 
 pure fn sl_operand_matches_target(
     toks List[StyleToken],
-    start Int,
-    end Int,
+    start int,
+    end int,
     lhs_recv Text,
     lhs_name Text,
-) Bool {
+) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -315,11 +315,11 @@ pure fn sl_operand_matches_target(
 //    0 otherwise
 pure fn sl_rhs_self_concat_kind(
     toks List[StyleToken],
-    rhs_start Int,
-    rhs_end Int,
+    rhs_start int,
+    rhs_end int,
     lhs_recv Text,
     lhs_name Text,
-) Int {
+) int {
     if rhs_start < 0 || rhs_end <= rhs_start || rhs_end > len(toks) {
         return 0
     }
@@ -387,10 +387,10 @@ pure fn sl_rhs_self_concat_kind(
 }
 
 pure fn sl_check_s053(
-    fid Int,
+    fid int,
     file_path Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],

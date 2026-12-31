@@ -5,7 +5,7 @@ import std.ffi
 import std.os.args
 import std.text
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum FlagKind {
     Bool = 0
     Value = 1
@@ -18,7 +18,7 @@ pub record FlagSpec {
     pub kind          FlagKind
     pub value_name    Text
     pub default_value Text
-    pub has_default   Bool
+    pub has_default   bool
     pub help          Text
 }
 
@@ -73,13 +73,13 @@ impl FlagSpec {
         }
     }
 
-    pub pure fn is_bool(self) Bool
+    pub pure fn is_bool(self) bool
         ensures result == (self.kind == FlagKind.Bool)
     {
         self.kind == FlagKind.Bool
     }
 
-    pub pure fn is_repeatable(self) Bool
+    pub pure fn is_repeatable(self) bool
         ensures result == (self.kind == FlagKind.Repeatable)
     {
         self.kind == FlagKind.Repeatable
@@ -150,14 +150,14 @@ impl Command {
 pub record ParsedArgs {
     pub command           Text
     pub positionals       List[Text]
-    bool_flags            collections.Map[Text, Bool]
+    bool_flags            collections.Map[Text, bool]
     value_flags           collections.Map[Text, List[Text]]
-    pub help_requested    Bool
-    pub version_requested Bool
+    pub help_requested    bool
+    pub version_requested bool
 }
 
 impl ParsedArgs {
-    pub pure fn has_flag(self, long_name Text) Bool
+    pub pure fn has_flag(self, long_name Text) bool
         ensures !result || self.bool_flags.len() > 0
     {
         if self.bool_flags.len() == 0 {
@@ -192,7 +192,7 @@ impl ParsedArgs {
         }
     }
 
-    pub pure fn positional(self, idx Int) Option[Text] {
+    pub pure fn positional(self, idx int) Option[Text] {
         if idx >= 0 && idx < len(self.positionals) {
             Some(self.positionals[idx])
         } else {
@@ -227,7 +227,7 @@ pure fn find_flag_short(flags List[FlagSpec], name Text) Option[FlagSpec] {
     None
 }
 
-pure fn pad_right(s Text, width Int) Text {
+pure fn pad_right(s Text, width int) Text {
     let tb = text.TextBuilder.new()
     tb.push(s)
     var rem = if width >= s.len() && width <= 1000000 { width - s.len() } else { 0 }
@@ -405,7 +405,7 @@ impl CliApp {
 
         var selected_cmd = ""
         var positionals List[Text] = []
-        var bools = collections.Map[Text, Bool].new()
+        var bools = collections.Map[Text, bool].new()
         var vals = collections.Map[Text, List[Text]].new()
         var help_req = false
         var ver_req = false
@@ -583,11 +583,11 @@ impl CliApp {
     }
 }
 
-/// Returns the full host process argument vector (`argv[0..argc]`) via `std.os.args.argv()`.
+/// Returns the full host process argument vector (`argv[0..argc]`) via `std.os.args.raw_args()`.
 pub fn host_argv() List[Text]
     ensures len(result) >= 0
 {
-    args.argv()
+    args.raw_args()
 }
 
 /// Returns host process arguments after the program name (`argv[1..]`) via `std.os.args.program_args()`.

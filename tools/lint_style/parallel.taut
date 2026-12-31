@@ -12,31 +12,31 @@ import std.os.fs
 import std.sync
 
 record FileLintPrepared {
-    file_idx       Int
-    ok             Bool
+    file_idx       int
+    ok             bool
     err_msg        Text
     fpath          Text
     norm_f         Text
     src            Text
-    applied_fixes  Int
-    was_fixed      Bool
+    applied_fixes  int
+    was_fixed      bool
     cache          fmt_lint.FileLexCache
     dag_imports    List[fmt_lint.ExtractedImport]
     syn_findings   List[fmt_lint.LintFinding]
     loc_finding    Option[fmt_lint.LintFinding]
     s060_findings  List[fmt_lint.LintFinding]
-    s060_skipped   Int
+    s060_skipped   int
     s062_finding   Option[fmt_lint.LintFinding]
 }
 
 record DirGroupRange {
-    dir_idx Int
-    start   Int
-    end     Int
+    dir_idx int
+    start   int
+    end     int
 }
 
 record DirGroupResult {
-    dir_idx  Int
+    dir_idx  int
     findings List[fmt_lint.LintFinding]
 }
 
@@ -53,14 +53,14 @@ record DirPassInput {
 }
 
 record DagExtraOutcome {
-    idx     Int
-    ok      Bool
+    idx     int
+    ok      bool
     err_msg Text
     src     Text
     imports List[fmt_lint.ExtractedImport]
 }
 
-pure fn resolve_lint_workers(requested Int, hw_cpus Int, item_count Int) Int
+pure fn resolve_lint_workers(requested int, hw_cpus int, item_count int) int
     ensures result >= 1 && result <= 16
 {
     if item_count <= 1 || requested == 1 {
@@ -82,7 +82,7 @@ pure fn resolve_lint_workers(requested Int, hw_cpus Int, item_count Int) Int
     if item_count < eff_req { item_count } else { eff_req }
 }
 
-pure fn empty_prepared_slot(file_idx Int) FileLintPrepared
+pure fn empty_prepared_slot(file_idx int) FileLintPrepared
     ensures result.file_idx == file_idx && result.applied_fixes == 0 && result.s060_skipped == 0
 {
     FileLintPrepared {
@@ -105,7 +105,7 @@ pure fn empty_prepared_slot(file_idx Int) FileLintPrepared
 }
 
 fn prepare_single_file(
-    file_idx Int,
+    file_idx int,
     fpath Text,
     cfg LintCliConfig,
     sel TargetSelection,
@@ -252,10 +252,10 @@ fn execute_lint_all_files(
     inout sm diag.SourceMap,
     inout sarif_eng fmt_lint.FixEngine,
     inout loaded_sources collections.Map[Text, Text],
-    inout loaded_fids collections.Map[Text, Int],
+    inout loaded_fids collections.Map[Text, int],
     inout cached_dag_imports collections.Map[Text, List[fmt_lint.ExtractedImport]],
     inout stats LintRunStats,
-) Result[Int, Text]
+) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     let nf = flat_files.len()
@@ -294,10 +294,13 @@ fn execute_lint_all_files(
                     var local_out List[FileLintPrepared] = []
                     var step = 0
                     while step <= inp.flat_files.len() && step < 1000000 invariant step >= 0 {
-                        let k = next_f.fetch_add(1, sync.ORDER_ACQ_REL)
-                        if k < 0 || k >= inp.flat_files.len() { break }
-                        local_out.push(prepare_single_file(k, inp.flat_files[k], inp.cfg, inp.sel))
-                        step += 1
+                        let k int = next_f.fetch_add(1, sync.ORDER_ACQ_REL)
+                        if k >= 0 && k < inp.flat_files.len() {
+                            local_out.push(prepare_single_file(k, inp.flat_files[k], inp.cfg, inp.sel))
+                            step += 1
+                        } else {
+                            break
+                        }
                     }
                     discard done_ch.send(local_out)
                     0
@@ -311,8 +314,9 @@ fn execute_lint_all_files(
             match done_ch.recv() {
                 Some(batch) => {
                     for _, item in batch {
-                        if item.file_idx >= 0 && item.file_idx < prepared.len() {
-                            prepared[item.file_idx] = item
+                        let idx int = item.file_idx
+                        if idx >= 0 && idx < prepared.len() {
+                            prepared[idx] = item
                         }
                     }
                 }
@@ -357,10 +361,13 @@ fn execute_lint_all_files(
                     var local_out List[DirGroupResult] = []
                     var step = 0
                     while step <= dp.ranges.len() && step < 1000000 invariant step >= 0 {
-                        let k = next_d.fetch_add(1, sync.ORDER_ACQ_REL)
-                        if k < 0 || k >= dp.ranges.len() { break }
-                        local_out.push(run_dir_cross_file_pass(dp.linter, dp.ranges[k], dp.prepared))
-                        step += 1
+                        let k int = next_d.fetch_add(1, sync.ORDER_ACQ_REL)
+                        if k >= 0 && k < dp.ranges.len() {
+                            local_out.push(run_dir_cross_file_pass(dp.linter, dp.ranges[k], dp.prepared))
+                            step += 1
+                        } else {
+                            break
+                        }
                     }
                     discard done_d.send(local_out)
                     0
@@ -374,8 +381,9 @@ fn execute_lint_all_files(
             match done_d.recv() {
                 Some(batch) => {
                     for _, item in batch {
-                        if item.dir_idx >= 0 && item.dir_idx < dir_results.len() {
-                            dir_results[item.dir_idx] = item
+                        let idx int = item.dir_idx
+                        if idx >= 0 && idx < dir_results.len() {
+                            dir_results[idx] = item
                         }
                     }
                 }
@@ -455,7 +463,7 @@ fn execute_lint_all_files(
 
 fn load_extra_dag_files_parallel(
     paths List[Text],
-    jobs Int,
+    jobs int,
 ) Result[List[DagExtraOutcome], Text]
     ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
 {
@@ -495,27 +503,30 @@ fn load_extra_dag_files_parallel(
                 var local_out List[DagExtraOutcome] = []
                 var step = 0
                 while step <= ps.len() && step < 1000000 invariant step >= 0 {
-                    let k = next_p.fetch_add(1, sync.ORDER_ACQ_REL)
-                    if k < 0 || k >= ps.len() { break }
-                    let df = ps[k]
-                    match fs.read(df) {
-                        Ok(s) => {
-                            let imps = fmt_lint.extract_file_imports(s)
-                            local_out.push(DagExtraOutcome { idx = k, ok = true, err_msg = "", src = s, imports = imps })
+                    let k int = next_p.fetch_add(1, sync.ORDER_ACQ_REL)
+                    if k >= 0 && k < ps.len() {
+                        let df = ps[k]
+                        match fs.read(df) {
+                            Ok(s) => {
+                                let imps = fmt_lint.extract_file_imports(s)
+                                local_out.push(DagExtraOutcome { idx = k, ok = true, err_msg = "", src = s, imports = imps })
+                            }
+                            Err(e) => {
+                                local_out.push(
+                                    DagExtraOutcome {
+                                        idx = k,
+                                        ok = false,
+                                        err_msg = f"cannot read `{df}` during DAG scan: {e.message()}",
+                                        src = "",
+                                        imports = [],
+                                    }
+                                )
+                            }
                         }
-                        Err(e) => {
-                            local_out.push(
-                                DagExtraOutcome {
-                                    idx = k,
-                                    ok = false,
-                                    err_msg = f"cannot read `{df}` during DAG scan: {e.message()}",
-                                    src = "",
-                                    imports = [],
-                                }
-                            )
-                        }
+                        step += 1
+                    } else {
+                        break
                     }
-                    step += 1
                 }
                 discard done_ch.send(local_out)
                 0
@@ -529,8 +540,9 @@ fn load_extra_dag_files_parallel(
         match done_ch.recv() {
             Some(batch) => {
                 for _, item in batch {
-                    if item.idx >= 0 && item.idx < out.len() {
-                        out[item.idx] = item
+                    let idx int = item.idx
+                    if idx >= 0 && idx < out.len() {
+                        out[idx] = item
                     }
                 }
             }

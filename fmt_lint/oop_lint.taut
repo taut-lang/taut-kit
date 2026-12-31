@@ -18,23 +18,22 @@ import diag
 import std.collections
 import std.core.{Default}
 import std.text
-import swar_scan
 
 record LintToken {
     text  Text
-    start Int
-    end   Int
+    start int
+    end   int
 }
 
-pure fn oop_is_ident_byte(b Int) Bool {
+pure fn oop_is_ident_byte(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
 }
 
-pure fn oop_is_ident_start(b Int) Bool {
+pure fn oop_is_ident_start(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
 }
 
-pure fn oop_is_ident_tok(tok Text) Bool {
+pure fn oop_is_ident_tok(tok Text) bool {
     let n = tok.len()
     if n == 0 || !oop_is_ident_start(tok.byte_at(0)) {
         return false
@@ -79,17 +78,17 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
     let n = raw.len()
     var i = 0
     while i < n invariant i >= 0 {
-        let b = raw.get(i).as(Int)
+        let b = raw.get(i).as(int)
         if b.match(32 | 9 | 13) {
-            i = swar_scan.swar_skip_horiz_ws(raw, i + 1, n)
+            i = swar_skip_horiz_ws(raw, i + 1, n)
             continue
         }
         if b == 10 {
             if i < 1000000000 { i += 1 } else { break }
             continue
         }
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
-            i = swar_scan.swar_find_newline(raw, i + 2, n)
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
+            i = swar_find_newline(raw, i + 2, n)
             continue
         }
         if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
@@ -194,7 +193,7 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
         }
         if oop_is_ident_byte(b) {
             let st = i
-            i = swar_scan.swar_skip_ident_tail(raw, i + 1, n)
+            i = swar_skip_ident_tail(raw, i + 1, n)
             if st >= 0 && i >= st && i <= n {
                 out.push(LintToken { text = src[st..i], start = st, end = i })
             }
@@ -211,7 +210,7 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
     out
 }
 
-pure fn oop_find_matching(toks List[LintToken], open_idx Int, open_ch Text, close_ch Text) Int
+pure fn oop_find_matching(toks List[LintToken], open_idx int, open_ch Text, close_ch Text) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -235,7 +234,7 @@ pure fn oop_find_matching(toks List[LintToken], open_idx Int, open_ch Text, clos
     -1
 }
 
-pure fn oop_find_matching_back(toks List[LintToken], close_idx Int, open_ch Text, close_ch Text) Int
+pure fn oop_find_matching_back(toks List[LintToken], close_idx int, open_ch Text, close_ch Text) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -327,13 +326,13 @@ pure fn oop_collect_model_check_callbacks(toks List[LintToken], inout exempt_fns
     }
 }
 
-pure fn oop_is_fn_mod(tok Text) Bool {
+pure fn oop_is_fn_mod(tok Text) bool {
     tok.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline")
 }
 
 /// Walks backwards from an item keyword (`fn` / `impl`) past visibility, effect, and `extern "..."` modifiers,
 /// returning the index of the token immediately preceding the modifiers.
-pure fn oop_skip_modifiers_back(toks List[LintToken], item_idx Int) Int
+pure fn oop_skip_modifiers_back(toks List[LintToken], item_idx int) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -365,7 +364,7 @@ pure fn oop_skip_modifiers_back(toks List[LintToken], item_idx Int) Int
 }
 
 /// Returns true when a `fn` declaration has `extern` (e.g. `extern "C" fn` / `pub extern "C" fn`).
-pure fn oop_is_extern_fn(toks List[LintToken], fn_idx Int) Bool {
+pure fn oop_is_extern_fn(toks List[LintToken], fn_idx int) bool {
     let nt = len(toks)
     if fn_idx <= 0 || fn_idx > nt {
         return false
@@ -394,7 +393,7 @@ pure fn oop_is_extern_fn(toks List[LintToken], fn_idx Int) Bool {
 
 /// Returns true when any stacked attribute directly preceding `item_idx` (`fn` or `impl`) matches
 /// `@<ns>.<name>[...]` (when `ns` is non-empty) or `@<name>[...]` (when `ns` is empty).
-pure fn oop_item_has_attr(toks List[LintToken], item_idx Int, target_ns Text, target_name Text) Bool {
+pure fn oop_item_has_attr(toks List[LintToken], item_idx int, target_ns Text, target_name Text) bool {
     let nt = len(toks)
     var k = oop_skip_modifiers_back(toks, item_idx)
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
@@ -437,7 +436,7 @@ pure fn oop_item_has_attr(toks List[LintToken], item_idx Int, target_ns Text, ta
     false
 }
 
-pure fn oop_is_state_machine_trait_impl(header List[Text]) Bool {
+pure fn oop_is_state_machine_trait_impl(header List[Text]) bool {
     let n = len(header)
     var for_idx = -1
     var k = 0
@@ -508,27 +507,27 @@ pure fn oop_extract_impl_target(header List[Text]) Text {
     ""
 }
 
-pure fn oop_is_builtin_primitive_type(name Text) Bool {
+pure fn oop_is_builtin_primitive_type(name Text) bool {
     name.match(
         "Int"
-        | "Int8"
-        | "Int16"
-        | "Int32"
-        | "Int64"
-        | "UInt8"
-        | "UInt16"
-        | "UInt32"
-        | "UInt64"
-        | "ISize"
-        | "USize"
-        | "Float"
-        | "Float32"
-        | "Float64"
-        | "Bool"
-        | "Char"
-        | "Text"
-        | "Bytes"
-        | "List"
+            | "Int8"
+            | "Int16"
+            | "Int32"
+            | "Int64"
+            | "UInt8"
+            | "UInt16"
+            | "UInt32"
+            | "UInt64"
+            | "ISize"
+            | "USize"
+            | "Float"
+            | "Float32"
+            | "Float64"
+            | "Bool"
+            | "Char"
+            | "Text"
+            | "Bytes"
+            | "List"
     )
 }
 
@@ -582,7 +581,7 @@ pure fn oop_collect_impl_types(
     }
 }
 
-pure fn oop_is_pub_top_fn(toks List[LintToken], fn_idx Int) Bool {
+pure fn oop_is_pub_top_fn(toks List[LintToken], fn_idx int) bool {
     let nt = len(toks)
     if fn_idx <= 0 || fn_idx > nt {
         return false
@@ -613,7 +612,7 @@ pure fn oop_is_pub_top_fn(toks List[LintToken], fn_idx Int) Bool {
     false
 }
 
-pure fn oop_first_param_type(toks List[LintToken], lp_idx Int) Text {
+pure fn oop_first_param_type(toks List[LintToken], lp_idx int) Text {
     let nt = len(toks)
     if lp_idx < 0 || lp_idx >= nt {
         return ""
@@ -648,7 +647,7 @@ pure fn oop_first_param_type(toks List[LintToken], lp_idx Int) Text {
 /// Returns true when any stacked `@allow(...)` attribute directly preceding `item_idx` grants
 /// `procedural_api`, `S020`, `OOP001`, `OOP002`, or `all` (works across stacked `@verify.lean`,
 /// `@verify.model_check`, `@deny(...)`, and `@verify.checkfree` attributes).
-pure fn oop_item_has_allow_procedural(toks List[LintToken], item_idx Int) Bool {
+pure fn oop_item_has_allow_procedural(toks List[LintToken], item_idx int) bool {
     let nt = len(toks)
     var k = oop_skip_modifiers_back(toks, item_idx)
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
@@ -695,7 +694,7 @@ pure fn oop_item_has_allow_procedural(toks List[LintToken], item_idx Int) Bool {
     false
 }
 
-pure fn oop_line_has_allow(src Text, byte_off Int) Bool {
+pure fn oop_line_has_allow(src Text, byte_off int) bool {
     let n = src.len()
     if byte_off < 0 || byte_off > n {
         return false
@@ -721,9 +720,9 @@ pure fn oop_line_has_allow(src Text, byte_off Int) Bool {
 
 /// Pure-Taut OOP-style and D-54/D-76 syntax anti-backsliding linter.
 pub record OopStyleLinter {
-    pub check_oop_constructors  Bool
-    pub check_oop_methods       Bool
-    pub check_deprecated_syntax Bool
+    pub check_oop_constructors  bool
+    pub check_oop_methods       bool
+    pub check_deprecated_syntax bool
 }
 
 impl OopStyleLinter {

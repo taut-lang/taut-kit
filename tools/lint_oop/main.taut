@@ -7,9 +7,9 @@ import std.os.fs
 import std.os.io
 
 record PkgOopResult {
-    ok       Bool
-    files    Int
-    findings Int
+    ok       bool
+    files    int
+    findings int
 }
 
 fn lint_pkg_files(
@@ -28,8 +28,9 @@ fn lint_pkg_files(
         invariant pi >= 0 && files_checked >= 0
     {
         let p = paths[pi]
-        let src = match fs.read(p) {
-            Ok(s) => s
+        var src = ""
+        match fs.read(p) {
+            Ok(s) => { src = s }
             Err(e) => {
                 io.eprintln(f"OOP LINT ERROR: cannot read `{p}`: {e.message()}")
                 return PkgOopResult { ok = false, files = files_checked, findings = 0 }
@@ -56,7 +57,7 @@ fn lint_pkg_files(
     PkgOopResult { ok = len(findings) == 0, files = files_checked, findings = findings_count }
 }
 
-pub fn main() Int
+pub fn main() int
     ensures result >= 0 && result <= 1
 {
     let linter = fmt_lint.OopStyleLinter.new()

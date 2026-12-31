@@ -6,7 +6,7 @@ import std.os.env
 import std.os.io
 import verifykit
 
-pure fn parse_lean4_jobs(raw Text) Int
+pure fn parse_lean4_jobs(raw Text) int
     ensures result >= -1 && result <= 16
 {
     let s = raw.trim()
@@ -1109,7 +1109,7 @@ pure fn metatheory_d89_and_kbc_rc2_theorems() List[Text] {
     ]
 }
 
-pub fn main() Int
+pub fn main() int
     ensures result == 0 || result == 1
 {
     var jobs = 0

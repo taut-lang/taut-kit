@@ -18,7 +18,7 @@ import std.os.process
 import std.text
 import std.verify
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum LakeCheckStatus {
     Passed = 0
     SkippedNoLake = 1
@@ -46,37 +46,37 @@ pub record LeanAxiomAudit {
 
 pub record VerifyProofsCertReport {
     pub solver   Text
-    pub total    Int
-    pub verified Int
-    pub ok       Bool
+    pub total    int
+    pub verified int
+    pub ok       bool
 }
 
 pub record Lean4AuditConfig {
     pub root_dir                         Text
     pub prod_targets                     List[Text]
-    pub prod_target_min_obligations      List[Int]
+    pub prod_target_min_obligations      List[int]
     pub prod_target_expected_obligations List[List[Text]]
     pub export_dir                       Text
     pub metatheory_files                 List[Text]
     pub expected_metatheory_theorems     List[Text]
-    pub require_all_declared_theorems    Bool
-    pub min_exported_modules             Int
-    pub min_exported_obligations         Int
-    pub min_metatheory_thms              Int
+    pub require_all_declared_theorems    bool
+    pub min_exported_modules             int
+    pub min_exported_obligations         int
+    pub min_metatheory_thms              int
     pub taut_bin                         Text
     pub lean_bin                         Text
 }
 
 pub record Lean4AuditReport {
-    pub exported_modules     Int
-    pub exported_obligations Int
-    pub metatheory_theorems  Int
+    pub exported_modules     int
+    pub exported_obligations int
+    pub metatheory_theorems  int
     pub axioms_used          List[Text]
-    pub passed               Bool
+    pub passed               bool
     pub summary              Text
 }
 
-pure fn is_abs_path(path Text) Bool {
+pure fn is_abs_path(path Text) bool {
     if path.is_empty() {
         return false
     }
@@ -165,18 +165,18 @@ extern "C" fn chdir(path CStr) CInt
 extern "C" fn SetCurrentDirectoryA(path CStr) CInt
 
 @target(os = "macos")
-fn os_chdir(dir Text) Bool {
-    unsafe { chdir(dir.as_cstr_ptr().as(CStr)) == 0i32 }
+fn os_chdir(dir Text) bool {
+    unsafe { chdir(dir.as(CStr)) == 0i32 }
 }
 
 @target(os = "linux")
-fn os_chdir(dir Text) Bool {
-    unsafe { chdir(dir.as_cstr_ptr().as(CStr)) == 0i32 }
+fn os_chdir(dir Text) bool {
+    unsafe { chdir(dir.as(CStr)) == 0i32 }
 }
 
 @target(os = "windows")
-fn os_chdir(dir Text) Bool {
-    unsafe { SetCurrentDirectoryA(dir.as_cstr_ptr().as(CStr)) != 0i32 }
+fn os_chdir(dir Text) bool {
+    unsafe { SetCurrentDirectoryA(dir.as(CStr)) != 0i32 }
 }
 
 /// Spawns `prog` with `args` using `work_dir` as the child working directory across macOS, Linux,
@@ -214,11 +214,11 @@ pub fn spawn_capture_in_dir(
     Ok(out)
 }
 
-pure fn is_hex_lower_or_digit(b Int) Bool {
+pure fn is_hex_lower_or_digit(b int) bool {
     (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
 }
 
-pure fn is_valid_sha256_digest(s Text) Bool {
+pure fn is_valid_sha256_digest(s Text) bool {
     if !verifykit_sha256_hex_len_valid(s.len()) {
         return false
     }
@@ -236,7 +236,7 @@ pub pure fn verify_exact_theorem_set(
     audited List[Text],
     expected List[Text],
     context Text,
-) Result[Bool, Text]
+) Result[bool, Text]
     ensures match result {
     Ok(_) => len(audited) == len(expected)
     Err(_) => true
@@ -313,7 +313,7 @@ impl Lean4AuditConfig {
         self.prod_target_expected_obligations.push([])
     }
 
-    pub fn add_prod_target_checked(inout self, path Text, min_obligations Int)
+    pub fn add_prod_target_checked(inout self, path Text, min_obligations int)
         ensures len(self.prod_targets) == old(len(self.prod_targets)) + 1
     {
         self.prod_targets.push(path)
@@ -345,7 +345,7 @@ impl Lean4AuditConfig {
         self.expected_metatheory_theorems.push(thm_name)
     }
 
-    pub pure fn with_min_counts(self, min_mods Int, min_thms Int) Lean4AuditConfig {
+    pub pure fn with_min_counts(self, min_mods int, min_thms int) Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
@@ -363,7 +363,7 @@ impl Lean4AuditConfig {
         }
     }
 
-    pub pure fn with_min_obligations(self, min_obs Int) Lean4AuditConfig {
+    pub pure fn with_min_obligations(self, min_obs int) Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
@@ -381,7 +381,7 @@ impl Lean4AuditConfig {
         }
     }
 
-    pub pure fn with_require_all_declared_theorems(self, require_all Bool) Lean4AuditConfig {
+    pub pure fn with_require_all_declared_theorems(self, require_all bool) Lean4AuditConfig {
         Lean4AuditConfig {
             root_dir = self.root_dir,
             prod_targets = self.prod_targets,
@@ -420,7 +420,7 @@ impl Lean4AuditConfig {
     /// Runs the full Lean 4 direct-production + metatheory audit with explicit worker count
     /// (`jobs <= 0` = auto, `jobs == 1` = sequential; automatically falls back to sequential when
     /// `root_dir != cwd` so process-global `os_chdir` is never invoked concurrently).
-    pub fn run_with_jobs(self, jobs Int) Result[Lean4AuditReport, Text]
+    pub fn run_with_jobs(self, jobs int) Result[Lean4AuditReport, Text]
         ensures match result {
         Ok(rep) => rep.exported_modules >= 0
             && rep.exported_obligations >= 0
@@ -550,7 +550,7 @@ impl Lean4AuditConfig {
 
 pure fn parse_cert_report_json_core(
     raw Text,
-    expected_manifest_count Int,
+    expected_manifest_count int,
     label Text,
 ) Result[VerifyProofsCertReport, Text] {
     let doc = match json.JsonValue.parse(raw) {
@@ -637,8 +637,8 @@ pure fn parse_cert_report_json_core(
             f"FAIL: verify-proofs report `{label}` count mismatch (verified={verified}, total={total}, manifest={expected_manifest_count})"
         )
     }
-    let total_ok Int = if total >= 0 { total } else { 0 }
-    let verified_ok Int = if verified >= 0 { verified } else { 0 }
+    let total_ok int = if total >= 0 { total } else { 0 }
+    let verified_ok int = if verified >= 0 { verified } else { 0 }
     Ok(VerifyProofsCertReport {
             solver,
             total = total_ok,
@@ -654,7 +654,7 @@ impl VerifyProofsCertReport {
     ///   - Requires `failed == []` and `verified == total == expected_manifest_count`.
     pub pure fn parse_json(
         raw Text,
-        expected_manifest_count Int,
+        expected_manifest_count int,
         label Text,
     ) Result[VerifyProofsCertReport, Text] {
         parse_cert_report_json_core(raw, expected_manifest_count, label)
@@ -808,7 +808,7 @@ pub fn verify_lake_workspace_with_bin(
     exported_defs_path Text,
     lake_dir Text,
     lake_bin Text,
-    require_lake Bool,
+    require_lake bool,
 ) Result[LakeCheckStatus, Text]
     ensures match result {
     Ok(_) => committed_defs_path.len() >= 0
@@ -857,7 +857,7 @@ pub fn verify_lake_workspace_with_policy(
     committed_defs_path Text,
     exported_defs_path Text,
     lake_dir Text,
-    require_lake Bool,
+    require_lake bool,
 ) Result[LakeCheckStatus, Text]
     ensures match result {
     Ok(_) => committed_defs_path.len() >= 0
@@ -874,7 +874,7 @@ pub fn verify_lake_workspace(
     committed_defs_path Text,
     exported_defs_path Text,
     lake_dir Text,
-) Result[Int, Text]
+) Result[int, Text]
     ensures match result {
     Ok(code) => code == 0
     Err(_) => true

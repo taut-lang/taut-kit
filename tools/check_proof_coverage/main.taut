@@ -22,7 +22,7 @@ const GATE_VERSION Text = "0.3.0"
 record CoverageTarget {
     name           Text
     path           Text
-    max_ffi_budget Int
+    max_ffi_budget int
 }
 
 record RatchetManifest {
@@ -30,7 +30,7 @@ record RatchetManifest {
     allowlist List[Text]
 }
 
-pure fn parse_nonneg_budget(s Text) Int
+pure fn parse_nonneg_budget(s Text) int
     ensures result >= -1 && result <= 1000000
 {
     let t = s.trim()
@@ -60,7 +60,7 @@ pure fn parse_nonneg_budget(s Text) Int
     acc
 }
 
-pure fn parse_ffi_max_field(tok Text) Int
+pure fn parse_ffi_max_field(tok Text) int
     ensures result >= -1 && result <= 1000000
 {
     let n = tok.len()
@@ -101,7 +101,7 @@ pure fn parse_ratchet_manifest(raw Text) Result[RatchetManifest, Text] {
     Ok(RatchetManifest { targets = targets, allowlist = allowlist })
 }
 
-pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) Int
+pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) int
     ensures result >= -1 && result <= 1000000
 {
     var i = 0
@@ -120,7 +120,7 @@ pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) Int
     -1
 }
 
-pure fn allowlist_contains(xs List[Text], key Text) Bool {
+pure fn allowlist_contains(xs List[Text], key Text) bool {
     var i = 0
     while i < xs.len()
         invariant 0 <= i && i <= xs.len()
@@ -136,7 +136,7 @@ pure fn allowlist_contains(xs List[Text], key Text) Bool {
 /// A-12 Monotonic Shrink-Only Ratchet Validator (reusable across all 10 repos):
 ///   - Every `LOCKED_100` target in `base` MUST remain `LOCKED_100` in `cur` with `cur.ffi_max <= base.ffi_max`.
 ///   - Every `ALLOWLIST` entry in `cur` MUST already exist in `base` (ZERO new allowlist entries permitted!).
-pure fn check_ratchet_monotonic(base_raw Text, cur_raw Text) Result[Int, Text] {
+pure fn check_ratchet_monotonic(base_raw Text, cur_raw Text) Result[int, Text] {
     let base = parse_ratchet_manifest(base_raw)?
     let cur = parse_ratchet_manifest(cur_raw)?
 
@@ -172,7 +172,7 @@ pure fn check_ratchet_monotonic(base_raw Text, cur_raw Text) Result[Int, Text] {
 }
 
 impl CoverageTarget {
-    pure fn new(name Text, path Text, max_ffi_budget Int) CoverageTarget
+    pure fn new(name Text, path Text, max_ffi_budget int) CoverageTarget
         requires max_ffi_budget >= 0 && max_ffi_budget <= 1000000
         ensures result.max_ffi_budget == max_ffi_budget
     {
@@ -182,18 +182,18 @@ impl CoverageTarget {
 
 record TargetCoverageReport {
     name           Text
-    total_fns      Int
-    auto_proved    Int
-    external_lean  Int
-    needs_proof    Int
-    ffi_boundaries Int
-    max_ffi_budget Int
-    passed         Bool
+    total_fns      int
+    auto_proved    int
+    external_lean  int
+    needs_proof    int
+    ffi_boundaries int
+    max_ffi_budget int
+    passed         bool
     detail         Text
 }
 
 impl TargetCoverageReport {
-    pure fn safe_denom(self) Int
+    pure fn safe_denom(self) int
         ensures result >= 0
     {
         if self.total_fns >= self.ffi_boundaries && self.ffi_boundaries >= 0 {
@@ -203,7 +203,7 @@ impl TargetCoverageReport {
         }
     }
 
-    pure fn proved_count(self) Int
+    pure fn proved_count(self) int
         ensures result >= 0
     {
         let a = if self.auto_proved >= 0 { self.auto_proved } else { 0 }
@@ -213,7 +213,7 @@ impl TargetCoverageReport {
 
     pure fn parse_json_core(
         name Text,
-        max_ffi_budget Int,
+        max_ffi_budget int,
         raw Text,
     ) Result[TargetCoverageReport, Text] {
         let budget = if max_ffi_budget >= 0 && max_ffi_budget <= 1000000 { max_ffi_budget } else { 0 }
@@ -223,19 +223,19 @@ impl TargetCoverageReport {
                 return Err(f"malformed proof-coverage JSON for `{name}` at byte {e.pos}: {e.message}")
             }
         }
-        let total Int = match doc.get("total_fns") {
+        let total int = match doc.get("total_fns") {
             Some(v) => v.as_int() ?? -1
             None => -1
         }
-        let auto_p Int = match doc.get("auto_proved") {
+        let auto_p int = match doc.get("auto_proved") {
             Some(v) => v.as_int() ?? -1
             None => -1
         }
-        let ext_l Int = match doc.get("external_lean") {
+        let ext_l int = match doc.get("external_lean") {
             Some(v) => v.as_int() ?? -1
             None => -1
         }
-        let needs Int = match doc.get("needs_proof") {
+        let needs int = match doc.get("needs_proof") {
             Some(v) => v.as_int() ?? -1
             None => -1
         }
@@ -286,10 +286,10 @@ impl TargetCoverageReport {
             }
         }
 
-        var ffi_ok Int = ffi_count
+        var ffi_ok int = ffi_count
         if ffi_ok < 0 { ffi_ok = 0 }
         if ffi_ok > 1000000 { ffi_ok = 1000000 }
-        var bud_ok Int = budget
+        var bud_ok int = budget
         if bud_ok < 0 { bud_ok = 0 }
         if bud_ok > 1000000 { bud_ok = 1000000 }
         let pkg_ok = non_ffi_gaps == 0
@@ -325,14 +325,14 @@ impl TargetCoverageReport {
 
     pure fn parse_json(
         name Text,
-        max_ffi_budget Int,
+        max_ffi_budget int,
         raw Text,
     ) Result[TargetCoverageReport, Text] {
         TargetCoverageReport.parse_json_core(name, max_ffi_budget, raw)
     }
 }
 
-pure fn format_pct_x10(pct_x10 Int) Text
+pure fn format_pct_x10(pct_x10 int) Text
     requires pct_x10 >= 0 && pct_x10 <= 1000
 {
     let whole = pct_x10 / 10
@@ -374,7 +374,7 @@ pure fn certified_targets() List[CoverageTarget]
     ]
 }
 
-pure fn run_self_test_core() Result[Int, Text] {
+pure fn run_self_test_core() Result[int, Text] {
     // 1. Positive controls on `@verify.checkfree` kernels
     if !verifykit.verifykit_proof_cov_full(54, 54, 0, 0) {
         return Err("SELF-TEST FAIL: full pure package rejected")
@@ -453,7 +453,7 @@ pure fn run_self_test_core() Result[Int, Text] {
     Ok(17)
 }
 
-pure fn run_self_test() Result[Int, Text] {
+pure fn run_self_test() Result[int, Text] {
     run_self_test_core()
 }
 
@@ -488,7 +488,7 @@ fn check_single_target(
     Ok(rep)
 }
 
-pub fn main() Int
+pub fn main() int
     ensures result >= 0 && result <= 1
 {
     let app = build_cli_app()

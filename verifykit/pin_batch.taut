@@ -14,17 +14,17 @@ import std.text
 record PinFileGroup {
     file_path      Text
     fn_names       List[Text]
-    target_indices List[Int]
+    target_indices List[int]
 }
 
 record PinFileBatchOutcome {
-    file_idx Int
-    ok       Bool
+    file_idx int
+    ok       bool
     hashes   List[Text]
     err_msg  Text
 }
 
-pure fn pin_static_punct_1(b Int) Text {
+pure fn pin_static_punct_1(b int) Text {
     match b {
         40 => "("
         41 => ")"
@@ -55,11 +55,11 @@ pure fn pin_static_punct_1(b Int) Text {
     }
 }
 
-pure fn vk_tok_at(toks List[Text], idx Int) Text {
+pure fn vk_tok_at(toks List[Text], idx int) Text {
     if idx >= 0 && idx < toks.len() { toks[idx] } else { "" }
 }
 
-pure fn vk_append_pin_group(inout groups List[PinFileGroup], gid Int, fn_name Text, ti Int) {
+pure fn vk_append_pin_group(inout groups List[PinFileGroup], gid int, fn_name Text, ti int) {
     if gid >= 0 && gid < groups.len() {
         var g = groups[gid]
         g.fn_names.push(fn_name)
@@ -84,7 +84,7 @@ pub pure fn hash_file_targets_batch(
     var wanted_qual = collections.Set[Text].new()
     var wanted_unqual = collections.Set[Text].new()
     var norm_queries List[Text] = []
-    var is_qual_list List[Bool] = []
+    var is_qual_list List[bool] = []
     var qi = 0
     while qi < nq && qi < 1000000 invariant qi >= 0 && norm_queries.len() == qi && is_qual_list.len() == qi {
         let nq_str = normalize_pin_query(fn_names[qi])
@@ -100,9 +100,9 @@ pub pure fn hash_file_targets_batch(
     }
 
     let toks = tokenize_taut_canonical(src)
-    var qual_cnt = collections.Map[Text, Int].new()
+    var qual_cnt = collections.Map[Text, int].new()
     var qual_hash = collections.Map[Text, Text].new()
-    var unqual_cnt = collections.Map[Text, Int].new()
+    var unqual_cnt = collections.Map[Text, int].new()
     var unqual_hash = collections.Map[Text, Text].new()
     var unqual_names = collections.Map[Text, Text].new()
 
@@ -233,7 +233,7 @@ pub pure fn hash_file_targets_batch(
     Ok(out)
 }
 
-fn process_pin_file_group(file_idx Int, grp PinFileGroup) PinFileBatchOutcome
+fn process_pin_file_group(file_idx int, grp PinFileGroup) PinFileBatchOutcome
     ensures result.file_idx == file_idx
 {
     let src = match fs.read(grp.file_path) {
@@ -253,7 +253,7 @@ fn process_pin_file_group(file_idx Int, grp PinFileGroup) PinFileBatchOutcome
     }
 }
 
-fn process_pin_file_group_at(file_idx Int, groups List[PinFileGroup]) PinFileBatchOutcome
+fn process_pin_file_group_at(file_idx int, groups List[PinFileGroup]) PinFileBatchOutcome
     ensures result.file_idx == file_idx
 {
     if file_idx < 0 || file_idx >= groups.len() {
@@ -267,7 +267,7 @@ fn process_pin_file_group_at(file_idx Int, groups List[PinFileGroup]) PinFileBat
     process_pin_file_group(file_idx, groups[file_idx])
 }
 
-fn compute_pin_targets_jobs(targets List[PinTarget], jobs Int) Result[List[(PinTarget, Text)], Text]
+fn compute_pin_targets_jobs(targets List[PinTarget], jobs int) Result[List[(PinTarget, Text)], Text]
     ensures match result {
     Ok(xs) => xs.len() >= 0
     Err(e) => e.len() >= 0
@@ -275,7 +275,7 @@ fn compute_pin_targets_jobs(targets List[PinTarget], jobs Int) Result[List[(PinT
 {
     let nt = targets.len()
     var seen_keys = collections.Set[Text].new()
-    var file_to_gid = collections.Map[Text, Int].new()
+    var file_to_gid = collections.Map[Text, int].new()
     var groups List[PinFileGroup] = []
     var ti = 0
     while ti < targets.len() && ti < 1000000 invariant ti >= 0 && groups.len() >= 0 {

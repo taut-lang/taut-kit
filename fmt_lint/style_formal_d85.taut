@@ -16,71 +16,71 @@
 
 import diag
 
-pure fn sl_s56_is_quant_var_disallowed(s Text) Bool {
+pure fn sl_s56_is_quant_var_disallowed(s Text) bool {
     s.match(
         "in"
-        | "if"
-        | "else"
-        | "while"
-        | "for"
-        | "match"
-        | "let"
-        | "var"
-        | "const"
-        | "fn"
-        | "pub"
-        | "return"
-        | "break"
-        | "continue"
-        | "defer"
-        | "assert"
-        | "record"
-        | "enum"
-        | "type"
-        | "alias"
-        | "trait"
-        | "impl"
-        | "import"
-        | "where"
-        | "true"
-        | "false"
-        | "requires"
-        | "ensures"
-        | "invariant"
-        | "decreases"
+            | "if"
+            | "else"
+            | "while"
+            | "for"
+            | "match"
+            | "let"
+            | "var"
+            | "const"
+            | "fn"
+            | "pub"
+            | "return"
+            | "break"
+            | "continue"
+            | "defer"
+            | "assert"
+            | "record"
+            | "enum"
+            | "type"
+            | "alias"
+            | "trait"
+            | "impl"
+            | "import"
+            | "where"
+            | "true"
+            | "false"
+            | "requires"
+            | "ensures"
+            | "invariant"
+            | "decreases"
     )
 }
 
-pure fn sl_s56_is_builtin_scalar_type(s Text) Bool {
+pure fn sl_s56_is_builtin_scalar_type(s Text) bool {
     s.match(
         "Int"
-        | "Int8"
-        | "Int16"
-        | "Int32"
-        | "Int64"
-        | "UInt8"
-        | "UInt16"
-        | "UInt32"
-        | "UInt64"
-        | "ISize"
-        | "USize"
-        | "Float"
-        | "Float16"
-        | "BFloat16"
-        | "Float32"
-        | "Float64"
-        | "Bool"
-        | "Text"
-        | "Bytes"
-        | "Unit"
-        | "Byte"
-        | "Char"
+            | "Int8"
+            | "Int16"
+            | "Int32"
+            | "Int64"
+            | "UInt8"
+            | "UInt16"
+            | "UInt32"
+            | "UInt64"
+            | "ISize"
+            | "USize"
+            | "Float"
+            | "Float16"
+            | "BFloat16"
+            | "Float32"
+            | "Float64"
+            | "Bool"
+            | "Text"
+            | "Bytes"
+            | "Unit"
+            | "Byte"
+            | "Char"
     )
 }
 
 /// Skips a Taut type expression starting at `pos`, returning the token index immediately after it,
 /// or `-1` if `toks[pos]` cannot begin a type expression.
-pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int
+pure fn sl_s56_skip_type(toks List[StyleToken], pos int) int
     ensures result >= -1 && result <= len(toks)
 {
     let nt = len(toks)
@@ -149,7 +149,7 @@ pure fn sl_s56_skip_type(toks List[StyleToken], pos Int) Int
 
 /// Skips a quantifier range expression after `in` (`0..n`, `lo..=hi`, `0..len(xs)`), stopping at
 /// depth-0 `,`, `@`, `:`, `=>`, `{`, `;`, `)`, `]`, `}`, or a contract clause keyword on a new line.
-pure fn sl_s56_skip_range_dom(toks List[StyleToken], start Int) Int
+pure fn sl_s56_skip_range_dom(toks List[StyleToken], start int) int
     ensures result >= -1 && result <= len(toks)
 {
     let nt = len(toks)
@@ -191,7 +191,7 @@ pure fn sl_s56_skip_range_dom(toks List[StyleToken], start Int) Int
     if p > start { p } else { -1 }
 }
 
-pure fn sl_s56_skip_quant_triggers(toks List[StyleToken], start Int) Int
+pure fn sl_s56_skip_quant_triggers(toks List[StyleToken], start int) int
     ensures result >= 0 && result <= len(toks)
 {
     let nt = len(toks)
@@ -217,13 +217,13 @@ pure fn sl_s56_skip_quant_triggers(toks List[StyleToken], start Int) Int
 /// Checks a quantifier candidate starting at `kw_idx` (`forall` or `exists`).
 /// Returns the next token index past the body delimiter if confirmed as a quantifier, or `-1` otherwise.
 pure fn sl_s56_check_quantifier(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    kw_idx Int,
+    kw_idx int,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
-) Int
+) int
     ensures result >= -1 && result <= len(toks)
 {
     let nt = len(toks)
@@ -241,7 +241,7 @@ pure fn sl_s56_check_quantifier(
 
     var p = kw_idx + 1
     var binder_count = 0
-    var colon_binder_idxs List[Int] = []
+    var colon_binder_idxs List[int] = []
     var colon_binder_vars List[Text] = []
 
     while p >= 0 && p < nt && p < 1000000000
@@ -305,7 +305,7 @@ pure fn sl_s56_check_quantifier(
     // Confirmed quantifier! Report hard-retired colon binders (Error, `E0459`).
     var ci = 0
     while ci < len(colon_binder_idxs) && ci < len(colon_binder_vars) && ci < 1000000 invariant ci >= 0 {
-        let bidx Int = colon_binder_idxs[ci]
+        let bidx int = colon_binder_idxs[ci]
         if bidx >= 0 && bidx + 1 < nt {
             let vtok = toks[bidx]
             let ctok = toks[bidx + 1]
@@ -372,68 +372,68 @@ pure fn sl_s56_check_quantifier(
     }
 }
 
-pure fn sl_s56_is_line_cont_before(tk Text) Bool {
+pure fn sl_s56_is_line_cont_before(tk Text) bool {
     tk.match(
         "&&"
-        | "||"
-        | "==>"
-        | "=>"
-        | "=="
-        | "!="
-        | "<"
-        | "<="
-        | ">"
-        | ">="
-        | "+"
-        | "-"
-        | "*"
-        | "/"
-        | "%"
-        | "&"
-        | "|"
-        | "^"
-        | "<<"
-        | ">>"
-        | ".."
-        | "..="
-        | "??"
-        | "."
-        | ","
-        | "!"
-        | "~"
+            | "||"
+            | "==>"
+            | "=>"
+            | "=="
+            | "!="
+            | "<"
+            | "<="
+            | ">"
+            | ">="
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "&"
+            | "|"
+            | "^"
+            | "<<"
+            | ">>"
+            | ".."
+            | "..="
+            | "??"
+            | "."
+            | ","
+            | "!"
+            | "~"
     )
 }
 
-pure fn sl_s56_is_line_cont_after(tk Text) Bool {
+pure fn sl_s56_is_line_cont_after(tk Text) bool {
     tk.match(
         "&&"
-        | "||"
-        | "==>"
-        | "=>"
-        | "=="
-        | "!="
-        | "<"
-        | "<="
-        | ">"
-        | ">="
-        | "+"
-        | "-"
-        | "*"
-        | "/"
-        | "%"
-        | "&"
-        | "|"
-        | "^"
-        | "<<"
-        | ">>"
-        | "??"
-        | "."
-        | "else"
-        | "by"
+            | "||"
+            | "==>"
+            | "=>"
+            | "=="
+            | "!="
+            | "<"
+            | "<="
+            | ">"
+            | ">="
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "&"
+            | "|"
+            | "^"
+            | "<<"
+            | ">>"
+            | "??"
+            | "."
+            | "else"
+            | "by"
     )
 }
 
-pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx Int, open_ch Text, close_ch Text) Int
+pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx int, open_ch Text, close_ch Text) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -459,7 +459,7 @@ pure fn sl_s56_find_matching_open_back(toks List[StyleToken], close_idx Int, ope
 
 /// Returns `true` iff `toks[by_idx]` (`by` followed by `{`) is a hard-retired standalone `by { ... }`
 /// statement (NOT an `assert <expr> by { ... }` proof-hint clause and NOT a boolean expression `by`).
-pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx Int) Bool {
+pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx int) bool {
     let nt = len(toks)
     if by_idx < 0 || by_idx + 1 >= nt || toks[by_idx + 1].text != "{" {
         return false
@@ -543,7 +543,7 @@ pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx Int) Bool {
                 return false
             }
             if tk.match("let" | "var" | "const" | "fn" | "return" | "break" | "continue" | "defer" | "discard"
-                | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
+                    | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
                 return true
             }
             if tk == "if" || tk == "match" {
@@ -585,7 +585,7 @@ pure fn sl_s56_deprecated_pcm_replacement(name Text) Text {
 
 /// Checks a single tokenized `.taut` file for `S056` (`d85_legacy_formal_syntax`).
 pure fn sl_check_s056(
-    fid Int,
+    fid int,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],

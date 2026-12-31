@@ -5,7 +5,7 @@ import std.os.env
 import std.os.io
 import verifykit
 
-pure fn parse_jobs_value(raw Text) Int
+pure fn parse_jobs_value(raw Text) int
     ensures result >= -1 && result <= 16
 {
     let s = raw.trim()
@@ -32,7 +32,7 @@ pure fn parse_jobs_value(raw Text) Int
     }
 }
 
-pub fn main() Int
+pub fn main() int
     ensures result >= 0 && result <= 1
 {
     var manifest = verifykit.PinManifest.new("verify/pins.txt")

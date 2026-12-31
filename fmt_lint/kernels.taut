@@ -6,7 +6,7 @@ import std.verify
 /// Monotone bounded indentation increment for Wadler-Lindig `Nest(delta, doc)`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_indent_advance_monotone` (pinned in `verify/pins.txt`).
 @verify.checkfree
-pub pure fn fmt_indent_advance(cur_indent Int, delta Int) Int
+pub pure fn fmt_indent_advance(cur_indent int, delta int) int
     requires cur_indent >= 0 && cur_indent <= 4096 && delta >= 0 && delta <= 256
     ensures result == cur_indent + delta && result >= cur_indent && result <= 4352
 {
@@ -15,7 +15,7 @@ pub pure fn fmt_indent_advance(cur_indent Int, delta Int) Int
 
 /// Checks whether a candidate flat segment of width `seg_len` fits in remaining budget `max_width - col`.
 @verify.checkfree
-pub pure fn fmt_fits_width(col Int, seg_len Int, max_width Int) Bool
+pub pure fn fmt_fits_width(col int, seg_len int, max_width int) bool
     requires col >= 0 && col <= 65536 && seg_len >= 0 && seg_len <= 65536 && max_width >= 0 && max_width <= 65536
     ensures result == (col + seg_len <= max_width)
 {
@@ -24,7 +24,7 @@ pub pure fn fmt_fits_width(col Int, seg_len Int, max_width Int) Bool
 
 /// Verifies that a byte-range edit `[start, end)` lies within `[0, doc_len]`.
 @verify.checkfree
-pub pure fn edit_span_valid(start Int, end Int, doc_len Int) Bool
+pub pure fn edit_span_valid(start int, end int, doc_len int) bool
     requires start >= 0 && start <= 1073741824 && end >= 0 && end <= 1073741824 && doc_len >= 0 && doc_len <= 1073741824
     ensures result == (start <= end && end <= doc_len)
 {
@@ -33,7 +33,7 @@ pub pure fn edit_span_valid(start Int, end Int, doc_len Int) Bool
 
 /// Verifies strict sorted non-overlap between two consecutive byte-range edits `[s1, e1)` and `[s2, e2)`.
 @verify.checkfree
-pub pure fn edits_non_overlapping(end_a Int, start_b Int) Bool
+pub pure fn edits_non_overlapping(end_a int, start_b int) bool
     requires end_a >= 0 && end_a <= 1073741824 && start_b >= 0 && start_b <= 1073741824
     ensures result == (end_a <= start_b)
 {
@@ -43,7 +43,7 @@ pub pure fn edits_non_overlapping(end_a Int, start_b Int) Bool
 /// Exact output document length after replacing `[start, end)` with `repl_len` bytes.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_edit_applied_len_ge_repl` (pinned in `verify/pins.txt`).
 @verify.checkfree
-pub pure fn edit_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
+pub pure fn edit_applied_len(doc_len int, start int, end int, repl_len int) int
     requires doc_len >= 0 && doc_len <= 536870912
     requires start >= 0 && start <= 536870912 && end >= 0 && end <= 536870912
     requires start <= end && end <= doc_len
@@ -58,14 +58,14 @@ pub pure fn edit_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_edit_two_disjoint_comm_len` (pinned in `verify/pins.txt`).
 @verify.checkfree
 pub pure fn edit_two_applied_len(
-    doc_len Int,
-    s1 Int,
-    e1 Int,
-    r1 Int,
-    s2 Int,
-    e2 Int,
-    r2 Int,
-) Int
+    doc_len int,
+    s1 int,
+    e1 int,
+    r1 int,
+    s2 int,
+    e2 int,
+    r2 int,
+) int
     requires doc_len >= 0 && doc_len <= 268435456
     requires s1 >= 0 && s1 <= 268435456 && e1 >= 0 && e1 <= 268435456
     requires s2 >= 0 && s2 <= 268435456 && e2 >= 0 && e2 <= 268435456
@@ -86,11 +86,11 @@ pub pure fn edit_two_applied_len(
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s062_shrink_only_monotone`.
 @verify.checkfree
 pub pure fn fmt_s062_ratchet_fires(
-    is_test Bool,
-    base_lines Int,
-    cur_lines Int,
-    yellow_loc Int,
-) Bool
+    is_test bool,
+    base_lines int,
+    cur_lines int,
+    yellow_loc int,
+) bool
     ensures result == (!is_test && yellow_loc > 0 && cur_lines >= yellow_loc && cur_lines > base_lines)
 {
     !is_test && yellow_loc > 0 && cur_lines >= yellow_loc && cur_lines > base_lines
@@ -99,7 +99,7 @@ pub pure fn fmt_s062_ratchet_fires(
 /// Pure `S060` production function LOC cap predicate (`fmt_lint/style_arch_bloat.taut`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s060_exceeds_iff`.
 @verify.checkfree
-pub pure fn fmt_s060_fn_loc_exceeds(is_test Bool, fn_loc Int, max_fn_loc Int) Bool
+pub pure fn fmt_s060_fn_loc_exceeds(is_test bool, fn_loc int, max_fn_loc int) bool
     requires fn_loc >= 1 && fn_loc <= 1000000
     ensures result == (!is_test && max_fn_loc > 0 && fn_loc > max_fn_loc)
 {
@@ -109,7 +109,7 @@ pub pure fn fmt_s060_fn_loc_exceeds(is_test Bool, fn_loc Int, max_fn_loc Int) Bo
 /// Pure strict topological layering check for 1-way architecture DAG edges (`from_layer > to_layer`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_arch_dag_ranked_acyclic`.
 @verify.checkfree
-pub pure fn fmt_arch_dag_edge_strictly_ranked(from_layer Int, to_layer Int) Bool
+pub pure fn fmt_arch_dag_edge_strictly_ranked(from_layer int, to_layer int) bool
     requires from_layer >= 0 && from_layer <= 1024 && to_layer >= 0 && to_layer <= 1024
     ensures result == (from_layer > to_layer)
 {
@@ -120,7 +120,7 @@ pub pure fn fmt_arch_dag_edge_strictly_ranked(from_layer Int, to_layer Int) Bool
 /// strict promotion NEVER downgrades severity (`result <= default_lsp`) and stays in `[1, 4]`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_style_strict_never_downgrades`.
 @verify.checkfree
-pub pure fn fmt_style_strict_severity(default_lsp Int, promote_in_strict Bool, strict Bool) Int
+pub pure fn fmt_style_strict_severity(default_lsp int, promote_in_strict bool, strict bool) int
     requires default_lsp >= 1 && default_lsp <= 4
     ensures result >= 1 && result <= 4 && result <= default_lsp
 {
@@ -139,11 +139,11 @@ pub pure fn fmt_style_strict_severity(default_lsp Int, promote_in_strict Bool, s
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_kernel_refines_byte_predicate`.
 @verify.checkfree
 pub pure fn fmt_s063_alias_is_redundant(
-    has_alias Bool,
-    leaf_len Int,
-    alias_len Int,
-    alias_eq_leaf Bool,
-) Bool
+    has_alias bool,
+    leaf_len int,
+    alias_len int,
+    alias_eq_leaf bool,
+) bool
     requires leaf_len >= 0 && leaf_len <= 1073741824
     requires alias_len >= 0 && alias_len <= 1073741824
     ensures result == (has_alias && leaf_len > 0 && alias_len == leaf_len && alias_eq_leaf)
@@ -154,7 +154,7 @@ pub pure fn fmt_s063_alias_is_redundant(
 /// Pure `S063` redundant-alias deletion span validator (`[path_end, alias_end)` strictly non-empty within `[0, doc_len]`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_fix_span_valid_iff`.
 @verify.checkfree
-pub pure fn fmt_s063_fix_span_valid(path_end Int, alias_end Int, doc_len Int) Bool
+pub pure fn fmt_s063_fix_span_valid(path_end int, alias_end int, doc_len int) bool
     requires path_end >= 0 && path_end <= 1073741824
     requires alias_end >= 0 && alias_end <= 1073741824
     requires doc_len >= 0 && doc_len <= 1073741824
@@ -167,7 +167,7 @@ pub pure fn fmt_s063_fix_span_valid(path_end Int, alias_end Int, doc_len Int) Bo
 /// the document length (`0 <= result < doc_len`) by `alias_end - path_end >= 1` bytes.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_fix_strictly_shrinks`.
 @verify.checkfree
-pub pure fn fmt_s063_fix_applied_len(doc_len Int, path_end Int, alias_end Int) Int
+pub pure fn fmt_s063_fix_applied_len(doc_len int, path_end int, alias_end int) int
     requires doc_len >= 1 && doc_len <= 536870912
     requires path_end >= 0 && path_end <= 536870912 && alias_end >= 0 && alias_end <= 536870912
     requires path_end < alias_end && alias_end <= doc_len
@@ -180,7 +180,7 @@ pub pure fn fmt_s063_fix_applied_len(doc_len Int, path_end Int, alias_end Int) I
 /// Pure `S063` consecutive alias-deletion disjointness predicate (`alias_end_a <= path_end_b`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_fix_edits_disjoint_iff_and_overlap_rejected`.
 @verify.checkfree
-pub pure fn fmt_s063_fix_edits_disjoint(alias_end_a Int, path_end_b Int) Bool
+pub pure fn fmt_s063_fix_edits_disjoint(alias_end_a int, path_end_b int) bool
     requires alias_end_a >= 0 && alias_end_a <= 1073741824
     requires path_end_b >= 0 && path_end_b <= 1073741824
     ensures result == (alias_end_a <= path_end_b)
@@ -191,7 +191,7 @@ pub pure fn fmt_s063_fix_edits_disjoint(alias_end_a Int, path_end_b Int) Bool
 /// Pure `S063` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s063_severity_lsp_exact_and_matches_kernel`.
 @verify.checkfree
-pub pure fn fmt_s063_severity_lsp(strict Bool) Int
+pub pure fn fmt_s063_severity_lsp(strict bool) int
     ensures result == (if strict { 1 } else { 2 })
     ensures result >= 1 && result <= 2
 {
@@ -201,7 +201,7 @@ pub pure fn fmt_s063_severity_lsp(strict Bool) Int
 /// Pure `S064` tactic-kind classifier kernel (`0 = NotTactic`, `1 = ZeroArg`, `2 = ArgTaking`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_tactic_kind_tag_bijection`.
 @verify.checkfree
-pub pure fn fmt_s064_classify_tactic_kind(is_zero_arg Bool, is_arg_taking Bool) Int
+pub pure fn fmt_s064_classify_tactic_kind(is_zero_arg bool, is_arg_taking bool) int
     ensures result == (if is_zero_arg { 1 } else if is_arg_taking { 2 } else { 0 })
     ensures result >= 0 && result <= 2
 {
@@ -217,7 +217,7 @@ pub pure fn fmt_s064_classify_tactic_kind(is_zero_arg Bool, is_arg_taking Bool) 
 /// Pure `S064` tactic-kind validity predicate (`0 = NotTactic`, `1 = ZeroArg`, `2 = ArgTaking`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_tactic_kind_tag_bijection`.
 @verify.checkfree
-pub pure fn fmt_s064_tactic_kind_valid(tactic_kind Int) Bool
+pub pure fn fmt_s064_tactic_kind_valid(tactic_kind int) bool
     requires tactic_kind >= 0 && tactic_kind <= 16
     ensures result == (tactic_kind == 1 || tactic_kind == 2)
 {
@@ -232,11 +232,11 @@ pub pure fn fmt_s064_tactic_kind_valid(tactic_kind Int) Bool
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_kernel_is_legacy_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s064_is_legacy_tactic(
-    in_proof_block Bool,
-    tactic_kind Int,
-    has_call_parens Bool,
-    is_expr_op Bool,
-) Bool
+    in_proof_block bool,
+    tactic_kind int,
+    has_call_parens bool,
+    is_expr_op bool,
+) bool
     requires tactic_kind >= 0 && tactic_kind <= 16
     ensures result == (in_proof_block && (tactic_kind == 1 || tactic_kind == 2) && !has_call_parens && !is_expr_op)
 {
@@ -249,20 +249,20 @@ pub pure fn fmt_s064_is_legacy_tactic(
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_kernel_can_autofix_implies_legacy`.
 @verify.checkfree
 pub pure fn fmt_s064_can_autofix(
-    in_proof_block Bool,
-    tactic_kind Int,
-    has_call_parens Bool,
-    has_ws_args Bool,
-    is_expr_op Bool,
-    has_inline_comment Bool,
-) Bool
+    in_proof_block bool,
+    tactic_kind int,
+    has_call_parens bool,
+    has_ws_args bool,
+    is_expr_op bool,
+    has_inline_comment bool,
+) bool
     requires tactic_kind >= 0 && tactic_kind <= 16
     ensures result == (
     in_proof_block
-    && !has_call_parens
-    && !is_expr_op
-    && !has_inline_comment
-    && ((tactic_kind == 1 && !has_ws_args) || (tactic_kind == 2 && has_ws_args))
+        && !has_call_parens
+        && !is_expr_op
+        && !has_inline_comment
+        && ((tactic_kind == 1 && !has_ws_args) || (tactic_kind == 2 && has_ws_args))
 )
 {
     in_proof_block
@@ -275,7 +275,7 @@ pub pure fn fmt_s064_can_autofix(
 /// Pure `S064` rewrite span validator (`[start, end)` strictly non-empty within `[0, doc_len]`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_fix_span_valid_iff_and_negatives`.
 @verify.checkfree
-pub pure fn fmt_s064_fix_span_valid(start Int, end Int, doc_len Int) Bool
+pub pure fn fmt_s064_fix_span_valid(start int, end int, doc_len int) bool
     requires start >= 0 && start <= 1073741824
     requires end >= 0 && end <= 1073741824
     requires doc_len >= 0 && doc_len <= 1073741824
@@ -287,7 +287,7 @@ pub pure fn fmt_s064_fix_span_valid(start Int, end Int, doc_len Int) Bool
 /// Pure `S064` tactic-rewrite output document length kernel (`doc_len - (end - start) + repl_len`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_fix_applied_len_exact_and_matches_edit_kernel`.
 @verify.checkfree
-pub pure fn fmt_s064_fix_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
+pub pure fn fmt_s064_fix_applied_len(doc_len int, start int, end int, repl_len int) int
     requires doc_len >= 1 && doc_len <= 536870912
     requires start >= 0 && start <= 536870912 && end >= 0 && end <= 536870912
     requires start < end && end <= doc_len
@@ -301,7 +301,7 @@ pub pure fn fmt_s064_fix_applied_len(doc_len Int, start Int, end Int, repl_len I
 /// Pure `S064` consecutive tactic-edit disjointness predicate (`end_a <= start_b`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_fix_edits_disjoint_iff_and_overlap_rejected`.
 @verify.checkfree
-pub pure fn fmt_s064_fix_edits_disjoint(end_a Int, start_b Int) Bool
+pub pure fn fmt_s064_fix_edits_disjoint(end_a int, start_b int) bool
     requires end_a >= 0 && end_a <= 1073741824
     requires start_b >= 0 && start_b <= 1073741824
     ensures result == (end_a <= start_b)
@@ -312,7 +312,7 @@ pub pure fn fmt_s064_fix_edits_disjoint(end_a Int, start_b Int) Bool
 /// Pure `S064` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#fmt_s064_severity_lsp_exact_and_matches_kernel`.
 @verify.checkfree
-pub pure fn fmt_s064_severity_lsp(strict Bool) Int
+pub pure fn fmt_s064_severity_lsp(strict bool) int
     ensures result == (if strict { 1 } else { 2 })
     ensures result >= 1 && result <= 2
 {
@@ -325,22 +325,22 @@ pub pure fn fmt_s064_severity_lsp(strict Bool) Int
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s065_fires_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s065_fires(
-    is_test Bool,
-    has_invariant Bool,
-    init_is_zero Bool,
-    simple_lt Bool,
-    single_tail_inc1 Bool,
-    has_continue Bool,
-    used_after_loop Bool,
-) Bool
+    is_test bool,
+    has_invariant bool,
+    init_is_zero bool,
+    simple_lt bool,
+    single_tail_inc1 bool,
+    has_continue bool,
+    used_after_loop bool,
+) bool
     ensures result == (
     !is_test
-    && !has_invariant
-    && init_is_zero
-    && simple_lt
-    && single_tail_inc1
-    && !has_continue
-    && !used_after_loop
+        && !has_invariant
+        && init_is_zero
+        && simple_lt
+        && single_tail_inc1
+        && !has_continue
+        && !used_after_loop
 )
 {
     !is_test && !has_invariant && init_is_zero && simple_lt && single_tail_inc1 && !has_continue && !used_after_loop
@@ -350,11 +350,11 @@ pub pure fn fmt_s065_fires(
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s066_text_plus_fires_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s066_text_plus_fires(
-    is_test Bool,
-    in_loop Bool,
-    is_text_or_str Bool,
-    is_quote_builder Bool,
-) Bool
+    is_test bool,
+    in_loop bool,
+    is_text_or_str bool,
+    is_quote_builder bool,
+) bool
     ensures result == (!is_test && in_loop && is_text_or_str && !is_quote_builder)
 {
     !is_test && in_loop && is_text_or_str && !is_quote_builder
@@ -364,11 +364,11 @@ pub pure fn fmt_s066_text_plus_fires(
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s066_front_remove_fires_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s066_front_remove_fires(
-    is_test Bool,
-    in_loop Bool,
-    is_zero_arg Bool,
-    is_known_non_list Bool,
-) Bool
+    is_test bool,
+    in_loop bool,
+    is_zero_arg bool,
+    is_known_non_list bool,
+) bool
     ensures result == (!is_test && in_loop && is_zero_arg && !is_known_non_list)
 {
     !is_test && in_loop && is_zero_arg && !is_known_non_list
@@ -379,11 +379,11 @@ pub pure fn fmt_s066_front_remove_fires(
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s066_loop_inv_alloc_fires_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s066_loop_inv_alloc_fires(
-    is_test Bool,
-    in_loop Bool,
-    declared_outer Bool,
-    mutated_in_loop Bool,
-) Bool
+    is_test bool,
+    in_loop bool,
+    declared_outer bool,
+    mutated_in_loop bool,
+) bool
     ensures result == (!is_test && in_loop && declared_outer && !mutated_in_loop)
 {
     !is_test && in_loop && declared_outer && !mutated_in_loop
@@ -394,11 +394,11 @@ pub pure fn fmt_s066_loop_inv_alloc_fires(
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s067_redundant_bounds_fires_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s067_redundant_bounds_fires(
-    is_test Bool,
-    guarded_in_range Bool,
-    same_var_and_bound Bool,
-    mutated_since_guard Bool,
-) Bool
+    is_test bool,
+    guarded_in_range bool,
+    same_var_and_bound bool,
+    mutated_since_guard bool,
+) bool
     ensures result == (!is_test && guarded_in_range && same_var_and_bound && !mutated_since_guard)
 {
     !is_test && guarded_in_range && same_var_and_bound && !mutated_since_guard
@@ -409,11 +409,11 @@ pub pure fn fmt_s067_redundant_bounds_fires(
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#s067_redundant_clamp_fires_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s067_redundant_clamp_fires(
-    is_test Bool,
-    guarded_nonneg Bool,
-    same_var Bool,
-    mutated_since_guard Bool,
-) Bool
+    is_test bool,
+    guarded_nonneg bool,
+    same_var bool,
+    mutated_since_guard bool,
+) bool
     ensures result == (!is_test && guarded_nonneg && same_var && !mutated_since_guard)
 {
     !is_test && guarded_nonneg && same_var && !mutated_since_guard
@@ -422,7 +422,7 @@ pub pure fn fmt_s067_redundant_clamp_fires(
 /// Pure `S065`–`S067` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
 /// Lean 4 proof: `proofs/lean4/TautKitAntiBoilerplateAndSwarSoundness.lean#fmt_style_catalog_v12_has_35_rules_and_strict_monotone`.
 @verify.checkfree
-pub pure fn fmt_s065_s067_severity_lsp(strict Bool) Int
+pub pure fn fmt_s065_s067_severity_lsp(strict bool) int
     ensures result == (if strict { 1 } else { 2 })
     ensures result >= 1 && result <= 2
 {
@@ -432,7 +432,7 @@ pub pure fn fmt_s065_s067_severity_lsp(strict Bool) Int
 /// Pure `S068` (`D-89` legacy uppercase primitive) ID validity kernel (`1..=19`, `0 = non-primitive`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_kernel_prim_id_valid_iff`.
 @verify.checkfree
-pub pure fn fmt_s068_prim_id_valid(prim_id Int) Bool
+pub pure fn fmt_s068_prim_id_valid(prim_id int) bool
     ensures result == (prim_id >= 1 && prim_id <= 19)
 {
     prim_id >= 1 && prim_id <= 19
@@ -446,18 +446,18 @@ pub pure fn fmt_s068_prim_id_valid(prim_id Int) Bool
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_kernel_should_rewrite_exact_iff`.
 @verify.checkfree
 pub pure fn fmt_s068_should_rewrite(
-    prim_id Int,
-    in_type_or_target_ctx Bool,
-    in_math_ctx Bool,
-    after_dot Bool,
-) Bool
+    prim_id int,
+    in_type_or_target_ctx bool,
+    in_math_ctx bool,
+    after_dot bool,
+) bool
     requires prim_id >= 0 && prim_id <= 64
     ensures result == (
     prim_id >= 1
-    && prim_id <= 19
-    && in_type_or_target_ctx
-    && !after_dot
-    && !(prim_id == 1 && in_math_ctx)
+        && prim_id <= 19
+        && in_type_or_target_ctx
+        && !after_dot
+        && !(prim_id == 1 && in_math_ctx)
 )
 {
     prim_id >= 1 && prim_id <= 19 && in_type_or_target_ctx && !after_dot && !(prim_id == 1 && in_math_ctx)
@@ -469,11 +469,11 @@ pub pure fn fmt_s068_should_rewrite(
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_can_autofix_implies_should_rewrite`.
 @verify.checkfree
 pub pure fn fmt_s068_can_autofix(
-    should_rewrite Bool,
-    has_inline_comment Bool,
-    span_valid Bool,
-    disjoint Bool,
-) Bool
+    should_rewrite bool,
+    has_inline_comment bool,
+    span_valid bool,
+    disjoint bool,
+) bool
     ensures result == (should_rewrite && !has_inline_comment && span_valid && disjoint)
 {
     should_rewrite && !has_inline_comment && span_valid && disjoint
@@ -482,7 +482,7 @@ pub pure fn fmt_s068_can_autofix(
 /// Pure `S068` rewrite span validator (`[start, end)` strictly non-empty within `[0, doc_len]`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_fix_span_valid_iff_and_negatives`.
 @verify.checkfree
-pub pure fn fmt_s068_fix_span_valid(start Int, end Int, doc_len Int) Bool
+pub pure fn fmt_s068_fix_span_valid(start int, end int, doc_len int) bool
     requires start >= 0 && start <= 1073741824
     requires end >= 0 && end <= 1073741824
     requires doc_len >= 0 && doc_len <= 1073741824
@@ -494,7 +494,7 @@ pub pure fn fmt_s068_fix_span_valid(start Int, end Int, doc_len Int) Bool
 /// Pure `S068` primitive-rewrite output document length kernel (`doc_len - (end - start) + repl_len`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_fix_applied_len_exact_and_nonincreasing`.
 @verify.checkfree
-pub pure fn fmt_s068_fix_applied_len(doc_len Int, start Int, end Int, repl_len Int) Int
+pub pure fn fmt_s068_fix_applied_len(doc_len int, start int, end int, repl_len int) int
     requires doc_len >= 1 && doc_len <= 536870912
     requires start >= 0 && start <= 536870912 && end >= 0 && end <= 536870912
     requires start < end && end <= doc_len
@@ -508,7 +508,7 @@ pub pure fn fmt_s068_fix_applied_len(doc_len Int, start Int, end Int, repl_len I
 /// Pure `S068` consecutive primitive-edit disjointness predicate (`end_a <= start_b`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_fix_edits_disjoint_iff_and_overlap_rejected`.
 @verify.checkfree
-pub pure fn fmt_s068_fix_edits_disjoint(end_a Int, start_b Int) Bool
+pub pure fn fmt_s068_fix_edits_disjoint(end_a int, start_b int) bool
     requires end_a >= 0 && end_a <= 1073741824
     requires start_b >= 0 && start_b <= 1073741824
     ensures result == (end_a <= start_b)
@@ -519,7 +519,7 @@ pub pure fn fmt_s068_fix_edits_disjoint(end_a Int, start_b Int) Bool
 /// Pure `S068` severity promotion kernel (`Warning = 2` by default, promoted to `Error = 1` under `--strict`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#s068_default_opt_in_disabled_and_severity_lsp`.
 @verify.checkfree
-pub pure fn fmt_s068_severity_lsp(strict Bool) Int
+pub pure fn fmt_s068_severity_lsp(strict bool) int
     ensures result == (if strict { 1 } else { 2 })
     ensures result >= 1 && result <= 2
 {

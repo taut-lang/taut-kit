@@ -12,10 +12,10 @@ record S67GuardFact {
     var_name  Text
     bound_key Text
     bound_dep Text
-    scope_end Int
+    scope_end int
 }
 
-pure fn sl_s67_normalize_bound(toks List[StyleToken], s Int, e Int) (Text, Text) {
+pure fn sl_s67_normalize_bound(toks List[StyleToken], s int, e int) (Text, Text) {
     let nt = toks.len()
     if s < 0 || e <= s || e > nt || s >= 1000000000 {
         return ("", "")
@@ -52,7 +52,7 @@ pure fn sl_s67_normalize_bound(toks List[StyleToken], s Int, e Int) (Text, Text)
     ("", "")
 }
 
-pure fn sl_s67_unwrap_parens(toks List[StyleToken], s_in Int, e_in Int) (Int, Int) {
+pure fn sl_s67_unwrap_parens(toks List[StyleToken], s_in int, e_in int) (int, int) {
     let nt = toks.len()
     if s_in < 0 || e_in <= s_in || e_in > nt || e_in >= 1000000000 {
         return (s_in, e_in)
@@ -80,7 +80,7 @@ pure fn sl_s67_unwrap_parens(toks List[StyleToken], s_in Int, e_in Int) (Int, In
 //   3 = UpperLt (`v < B`, `B > v`)
 //   4 = UpperGe (`v >= B`, `B <= v`)
 //   0 = unrecognized
-pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw Int, e_raw Int) (Int, Text, Text, Text) {
+pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw int, e_raw int) (int, Text, Text, Text) {
     let nt = toks.len()
     let (s, e) = sl_s67_unwrap_parens(toks, s_raw, e_raw)
     if s < 0 || e <= s + 2 || e > nt || e >= 1000000000 {
@@ -147,7 +147,7 @@ pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw Int, e_raw Int) (Int, Tex
     (0, "", "", "")
 }
 
-pure fn sl_s67_split_top_bool(toks List[StyleToken], s Int, e Int, op Text) List[SpanPair] {
+pure fn sl_s67_split_top_bool(toks List[StyleToken], s int, e int, op Text) List[SpanPair] {
     var out List[SpanPair] = []
     let nt = toks.len()
     if s < 0 || e <= s || e > nt {
@@ -185,7 +185,7 @@ pure fn sl_s67_split_top_bool(toks List[StyleToken], s Int, e Int, op Text) List
     out
 }
 
-pure fn sl_s67_has_top_op(toks List[StyleToken], s Int, e Int, op Text) Bool {
+pure fn sl_s67_has_top_op(toks List[StyleToken], s int, e int, op Text) bool {
     let nt = toks.len()
     if s < 0 || e <= s || e > nt {
         return false
@@ -217,7 +217,7 @@ pure fn sl_s67_has_top_op(toks List[StyleToken], s Int, e Int, op Text) Bool {
     false
 }
 
-pure fn sl_s67_facts_has_nonneg(facts List[S67GuardFact], v Text) Bool {
+pure fn sl_s67_facts_has_nonneg(facts List[S67GuardFact], v Text) bool {
     for _, f in facts {
         if f.var_name == v {
             return true
@@ -226,7 +226,7 @@ pure fn sl_s67_facts_has_nonneg(facts List[S67GuardFact], v Text) Bool {
     false
 }
 
-pure fn sl_s67_facts_has_in_range(facts List[S67GuardFact], v Text, bk Text) Bool {
+pure fn sl_s67_facts_has_in_range(facts List[S67GuardFact], v Text, bk Text) bool {
     if bk.is_empty() {
         return false
     }
@@ -261,7 +261,7 @@ pure fn sl_s67_invalidate_var(inout facts List[S67GuardFact], name Text) {
     facts = kept
 }
 
-pure fn sl_s67_expire_before(inout facts List[S67GuardFact], cur_idx Int) {
+pure fn sl_s67_expire_before(inout facts List[S67GuardFact], cur_idx int) {
     if facts.len() == 0 {
         return
     }
@@ -284,7 +284,7 @@ pure fn sl_s67_expire_before(inout facts List[S67GuardFact], cur_idx Int) {
     facts = kept
 }
 
-pure fn sl_s67_invalidate_loop_mutated_facts(toks List[StyleToken], lb Int, rb Int, inout facts List[S67GuardFact]) {
+pure fn sl_s67_invalidate_loop_mutated_facts(toks List[StyleToken], lb int, rb int, inout facts List[S67GuardFact]) {
     if facts.len() == 0 || lb < 0 || lb >= 1000000000 {
         return
     }
@@ -301,9 +301,9 @@ pure fn sl_s67_invalidate_loop_mutated_facts(toks List[StyleToken], lb Int, rb I
 
 pure fn sl_s67_push_cond_facts(
     toks List[StyleToken],
-    cond_s Int,
-    cond_e Int,
-    scope_end Int,
+    cond_s int,
+    cond_e int,
+    scope_end int,
     inout facts List[S67GuardFact],
 ) {
     if sl_s67_has_top_op(toks, cond_s, cond_e, "||") {
@@ -329,7 +329,7 @@ pure fn sl_s67_push_cond_facts(
 }
 
 // Matches pure 2-clause range check: `v < 0 || v >= B` -> `(1, v, B)`, `v >= 0 && v < B` -> `(2, v, B)`.
-pure fn sl_s67_match_range_cond(toks List[StyleToken], cond_s Int, cond_e Int) (Int, Text, Text) {
+pure fn sl_s67_match_range_cond(toks List[StyleToken], cond_s int, cond_e int) (int, Text, Text) {
     if sl_s67_has_top_op(toks, cond_s, cond_e, "||") && !sl_s67_has_top_op(toks, cond_s, cond_e, "&&") {
         let parts = sl_s67_split_top_bool(toks, cond_s, cond_e, "||")
         if parts.len() == 2 {
@@ -365,12 +365,12 @@ pure fn sl_s67_match_range_cond(toks List[StyleToken], cond_s Int, cond_e Int) (
 //   - `if x < 0 { x = 0 }`
 pure fn sl_s67_match_nonneg_clamp(
     toks List[StyleToken],
-    cond_s Int,
-    cond_e Int,
-    then_lb Int,
-    then_rb Int,
-    limit Int,
-) (Bool, Text, Int) {
+    cond_s int,
+    cond_e int,
+    then_lb int,
+    then_rb int,
+    limit int,
+) (bool, Text, int) {
     let nt = toks.len()
     if then_lb < 0 || then_rb <= then_lb || then_rb >= nt || then_rb >= 1000000000 {
         return (false, "", then_rb)
@@ -410,7 +410,7 @@ pure fn sl_s67_match_nonneg_clamp(
     (false, "", then_rb)
 }
 
-pure fn sl_s67_range_has_if(toks List[StyleToken], s Int, e Int) Bool {
+pure fn sl_s67_range_has_if(toks List[StyleToken], s int, e int) bool {
     let nt = toks.len()
     if s < 0 || e <= s || e > nt || e >= 1000000000 {
         return false
@@ -426,10 +426,10 @@ pure fn sl_s67_range_has_if(toks List[StyleToken], s Int, e Int) Bool {
 }
 
 pure fn sl_s67_scan_fn_body(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    fn_lb Int,
-    fn_rb Int,
+    fn_lb int,
+    fn_rb int,
     sev diag.Severity,
     skip_spans List[SpanPair],
     comment_allows List[CommentAllow],
@@ -570,7 +570,7 @@ pure fn sl_s67_scan_fn_body(
                                 cv,
                                 clamp_end_raw
                             ) = sl_s67_match_nonneg_clamp(toks, i + 1, lb, lb, rb, fn_rb)
-                            let clamp_end Int = clamp_end_raw
+                            let clamp_end int = clamp_end_raw
                             if is_clamp && !cv.is_empty() {
                                 let guarded_nn = sl_s67_facts_has_nonneg(facts, cv)
                                 if fmt_s067_redundant_clamp_fires(false, guarded_nn, true, false) {
@@ -625,10 +625,10 @@ pure fn sl_s67_scan_fn_body(
 }
 
 pure fn sl_s67_scan_block_fns(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    start_idx Int,
-    end_idx Int,
+    start_idx int,
+    end_idx int,
     sev diag.Severity,
     skip_spans List[SpanPair],
     comment_allows List[CommentAllow],
@@ -727,10 +727,10 @@ pure fn sl_s67_scan_block_fns(
 }
 
 pure fn sl_check_s067(
-    fid Int,
+    fid int,
     file_path Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     test_spans List[SpanPair],
     non_runtime_spans List[SpanPair],
     comment_allows List[CommentAllow],
@@ -753,7 +753,7 @@ pub pure fn check_redundant_bounds_guards(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    strict Bool,
+    strict bool,
 ) List[LintFinding]
     ensures result.len() >= 0
 {

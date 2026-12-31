@@ -18,38 +18,38 @@ import diag
 import std.text
 
 /// Returns `true` iff `name` is one of the 12 zero-arg `D-85` proof tactics.
-pure fn sl_s64_is_zero_arg_tactic(name Text) Bool {
+pure fn sl_s64_is_zero_arg_tactic(name Text) bool {
     name.match(
         "assumption"
-        | "split"
-        | "left"
-        | "right"
-        | "sym"
-        | "refl"
-        | "rfl"
-        | "omega"
-        | "simp"
-        | "bv"
-        | "trivial"
-        | "contradiction"
+            | "split"
+            | "left"
+            | "right"
+            | "sym"
+            | "refl"
+            | "rfl"
+            | "omega"
+            | "simp"
+            | "bv"
+            | "trivial"
+            | "contradiction"
     )
 }
 
 /// Returns `true` iff `name` is one of the 12 arg-taking `D-85` proof tactics.
-pure fn sl_s64_is_arg_tactic(name Text) Bool {
+pure fn sl_s64_is_arg_tactic(name Text) bool {
     name.match(
         "intro"
-        | "intros"
-        | "induction"
-        | "cases"
-        | "rewrite"
-        | "rw"
-        | "rewrite_back"
-        | "rw_rev"
-        | "apply"
-        | "exact"
-        | "have"
-        | "reveal"
+            | "intros"
+            | "induction"
+            | "cases"
+            | "rewrite"
+            | "rw"
+            | "rewrite_back"
+            | "rw_rev"
+            | "apply"
+            | "exact"
+            | "have"
+            | "reveal"
     )
 }
 
@@ -57,71 +57,71 @@ pure fn sl_s64_is_arg_tactic(name Text) Bool {
 ///   - `0` = not a `D-85` tactic
 ///   - `1` = zero-arg tactic (12)
 ///   - `2` = arg-taking tactic (12)
-pure fn s064_tactic_kind_core(name Text) Int {
+pure fn s064_tactic_kind_core(name Text) int {
     fmt_s064_classify_tactic_kind(sl_s64_is_zero_arg_tactic(name), sl_s64_is_arg_tactic(name))
 }
 
 /// Public classifier for the 24-tactic `D-85` repertoire (`0 = none`, `1 = zero-arg`, `2 = arg-taking`).
-pub pure fn s064_tactic_kind(name Text) Int {
+pub pure fn s064_tactic_kind(name Text) int {
     s064_tactic_kind_core(name)
 }
 
-pure fn sl_s64_is_block_kw_disallowed_prev(tok StyleToken) Bool {
+pure fn sl_s64_is_block_kw_disallowed_prev(tok StyleToken) bool {
     if tok.text == "." {
         return true
     }
     if tok.kind == STK_IDENT
         && tok.text.match(
         "if"
-        | "while"
-        | "match"
-        | "in"
-        | "return"
-        | "let"
-        | "var"
-        | "const"
-        | "else"
-        | "fn"
-        | "record"
-        | "enum"
-        | "type"
-        | "alias"
-        | "trait"
-        | "impl"
-        | "inout"
+            | "while"
+            | "match"
+            | "in"
+            | "return"
+            | "let"
+            | "var"
+            | "const"
+            | "else"
+            | "fn"
+            | "record"
+            | "enum"
+            | "type"
+            | "alias"
+            | "trait"
+            | "impl"
+            | "inout"
     ) {
         return true
     }
     tok.kind == STK_PUNCT
         && tok.text.match(
         "!"
-        | "&&"
-        | "||"
-        | "=="
-        | "!="
-        | "<"
-        | "<="
-        | ">"
-        | ">="
-        | "="
-        | "("
-        | ","
-        | "??"
-        | "==>"
-        | "+"
-        | "-"
-        | "*"
-        | "/"
-        | "%"
-        | "&"
-        | "|"
-        | "^"
-        | ":"
+            | "&&"
+            | "||"
+            | "=="
+            | "!="
+            | "<"
+            | "<="
+            | ">"
+            | ">="
+            | "="
+            | "("
+            | ","
+            | "??"
+            | "==>"
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "&"
+            | "|"
+            | "^"
+            | ":"
     )
 }
 
 /// Returns `true` iff `toks[idx]` begins a `proof { ... }` statement (not `x.proof`, `if proof {`, `proof fn`, etc.).
-pure fn sl_s64_is_proof_block_open(toks List[StyleToken], idx Int) Bool {
+pure fn sl_s64_is_proof_block_open(toks List[StyleToken], idx int) bool {
     let nt = toks.len()
     if idx < 0 || idx + 1 >= nt {
         return false
@@ -136,7 +136,7 @@ pure fn sl_s64_is_proof_block_open(toks List[StyleToken], idx Int) Bool {
 }
 
 /// Returns `true` iff `toks[idx]` begins a `calc { ... }` block statement.
-pure fn sl_s64_is_calc_block_open(toks List[StyleToken], idx Int) Bool {
+pure fn sl_s64_is_calc_block_open(toks List[StyleToken], idx int) bool {
     let nt = toks.len()
     if idx < 0 || idx + 1 >= nt {
         return false
@@ -152,7 +152,7 @@ pure fn sl_s64_is_calc_block_open(toks List[StyleToken], idx Int) Bool {
 
 /// Returns `true` iff `toks[by_idx]` (`by` followed by `{`) is an `assert <expr> by { ... }` clause
 /// (NEVER true for standalone `by { ... }`, `if by { ... }`, `while by { ... }`, `match by { ... }`, or `x.by`).
-pure fn sl_s64_is_assert_by_block_open(toks List[StyleToken], by_idx Int) Bool {
+pure fn sl_s64_is_assert_by_block_open(toks List[StyleToken], by_idx int) bool {
     let nt = toks.len()
     if by_idx <= 0 || by_idx + 1 >= nt {
         return false
@@ -213,7 +213,7 @@ pure fn sl_s64_is_assert_by_block_open(toks List[StyleToken], by_idx Int) Bool {
                 return true
             }
             if tk.match("let" | "var" | "const" | "fn" | "return" | "break" | "continue" | "defer" | "discard"
-                | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
+                    | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
                 return false
             }
             if tk == "if" || tk == "match" {
@@ -233,80 +233,80 @@ pure fn sl_s64_is_assert_by_block_open(toks List[StyleToken], by_idx Int) Bool {
 
 /// Returns `true` iff `tok` immediately following a tactic identifier indicates an ordinary Taut
 /// expression or assignment (`left.join(right)`, `split = true`, `left + right`, `cases[0]`, etc.).
-pure fn sl_s64_is_expr_op_token(tok StyleToken) Bool {
+pure fn sl_s64_is_expr_op_token(tok StyleToken) bool {
     tok.kind == STK_PUNCT
         && tok.text.match(
         "."
-        | "="
-        | "+="
-        | "-="
-        | "*="
-        | "/="
-        | "&="
-        | "|="
-        | "^="
-        | "<<="
-        | ">>="
-        | "=="
-        | "!="
-        | "<"
-        | "<="
-        | ">"
-        | ">="
-        | "+"
-        | "-"
-        | "*"
-        | "/"
-        | "%"
-        | "&"
-        | "|"
-        | "^"
-        | "<<"
-        | ">>"
-        | "&&"
-        | "||"
-        | "==>"
-        | "=>"
-        | "??"
-        | ":"
-        | ","
-        | "["
-        | "{"
-        | "?"
+            | "="
+            | "+="
+            | "-="
+            | "*="
+            | "/="
+            | "&="
+            | "|="
+            | "^="
+            | "<<="
+            | ">>="
+            | "=="
+            | "!="
+            | "<"
+            | "<="
+            | ">"
+            | ">="
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "&"
+            | "|"
+            | "^"
+            | "<<"
+            | ">>"
+            | "&&"
+            | "||"
+            | "==>"
+            | "=>"
+            | "??"
+            | ":"
+            | ","
+            | "["
+            | "{"
+            | "?"
     )
 }
 
-pure fn sl_s64_is_normal_stmt_starter(tok StyleToken) Bool {
+pure fn sl_s64_is_normal_stmt_starter(tok StyleToken) bool {
     tok.kind == STK_IDENT
         && tok.text.match(
         "let"
-        | "var"
-        | "const"
-        | "assert"
-        | "if"
-        | "else"
-        | "match"
-        | "while"
-        | "for"
-        | "return"
-        | "discard"
-        | "break"
-        | "continue"
-        | "defer"
-        | "ghost"
-        | "fn"
-        | "record"
-        | "enum"
-        | "type"
-        | "alias"
-        | "trait"
-        | "impl"
+            | "var"
+            | "const"
+            | "assert"
+            | "if"
+            | "else"
+            | "match"
+            | "while"
+            | "for"
+            | "return"
+            | "discard"
+            | "break"
+            | "continue"
+            | "defer"
+            | "ghost"
+            | "fn"
+            | "record"
+            | "enum"
+            | "type"
+            | "alias"
+            | "trait"
+            | "impl"
     )
 }
 
 /// Finds the token index immediately past a single tactic line inside `[head_idx, limit)`,
 /// stopping at a newline, `;`, or `limit` (keeping same-line balanced `(...)`/`[...]` together).
-pure fn sl_s64_tactic_line_end(toks List[StyleToken], head_idx Int, limit Int) Int
+pure fn sl_s64_tactic_line_end(toks List[StyleToken], head_idx int, limit int) int
     ensures result >= 0 && result <= toks.len()
 {
     let nt = toks.len()
@@ -339,7 +339,7 @@ pure fn sl_s64_tactic_line_end(toks List[StyleToken], head_idx Int, limit Int) I
     q
 }
 
-pure fn sl_s64_is_valid_arg_start(tok StyleToken) Bool {
+pure fn sl_s64_is_valid_arg_start(tok StyleToken) bool {
     tok.kind.match(
         STK_IDENT | STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_FLOAT | STK_STR | STK_BYTE_LIT
     ) || tok.text == "("
@@ -348,7 +348,7 @@ pure fn sl_s64_is_valid_arg_start(tok StyleToken) Bool {
 /// Formats a whitespace-separated arg-taking legacy tactic (`toks[head_idx .. stmt_end)`) into
 /// canonical `D-85` call syntax (`intro(n)`, `intros(P, Q, h)`, `reveal(mod.f)`, `have(h, x == y)`).
 /// Returns `None` fail-closed on malformed/unbalanced tokens or braces so `--fix` never corrupts code.
-pure fn sl_s64_format_arg_call(src Text, toks List[StyleToken], head_idx Int, stmt_end Int) Option[Text] {
+pure fn sl_s64_format_arg_call(src Text, toks List[StyleToken], head_idx int, stmt_end int) Option[Text] {
     let nt = toks.len()
     let slen = src.len()
     if head_idx < 0 || stmt_end <= head_idx + 1 || stmt_end > nt {
@@ -476,18 +476,18 @@ pure fn sl_s64_format_arg_call(src Text, toks List[StyleToken], head_idx Int, st
 /// Skips a non-tactic statement starting at `pos` inside `[pos, limit)`, while recursively scanning
 /// any nested `proof { ... }`, `assert ... by { ... }`, or `calc { ... }` blocks encountered.
 pure fn sl_s64_skip_non_tactic_stmt(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    pos Int,
-    limit Int,
-    strict Bool,
+    pos int,
+    limit int,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
     inout findings List[LintFinding],
-    depth Int,
-) Int
+    depth int,
+) int
     ensures result >= 0 && result <= toks.len()
 {
     let nt = toks.len()
@@ -607,20 +607,20 @@ pure fn sl_s64_skip_non_tactic_stmt(
 
 /// Emits a single `S064` diagnostic (with safe verified `--fix` edit when eligible) and returns updated `last_fix_end`.
 pure fn sl_s64_emit_legacy_tactic(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    p Int,
-    stmt_end Int,
-    tkind Int,
+    p int,
+    stmt_end int,
+    tkind int,
     sev diag.Severity,
-    block_sup Bool,
+    block_sup bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
-    last_fix_end Int,
+    last_fix_end int,
     inout findings List[LintFinding],
-) Int
+) int
     requires tkind >= 0 && tkind <= 2 && last_fix_end >= 0
     ensures result >= 0
 {
@@ -687,18 +687,18 @@ pure fn sl_s64_emit_legacy_tactic(
 
 /// Scans statements inside a verified `proof { ... }` or `assert ... by { ... }` block `[open_brace + 1 .. close_brace)`.
 pure fn sl_s64_scan_proof_block(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    block_kw_idx Int,
-    open_brace Int,
-    close_brace Int,
-    strict Bool,
+    block_kw_idx int,
+    open_brace int,
+    close_brace int,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
     inout findings List[LintFinding],
-    depth Int,
+    depth int,
 ) {
     let nt = toks.len()
     if depth > 16 || open_brace < 0 || close_brace <= open_brace || close_brace >= nt {
@@ -839,18 +839,18 @@ pure fn sl_s64_scan_proof_block(
 /// Scans an arbitrary token range `[start_idx .. end_idx)` strictly for `proof { ... }`,
 /// `assert ... by { ... }`, and `calc { ... }` blocks (non-interfering on all normal code!).
 pure fn sl_s64_scan_range_for_proof_blocks(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    start_idx Int,
-    end_idx Int,
-    in_calc_block Bool,
-    strict Bool,
+    start_idx int,
+    end_idx int,
+    in_calc_block bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
     inout findings List[LintFinding],
-    depth Int,
+    depth int,
 ) {
     let nt = toks.len()
     let lim = if end_idx < nt { end_idx } else { nt }
@@ -939,10 +939,10 @@ pure fn sl_s64_scan_range_for_proof_blocks(
 
 /// Checks `S064` (`d85_tactics`) over lexed tokens of a single `.taut` file.
 pure fn sl_check_s064(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
@@ -968,7 +968,7 @@ pure fn sl_check_s064(
 pub pure fn check_d85_canonical_tactics(
     file_id diag.FileId,
     src Text,
-    strict Bool,
+    strict bool,
 ) List[LintFinding]
     ensures result.len() >= 0
 {

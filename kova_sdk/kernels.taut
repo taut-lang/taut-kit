@@ -6,7 +6,7 @@ import std.verify
 /// Validates a Kova tiered-JIT compilation state tag:
 /// `0 = Cold`, `1 = Tier1`, `2 = Tier2Queued`, `3 = Tier2Ready`, `4 = DeoptFallback`.
 @verify.checkfree
-pub pure fn jit_tier_valid(tier Int) Bool
+pub pure fn jit_tier_valid(tier int) bool
     ensures result == (tier >= 0 && tier <= 4)
 {
     tier >= 0 && tier <= 4
@@ -22,15 +22,15 @@ pub pure fn jit_tier_valid(tier Int) Bool
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#jit_next_tier_in_bounds` (pinned in `verify/pins.txt`).
 @verify.checkfree
 pub pure fn jit_next_tier(
-    cur_tier Int,
-    call_count Int,
-    tier1_thresh Int,
-    tier2_thresh Int,
-    compile_done Int,
-    deopt_hit Int,
-    deopt_count Int,
-    max_deopts Int,
-) Int
+    cur_tier int,
+    call_count int,
+    tier1_thresh int,
+    tier2_thresh int,
+    compile_done int,
+    deopt_hit int,
+    deopt_count int,
+    max_deopts int,
+) int
     requires cur_tier >= 0 && cur_tier <= 4
     requires call_count >= 0 && call_count <= 1073741824
     requires tier1_thresh >= 1 && tier1_thresh <= 1073741824
@@ -68,12 +68,12 @@ pub pure fn jit_next_tier(
 /// Checks whether a hot loop backedge in `Tier1` qualifies for On-Stack Replacement (OSR) into Tier-2.
 @verify.checkfree
 pub pure fn jit_osr_eligible(
-    cur_tier Int,
-    backedge_count Int,
-    osr_thresh Int,
-    deopt_count Int,
-    max_deopts Int,
-) Bool
+    cur_tier int,
+    backedge_count int,
+    osr_thresh int,
+    deopt_count int,
+    max_deopts int,
+) bool
     requires cur_tier >= 0 && cur_tier <= 4
     requires backedge_count >= 0 && backedge_count <= 1073741824
     requires osr_thresh >= 1 && osr_thresh <= 1073741824
@@ -87,12 +87,12 @@ pub pure fn jit_osr_eligible(
 /// Fail-closed content-addressed `.twc` disk cache reuse guard.
 @verify.checkfree
 pub pure fn jit_twc_cache_eligible(
-    abi_ver Int,
-    expected_abi Int,
-    code_bytes Int,
-    deopt_count Int,
-    max_deopts Int,
-) Bool
+    abi_ver int,
+    expected_abi int,
+    code_bytes int,
+    deopt_count int,
+    max_deopts int,
+) bool
     requires abi_ver >= 0 && abi_ver <= 65536
     requires expected_abi >= 0 && expected_abi <= 65536
     requires code_bytes >= 0 && code_bytes <= 1073741824
@@ -105,7 +105,7 @@ pub pure fn jit_twc_cache_eligible(
 
 /// Rounds a KIR stack-slot byte offset up to a power-of-two ABI alignment (`1..=16`).
 @verify.checkfree
-pub pure fn kir_stack_slot_align(off Int, align Int) Int
+pub pure fn kir_stack_slot_align(off int, align int) int
     requires off >= 0 && off <= 1073741824
     requires align == 1 || align == 2 || align == 4 || align == 8 || align == 16 // lint:allow(S011)
     ensures result >= off && result % align == 0 && result < off + align
@@ -130,7 +130,7 @@ pub pure fn kir_stack_slot_align(off Int, align Int) Int
 /// Aligns total KIR function stack frame size up to the universal 16-byte ABI stack alignment.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#kir_frame16_align_divisible` (pinned in `verify/pins.txt`).
 @verify.checkfree
-pub pure fn kir_frame_total_bytes(local_bytes Int) Int
+pub pure fn kir_frame_total_bytes(local_bytes int) int
     requires local_bytes >= 0 && local_bytes <= 1073741824
     ensures result >= local_bytes && result % 16 == 0 && result < local_bytes + 16
 {
@@ -140,7 +140,7 @@ pub pure fn kir_frame_total_bytes(local_bytes Int) Int
 
 /// Checks whether a KIR SSA virtual register ID is within the allocated vreg table `[0, count)`.
 @verify.checkfree
-pub pure fn kir_vreg_id_valid(vreg Int, count Int) Bool
+pub pure fn kir_vreg_id_valid(vreg int, count int) bool
     requires count >= 0
     ensures result == (vreg >= 0 && vreg < count)
 {
@@ -149,7 +149,7 @@ pub pure fn kir_vreg_id_valid(vreg Int, count Int) Bool
 
 /// Checks whether a loaded `libkova` ABI version meets the required minimum ABI floor (`>= 700`).
 @verify.checkfree
-pub pure fn kova_abi_compatible(actual_abi Int, min_abi Int) Bool
+pub pure fn kova_abi_compatible(actual_abi int, min_abi int) bool
     requires actual_abi >= 0 && actual_abi <= 100000
     requires min_abi >= 700 && min_abi <= 100000
     ensures result == (actual_abi >= min_abi)
@@ -161,7 +161,7 @@ pub pure fn kova_abi_compatible(actual_abi Int, min_abi Int) Bool
 @verify.checkfree
 @codegen.used
 @verify.lean("proofs/lean4/TautKitMetatheory.lean#kbc_pack_u16_roundtrip")
-pub pure fn kbc_pack_u16_pair(lo Int, hi Int) Int
+pub pure fn kbc_pack_u16_pair(lo int, hi int) int
     requires lo >= 0 && lo <= 65535
     requires hi >= 0 && hi <= 65535
     ensures result >= 0 && result <= 4294967295
@@ -173,7 +173,7 @@ pub pure fn kbc_pack_u16_pair(lo Int, hi Int) Int
 
 /// Checks whether a `.kbc` v1 opcode ID is a CFG basic-block terminator (`60..=69` or `102` / `OP_RESUME`).
 @verify.checkfree
-pub pure fn kbc_is_terminator_op(op Int) Bool
+pub pure fn kbc_is_terminator_op(op int) bool
     ensures result == ((op >= 60 && op <= 69) || op == 102)
 {
     (op >= 60 && op <= 69) || op == 102
@@ -182,7 +182,7 @@ pub pure fn kbc_is_terminator_op(op Int) Bool
 /// Checks whether a `.kbc` v1 integer tag encodes a valid atomic memory ordering (`0..=4`:
 /// `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`).
 @verify.checkfree
-pub pure fn kbc_is_atomic_ord(ord Int) Bool
+pub pure fn kbc_is_atomic_ord(ord int) bool
     ensures result == (ord >= 0 && ord <= 4)
 {
     ord >= 0 && ord <= 4
@@ -191,7 +191,7 @@ pub pure fn kbc_is_atomic_ord(ord Int) Bool
 /// Checks whether a `.kbc` v1 type tag is valid for `OP_ATOMIC_CAS` (`i8`/`i16`/`i32`/`i64` in
 /// `2..=5`, or pointer address spaces `10..=15`).
 @verify.checkfree
-pub pure fn kbc_is_atomic_cas_ty(ty Int) Bool
+pub pure fn kbc_is_atomic_cas_ty(ty int) bool
     ensures result == ((ty >= 2 && ty <= 5) || (ty >= 10 && ty <= 15))
 {
     (ty >= 2 && ty <= 5) || (ty >= 10 && ty <= 15)
@@ -199,10 +199,10 @@ pub pure fn kbc_is_atomic_cas_ty(ty Int) Bool
 
 /// Validates a `.kbc` v1 `OP_STACK_SLOT` power-of-two alignment in `1..=4096` bytes.
 @verify.checkfree
-pub pure fn kbc_is_valid_stack_align(align Int) Bool
+pub pure fn kbc_is_valid_stack_align(align int) bool
     ensures result == (
     align == 1 || align == 2 || align == 4 || align == 8 || align == 16 || align == 32 || align == 64 || align == 128
-    || align == 256 || align == 512 || align == 1024 || align == 2048 || align == 4096
+        || align == 256 || align == 512 || align == 1024 || align == 2048 || align == 4096
 ) // lint:allow(S011)
 {
     // lint:allow(S011)
@@ -213,7 +213,7 @@ pub pure fn kbc_is_valid_stack_align(align Int) Bool
 /// Validates `OP_STACK_SLOT` operands (`size` in `1..=2147483647`, power-of-two `align` in
 /// `1..=4096`, and 16-bit `flags` in `0..=65535`).
 @verify.checkfree
-pub pure fn kbc_stack_slot_valid(size Int, align Int, flags Int) Bool
+pub pure fn kbc_stack_slot_valid(size int, align int, flags int) bool
     ensures result == (
     size > 0 && size <= 2147483647 && kbc_is_valid_stack_align(align) && flags >= 0 && flags <= 65535
 )
@@ -224,7 +224,7 @@ pub pure fn kbc_stack_slot_valid(size Int, align Int, flags Int) Bool
 /// Checks whether a Kova C-ABI `target_id` emits 32-bit ELF32 objects (`2 = riscv32`,
 /// `3 = xtensa`, `12 = arm32/thumbv7m/thumbv7em`).
 @verify.checkfree
-pub pure fn kbc_is_elf32_target_id(target_id Int) Bool
+pub pure fn kbc_is_elf32_target_id(target_id int) bool
     ensures result == (target_id == 2 || target_id == 3 || target_id == 12) // lint:allow(S011)
 {
     // lint:allow(S011)
@@ -234,7 +234,7 @@ pub pure fn kbc_is_elf32_target_id(target_id Int) Bool
 /// Returns the native pointer byte width (`4` for 32-bit targets `riscv32`/`xtensa`/`wasm32`/`arm32`,
 /// `8` for 64-bit targets) for a valid Kova C-ABI `target_id` (`1..=12`).
 @verify.checkfree
-pub pure fn kbc_target_ptr_bytes(target_id Int) Int
+pub pure fn kbc_target_ptr_bytes(target_id int) int
     requires target_id >= 1 && target_id <= 12
     ensures result == 4 || result == 8
     ensures !(target_id == 2 || target_id == 3 || target_id == 4 || target_id == 12) || result == 4 // lint:allow(S011)
@@ -250,7 +250,7 @@ pub pure fn kbc_target_ptr_bytes(target_id Int) Int
 /// Returns the mandatory ABI stack alignment in bytes (`8` for AAPCS32 `arm32/thumbv7m/thumbv7em`
 /// `target_id == 12`, `16` for all other Kova targets including `riscv32` ILP32 and 64-bit ABIs).
 @verify.checkfree
-pub pure fn kbc_target_stack_align(target_id Int) Int
+pub pure fn kbc_target_stack_align(target_id int) int
     requires target_id >= 1 && target_id <= 12
     ensures result == 8 || result == 16
     ensures target_id != 12 || result == 8
@@ -262,7 +262,7 @@ pub pure fn kbc_target_stack_align(target_id Int) Int
 /// Computes the minimum valid byte length of a `.kbc` v1 module with `fn_count` functions
 /// (16B header + >=4B module name len + 12B trailer + 16B per-function extended metadata).
 @verify.checkfree
-pub pure fn kbc_module_min_bytes(fn_count Int) Int
+pub pure fn kbc_module_min_bytes(fn_count int) int
     requires fn_count >= 0 && fn_count <= 1048576
     ensures result >= 32
     ensures result == 32 + fn_count * 16
@@ -274,13 +274,13 @@ pub pure fn kbc_module_min_bytes(fn_count Int) Int
 /// at least 1 function, zero unresolved relocations, and `fn0_off` strictly inside `[0, code_len)`).
 @verify.checkfree
 pub pure fn kjit_meta_header_valid(
-    magic Int,
-    ver Int,
-    n_fn Int,
-    n_rel Int,
-    fn0_off Int,
-    code_len Int,
-) Bool
+    magic int,
+    ver int,
+    n_fn int,
+    n_rel int,
+    fn0_off int,
+    code_len int,
+) bool
     requires code_len >= 0 && code_len <= 1073741824
     ensures result == (magic == 1414089291 && ver == 1 && n_fn >= 1 && n_rel == 0 && fn0_off >= 0 && fn0_off < code_len)
 {
@@ -296,10 +296,10 @@ pub pure fn kjit_meta_header_valid(
 @verify.checkfree
 @codegen.used
 @verify.lean("proofs/lean4/TautKitMetatheory.lean#a11_kbc_v2_versioned_header_sound")
-pub pure fn kbc_header_valid_versioned(ver Int, flags Int) Bool
+pub pure fn kbc_header_valid_versioned(ver int, flags int) bool
     ensures result == (
     (ver == 1 && flags >= 0 && flags <= 127 && (((flags / 32) % 2) == 0 || (flags % 2) == 1))
-    || (ver == 2 && flags >= 0 && flags <= 255 && (((flags / 32) % 2) == 0 || (flags % 2) == 1))
+        || (ver == 2 && flags >= 0 && flags <= 255 && (((flags / 32) % 2) == 0 || (flags % 2) == 1))
 )
 {
     if ver == 1 {
@@ -315,7 +315,7 @@ pub pure fn kbc_header_valid_versioned(ver Int, flags Int) Bool
 /// matching `kova/ir/facts.taut::kir_fact_bounds_valid` verbatim.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_kbc_fact_bounds_and_mem_invalidation_sound`.
 @verify.checkfree
-pub pure fn kbc_fact_bounds_valid(kind_tag Int, bw Int, val0 Int, val1 Int, mem_region Int) Bool
+pub pure fn kbc_fact_bounds_valid(kind_tag int, bw int, val0 int, val1 int, mem_region int) bool
     ensures result == (
     if kind_tag == 0 || kind_tag == 5 {
         if bw == 1 {
@@ -372,16 +372,16 @@ pub pure fn kbc_fact_bounds_valid(kind_tag Int, bw Int, val0 Int, val1 Int, mem_
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_kbc_fact_bounds_and_mem_invalidation_sound`.
 @verify.checkfree
 pub pure fn kbc_mem_fact_invalidated_by_write(
-    fact_is_mem_region Bool,
-    fact_mem_region Int,
-    may_write Bool,
-    written_region Int,
-    disjoint_from_written Bool,
-) Bool
+    fact_is_mem_region bool,
+    fact_mem_region int,
+    may_write bool,
+    written_region int,
+    disjoint_from_written bool,
+) bool
     ensures result == (
     may_write
-    && fact_is_mem_region
-    && (written_region < 0 || fact_mem_region < 0 || written_region == fact_mem_region || !disjoint_from_written)
+        && fact_is_mem_region
+        && (written_region < 0 || fact_mem_region < 0 || written_region == fact_mem_region || !disjoint_from_written)
 )
 {
     may_write
@@ -394,7 +394,7 @@ pub pure fn kbc_mem_fact_invalidated_by_write(
 /// `K_FLAG_FAST_FP` (`2048`) or `K_FLAG_CONTRACT` (`4096`).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_target_caps_fma_dual_gate_and_lowering_sound`.
 @verify.checkfree
-pub pure fn target_caps_fma_contract_allowed(has_hw_fma Bool, inst_flags Int) Bool
+pub pure fn target_caps_fma_contract_allowed(has_hw_fma bool, inst_flags int) bool
     requires inst_flags >= 0 && inst_flags <= 65535
     ensures result == (has_hw_fma && ((((inst_flags / 2048) % 2) == 1) || (((inst_flags / 4096) % 2) == 1)))
 {
@@ -407,10 +407,10 @@ pub pure fn target_caps_fma_contract_allowed(has_hw_fma Bool, inst_flags Int) Bo
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_target_caps_fma_dual_gate_and_lowering_sound`.
 @verify.checkfree
 pub pure fn target_caps_select_lowering_path(
-    has_isa_feat Bool,
-    has_backend_path Bool,
-    kir_legalizable Bool,
-) Int
+    has_isa_feat bool,
+    has_backend_path bool,
+    kir_legalizable bool,
+) int
     ensures result >= 0 && result <= 2
     ensures (result == 0) == (has_isa_feat && has_backend_path)
     ensures result == (if has_isa_feat && has_backend_path { 0 } else if kir_legalizable { 1 } else { 2 })
@@ -429,7 +429,7 @@ pub pure fn target_caps_select_lowering_path(
 /// pinned and never exhausts `PTHREAD_KEYS_MAX` (1024) across repeated load/close cycles.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#def304_linux_dlopen_flags_safe`.
 @verify.checkfree
-pub pure fn libkova_linux_dlopen_flags_safe(flags Int) Bool
+pub pure fn libkova_linux_dlopen_flags_safe(flags int) bool
     requires flags >= 0 && flags <= 65535
     ensures result == ((((flags / 2) % 2) == 1) && (((flags / 4096) % 2) == 1))
 {
@@ -440,7 +440,7 @@ pub pure fn libkova_linux_dlopen_flags_safe(flags Int) Bool
 /// OS close is invoked iff the handle is non-null AND the atomic swap transitioned `open: 1 -> 0`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#libkova_close_at_most_once`.
 @verify.checkfree
-pub pure fn libkova_close_should_dlclose(handle_non_null Bool, prev_open_state Int) Bool
+pub pure fn libkova_close_should_dlclose(handle_non_null bool, prev_open_state int) bool
     requires prev_open_state == 0 || prev_open_state == 1
     ensures result == (handle_non_null && prev_open_state == 1)
 {
@@ -451,7 +451,7 @@ pub pure fn libkova_close_should_dlclose(handle_non_null Bool, prev_open_state I
 /// (`"kbc-cert-sha256:"` 16B + 64 lowercase hex chars + `":"` 1B + `>= 1B` origin => `>= 82` bytes).
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#kbc_fact_sealed_tag_min_len`.
 @verify.checkfree
-pub pure fn kbc_fact_digest_tag_len_valid(tag_len Int) Bool
+pub pure fn kbc_fact_digest_tag_len_valid(tag_len int) bool
     ensures result == (tag_len >= 82)
 {
     tag_len >= 82
@@ -460,7 +460,7 @@ pub pure fn kbc_fact_digest_tag_len_valid(tag_len Int) Bool
 /// Overflow-free fail-closed bounds guard for `KbcReader` cursor advancement by `count` bytes.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#kbc_reader_advance_preserves_total`.
 @verify.checkfree
-pub pure fn kbc_reader_can_advance(pos Int, count Int, buf_len Int) Bool
+pub pure fn kbc_reader_can_advance(pos int, count int, buf_len int) bool
     requires pos >= 0 && pos <= 1073741824
     requires count >= 0 && count <= 1073741824
     requires buf_len >= 0 && buf_len <= 1073741824
@@ -473,7 +473,7 @@ pub pure fn kbc_reader_can_advance(pos Int, count Int, buf_len Int) Bool
 /// `0 = Scalar (< 16B)`, `1 = Simd128 (16..31B)`, `2 = Simd256 (>= 32B)`.
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#target_caps_tier_monotone`.
 @verify.checkfree
-pub pure fn target_caps_tier_for_width(vec_width_bytes Int) Int
+pub pure fn target_caps_tier_for_width(vec_width_bytes int) int
     requires vec_width_bytes >= 0 && vec_width_bytes <= 1024
     ensures result >= 0 && result <= 2
     ensures result == (if vec_width_bytes >= 32 { 2 } else if vec_width_bytes >= 16 { 1 } else { 0 })
@@ -492,7 +492,7 @@ pub pure fn target_caps_tier_for_width(vec_width_bytes Int) Int
 /// for `StrictSingleRoundingFma`, `FiniteOnly`, and `ErrorBound` even when hardware FMA exists!
 /// Lean 4 proof: `proofs/lean4/TautKitMetatheory.lean#a11_def295_fp_contract_mode_separation`.
 @verify.checkfree
-pub pure fn target_caps_fp_mode_allows_contract(mode_tag Int, has_hw_fma Bool) Bool
+pub pure fn target_caps_fp_mode_allows_contract(mode_tag int, has_hw_fma bool) bool
     requires mode_tag >= 0 && mode_tag <= 3
     ensures result == (mode_tag == 1 && has_hw_fma)
 {
@@ -502,7 +502,7 @@ pub pure fn target_caps_fp_mode_allows_contract(mode_tag Int, has_hw_fma Bool) B
 /// Validates a `.kbc` RC-2 module `pinned_reg_count` (`0..=4`, matching `kova/ir/verify.taut`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_pinned_reg_count_valid_iff`.
 @verify.checkfree
-pub pure fn kbc_pinned_reg_count_valid(count Int) Bool
+pub pure fn kbc_pinned_reg_count_valid(count int) bool
     ensures result == (count >= 0 && count <= 4)
 {
     count >= 0 && count <= 4
@@ -512,7 +512,7 @@ pub pure fn kbc_pinned_reg_count_valid(count Int) Bool
 /// `pinned_reg_count` (`0 <= slot < pinned_reg_count`, `0 <= pinned_reg_count <= 4`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_pinned_slot_valid_iff`.
 @verify.checkfree
-pub pure fn kbc_pinned_reg_slot_valid(slot Int, pinned_reg_count Int) Bool
+pub pure fn kbc_pinned_reg_slot_valid(slot int, pinned_reg_count int) bool
     requires pinned_reg_count >= 0 && pinned_reg_count <= 4
     ensures result == (slot >= 0 && slot < pinned_reg_count)
 {
@@ -524,7 +524,7 @@ pub pure fn kbc_pinned_reg_slot_valid(slot Int, pinned_reg_count Int) Bool
 /// Non-pinned intrinsics always pass (`true`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_intrin_pinned_get_bounds_exact_iff`.
 @verify.checkfree
-pub pure fn kbc_intrin_pinned_slot_in_bounds(intrin_id Int, pinned_reg_count Int) Bool
+pub pure fn kbc_intrin_pinned_slot_in_bounds(intrin_id int, pinned_reg_count int) bool
     requires pinned_reg_count >= 0 && pinned_reg_count <= 4
     ensures result == (
     if intrin_id >= 40 && intrin_id <= 43 {
@@ -548,7 +548,7 @@ pub pure fn kbc_intrin_pinned_slot_in_bounds(intrin_id Int, pinned_reg_count Int
 /// Validates `.kbc` RC-2 function/data `sym_flags` fail-closed against `K_SYM_KNOWN_MASK` (`0..=32767`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_flags_known_valid_iff`.
 @verify.checkfree
-pub pure fn kbc_sym_flags_known_valid(sym_flags Int) Bool
+pub pure fn kbc_sym_flags_known_valid(sym_flags int) bool
     ensures result == (sym_flags >= 0 && sym_flags <= 32767)
 {
     sym_flags >= 0 && sym_flags <= 32767
@@ -557,7 +557,7 @@ pub pure fn kbc_sym_flags_known_valid(sym_flags Int) Bool
 /// Checks whether `K_SYM_PRESERVE_MOST` (`bit 6 = 64`) is set in validated `sym_flags`.
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_preserve_most_iff_bit6`.
 @verify.checkfree
-pub pure fn kbc_sym_has_preserve_most(sym_flags Int) Bool
+pub pure fn kbc_sym_has_preserve_most(sym_flags int) bool
     requires sym_flags >= 0 && sym_flags <= 32767
     ensures result == (((sym_flags / 64) % 2) == 1)
 {
@@ -567,7 +567,7 @@ pub pure fn kbc_sym_has_preserve_most(sym_flags Int) Bool
 /// Checks whether `K_SYM_C_ENTRY` (`bit 14 = 16384`) is set in validated `sym_flags`.
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_sym_c_entry_iff_bit14`.
 @verify.checkfree
-pub pure fn kbc_sym_has_c_entry(sym_flags Int) Bool
+pub pure fn kbc_sym_has_c_entry(sym_flags int) bool
     requires sym_flags >= 0 && sym_flags <= 32767
     ensures result == (((sym_flags / 16384) % 2) == 1)
 {
@@ -577,7 +577,7 @@ pub pure fn kbc_sym_has_c_entry(sym_flags Int) Bool
 /// Validates `.kbc` v2 `MSTK` per-function `@mem.max_stack(N)` budget (`-1 = unset`, `0..=2147483647`).
 /// Lean 4 proof: `proofs/lean4/TautKitD89KbcRc2Soundness.lean#kbc_rc2_max_stack_budget_valid_iff`.
 @verify.checkfree
-pub pure fn kbc_max_stack_budget_valid(budget Int) Bool
+pub pure fn kbc_max_stack_budget_valid(budget int) bool
     ensures result == (budget >= -1 && budget <= 2147483647)
 {
     budget >= -1 && budget <= 2147483647

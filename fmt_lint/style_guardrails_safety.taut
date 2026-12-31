@@ -69,10 +69,10 @@ pure fn sl_match_hardcoded_posix_path(body Text) Text {
 }
 
 pure fn sl_check_s050(
-    fid Int,
+    fid int,
     file_path Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -110,7 +110,7 @@ pure fn sl_check_s050(
     }
 }
 
-pure fn sl_pat_is_err_wildcard(toks List[StyleToken], arm MatchArmInfo) Bool {
+pure fn sl_pat_is_err_wildcard(toks List[StyleToken], arm MatchArmInfo) bool {
     var p = arm.pat_start
     let e = arm.pat_end
     if p < 0 || e <= p || e > len(toks) {
@@ -130,7 +130,7 @@ pure fn sl_pat_is_err_wildcard(toks List[StyleToken], arm MatchArmInfo) Bool {
         && toks[p + 3].text == ")"
 }
 
-pure fn sl_tok_is_zero_lit(tok StyleToken) Bool {
+pure fn sl_tok_is_zero_lit(tok StyleToken) bool {
     if !tok.kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_FLOAT) {
         return false
     }
@@ -139,14 +139,14 @@ pure fn sl_tok_is_zero_lit(tok StyleToken) Bool {
         "0.0f32" | "0.0f64" | "0x0" | "0x0u8" | "0x0u32" | "0x0u64")
 }
 
-pure fn sl_tok_is_one_lit(tok StyleToken) Bool {
+pure fn sl_tok_is_one_lit(tok StyleToken) bool {
     if tok.kind != STK_DEC_INT {
         return false
     }
     tok.text.match("1" | "1i8" | "1i16" | "1i32" | "1i64" | "1isize")
 }
 
-pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int) Bool {
+pure fn sl_body_is_silent_err_default(toks List[StyleToken], start int, end int) bool {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return false
@@ -241,10 +241,10 @@ pure fn sl_body_is_silent_err_default(toks List[StyleToken], start Int, end Int)
 }
 
 pure fn sl_check_s051(
-    fid Int,
+    fid int,
     file_path Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -331,7 +331,7 @@ pure fn sl_check_s051(
     }
 }
 
-pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx Int) Bool {
+pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx int) bool {
     let nt = len(toks)
     if rec_idx <= 0 || rec_idx > nt {
         return false
@@ -395,27 +395,27 @@ pure fn sl_record_has_linear_or_ghost_attr(toks List[StyleToken], rec_idx Int) B
     false
 }
 
-pure fn sl_is_os_handle_field_name(name Text) Bool {
+pure fn sl_is_os_handle_field_name(name Text) bool {
     let lo = sl_ascii_lower(name)
     lo.match(
         "fd"
-        | "handle"
-        | "dl_handle"
-        | "shared_handle"
-        | "raw_fd"
-        | "socket_fd"
-        | "dir_fd"
-        | "file_fd"
-        | "conn_fd"
-        | "sock_fd"
-        | "lib_handle"
-        | "os_handle"
-        | "stream_handle"
-        | "ctx_handle"
+            | "handle"
+            | "dl_handle"
+            | "shared_handle"
+            | "raw_fd"
+            | "socket_fd"
+            | "dir_fd"
+            | "file_fd"
+            | "conn_fd"
+            | "sock_fd"
+            | "lib_handle"
+            | "os_handle"
+            | "stream_handle"
+            | "ctx_handle"
     ) || lo.ends_with("_fd") || lo.ends_with("_handle")
 }
 
-pure fn sl_is_os_handle_field_type(ty_text Text) Bool {
+pure fn sl_is_os_handle_field_type(ty_text Text) bool {
     ty_text.contains("DlHandle")
         || ty_text.contains("RawFd")
         || ty_text.contains("SocketFd")
@@ -430,7 +430,7 @@ pure fn sl_is_os_handle_field_type(ty_text Text) Bool {
         || ty_text == "Ptr[CVoid]"
 }
 
-pure fn sl_find_handle_field_in_record(toks List[StyleToken], lb Int, rb Int) Text {
+pure fn sl_find_handle_field_in_record(toks List[StyleToken], lb int, rb int) Text {
     let nt = len(toks)
     if lb < 0 || rb <= lb || rb > nt {
         return ""
@@ -478,15 +478,15 @@ pure fn sl_find_handle_field_in_record(toks List[StyleToken], lb Int, rb Int) Te
 record ResourceRecordDecl {
     name         Text
     handle_field Text
-    file_idx     Int
-    fid          Int
-    start        Int
-    end          Int
-    line         Int
-    decl_line    Int
+    file_idx     int
+    fid          int
+    start        int
+    end          int
+    line         int
+    decl_line    int
 }
 
-pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
+pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx int) int {
     let nt = len(toks)
     if rec_idx < 0 || rec_idx >= nt {
         return 1
@@ -547,7 +547,7 @@ pure fn sl_record_decl_start_line(toks List[StyleToken], rec_idx Int) Int {
     first_line
 }
 
-pure fn sl_impl_has_close_method(toks List[StyleToken], lb Int, rb Int) Bool {
+pure fn sl_impl_has_close_method(toks List[StyleToken], lb int, rb int) bool {
     let nt = len(toks)
     if lb < 0 || rb < lb || lb >= nt {
         return false
@@ -576,8 +576,8 @@ pure fn sl_check_s052_package(
     file_ids List[diag.FileId],
     file_paths List[Text],
     caches List[FileLexCache],
-    n Int,
-    strict Bool,
+    n int,
+    strict bool,
     inout findings List[LintFinding],
 ) {
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
@@ -691,16 +691,16 @@ pure fn sl_check_s052_package(
         if !close_types.contains(rec.name) {
             continue
         }
-        let rfidx Int = rec.file_idx
+        let rfidx int = rec.file_idx
         if rfidx >= 0 && rfidx < drop_types_by_file.len() && rfidx < caches.len() {
             if drop_types_by_file[rfidx].contains(rec.name) {
                 continue
             }
             let c_allows = caches[rfidx].lexed.comment_allow
             let r_allows = caches[rfidx].range_allows
-            let rfid Int = rec.fid
-            let rst Int = rec.start
-            let red Int = rec.end
+            let rfid int = rec.fid
+            let rst int = rec.start
+            let red int = rec.end
             let sup_rec = sl_is_suppressed("S052", rst, rec.line, c_allows, r_allows)
                 || sl_is_suppressed("S052", rst, rec.decl_line, c_allows, r_allows)
             if !sup_rec && rfid >= 0 && rst >= 0 && red >= rst {

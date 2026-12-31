@@ -4,7 +4,7 @@ import std.core.{Display}
 import std.ffi
 import std.text
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum Severity {
     Error = 1
     Warning = 2
@@ -15,7 +15,7 @@ pub enum Severity {
 pure fn ansi_sgr(seq Text) Text {
     let tb = text.TextBuilder.new()
     let esc = b"\x1b"
-    tb.push_byte(esc[0].as(Int))
+    tb.push_byte(esc[0].as(int))
     tb.push(seq)
     tb.finish()
 }
@@ -44,7 +44,7 @@ impl Severity {
     }
 
     /// LSP DiagnosticSeverity: 1 = Error, 2 = Warning, 3 = Information, 4 = Hint.
-    pub pure fn lsp_code(self) Int
+    pub pure fn lsp_code(self) int
         ensures result >= 1 && result <= 4
     {
         match self {
@@ -71,7 +71,7 @@ impl Display for Severity {}
 pub record Label {
     pub span    Span
     pub message Text
-    pub primary Bool
+    pub primary bool
 }
 
 impl Label {
@@ -162,7 +162,7 @@ impl Diagnostic {
     }
 
     /// Renders multi-label caret diagnostic for terminal display (`use_color = true` enables ANSI).
-    pub pure fn render(self, sm SourceMap, use_color Bool) Text
+    pub pure fn render(self, sm SourceMap, use_color bool) Text
         ensures result.len() >= 0
     {
         let tb = text.TextBuilder.new()
@@ -245,7 +245,7 @@ impl Diagnostic {
     }
 }
 
-pure fn decimal_digits(v Int) Int {
+pure fn decimal_digits(v int) int {
     if v < 10 { return 1 }
     if v < 100 { return 2 }
     if v < 1000 { return 3 }
@@ -254,7 +254,7 @@ pure fn decimal_digits(v Int) Int {
     6
 }
 
-pure fn repeat_char(ch Text, n Int) Text
+pure fn repeat_char(ch Text, n int) Text
     ensures result.len() >= 0
 {
     let tb = text.TextBuilder.new()
@@ -269,7 +269,7 @@ pure fn repeat_char(ch Text, n Int) Text
     tb.finish()
 }
 
-pure fn pad_left_int(v Int, width Int) Text {
+pure fn pad_left_int(v int, width int) Text {
     let s = f"{v}"
     let sl = s.len()
     if sl >= width || sl < 0 || width > 256 {

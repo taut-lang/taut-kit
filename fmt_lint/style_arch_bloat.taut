@@ -15,24 +15,24 @@ import diag
 import std.text
 
 /// Default production function LOC ceiling for `S060` (`--max-fn-loc`).
-pub const ARCH_DEFAULT_MAX_FN_LOC Int = 150
+pub const ARCH_DEFAULT_MAX_FN_LOC int = 150
 
 /// Default shrink-only yellow-line file LOC threshold for `S062` (`--yellow-file-loc`).
-pub const ARCH_DEFAULT_YELLOW_FILE_LOC Int = 1300
+pub const ARCH_DEFAULT_YELLOW_FILE_LOC int = 1300
 
 /// Parsed production function/method source span for `S060` length auditing.
 pub record FnSpanInfo {
     pub name        Text
-    pub start_line  Int
-    pub end_line    Int
-    pub loc         Int
-    pub start_off   Int
-    pub end_off     Int
-    pub header_line Int
+    pub start_line  int
+    pub end_line    int
+    pub loc         int
+    pub start_off   int
+    pub end_off     int
+    pub header_line int
 } where start_line >= 1 && end_line >= start_line && loc >= 1
 
 impl FnSpanInfo {
-    pub pure fn exceeds(self, cap Int) Bool
+    pub pure fn exceeds(self, cap int) bool
         ensures result == (cap > 0 && self.loc > cap)
     {
         cap > 0 && self.loc > cap
@@ -73,7 +73,7 @@ pure fn sl_arch_basename(file_path Text) Text {
     }
 }
 
-pure fn sl_arch_file_header_suppressed(rule_id Text, comment_allows List[CommentAllow]) Bool {
+pure fn sl_arch_file_header_suppressed(rule_id Text, comment_allows List[CommentAllow]) bool {
     let aliases = sl_rule_aliases(rule_id)
     for _, ca in comment_allows {
         if ca.line <= 5 && sl_rules_match(ca.rules, aliases) {
@@ -87,7 +87,7 @@ pure fn sl_arch_file_header_suppressed(rule_id Text, comment_allows List[Comment
 // 1. `S060` — Production Function Length Cap (`max_fn_loc`, `--max-fn-loc N`)
 // ---------------------------------------------------------------------------
 
-pure fn sl_fn_header_start_line(toks List[StyleToken], fn_idx Int) Int {
+pure fn sl_fn_header_start_line(toks List[StyleToken], fn_idx int) int {
     let nt = toks.len()
     if fn_idx < 0 || fn_idx >= nt {
         return 1
@@ -148,7 +148,7 @@ pure fn sl_fn_header_start_line(toks List[StyleToken], fn_idx Int) Int {
     first_line
 }
 
-pure fn sl_find_fn_body_brace(toks List[StyleToken], fn_idx Int) Int
+pure fn sl_find_fn_body_brace(toks List[StyleToken], fn_idx int) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = toks.len()
@@ -315,10 +315,10 @@ pub pure fn collect_production_fn_spans(file_path Text, src Text) List[FnSpanInf
 }
 
 pure fn sl_make_s060_finding(
-    fid Int,
+    fid int,
     fn_info FnSpanInfo,
-    max_lines Int,
-    strict Bool,
+    max_lines int,
+    strict bool,
 ) Option[LintFinding] {
     if fid < 0 || fn_info.start_off < 0 || fn_info.end_off < fn_info.start_off {
         return None
@@ -336,11 +336,11 @@ pure fn sl_make_s060_finding(
 }
 
 pure fn sl_check_s060(
-    fid Int,
+    fid int,
     file_path Text,
     toks List[StyleToken],
-    max_lines Int,
-    strict Bool,
+    max_lines int,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -370,8 +370,8 @@ pub pure fn check_max_fn_loc(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    max_lines Int,
-    strict Bool,
+    max_lines int,
+    strict bool,
 ) List[LintFinding]
     ensures len(result) >= 0
 {
@@ -400,10 +400,10 @@ pub pure fn check_max_fn_loc_incremental(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    max_lines Int,
-    strict Bool,
+    max_lines int,
+    strict bool,
     inc IncrementalFilter,
-) (List[LintFinding], Int)
+) (List[LintFinding], int)
     ensures len(result.0) >= 0 && result.1 >= 0
 {
     var findings List[LintFinding] = []
@@ -466,10 +466,10 @@ pub pure fn match_overflow_filename_suffix(file_path Text) Option[Text]
 }
 
 pure fn sl_check_s061(
-    fid Int,
+    fid int,
     file_path Text,
     src Text,
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     inout findings List[LintFinding],
 ) {
@@ -501,7 +501,7 @@ pub pure fn check_overflow_filename(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    strict Bool,
+    strict bool,
 ) Option[LintFinding]
     ensures match result { Some(f) => f.rule_id.len() >= 0, None => true }
 {
@@ -520,10 +520,10 @@ pub pure fn check_overflow_filename(
 pub pure fn check_yellow_line_ratchet(
     file_id diag.FileId,
     file_path Text,
-    base_lines Int,
-    cur_lines Int,
-    yellow_loc Int,
-    strict Bool,
+    base_lines int,
+    cur_lines int,
+    yellow_loc int,
+    strict bool,
 ) Option[LintFinding]
     ensures match result { Some(f) => f.rule_id.len() >= 0, None => true }
 {
@@ -555,8 +555,8 @@ pub pure fn check_yellow_line_ratchet_sources(
     file_path Text,
     base_src Text,
     cur_src Text,
-    yellow_loc Int,
-    strict Bool,
+    yellow_loc int,
+    strict bool,
 ) Option[LintFinding]
     ensures match result { Some(f) => f.rule_id.len() >= 0, None => true }
 {

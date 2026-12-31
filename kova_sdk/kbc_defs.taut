@@ -11,43 +11,43 @@
 import std.ffi
 
 // lint_style:allow(S047)
-pub const KBC_MAGIC_VAL           Int = 0x0043424B
-pub const KBC_VER_VAL             Int = 1
-pub const KBC_VER_V2_VAL          Int = 2
-pub const KBC_FLAG_EXT_META       Int = 1
-pub const KBC_FLAG_DATA_SYM_FLAGS Int = 2
-pub const KBC_FLAG_EH_PERSONALITY Int = 4
-pub const KBC_FLAG_WAVE7_META     Int = 8
-pub const KBC_FLAG_EH_CLAUSES     Int = 16
-pub const KBC_FLAG_DATA_RELOC_EXT Int = 32
-pub const KBC_FLAG_CABI           Int = 64
-pub const KBC_FLAG_KNOWN_MASK     Int = 127
-pub const KBC_FLAG_HAS_FACTS      Int = 128
-pub const KBC_FLAG_KNOWN_MASK_V2  Int = 255
-pub const KBC_FACTS_SECTION_TAG     Int = 0x54434146 // "FACT" LE (0x46, 0x41, 0x43, 0x54)
-pub const KBC_MAX_STACK_SECTION_TAG Int = 0x4b54534d // "MSTK" LE (0x4d, 0x53, 0x54, 0x4b)
-pub const KBC_FACT_MAX_ULP          Int = 1000000
-pub const K_MAX_PINNED_REGS         Int = 4
+pub const KBC_MAGIC_VAL           int = 0x0043424B
+pub const KBC_VER_VAL             int = 1
+pub const KBC_VER_V2_VAL          int = 2
+pub const KBC_FLAG_EXT_META       int = 1
+pub const KBC_FLAG_DATA_SYM_FLAGS int = 2
+pub const KBC_FLAG_EH_PERSONALITY int = 4
+pub const KBC_FLAG_WAVE7_META     int = 8
+pub const KBC_FLAG_EH_CLAUSES     int = 16
+pub const KBC_FLAG_DATA_RELOC_EXT int = 32
+pub const KBC_FLAG_CABI           int = 64
+pub const KBC_FLAG_KNOWN_MASK     int = 127
+pub const KBC_FLAG_HAS_FACTS      int = 128
+pub const KBC_FLAG_KNOWN_MASK_V2  int = 255
+pub const KBC_FACTS_SECTION_TAG     int = 0x54434146 // "FACT" LE (0x46, 0x41, 0x43, 0x54)
+pub const KBC_MAX_STACK_SECTION_TAG int = 0x4b54534d // "MSTK" LE (0x4d, 0x53, 0x54, 0x4b)
+pub const KBC_FACT_MAX_ULP          int = 1000000
+pub const K_MAX_PINNED_REGS         int = 4
 
 /// Zero-cost nominal SSA virtual register ID inside a `KbcBuilder`.
 @derive(Eq, Ord, Hash, Display)
-pub type KbcVReg = Int where self >= 0
+pub type KbcVReg = int where self >= 0
 
 /// Zero-cost nominal basic block ID inside a `KbcBuilder`.
 @derive(Eq, Ord, Hash, Display)
-pub type KbcBlockId = Int where self >= 0
+pub type KbcBlockId = int where self >= 0
 
 /// Zero-cost nominal function index inside a `KbcModuleBuilder`.
 @derive(Eq, Ord, Hash, Display)
-pub type KbcFuncId = Int where self >= 0
+pub type KbcFuncId = int where self >= 0
 
 /// Zero-cost nominal data-blob index inside a `KbcModuleBuilder`.
 @derive(Eq, Ord, Hash, Display)
-pub type KbcDataId = Int where self >= 0
+pub type KbcDataId = int where self >= 0
 
 impl KbcVReg {
     pub pure fn zero() KbcVReg { KbcVReg.from(0) }
-    pub pure fn id(self) Int { self.raw() }
+    pub pure fn id(self) int { self.raw() }
     pub pure fn next(self) KbcVReg
         ensures result.raw() >= self.raw()
     {
@@ -58,19 +58,19 @@ impl KbcVReg {
 
 impl KbcBlockId {
     pub pure fn entry() KbcBlockId { KbcBlockId.from(0) }
-    pub pure fn index(self) Int { self.raw() }
+    pub pure fn index(self) int { self.raw() }
 }
 
 impl KbcFuncId {
-    pub pure fn index(self) Int { self.raw() }
+    pub pure fn index(self) int { self.raw() }
 }
 
 impl KbcDataId {
-    pub pure fn index(self) Int { self.raw() }
+    pub pure fn index(self) int { self.raw() }
 }
 
 /// Binary `.kbc` v1 scalar/pointer/SIMD type tags matching Kova's `ir/types.taut` wire format.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcType {
     KbcVoid = 0
@@ -86,7 +86,7 @@ pub enum KbcType {
 }
 
 /// Static data-section blob kinds matching Kova's `ir.DataKind`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcDataKind {
     Rodata = 0
@@ -96,7 +96,7 @@ pub enum KbcDataKind {
 }
 
 /// Static data-blob relocation kinds matching Kova Phase 2A `.kbc` v1 (`ir/types.taut` + `KBC_FLAG_DATA_RELOC_EXT`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcRelocKind {
     Abs64 = 0
@@ -104,7 +104,7 @@ pub enum KbcRelocKind {
 }
 
 /// Atomic memory ordering tags matching Kova's `ir.MemOrder` (`0..=4`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcMemOrder {
     Relaxed = 0
@@ -127,7 +127,7 @@ impl KbcMemOrder {
     }
 
     /// Canonical `.kbc` v1 wire integer encoding (`0..=4`) matching `K_ORD_*`.
-    pub pure fn wire_ord(self) Int
+    pub pure fn wire_ord(self) int
         ensures result >= 0 && result <= 4
     {
         match self {
@@ -142,14 +142,14 @@ impl KbcMemOrder {
 
 impl KbcRelocKind {
     /// Returns the fixed byte width patched by this relocation kind (`8` for `Abs64`, `4` for `Rel32`).
-    pub pure fn width_bytes(self) Int {
+    pub pure fn width_bytes(self) int {
         match self {
             .Abs64 => 8
             .Rel32 => 4
         }
     }
 
-    pub pure fn is_pc_relative(self) Bool {
+    pub pure fn is_pc_relative(self) bool {
         match self {
             .Rel32 => true
             .Abs64 => false
@@ -159,405 +159,405 @@ impl KbcRelocKind {
 
 // Frozen public `.kbc` v1 wire-format constants shared across `kova`/`gantry`/`carve`/`pivot`/`wasmvm`/`taut-compiler`.
 // lint_style:allow(S047)
-pub const K_TY_VOID       Int = 0
-pub const K_TY_I1         Int = 1
-pub const K_TY_I8         Int = 2
-pub const K_TY_I16        Int = 3
-pub const K_TY_I32        Int = 4
-pub const K_TY_I64        Int = 5
-pub const K_TY_F16        Int = 6
-pub const K_TY_BF16       Int = 7
-pub const K_TY_F32        Int = 8
-pub const K_TY_F64        Int = 9
-pub const K_TY_PTR        Int = 10
-pub const K_TY_PTR_AS0    Int = 10
-pub const K_TY_PTR_IRAM   Int = 11
-pub const K_TY_PTR_FLASH  Int = 12
-pub const K_TY_PTR_MMIO   Int = 13
-pub const K_TY_PTR_SHARED Int = 14
-pub const K_TY_PTR_LOCAL  Int = 15
-pub const K_TY_V128       Int = 16
+pub const K_TY_VOID       int = 0
+pub const K_TY_I1         int = 1
+pub const K_TY_I8         int = 2
+pub const K_TY_I16        int = 3
+pub const K_TY_I32        int = 4
+pub const K_TY_I64        int = 5
+pub const K_TY_F16        int = 6
+pub const K_TY_BF16       int = 7
+pub const K_TY_F32        int = 8
+pub const K_TY_F64        int = 9
+pub const K_TY_PTR        int = 10
+pub const K_TY_PTR_AS0    int = 10
+pub const K_TY_PTR_IRAM   int = 11
+pub const K_TY_PTR_FLASH  int = 12
+pub const K_TY_PTR_MMIO   int = 13
+pub const K_TY_PTR_SHARED int = 14
+pub const K_TY_PTR_LOCAL  int = 15
+pub const K_TY_V128       int = 16
 
 // lint_style:allow(S047)
-pub const K_CC_FAST      Int = 0
-pub const K_CC_C         Int = 1
-pub const K_CC_TAILCC    Int = 2
-pub const K_CC_INTERRUPT Int = 3
-pub const K_CC_STDCALL   Int = 4
-pub const K_CC_WIN64     Int = 5
-pub const K_CC_SYSV      Int = 6
+pub const K_CC_FAST      int = 0
+pub const K_CC_C         int = 1
+pub const K_CC_TAILCC    int = 2
+pub const K_CC_INTERRUPT int = 3
+pub const K_CC_STDCALL   int = 4
+pub const K_CC_WIN64     int = 5
+pub const K_CC_SYSV      int = 6
 
 // lint_style:allow(S047)
-pub const K_FLAG_NONE            Int = 0
-pub const K_FLAG_WRAP            Int = 1
-pub const K_FLAG_SW_CONST_KEYS   Int = K_FLAG_WRAP
-pub const K_FLAG_NSW             Int = 2
-pub const K_FLAG_NUW             Int = 4
-pub const K_FLAG_OVF             Int = 8
-pub const K_FLAG_HOT             Int = 16
-pub const K_FLAG_COLD            Int = 32
-pub const K_FLAG_NOESCAPE        Int = 64
-pub const K_FLAG_VOLATILE        Int = 128
-pub const K_FLAG_NOALIAS         Int = 256
-pub const K_FLAG_READONLY        Int = 512
-pub const K_FLAG_INVARIANT       Int = 1024
-pub const K_FLAG_SW_IN_RANGE     Int = K_FLAG_INVARIANT
-pub const K_FLAG_FAST_FP         Int = 2048
-pub const K_FLAG_CALL_CABI       Int = K_FLAG_FAST_FP
-pub const K_FLAG_CONTRACT        Int = 4096
-pub const K_FLAG_CALL_SWIFTSELF  Int = K_FLAG_CONTRACT
-pub const K_FLAG_PRECOND         Int = 8192
-pub const K_FLAG_CALL_SRET       Int = K_FLAG_PRECOND
-pub const K_FLAG_ASM_CLOBBER_MEM Int = 16384
-pub const K_FLAG_ASM_CLOBBER_CC  Int = 32768
+pub const K_FLAG_NONE            int = 0
+pub const K_FLAG_WRAP            int = 1
+pub const K_FLAG_SW_CONST_KEYS   int = K_FLAG_WRAP
+pub const K_FLAG_NSW             int = 2
+pub const K_FLAG_NUW             int = 4
+pub const K_FLAG_OVF             int = 8
+pub const K_FLAG_HOT             int = 16
+pub const K_FLAG_COLD            int = 32
+pub const K_FLAG_NOESCAPE        int = 64
+pub const K_FLAG_VOLATILE        int = 128
+pub const K_FLAG_NOALIAS         int = 256
+pub const K_FLAG_READONLY        int = 512
+pub const K_FLAG_INVARIANT       int = 1024
+pub const K_FLAG_SW_IN_RANGE     int = K_FLAG_INVARIANT
+pub const K_FLAG_FAST_FP         int = 2048
+pub const K_FLAG_CALL_CABI       int = K_FLAG_FAST_FP
+pub const K_FLAG_CONTRACT        int = 4096
+pub const K_FLAG_CALL_SWIFTSELF  int = K_FLAG_CONTRACT
+pub const K_FLAG_PRECOND         int = 8192
+pub const K_FLAG_CALL_SRET       int = K_FLAG_PRECOND
+pub const K_FLAG_ASM_CLOBBER_MEM int = 16384
+pub const K_FLAG_ASM_CLOBBER_CC  int = 32768
 
 // lint_style:allow(S047)
-pub const K_SYM_NONE          Int = 0
-pub const K_SYM_LINK_LOCAL    Int = 1
-pub const K_SYM_LINK_WEAK     Int = 2
-pub const K_SYM_VIS_HIDDEN    Int = 4
-pub const K_SYM_INIT_CTOR     Int = 8
-pub const K_SYM_ALWAYS_INLINE Int = 16
-pub const K_SYM_NO_INLINE     Int = 32
-pub const K_SYM_PRESERVE_MOST Int = 64
-pub const K_SYM_PRESERVE_ALL  Int = 128
-pub const K_SYM_PRESERVE_MASK Int = 192
-pub const K_SYM_LINK_COMMON   Int = 256
-pub const K_SYM_RETURNS_TWICE Int = 512
-pub const K_SYM_NAKED         Int = 1024
-pub const K_SYM_USED          Int = 2048
-pub const K_SYM_THUMB_FUNC    Int = 4096
-pub const K_SYM_UNNAMED_ADDR  Int = 8192
-pub const K_SYM_C_ENTRY       Int = 16384
-pub const K_SYM_KNOWN_MASK    Int = 32767
+pub const K_SYM_NONE          int = 0
+pub const K_SYM_LINK_LOCAL    int = 1
+pub const K_SYM_LINK_WEAK     int = 2
+pub const K_SYM_VIS_HIDDEN    int = 4
+pub const K_SYM_INIT_CTOR     int = 8
+pub const K_SYM_ALWAYS_INLINE int = 16
+pub const K_SYM_NO_INLINE     int = 32
+pub const K_SYM_PRESERVE_MOST int = 64
+pub const K_SYM_PRESERVE_ALL  int = 128
+pub const K_SYM_PRESERVE_MASK int = 192
+pub const K_SYM_LINK_COMMON   int = 256
+pub const K_SYM_RETURNS_TWICE int = 512
+pub const K_SYM_NAKED         int = 1024
+pub const K_SYM_USED          int = 2048
+pub const K_SYM_THUMB_FUNC    int = 4096
+pub const K_SYM_UNNAMED_ADDR  int = 8192
+pub const K_SYM_C_ENTRY       int = 16384
+pub const K_SYM_KNOWN_MASK    int = 32767
 
 // lint_style:allow(S047)
-pub const K_LPAD_CATCH_ALL Int = 0
-pub const K_LPAD_CLEANUP   Int = 1
+pub const K_LPAD_CATCH_ALL int = 0
+pub const K_LPAD_CLEANUP   int = 1
 
 // lint_style:allow(S047)
-pub const K_SCOPE_THREAD Int = 0
-pub const K_SCOPE_WARP   Int = 1
-pub const K_SCOPE_BLOCK  Int = 2
-pub const K_SCOPE_DEVICE Int = 3
-pub const K_SCOPE_SYSTEM Int = 4
+pub const K_SCOPE_THREAD int = 0
+pub const K_SCOPE_WARP   int = 1
+pub const K_SCOPE_BLOCK  int = 2
+pub const K_SCOPE_DEVICE int = 3
+pub const K_SCOPE_SYSTEM int = 4
 
 // lint_style:allow(S047)
-pub const K_PATTR_NONE       Int = 0
-pub const K_PATTR_NOALIAS    Int = 1
-pub const K_PATTR_HAS_CTX    Int = 2
-pub const K_PATTR_CTX_SHIFT  Int = 2
-pub const K_PATTR_BYVAL      Int = 16
-pub const K_PATTR_BYVAL_SHIFT Int = 5
-pub const K_PATTR_SRET       Int = 2097152
-pub const K_PATTR_CABI_VAL   Int = 4194304
-pub const K_PATTR_CABI_RET   Int = 8388608
-pub const K_PATTR_CABI_SHIFT Int = 5
+pub const K_PATTR_NONE       int = 0
+pub const K_PATTR_NOALIAS    int = 1
+pub const K_PATTR_HAS_CTX    int = 2
+pub const K_PATTR_CTX_SHIFT  int = 2
+pub const K_PATTR_BYVAL      int = 16
+pub const K_PATTR_BYVAL_SHIFT int = 5
+pub const K_PATTR_SRET       int = 2097152
+pub const K_PATTR_CABI_VAL   int = 4194304
+pub const K_PATTR_CABI_RET   int = 8388608
+pub const K_PATTR_CABI_SHIFT int = 5
 
 // lint_style:allow(S047)
-pub const K_OP_PARAM             Int = 1
-pub const K_OP_CONST_INT         Int = 2
-pub const K_OP_CONST_FLT         Int = 3
-pub const K_OP_CONST_FLOAT       Int = 3
-pub const K_OP_POISON            Int = 4
-pub const K_OP_FREEZE            Int = 5
-pub const K_OP_ADD               Int = 10
-pub const K_OP_SUB               Int = 11
-pub const K_OP_MUL               Int = 12
-pub const K_OP_SDIV              Int = 13
-pub const K_OP_UDIV              Int = 14
-pub const K_OP_SREM              Int = 15
-pub const K_OP_UREM              Int = 16
-pub const K_OP_NEG               Int = 17
-pub const K_OP_AND               Int = 20
-pub const K_OP_OR                Int = 21
-pub const K_OP_XOR               Int = 22
-pub const K_OP_SHL               Int = 23
-pub const K_OP_LSHR              Int = 24
-pub const K_OP_ASHR              Int = 25
-pub const K_OP_ICMP              Int = 30
-pub const K_OP_SELECT            Int = 31
-pub const K_OP_ZEXT              Int = 35
-pub const K_OP_SEXT              Int = 36
-pub const K_OP_TRUNC             Int = 37
-pub const K_OP_STACK_SLOT        Int = 40
-pub const K_OP_PTR_ADD           Int = 41
-pub const K_OP_LOAD              Int = 42
-pub const K_OP_STORE             Int = 43
-pub const K_OP_BARRIER           Int = 44
-pub const K_OP_SYM_ADDR          Int = 45
-pub const K_OP_CALL              Int = 50
-pub const K_OP_RET_VAL           Int = 51
-pub const K_OP_CALL_INDIRECT     Int = 52
-pub const K_OP_JMP               Int = 60
-pub const K_OP_BR                Int = 61
-pub const K_OP_SWITCH            Int = 62
-pub const K_OP_TAILCALL          Int = 63
-pub const K_OP_RET               Int = 64
-pub const K_OP_TRAP              Int = 65
-pub const K_OP_UNREACH           Int = 66
-pub const K_OP_UNREACHABLE       Int = 66
-pub const K_OP_INVOKE            Int = 67
-pub const K_OP_TAILCALL_INDIRECT Int = 68
-pub const K_OP_INVOKE_INDIRECT   Int = 69
-pub const K_OP_FADD              Int = 70
-pub const K_OP_FSUB              Int = 71
-pub const K_OP_FMUL              Int = 72
-pub const K_OP_FDIV              Int = 73
-pub const K_OP_FNEG              Int = 74
-pub const K_OP_FCMP              Int = 75
-pub const K_OP_SITOFP            Int = 76
-pub const K_OP_FPTOSI            Int = 77
-pub const K_OP_FEXT              Int = 78
-pub const K_OP_FTRUNC            Int = 79
-pub const K_OP_V128_SPLAT_I32    Int = 80
-pub const K_OP_V128_ADD_I32      Int = 81
-pub const K_OP_V128_MUL_I32      Int = 82
-pub const K_OP_V128_ADD_F32      Int = 83
-pub const K_OP_V128_EXTRACT_I32  Int = 84
-pub const K_OP_UITOFP            Int = 85
-pub const K_OP_FPTOUI            Int = 86
-pub const K_OP_BITCAST           Int = 87
-pub const K_OP_ATOMIC_LOAD       Int = 90
-pub const K_OP_ATOMIC_STORE      Int = 91
-pub const K_OP_ATOMIC_ADD        Int = 92
-pub const K_OP_ATOMIC_CAS        Int = 93
-pub const K_OP_ATOMIC_XCHG       Int = 94
-pub const K_OP_ATOMIC_AND        Int = 95
-pub const K_OP_INTRIN            Int = 96
-pub const K_OP_INTRIN3           Int = 96 // Canonical `.kbc` v1 wire alias for `K_OP_INTRIN` (3-operand `arg_pool[a0..a0+3]`)
-pub const K_OP_TARGET_OP         Int = 97
-pub const K_OP_ASSUME            Int = 98
-pub const K_OP_ASSERT            Int = 99
-pub const K_OP_ATOMIC_OR         Int = 100
-pub const K_OP_LANDINGPAD        Int = 101
-pub const K_OP_RESUME            Int = 102
+pub const K_OP_PARAM             int = 1
+pub const K_OP_CONST_INT         int = 2
+pub const K_OP_CONST_FLT         int = 3
+pub const K_OP_CONST_FLOAT       int = 3
+pub const K_OP_POISON            int = 4
+pub const K_OP_FREEZE            int = 5
+pub const K_OP_ADD               int = 10
+pub const K_OP_SUB               int = 11
+pub const K_OP_MUL               int = 12
+pub const K_OP_SDIV              int = 13
+pub const K_OP_UDIV              int = 14
+pub const K_OP_SREM              int = 15
+pub const K_OP_UREM              int = 16
+pub const K_OP_NEG               int = 17
+pub const K_OP_AND               int = 20
+pub const K_OP_OR                int = 21
+pub const K_OP_XOR               int = 22
+pub const K_OP_SHL               int = 23
+pub const K_OP_LSHR              int = 24
+pub const K_OP_ASHR              int = 25
+pub const K_OP_ICMP              int = 30
+pub const K_OP_SELECT            int = 31
+pub const K_OP_ZEXT              int = 35
+pub const K_OP_SEXT              int = 36
+pub const K_OP_TRUNC             int = 37
+pub const K_OP_STACK_SLOT        int = 40
+pub const K_OP_PTR_ADD           int = 41
+pub const K_OP_LOAD              int = 42
+pub const K_OP_STORE             int = 43
+pub const K_OP_BARRIER           int = 44
+pub const K_OP_SYM_ADDR          int = 45
+pub const K_OP_CALL              int = 50
+pub const K_OP_RET_VAL           int = 51
+pub const K_OP_CALL_INDIRECT     int = 52
+pub const K_OP_JMP               int = 60
+pub const K_OP_BR                int = 61
+pub const K_OP_SWITCH            int = 62
+pub const K_OP_TAILCALL          int = 63
+pub const K_OP_RET               int = 64
+pub const K_OP_TRAP              int = 65
+pub const K_OP_UNREACH           int = 66
+pub const K_OP_UNREACHABLE       int = 66
+pub const K_OP_INVOKE            int = 67
+pub const K_OP_TAILCALL_INDIRECT int = 68
+pub const K_OP_INVOKE_INDIRECT   int = 69
+pub const K_OP_FADD              int = 70
+pub const K_OP_FSUB              int = 71
+pub const K_OP_FMUL              int = 72
+pub const K_OP_FDIV              int = 73
+pub const K_OP_FNEG              int = 74
+pub const K_OP_FCMP              int = 75
+pub const K_OP_SITOFP            int = 76
+pub const K_OP_FPTOSI            int = 77
+pub const K_OP_FEXT              int = 78
+pub const K_OP_FTRUNC            int = 79
+pub const K_OP_V128_SPLAT_I32    int = 80
+pub const K_OP_V128_ADD_I32      int = 81
+pub const K_OP_V128_MUL_I32      int = 82
+pub const K_OP_V128_ADD_F32      int = 83
+pub const K_OP_V128_EXTRACT_I32  int = 84
+pub const K_OP_UITOFP            int = 85
+pub const K_OP_FPTOUI            int = 86
+pub const K_OP_BITCAST           int = 87
+pub const K_OP_ATOMIC_LOAD       int = 90
+pub const K_OP_ATOMIC_STORE      int = 91
+pub const K_OP_ATOMIC_ADD        int = 92
+pub const K_OP_ATOMIC_CAS        int = 93
+pub const K_OP_ATOMIC_XCHG       int = 94
+pub const K_OP_ATOMIC_AND        int = 95
+pub const K_OP_INTRIN            int = 96
+pub const K_OP_INTRIN3           int = 96 // Canonical `.kbc` v1 wire alias for `K_OP_INTRIN` (3-operand `arg_pool[a0..a0+3]`)
+pub const K_OP_TARGET_OP         int = 97
+pub const K_OP_ASSUME            int = 98
+pub const K_OP_ASSERT            int = 99
+pub const K_OP_ATOMIC_OR         int = 100
+pub const K_OP_LANDINGPAD        int = 101
+pub const K_OP_RESUME            int = 102
 
 // lint_style:allow(S047)
-pub const K_ORD_RELAXED Int = 0
-pub const K_ORD_ACQUIRE Int = 1
-pub const K_ORD_RELEASE Int = 2
-pub const K_ORD_ACQ_REL Int = 3
-pub const K_ORD_SEQ_CST Int = 4
+pub const K_ORD_RELAXED int = 0
+pub const K_ORD_ACQUIRE int = 1
+pub const K_ORD_RELEASE int = 2
+pub const K_ORD_ACQ_REL int = 3
+pub const K_ORD_SEQ_CST int = 4
 
 // lint_style:allow(S047)
-pub const K_ICMP_EQ  Int = 0
-pub const K_ICMP_NE  Int = 1
-pub const K_ICMP_SLT Int = 2
-pub const K_ICMP_SLE Int = 3
-pub const K_ICMP_SGT Int = 4
-pub const K_ICMP_SGE Int = 5
-pub const K_ICMP_ULT Int = 6
-pub const K_ICMP_ULE Int = 7
-pub const K_ICMP_UGT Int = 8
-pub const K_ICMP_UGE Int = 9
+pub const K_ICMP_EQ  int = 0
+pub const K_ICMP_NE  int = 1
+pub const K_ICMP_SLT int = 2
+pub const K_ICMP_SLE int = 3
+pub const K_ICMP_SGT int = 4
+pub const K_ICMP_SGE int = 5
+pub const K_ICMP_ULT int = 6
+pub const K_ICMP_ULE int = 7
+pub const K_ICMP_UGT int = 8
+pub const K_ICMP_UGE int = 9
 
 // lint_style:allow(S047)
-pub const K_FCMP_OEQ Int = 0
-pub const K_FCMP_ONE Int = 1
-pub const K_FCMP_OLT Int = 2
-pub const K_FCMP_OLE Int = 3
-pub const K_FCMP_OGT Int = 4
-pub const K_FCMP_OGE Int = 5
+pub const K_FCMP_OEQ int = 0
+pub const K_FCMP_ONE int = 1
+pub const K_FCMP_OLT int = 2
+pub const K_FCMP_OLE int = 3
+pub const K_FCMP_OGT int = 4
+pub const K_FCMP_OGE int = 5
 
 // lint_style:allow(S047)
-pub const K_INTRIN_MEMCPY               Int = 1
-pub const K_INTRIN_MEMMOVE              Int = 2
-pub const K_INTRIN_MEMSET               Int = 3
-pub const K_INTRIN_MEMCMP               Int = 4
-pub const K_INTRIN_PREFETCH             Int = 5
-pub const K_INTRIN_CLZ                  Int = 10
-pub const K_INTRIN_CTZ                  Int = 11
-pub const K_INTRIN_POPCNT               Int = 12
-pub const K_INTRIN_BITREV               Int = 13
-pub const K_INTRIN_BSWAP                Int = 14
-pub const K_INTRIN_ROTL                 Int = 15
-pub const K_INTRIN_ROTR                 Int = 16
-pub const K_INTRIN_UMULH                Int = 17
-pub const K_INTRIN_SMULH                Int = 18
-pub const K_INTRIN_SMIN                 Int = 19
-pub const K_INTRIN_SMAX                 Int = 20
-pub const K_INTRIN_UMIN                 Int = 21
-pub const K_INTRIN_UMAX                 Int = 22
-pub const K_INTRIN_ABS                  Int = 23
-pub const K_INTRIN_SAT_ADD_S            Int = 24
-pub const K_INTRIN_SAT_SUB_S            Int = 25
-pub const K_INTRIN_SAT_ADD_U            Int = 26
-pub const K_INTRIN_SAT_SUB_U            Int = 27
-pub const K_INTRIN_FMA                  Int = 30
-pub const K_INTRIN_FSQRT                Int = 31
-pub const K_INTRIN_FABS                 Int = 32
-pub const K_INTRIN_FCOPYSIGN            Int = 33
-pub const K_INTRIN_FFLOOR               Int = 34
-pub const K_INTRIN_FCEIL                Int = 35
-pub const K_INTRIN_FTRUNC               Int = 36
-pub const K_INTRIN_FRINT                Int = 37
-pub const K_INTRIN_FMIN                 Int = 38
-pub const K_INTRIN_FMAX                 Int = 39
-pub const K_INTRIN_PINNED_GET           Int = 40
-pub const K_INTRIN_PINNED_GET_3         Int = 43
-pub const K_INTRIN_PINNED_SET           Int = 44
-pub const K_INTRIN_PINNED_SET_3         Int = 47
-pub const K_INTRIN_PAUSE                Int = 48
-pub const K_INTRIN_CYCLE_COUNTER        Int = 49
-pub const K_INTRIN_CRC32_U8             Int = 50
-pub const K_INTRIN_CRC32_U32            Int = 51
-pub const K_INTRIN_CRC32_U64            Int = 52
-pub const K_INTRIN_AES_ENC              Int = 53
-pub const K_INTRIN_AES_ENC_LAST         Int = 54
-pub const K_INTRIN_AES_DEC              Int = 55
-pub const K_INTRIN_AES_DEC_LAST         Int = 56
-pub const K_INTRIN_AES_IMC              Int = 57
-pub const K_INTRIN_CLMUL_LO             Int = 58
-pub const K_INTRIN_CLMUL_HI             Int = 59
-pub const K_INTRIN_SHA256_RND           Int = 60
-pub const K_INTRIN_SHA256_MSG1          Int = 61
-pub const K_INTRIN_SHA256_MSG2          Int = 62
-pub const K_INTRIN_V128_LOAD            Int = 63
-pub const K_INTRIN_V128_STORE           Int = 64
-pub const K_INTRIN_V128_SUB_I32         Int = 65
-pub const K_INTRIN_V128_AND             Int = 66
-pub const K_INTRIN_V128_OR              Int = 67
-pub const K_INTRIN_V128_XOR             Int = 68
-pub const K_INTRIN_V128_ADD_I64         Int = 69
-pub const K_INTRIN_V128_ADD_F64         Int = 70
-pub const K_INTRIN_V128_MUL_F32         Int = 71
-pub const K_INTRIN_V128_MUL_F64         Int = 72
-pub const K_INTRIN_V128_FMA_F32         Int = 73
-pub const K_INTRIN_V128_SDOT_I8         Int = 74
-pub const K_INTRIN_V128_SHUFFLE         Int = 75
-pub const K_INTRIN_V128_CMPEQ_MASK16    Int = 76
-pub const K_INTRIN_CMPEQ_MASK16         Int = 76 // Canonical alias for `K_INTRIN_V128_CMPEQ_MASK16`
-pub const K_INTRIN_V128_SPLAT_F64       Int = 77
-pub const K_INTRIN_V128_SUB_F64         Int = 78
-pub const K_INTRIN_BF16_TO_F32          Int = 79
-pub const K_INTRIN_F32_TO_BF16          Int = 80
-pub const K_INTRIN_F16_TO_F32           Int = 81
-pub const K_INTRIN_F32_TO_F16           Int = 82
-pub const K_INTRIN_ADD128_CARRY         Int = 83
-pub const K_INTRIN_SUB128_BORROW        Int = 84
-pub const K_INTRIN_V128_REDUCE_ADD_I32  Int = 85
-pub const K_INTRIN_V128_REDUCE_ADD_F64  Int = 86
-pub const K_INTRIN_V128_REDUCE_SMIN_I32 Int = 87
-pub const K_INTRIN_V128_REDUCE_SMAX_I32 Int = 88
-pub const K_INTRIN_V128_SMIN_I32        Int = 89
-pub const K_INTRIN_V128_SMAX_I32        Int = 90
-pub const K_INTRIN_V128_CMPGT_I32       Int = 91
-pub const K_INTRIN_V128_CMPEQ_I32       Int = 92
-pub const K_INTRIN_V128_BITSELECT       Int = 93
-pub const K_INTRIN_ASM_BARRIER          Int = 94
-pub const K_INTRIN_ASM_NOP              Int = 95
-pub const K_INTRIN_ASM_WORD             Int = 96
-pub const K_INTRIN_V128_REDUCE_ADD_I64  Int = 97
-pub const K_INTRIN_V128_SPLAT_I8        Int = 98
-pub const K_INTRIN_V128_SPLAT_I64       Int = 99
-pub const K_INTRIN_V128_FMA_F64         Int = 100
-pub const K_INTRIN_FMINIMUM             Int = 101
-pub const K_INTRIN_FMAXIMUM             Int = 102
-pub const K_INTRIN_V128_USUM_U8_I64     Int = 103
-pub const K_INTRIN_V128_EXTRACT_F64_LO  Int = 104
-pub const K_INTRIN_V128_EXTRACT_F64_HI  Int = 105
-pub const K_INTRIN_V128_SPLAT_F32       Int = 106
-pub const K_INTRIN_V128_SUB_F32         Int = 107
-pub const K_INTRIN_V128_DIV_F32         Int = 108
-pub const K_INTRIN_V128_DIV_F64         Int = 109
-pub const K_INTRIN_V128_REDUCE_ADD_F32  Int = 110
-pub const K_INTRIN_V128_CMPEQ_F32       Int = 111
-pub const K_INTRIN_V128_CMPGT_F32       Int = 112
-pub const K_INTRIN_V128_CMPGE_F32       Int = 113
-pub const K_INTRIN_V128_CMPEQ_F64       Int = 114
-pub const K_INTRIN_V128_CMPGT_F64       Int = 115
-pub const K_INTRIN_V128_CMPGE_F64       Int = 116
-pub const K_INTRIN_V128_EXTRACT_F32_0   Int = 117
-pub const K_INTRIN_V128_EXTRACT_F32_1   Int = 118
-pub const K_INTRIN_V128_EXTRACT_F32_2   Int = 119
-pub const K_INTRIN_V128_EXTRACT_F32_3   Int = 120
+pub const K_INTRIN_MEMCPY               int = 1
+pub const K_INTRIN_MEMMOVE              int = 2
+pub const K_INTRIN_MEMSET               int = 3
+pub const K_INTRIN_MEMCMP               int = 4
+pub const K_INTRIN_PREFETCH             int = 5
+pub const K_INTRIN_CLZ                  int = 10
+pub const K_INTRIN_CTZ                  int = 11
+pub const K_INTRIN_POPCNT               int = 12
+pub const K_INTRIN_BITREV               int = 13
+pub const K_INTRIN_BSWAP                int = 14
+pub const K_INTRIN_ROTL                 int = 15
+pub const K_INTRIN_ROTR                 int = 16
+pub const K_INTRIN_UMULH                int = 17
+pub const K_INTRIN_SMULH                int = 18
+pub const K_INTRIN_SMIN                 int = 19
+pub const K_INTRIN_SMAX                 int = 20
+pub const K_INTRIN_UMIN                 int = 21
+pub const K_INTRIN_UMAX                 int = 22
+pub const K_INTRIN_ABS                  int = 23
+pub const K_INTRIN_SAT_ADD_S            int = 24
+pub const K_INTRIN_SAT_SUB_S            int = 25
+pub const K_INTRIN_SAT_ADD_U            int = 26
+pub const K_INTRIN_SAT_SUB_U            int = 27
+pub const K_INTRIN_FMA                  int = 30
+pub const K_INTRIN_FSQRT                int = 31
+pub const K_INTRIN_FABS                 int = 32
+pub const K_INTRIN_FCOPYSIGN            int = 33
+pub const K_INTRIN_FFLOOR               int = 34
+pub const K_INTRIN_FCEIL                int = 35
+pub const K_INTRIN_FTRUNC               int = 36
+pub const K_INTRIN_FRINT                int = 37
+pub const K_INTRIN_FMIN                 int = 38
+pub const K_INTRIN_FMAX                 int = 39
+pub const K_INTRIN_PINNED_GET           int = 40
+pub const K_INTRIN_PINNED_GET_3         int = 43
+pub const K_INTRIN_PINNED_SET           int = 44
+pub const K_INTRIN_PINNED_SET_3         int = 47
+pub const K_INTRIN_PAUSE                int = 48
+pub const K_INTRIN_CYCLE_COUNTER        int = 49
+pub const K_INTRIN_CRC32_U8             int = 50
+pub const K_INTRIN_CRC32_U32            int = 51
+pub const K_INTRIN_CRC32_U64            int = 52
+pub const K_INTRIN_AES_ENC              int = 53
+pub const K_INTRIN_AES_ENC_LAST         int = 54
+pub const K_INTRIN_AES_DEC              int = 55
+pub const K_INTRIN_AES_DEC_LAST         int = 56
+pub const K_INTRIN_AES_IMC              int = 57
+pub const K_INTRIN_CLMUL_LO             int = 58
+pub const K_INTRIN_CLMUL_HI             int = 59
+pub const K_INTRIN_SHA256_RND           int = 60
+pub const K_INTRIN_SHA256_MSG1          int = 61
+pub const K_INTRIN_SHA256_MSG2          int = 62
+pub const K_INTRIN_V128_LOAD            int = 63
+pub const K_INTRIN_V128_STORE           int = 64
+pub const K_INTRIN_V128_SUB_I32         int = 65
+pub const K_INTRIN_V128_AND             int = 66
+pub const K_INTRIN_V128_OR              int = 67
+pub const K_INTRIN_V128_XOR             int = 68
+pub const K_INTRIN_V128_ADD_I64         int = 69
+pub const K_INTRIN_V128_ADD_F64         int = 70
+pub const K_INTRIN_V128_MUL_F32         int = 71
+pub const K_INTRIN_V128_MUL_F64         int = 72
+pub const K_INTRIN_V128_FMA_F32         int = 73
+pub const K_INTRIN_V128_SDOT_I8         int = 74
+pub const K_INTRIN_V128_SHUFFLE         int = 75
+pub const K_INTRIN_V128_CMPEQ_MASK16    int = 76
+pub const K_INTRIN_CMPEQ_MASK16         int = 76 // Canonical alias for `K_INTRIN_V128_CMPEQ_MASK16`
+pub const K_INTRIN_V128_SPLAT_F64       int = 77
+pub const K_INTRIN_V128_SUB_F64         int = 78
+pub const K_INTRIN_BF16_TO_F32          int = 79
+pub const K_INTRIN_F32_TO_BF16          int = 80
+pub const K_INTRIN_F16_TO_F32           int = 81
+pub const K_INTRIN_F32_TO_F16           int = 82
+pub const K_INTRIN_ADD128_CARRY         int = 83
+pub const K_INTRIN_SUB128_BORROW        int = 84
+pub const K_INTRIN_V128_REDUCE_ADD_I32  int = 85
+pub const K_INTRIN_V128_REDUCE_ADD_F64  int = 86
+pub const K_INTRIN_V128_REDUCE_SMIN_I32 int = 87
+pub const K_INTRIN_V128_REDUCE_SMAX_I32 int = 88
+pub const K_INTRIN_V128_SMIN_I32        int = 89
+pub const K_INTRIN_V128_SMAX_I32        int = 90
+pub const K_INTRIN_V128_CMPGT_I32       int = 91
+pub const K_INTRIN_V128_CMPEQ_I32       int = 92
+pub const K_INTRIN_V128_BITSELECT       int = 93
+pub const K_INTRIN_ASM_BARRIER          int = 94
+pub const K_INTRIN_ASM_NOP              int = 95
+pub const K_INTRIN_ASM_WORD             int = 96
+pub const K_INTRIN_V128_REDUCE_ADD_I64  int = 97
+pub const K_INTRIN_V128_SPLAT_I8        int = 98
+pub const K_INTRIN_V128_SPLAT_I64       int = 99
+pub const K_INTRIN_V128_FMA_F64         int = 100
+pub const K_INTRIN_FMINIMUM             int = 101
+pub const K_INTRIN_FMAXIMUM             int = 102
+pub const K_INTRIN_V128_USUM_U8_I64     int = 103
+pub const K_INTRIN_V128_EXTRACT_F64_LO  int = 104
+pub const K_INTRIN_V128_EXTRACT_F64_HI  int = 105
+pub const K_INTRIN_V128_SPLAT_F32       int = 106
+pub const K_INTRIN_V128_SUB_F32         int = 107
+pub const K_INTRIN_V128_DIV_F32         int = 108
+pub const K_INTRIN_V128_DIV_F64         int = 109
+pub const K_INTRIN_V128_REDUCE_ADD_F32  int = 110
+pub const K_INTRIN_V128_CMPEQ_F32       int = 111
+pub const K_INTRIN_V128_CMPGT_F32       int = 112
+pub const K_INTRIN_V128_CMPGE_F32       int = 113
+pub const K_INTRIN_V128_CMPEQ_F64       int = 114
+pub const K_INTRIN_V128_CMPGT_F64       int = 115
+pub const K_INTRIN_V128_CMPGE_F64       int = 116
+pub const K_INTRIN_V128_EXTRACT_F32_0   int = 117
+pub const K_INTRIN_V128_EXTRACT_F32_1   int = 118
+pub const K_INTRIN_V128_EXTRACT_F32_2   int = 119
+pub const K_INTRIN_V128_EXTRACT_F32_3   int = 120
 
 // lint_style:allow(S047)
-pub const MK_RAW        Int = 0
-pub const MK_A0_VID     Int = 1
-pub const MK_A0_A1_VID  Int = 2
-pub const MK_POOL_A0_A1 Int = 3
-pub const MK_JMP        Int = 5
-pub const MK_BR         Int = 6
-pub const MK_CALL_IND   Int = 7
-pub const MK_SWITCH     Int = 8
-pub const MK_ATOMIC_CAS Int = 9
+pub const MK_RAW        int = 0
+pub const MK_A0_VID     int = 1
+pub const MK_A0_A1_VID  int = 2
+pub const MK_POOL_A0_A1 int = 3
+pub const MK_JMP        int = 5
+pub const MK_BR         int = 6
+pub const MK_CALL_IND   int = 7
+pub const MK_SWITCH     int = 8
+pub const MK_ATOMIC_CAS int = 9
 
 /// Read-only SSA instruction descriptor emitted inside a `KbcBuilder` basic block.
 pub record KbcInst {
-    pub vid   Int32
-    pub op    Int32
-    pub flags Int32
-    pub ty    Int32
-    pub extra Int32
-    pub a0    Int32
-    pub a1    Int32
-    pub mode  Int32
+    pub vid   i32
+    pub op    i32
+    pub flags i32
+    pub ty    i32
+    pub extra i32
+    pub a0    i32
+    pub a1    i32
+    pub mode  i32
 }
 
 impl KbcInst {
     /// Returns `true` iff this instruction's opcode is a CFG basic-block terminator (`60..=69` or `102`).
-    pub pure fn is_terminator(self) Bool
-        ensures result == kbc_is_terminator_op(self.op.as(Int))
+    pub pure fn is_terminator(self) bool
+        ensures result == kbc_is_terminator_op(self.op.as(int))
     {
-        kbc_is_terminator_op(self.op.as(Int))
+        kbc_is_terminator_op(self.op.as(int))
     }
 }
 
 /// Read-only conditional branch target & block-argument slice descriptor inside a `KbcBuilder`.
 pub record KbcBr {
-    pub tbb    Int32
-    pub tstart Int32
-    pub tcnt   Int32
-    pub fbb    Int32
-    pub fstart Int32
-    pub fcnt   Int32
+    pub tbb    i32
+    pub tstart i32
+    pub tcnt   i32
+    pub fbb    i32
+    pub fstart i32
+    pub fcnt   i32
 }
 
 /// Read-only switch table descriptor inside a `KbcBuilder`.
 pub record KbcSw {
-    pub def_bb Int32
-    pub start  Int32
-    pub cnt    Int32
+    pub def_bb i32
+    pub start  i32
+    pub cnt    i32
 }
 
 /// Validated `.kbc` v1 binary header summary returned by `KbcHeaderInfo.validate`.
 pub record KbcHeaderInfo {
-    pub version  Int
-    pub flags    Int
-    pub fn_count Int
+    pub version  int
+    pub flags    int
+    pub fn_count int
 }
 
 /// Symbolic relocation entry inside a `.kbc` v1 `.rodata`/`.data`/`.tls` blob (vtables, fn-ptr tables, `Rel32`).
 pub record KbcDataReloc {
-    pub offset     Int
+    pub offset     int
     pub target_sym Text
-    pub addend     Int
+    pub addend     int
     pub kind       KbcRelocKind
     pub base_sym   Text
 } where offset >= 0
 
 impl KbcDataReloc {
-    pub pure fn new(offset Int, target_sym Text, addend Int, kind KbcRelocKind) KbcDataReloc
+    pub pure fn new(offset int, target_sym Text, addend int, kind KbcRelocKind) KbcDataReloc
         requires offset >= 0
     {
         KbcDataReloc { offset, target_sym, addend, kind, base_sym = "" }
     }
 
-    pub pure fn abs64(offset Int, target_sym Text, addend Int) KbcDataReloc
+    pub pure fn abs64(offset int, target_sym Text, addend int) KbcDataReloc
         requires offset >= 0
     {
         KbcDataReloc { offset, target_sym, addend, kind = KbcRelocKind.Abs64, base_sym = "" }
     }
 
-    pub pure fn rel32(offset Int, target_sym Text, addend Int) KbcDataReloc
+    pub pure fn rel32(offset int, target_sym Text, addend int) KbcDataReloc
         requires offset >= 0
     {
         KbcDataReloc { offset, target_sym, addend, kind = KbcRelocKind.Rel32, base_sym = "" }
     }
 
-    pub pure fn rel32_from(offset Int, target_sym Text, base_sym Text, addend Int) KbcDataReloc
+    pub pure fn rel32_from(offset int, target_sym Text, base_sym Text, addend int) KbcDataReloc
         requires offset >= 0
     {
         KbcDataReloc { offset, target_sym, addend, kind = KbcRelocKind.Rel32, base_sym }
@@ -568,15 +568,15 @@ impl KbcDataReloc {
 pub record KbcDataBlob {
     pub name     Text
     pub kind     KbcDataKind
-    pub align    Int
+    pub align    int
     pub bytes    Bytes
-    pub bss_size Int
+    pub bss_size int
     pub relocs   List[KbcDataReloc]
 } where align >= 1 && align <= 65535 && bss_size >= 0
 
 /// Returns `true` iff `name` is a hosted libc or Taut runtime helper symbol disallowed inside
 /// demand-driven freestanding `--no-runtime` `.kbc` v1 modules.
-pub pure fn kbc_is_hosted_runtime_sym(name Text) Bool
+pub pure fn kbc_is_hosted_runtime_sym(name Text) bool
     ensures !result || name.len() > 0
 {
     if name.len() <= 0 {
@@ -584,30 +584,30 @@ pub pure fn kbc_is_hosted_runtime_sym(name Text) Bool
     }
     name.match(
         "malloc"
-        | "calloc"
-        | "realloc"
-        | "free"
-        | "memcpy"
-        | "memmove"
-        | "memset"
-        | "memcmp"
-        | "strlen"
-        | "strcmp"
-        | "puts"
-        | "putchar"
-        | "printf"
-        | "strtod"
-        | "exit"
-        | "abort"
+            | "calloc"
+            | "realloc"
+            | "free"
+            | "memcpy"
+            | "memmove"
+            | "memset"
+            | "memcmp"
+            | "strlen"
+            | "strcmp"
+            | "puts"
+            | "putchar"
+            | "printf"
+            | "strtod"
+            | "exit"
+            | "abort"
     ) || name.starts_with("taut_rt_") || name.starts_with("kova_taut_") || name.starts_with("__taut_")
 }
 
 /// Derives and verifies the canonical operand encoding mode for a `.kbc` v1 opcode so callers
 /// cannot pass `MK_RAW` to bypass register or branch target validation.
-pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
+pure fn kbc_canonical_mode_for_op(op int, requested_mk int) Result[int, Text] {
     if op.match(
         K_OP_CONST_INT | K_OP_CONST_FLT | K_OP_POISON | K_OP_STACK_SLOT | K_OP_BARRIER | K_OP_SYM_ADDR | K_OP_TRAP
-        | K_OP_UNREACH
+            | K_OP_UNREACH
     ) {
         if requested_mk != MK_RAW {
             return Err(f"KBC op {op} requires MK_RAW operand mode (got {requested_mk})")
@@ -616,8 +616,8 @@ pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
     }
     if op.match(
         K_OP_FREEZE | K_OP_NEG | K_OP_LOAD | K_OP_RET_VAL | K_OP_ZEXT | K_OP_SEXT | K_OP_TRUNC | K_OP_FNEG
-        | K_OP_SITOFP | K_OP_FPTOSI | K_OP_FEXT | K_OP_FTRUNC | K_OP_V128_SPLAT_I32 | K_OP_V128_EXTRACT_I32
-        | K_OP_UITOFP | K_OP_FPTOUI | K_OP_BITCAST | K_OP_ATOMIC_LOAD | K_OP_ASSUME | K_OP_ASSERT | K_OP_RESUME
+            | K_OP_SITOFP | K_OP_FPTOSI | K_OP_FEXT | K_OP_FTRUNC | K_OP_V128_SPLAT_I32 | K_OP_V128_EXTRACT_I32
+            | K_OP_UITOFP | K_OP_FPTOUI | K_OP_BITCAST | K_OP_ATOMIC_LOAD | K_OP_ASSUME | K_OP_ASSERT | K_OP_RESUME
     ) {
         if requested_mk != MK_A0_VID {
             return Err(f"KBC op {op} requires MK_A0_VID operand mode (got {requested_mk})")
@@ -626,9 +626,9 @@ pure fn kbc_canonical_mode_for_op(op Int, requested_mk Int) Result[Int, Text] {
     }
     if op.match(
         K_OP_ADD | K_OP_SUB | K_OP_MUL | K_OP_SDIV | K_OP_UDIV | K_OP_SREM | K_OP_UREM | K_OP_AND | K_OP_OR | K_OP_XOR
-        | K_OP_SHL | K_OP_LSHR | K_OP_ASHR | K_OP_ICMP | K_OP_PTR_ADD | K_OP_STORE | K_OP_FADD | K_OP_FSUB | K_OP_FMUL
-        | K_OP_FDIV | K_OP_FCMP | K_OP_V128_ADD_I32 | K_OP_V128_MUL_I32 | K_OP_V128_ADD_F32 | K_OP_ATOMIC_STORE
-        | K_OP_ATOMIC_ADD | K_OP_ATOMIC_XCHG | K_OP_ATOMIC_AND | K_OP_ATOMIC_OR
+            | K_OP_SHL | K_OP_LSHR | K_OP_ASHR | K_OP_ICMP | K_OP_PTR_ADD | K_OP_STORE | K_OP_FADD | K_OP_FSUB | K_OP_FMUL
+            | K_OP_FDIV | K_OP_FCMP | K_OP_V128_ADD_I32 | K_OP_V128_MUL_I32 | K_OP_V128_ADD_F32 | K_OP_ATOMIC_STORE
+            | K_OP_ATOMIC_ADD | K_OP_ATOMIC_XCHG | K_OP_ATOMIC_AND | K_OP_ATOMIC_OR
     ) {
         if requested_mk != MK_A0_A1_VID {
             return Err(f"KBC op {op} requires MK_A0_A1_VID operand mode (got {requested_mk})")

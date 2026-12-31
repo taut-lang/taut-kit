@@ -18,27 +18,27 @@ import std.os.env
 import std.os.fs
 import verifykit
 
-pure fn scalar_is_ident(b Int) Bool {
+pure fn scalar_is_ident(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
 }
 
-pure fn scalar_is_lean_ident(b Int) Bool {
+pure fn scalar_is_lean_ident(b int) bool {
     scalar_is_ident(b) || b == 39
 }
 
-pure fn scalar_is_horiz_ws(b Int) Bool {
+pure fn scalar_is_horiz_ws(b int) bool {
     b.match(32 | 9 | 13)
 }
 
-pure fn scalar_is_taut_ws(b Int) Bool {
+pure fn scalar_is_taut_ws(b int) bool {
     b.match(32 | 9 | 10 | 13)
 }
 
-pure fn test_pack_lane(b Int, lane Int) Int {
+pure fn test_pack_lane(b int, lane int) int {
     (b & 255) << (lane * 8)
 }
 
-pure fn lane_bit7_set(mask Int, lane Int) Bool {
+pure fn lane_bit7_set(mask int, lane int) bool {
     ((mask >> (lane * 8)) & 0x80) != 0
 }
 
@@ -313,7 +313,7 @@ fn test_kova_sdk_bulk_u64_le_and_zero_cow_sealed_parity() {
     // 1. Bit-exact `push_u32_pair_le` vs two `push_u32_le` calls across boundary values
     var s_pair = kova_sdk.KbcStreamBuf.new(64)
     var s_scalar = kova_sdk.KbcStreamBuf.new(64)
-    let pairs List[(Int, Int)] = [
+    let pairs List[(int, int)] = [
         (0, 0),
         (1, -1),
         (0x12345678, 0x76543210),

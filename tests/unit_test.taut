@@ -167,7 +167,7 @@ fn test_testkit_diff_doctest_extractor_and_readme_dogfood() {
 
     let wrapped = testkit.wrap_doctest_snippet("import diag\nlet s = diag.Span.point(0, 0)\nassert s.is_empty()\n")
     assert wrapped.starts_with("import diag\n")
-    assert wrapped.contains("pub fn main() Int")
+    assert wrapped.contains("pub fn main() int")
 
     let doc_src = "/// Example:\n/// ```taut\n/// assert 2 + 2 == 4\n/// ```\npub fn f() Int { 1 }\n"
     let cblocks = testkit.DocTestBlock.extract_taut_comments("ex.taut", doc_src)
@@ -303,9 +303,9 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
 
     // Direct-production bit-packed coroutine descriptor word roundtrip
     let hdr_word = coro_kit.coro_pack_frame_header(42, 1, 1, 1, 3)
-    assert ((hdr_word.as(Int)) & 65535) == 42
-    assert (((hdr_word.as(Int)) >> 16) & 1) == 1
-    assert (((hdr_word.as(Int)) >> 19) & 4095) == 3
+    assert ((hdr_word.as(int)) & 65535) == 42
+    assert (((hdr_word.as(int)) >> 16) & 1) == 1
+    assert (((hdr_word.as(int)) >> 19) & 4095) == 3
 
     // Pull-based pinned-borrow / self-ref negative check (not trivially movable!)
     var cm_pull = coro_kit.CoroMirFn.new("cpp20_pull", false)

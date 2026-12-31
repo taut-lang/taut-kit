@@ -15,26 +15,26 @@ import std.core.{Display}
 import std.ffi
 import std.text
 
-pub const WATCHDOG_MONOLITHIC_STMTS Int = 200
-pub const WATCHDOG_UNBATCHED_QUERIES Int = 8
-pub const WATCHDOG_DEFAULT_RLIMIT Int = 2000000
-pub const WATCHDOG_MAX_SAT_MS Int = 1000000000000
+pub const WATCHDOG_MONOLITHIC_STMTS int = 200
+pub const WATCHDOG_UNBATCHED_QUERIES int = 8
+pub const WATCHDOG_DEFAULT_RLIMIT int = 2000000
+pub const WATCHDOG_MAX_SAT_MS int = 1000000000000
 
 /// Non-negative elapsed duration in milliseconds.
 @derive(Eq, Ord, Hash, Display)
-pub type DurationMs = Int where self >= 0
+pub type DurationMs = int where self >= 0
 
 /// Non-negative soft verification time budget in milliseconds (`0` = unlimited).
 @derive(Eq, Ord, Hash, Display)
-pub type BudgetMs = Int where self >= 0
+pub type BudgetMs = int where self >= 0
 
 /// Non-negative deterministic SMT resource limit (`0` = unlimited).
 @derive(Eq, Ord, Hash, Display)
-pub type Rlimit = Int where self >= 0
+pub type Rlimit = int where self >= 0
 
 /// Non-negative deterministic query complexity / impact score for ranking slow units.
 @derive(Eq, Ord, Hash, Display)
-pub type QueryCostScore = Int where self >= 0
+pub type QueryCostScore = int where self >= 0
 
 impl DurationMs {
     pub pure fn zero() DurationMs
@@ -43,7 +43,7 @@ impl DurationMs {
         DurationMs.from(0)
     }
 
-    pub pure fn ms(self) Int
+    pub pure fn ms(self) int
         ensures result >= 0 && result == self.raw()
     {
         self.raw()
@@ -69,13 +69,13 @@ impl BudgetMs {
         BudgetMs.from(0)
     }
 
-    pub pure fn ms(self) Int
+    pub pure fn ms(self) int
         ensures result >= 0 && result == self.raw()
     {
         self.raw()
     }
 
-    pub pure fn is_limited(self) Bool
+    pub pure fn is_limited(self) bool
         ensures result == (self.raw() > 0)
     {
         self.raw() > 0
@@ -95,13 +95,13 @@ impl Rlimit {
         Rlimit.from(WATCHDOG_DEFAULT_RLIMIT)
     }
 
-    pub pure fn value(self) Int
+    pub pure fn value(self) int
         ensures result >= 0 && result == self.raw()
     {
         self.raw()
     }
 
-    pub pure fn is_bounded(self) Bool
+    pub pure fn is_bounded(self) bool
         ensures result == (self.raw() > 0)
     {
         self.raw() > 0
@@ -115,7 +115,7 @@ impl QueryCostScore {
         QueryCostScore.from(0)
     }
 
-    pub pure fn score(self) Int
+    pub pure fn score(self) int
         ensures result >= 0 && result == self.raw()
     {
         self.raw()
@@ -123,7 +123,7 @@ impl QueryCostScore {
 }
 
 /// Closed SMT solver query outcome classification.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum SmtOutcome {
     SmtSat = 0
@@ -152,7 +152,7 @@ impl SmtOutcome {
     }
 
     @deny(wildcard_match)
-    pub pure fn is_slow_or_failed(self) Bool {
+    pub pure fn is_slow_or_failed(self) bool {
         match self {
             SmtOutcome.SmtSat | SmtOutcome.SmtUnsat => false
             SmtOutcome.SmtUnknown | SmtOutcome.SmtTimeout | SmtOutcome.SmtRlimit | SmtOutcome.SmtError => true
@@ -160,7 +160,7 @@ impl SmtOutcome {
     }
 
     @deny(wildcard_match)
-    pub pure fn is_timeout_or_rlimit(self) Bool {
+    pub pure fn is_timeout_or_rlimit(self) bool {
         match self {
             SmtOutcome.SmtTimeout | SmtOutcome.SmtRlimit => true
             SmtOutcome.SmtSat | SmtOutcome.SmtUnsat | SmtOutcome.SmtUnknown | SmtOutcome.SmtError => false
@@ -168,7 +168,7 @@ impl SmtOutcome {
     }
 
     @deny(wildcard_match)
-    pub pure fn is_proved_unsat(self) Bool {
+    pub pure fn is_proved_unsat(self) bool {
         match self {
             SmtOutcome.SmtUnsat => true
             SmtOutcome.SmtSat | SmtOutcome.SmtUnknown | SmtOutcome.SmtTimeout | SmtOutcome.SmtRlimit
@@ -177,7 +177,7 @@ impl SmtOutcome {
     }
 
     @deny(wildcard_match)
-    pub pure fn cost_penalty(self) Int
+    pub pure fn cost_penalty(self) int
         ensures result >= 0 && result <= 5000
     {
         match self {
@@ -191,7 +191,7 @@ impl SmtOutcome {
 impl Display for SmtOutcome {}
 
 /// Closed taxonomy of root causes behind slow or non-deterministic verification runs.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum SlowCauseKind {
     OldZ3Version = 0
@@ -206,7 +206,7 @@ pub enum SlowCauseKind {
 
 impl SlowCauseKind {
     @deny(wildcard_match)
-    pub pure fn index(self) Int
+    pub pure fn index(self) int
         ensures result >= 0 && result <= 7
     {
         match self {
@@ -221,7 +221,7 @@ impl SlowCauseKind {
         }
     }
 
-    pub pure fn from_index(idx Int) Option[SlowCauseKind] {
+    pub pure fn from_index(idx int) Option[SlowCauseKind] {
         match idx {
             0 => Some(SlowCauseKind.OldZ3Version)
             1 => Some(SlowCauseKind.LoopPathExplosion)
@@ -268,7 +268,7 @@ impl SlowCauseKind {
     }
 
     @deny(wildcard_match)
-    pub pure fn severity_weight(self) Int
+    pub pure fn severity_weight(self) int
         ensures result >= 50 && result <= 100
     {
         match self {
@@ -315,7 +315,7 @@ impl SlowCauseKind {
 impl Display for SlowCauseKind {}
 
 /// Closed watchdog health status for an ongoing or completed verification session.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum WatchdogStatus {
     WatchdogOk = 0
@@ -338,7 +338,7 @@ impl WatchdogStatus {
     }
 
     @deny(wildcard_match)
-    pub pure fn is_ok(self) Bool {
+    pub pure fn is_ok(self) bool {
         match self {
             WatchdogStatus.WatchdogOk => true
             WatchdogStatus.WatchdogWarnSlow | WatchdogStatus.WatchdogBudgetExceeded => false
@@ -346,7 +346,7 @@ impl WatchdogStatus {
     }
 
     @deny(wildcard_match)
-    pub pure fn is_budget_exceeded(self) Bool {
+    pub pure fn is_budget_exceeded(self) bool {
         match self {
             WatchdogStatus.WatchdogBudgetExceeded => true
             WatchdogStatus.WatchdogOk | WatchdogStatus.WatchdogWarnSlow => false
@@ -358,31 +358,31 @@ impl Display for WatchdogStatus {}
 
 /// Parsed semantic version of an external Z3 binary (`major.minor.patch`).
 pub record Z3Version {
-    pub major Int
-    pub minor Int
-    pub patch Int
+    pub major int
+    pub minor int
+    pub patch int
 } where major >= 0 && minor >= 0 && patch >= 0
 
 record ParsedUint {
-    val      Int
-    next_idx Int
+    val      int
+    next_idx int
 } where val >= 0 && next_idx >= 0
 
-pure fn is_ascii_space_or_tab(b Int) Bool {
+pure fn is_ascii_space_or_tab(b int) bool {
     b == 32 || b == 9
 }
 
-pure fn is_z3_version_terminator(b Int) Bool {
+pure fn is_z3_version_terminator(b int) bool {
     b.match(32 | 9 | 10 | 13 | 45 | 43 | 44)
 }
 
-pure fn ascii_lower_byte(b Int) Int
+pure fn ascii_lower_byte(b int) int
     ensures result >= b && result <= b + 32
 {
     if b >= 65 && b <= 90 { b + 32 } else { b }
 }
 
-pure fn matches_ascii_word_ci(s Text, start Int, word Text) Bool
+pure fn matches_ascii_word_ci(s Text, start int, word Text) bool
     requires start >= 0
 {
     let n = s.len()
@@ -402,7 +402,7 @@ pure fn matches_ascii_word_ci(s Text, start Int, word Text) Bool
     true
 }
 
-pure fn parse_decimal_segment(s Text, start Int) Option[ParsedUint]
+pure fn parse_decimal_segment(s Text, start int) Option[ParsedUint]
     requires start >= 0
     ensures match result {
     Some(pu) => pu.val >= 0 && pu.next_idx >= 0
@@ -445,7 +445,7 @@ pure fn parse_decimal_segment(s Text, start Int) Option[ParsedUint]
     Some(ParsedUint { val, next_idx = i })
 }
 
-pure fn skip_spaces_and_tabs(s Text, start Int) Int
+pure fn skip_spaces_and_tabs(s Text, start int) int
     requires start >= 0
     ensures result >= 0
 {
@@ -460,7 +460,7 @@ pure fn skip_spaces_and_tabs(s Text, start Int) Int
 }
 
 impl Z3Version {
-    pub pure fn new(major Int, minor Int, patch Int) Z3Version
+    pub pure fn new(major int, minor int, patch int) Z3Version
         requires major >= 0 && minor >= 0 && patch >= 0
     {
         Z3Version { major, minor, patch }
@@ -529,18 +529,18 @@ impl Z3Version {
 
     /// Returns `true` for legacy Z3 releases (`< 4.12`, e.g. Ubuntu's `4.8.12`) known to hang on
     /// wide 128-bit bitvector and nonlinear arithmetic obligations.
-    pub pure fn is_legacy_slow(self) Bool
+    pub pure fn is_legacy_slow(self) bool
         ensures result == (self.major < 4 || (self.major == 4 && self.minor < 12))
     {
         self.major < 4 || (self.major == 4 && self.minor < 12)
     }
 
-    pub pure fn is_at_least(self, req_major Int, req_minor Int, req_patch Int) Bool
+    pub pure fn is_at_least(self, req_major int, req_minor int, req_patch int) bool
         requires req_major >= 0 && req_minor >= 0 && req_patch >= 0
         ensures result == (
         self.major > req_major
-        || (self.major == req_major && self.minor > req_minor)
-        || (self.major == req_major && self.minor == req_minor && self.patch >= req_patch)
+            || (self.major == req_major && self.minor > req_minor)
+            || (self.major == req_major && self.minor == req_minor && self.patch >= req_patch)
     )
     {
         self.major > req_major
@@ -562,27 +562,27 @@ pub record VerifySample {
     pub unit_name              Text
     pub elapsed_ms             DurationMs
     pub outcome                SmtOutcome
-    pub stmt_count             Int
-    pub loop_count             Int
-    pub unannotated_loops      Int
-    pub smt_queries            Int
-    pub max_bv_width           Int
-    pub has_nonlinear_bv       Bool
-    pub used_wall_timeout_only Bool
+    pub stmt_count             int
+    pub loop_count             int
+    pub unannotated_loops      int
+    pub smt_queries            int
+    pub max_bv_width           int
+    pub has_nonlinear_bv       bool
+    pub used_wall_timeout_only bool
 } where stmt_count >= 0
     && loop_count >= 0
     && unannotated_loops >= 0
     && smt_queries >= 0
     && max_bv_width >= 0
 
-pure fn clamp_nonneg(v Int, hi Int) Int
+pure fn clamp_nonneg(v int, hi int) int
     requires v >= 0 && hi >= 0
     ensures result >= 0 && result <= hi
 {
     if v > hi { hi } else { v }
 }
 
-pure fn text_is_lex_less(a Text, b Text) Bool {
+pure fn text_is_lex_less(a Text, b Text) bool {
     let na = a.len()
     let nb = b.len()
     let n = if na < nb { na } else { nb }
@@ -624,7 +624,7 @@ impl VerifySample {
         }
     }
 
-    pub pure fn with_stmts(self, stmt_count Int) VerifySample
+    pub pure fn with_stmts(self, stmt_count int) VerifySample
         requires stmt_count >= 0
         ensures result.stmt_count == stmt_count
     {
@@ -642,7 +642,7 @@ impl VerifySample {
         }
     }
 
-    pub pure fn with_loops(self, loop_count Int, unannotated_loops Int) VerifySample
+    pub pure fn with_loops(self, loop_count int, unannotated_loops int) VerifySample
         requires loop_count >= 0 && unannotated_loops >= 0
         ensures result.loop_count == loop_count && result.unannotated_loops == unannotated_loops
     {
@@ -660,7 +660,7 @@ impl VerifySample {
         }
     }
 
-    pub pure fn with_smt(self, smt_queries Int, max_bv_width Int, has_nonlinear_bv Bool) VerifySample
+    pub pure fn with_smt(self, smt_queries int, max_bv_width int, has_nonlinear_bv bool) VerifySample
         requires smt_queries >= 0 && max_bv_width >= 0
         ensures result.smt_queries == smt_queries && result.max_bv_width == max_bv_width
     {
@@ -678,7 +678,7 @@ impl VerifySample {
         }
     }
 
-    pub pure fn with_wall_timeout_only(self, used_wall_timeout_only Bool) VerifySample
+    pub pure fn with_wall_timeout_only(self, used_wall_timeout_only bool) VerifySample
         ensures result.stmt_count == self.stmt_count
         && result.loop_count == self.loop_count
         && result.smt_queries == self.smt_queries
@@ -720,7 +720,7 @@ impl VerifySample {
 
     /// Deterministic ranking comparison (`2` = `self` outranks `other`, `1` = tie, `0` = `other` outranks `self`)
     /// ordered by `elapsed_ms` desc -> `cost_score` desc -> `unit_name` asc.
-    pub pure fn compare_rank(self, other VerifySample) Int
+    pub pure fn compare_rank(self, other VerifySample) int
         ensures result >= 0 && result <= 2
     {
         if self.elapsed_ms.raw() != other.elapsed_ms.raw() {
@@ -741,7 +741,7 @@ impl VerifySample {
     }
 
     /// Strict deterministic ranking comparator: `elapsed_ms` desc -> `cost_score` desc -> `unit_name` asc.
-    pub pure fn outranks(self, other VerifySample) Bool {
+    pub pure fn outranks(self, other VerifySample) bool {
         self.compare_rank(other) == 2
     }
 }
@@ -753,7 +753,7 @@ pub record SlowDiagnosis {
     pub summary        Text
     pub recommendation Text
     pub suggested_flag Text
-    pub severity       Int
+    pub severity       int
 } where severity >= 0 && severity <= 100
 
 impl SlowDiagnosis {
@@ -788,13 +788,13 @@ impl SlowDiagnosis {
 /// Aggregated root-cause count and recommendation across a verification session.
 pub record CauseSummary {
     pub cause          SlowCauseKind
-    pub count          Int
+    pub count          int
     pub recommendation Text
     pub suggested_flag Text
 } where count >= 0
 
 impl CauseSummary {
-    pub pure fn new(cause SlowCauseKind, count Int) CauseSummary
+    pub pure fn new(cause SlowCauseKind, count int) CauseSummary
         requires count >= 0
     {
         CauseSummary {
@@ -807,7 +807,7 @@ impl CauseSummary {
 
     /// Deterministic ranking comparison (`2` = `self` outranks `other`, `1` = tie, `0` = `other` outranks `self`)
     /// ordered by `count` desc -> `severity_weight` desc -> `index` asc.
-    pub pure fn compare_rank(self, other CauseSummary) Int
+    pub pure fn compare_rank(self, other CauseSummary) int
         ensures result >= 0 && result <= 2
     {
         var ord = 1
@@ -832,7 +832,7 @@ impl CauseSummary {
     }
 
     /// Strict deterministic ranking comparator: `count` desc -> `severity_weight` desc -> `index` asc.
-    pub pure fn outranks(self, other CauseSummary) Bool {
+    pub pure fn outranks(self, other CauseSummary) bool {
         self.compare_rank(other) == 2
     }
 }
@@ -846,11 +846,11 @@ pub record SlowVerifyWatchdog {
     pub recommended_rlimit Rlimit
     pub z3_banner          Text
     pub z3_version         Option[Z3Version]
-    pub z3_is_legacy       Bool
+    pub z3_is_legacy       bool
     pub total_elapsed_ms   DurationMs
     pub last_heartbeat_ms  DurationMs
-    pub heartbeat_count    Int
-    pub slow_sample_count  Int
+    pub heartbeat_count    int
+    pub slow_sample_count  int
     pub samples            List[VerifySample]
 } where heartbeat_count >= 0 && slow_sample_count >= 0
 
@@ -907,17 +907,17 @@ impl SlowVerifyWatchdog {
         }
     }
 
-    pub pure fn has_legacy_z3(self) Bool {
+    pub pure fn has_legacy_z3(self) bool {
         self.z3_is_legacy
     }
 
-    pub pure fn is_budget_exceeded(self) Bool
+    pub pure fn is_budget_exceeded(self) bool
         ensures result == (self.soft_budget_ms.raw() > 0 && self.total_elapsed_ms.raw() >= self.soft_budget_ms.raw())
     {
         self.soft_budget_ms.raw() > 0 && self.total_elapsed_ms.raw() >= self.soft_budget_ms.raw()
     }
 
-    pub pure fn is_sample_slow(self, sample VerifySample) Bool {
+    pub pure fn is_sample_slow(self, sample VerifySample) bool {
         (self.slow_fn_ms.raw() > 0 && sample.elapsed_ms.raw() >= self.slow_fn_ms.raw())
             || sample.outcome.is_slow_or_failed()
     }
@@ -935,11 +935,11 @@ impl SlowVerifyWatchdog {
     /// Deterministic heartbeat cadence check: returns `true` iff heartbeats are enabled
     /// (`heartbeat_ms > 0`) and `now_ms` has advanced by at least `heartbeat_ms` since the
     /// last recorded heartbeat without moving backwards.
-    pub pure fn should_emit_heartbeat(self, now_ms DurationMs) Bool
+    pub pure fn should_emit_heartbeat(self, now_ms DurationMs) bool
         ensures result == (
         self.heartbeat_ms.raw() > 0
-        && now_ms.raw() >= self.last_heartbeat_ms.raw()
-        && (now_ms.raw() - self.last_heartbeat_ms.raw()) >= self.heartbeat_ms.raw()
+            && now_ms.raw() >= self.last_heartbeat_ms.raw()
+            && (now_ms.raw() - self.last_heartbeat_ms.raw()) >= self.heartbeat_ms.raw()
     )
     {
         self.heartbeat_ms.raw() > 0
@@ -960,7 +960,7 @@ impl SlowVerifyWatchdog {
     }
 
     /// Checks `should_emit_heartbeat(now_ms)` and atomically advances the watermark if due.
-    pub fn poll_heartbeat(inout self, now_ms DurationMs) Bool
+    pub fn poll_heartbeat(inout self, now_ms DurationMs) bool
         ensures self.heartbeat_count >= old(self.heartbeat_count)
     {
         let due = self.should_emit_heartbeat(now_ms)
@@ -1116,7 +1116,7 @@ impl SlowVerifyWatchdog {
     }
 
     /// Exact bounded cardinality cap `min(limit, sample_count)` used by `top_slow_samples`.
-    pub pure fn clamp_top_limit(limit Int, sample_count Int) Int
+    pub pure fn clamp_top_limit(limit int, sample_count int) int
         requires limit >= 0 && sample_count >= 0
         ensures result >= 0 && result <= limit && result <= sample_count
     {
@@ -1125,7 +1125,7 @@ impl SlowVerifyWatchdog {
 
     /// Deterministically ranks and returns up to `limit` slowest observed samples via O(N log N)
     /// stable bottom-up merge sort (`elapsed_ms` desc -> `cost_score` desc -> `unit_name` asc).
-    pub pure fn top_slow_samples(self, limit Int) List[VerifySample]
+    pub pure fn top_slow_samples(self, limit int) List[VerifySample]
         requires limit >= 0
         ensures len(result) >= 0
     {
@@ -1133,7 +1133,7 @@ impl SlowVerifyWatchdog {
         if limit == 0 || n == 0 {
             return []
         }
-        var order List[Int] = []
+        var order List[int] = []
         var init_i = 0
         while init_i < n
             invariant init_i >= 0 && init_i <= n
@@ -1146,7 +1146,7 @@ impl SlowVerifyWatchdog {
         while width < n && width <= 500000000
             invariant width >= 1
         {
-            var merged List[Int] = []
+            var merged List[int] = []
             var left = 0
             while left < len(order)
                 invariant left >= 0
@@ -1213,7 +1213,7 @@ impl SlowVerifyWatchdog {
     pub pure fn aggregate_causes(self) List[CauseSummary]
         ensures len(result) >= 0 && len(result) <= 8
     {
-        var counts List[Int] = [0, 0, 0, 0, 0, 0, 0, 0]
+        var counts List[int] = [0, 0, 0, 0, 0, 0, 0, 0]
         let n = len(self.samples)
         var si = 0
         while si < n
@@ -1255,7 +1255,7 @@ impl SlowVerifyWatchdog {
         }
 
         let m = len(raw_list)
-        var picked List[Bool] = [false, false, false, false, false, false, false, false]
+        var picked List[bool] = [false, false, false, false, false, false, false, false]
         var sorted List[CauseSummary] = []
         var round = 0
         while round < m && round < 8 && len(sorted) < 8
@@ -1288,7 +1288,7 @@ impl SlowVerifyWatchdog {
 
     /// Formats a compact human-readable report ranking the top `top_n` slowest units alongside
     /// aggregated root-cause remediations and exact CLI flags to try next.
-    pub pure fn format_report_top(self, top_n Int) Text
+    pub pure fn format_report_top(self, top_n int) Text
         requires top_n >= 0
         ensures result.len() >= 0
     {

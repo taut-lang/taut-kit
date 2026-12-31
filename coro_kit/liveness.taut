@@ -13,32 +13,32 @@
 
 import std.collections
 
-pub const CORO_MAX_SUSPEND_STATES  Int = 60
-pub const CORO_MAX_SEGMENTS        Int = 2000000
-pub const CORO_MAX_SLOT_BYTES      Int = 1000000
-pub const CORO_FALLBACK_STATE_MASK Int = -1
+pub const CORO_MAX_SUSPEND_STATES  int = 60
+pub const CORO_MAX_SEGMENTS        int = 2000000
+pub const CORO_MAX_SLOT_BYTES      int = 1000000
+pub const CORO_FALLBACK_STATE_MASK int = -1
 
 /// Frontend MIR SSA value candidate for coroutine frame packing.
 pub record CoroVal {
-    pub id             Int
+    pub id             int
     pub name           Text
-    pub size_bytes     Int
-    pub align_bytes    Int
-    pub is_gc_ptr      Bool
-    pub has_self_ref   Bool
-    pub def_seg        Int
-    pub use_segs       List[Int]
-    pub is_entry_param Bool = false
+    pub size_bytes     int
+    pub align_bytes    int
+    pub is_gc_ptr      bool
+    pub has_self_ref   bool
+    pub def_seg        int
+    pub use_segs       List[int]
+    pub is_entry_param bool = false
 }
 
 impl CoroVal {
     pub pure fn new(
-        id Int,
+        id int,
         name Text,
-        size_bytes Int,
-        align_bytes Int,
-        is_gc_ptr Bool,
-        def_seg Int,
+        size_bytes int,
+        align_bytes int,
+        is_gc_ptr bool,
+        def_seg int,
     ) CoroVal {
         CoroVal {
             id,
@@ -53,7 +53,7 @@ impl CoroVal {
         }
     }
 
-    pub pure fn with_use(self, seg_id Int) CoroVal
+    pub pure fn with_use(self, seg_id int) CoroVal
         ensures result.id == self.id && len(result.use_segs) > 0
     {
         var uses = self.use_segs
@@ -71,7 +71,7 @@ impl CoroVal {
         }
     }
 
-    pub pure fn with_self_ref(self, has_self_ref Bool) CoroVal {
+    pub pure fn with_self_ref(self, has_self_ref bool) CoroVal {
         CoroVal {
             id = self.id,
             name = self.name,
@@ -87,7 +87,7 @@ impl CoroVal {
 
     /// Marks this value as a constructor-written coroutine entry parameter live at `entry_state_id`
     /// until the first `poll` / entry resume (prevents misclassification as `stack_only`).
-    pub pure fn with_entry_param(self, is_entry_param Bool) CoroVal {
+    pub pure fn with_entry_param(self, is_entry_param bool) CoroVal {
         CoroVal {
             id = self.id,
             name = self.name,
@@ -105,14 +105,14 @@ impl CoroVal {
 /// Basic-block / suspension segment in a coroutine CFG.
 /// If `ends_with_suspend == true`, control yields at `suspend_state_id` (`0 <= id < 60`) before resuming in `succs`.
 pub record CfgSegment {
-    pub id                Int
-    pub succs             List[Int]
-    pub ends_with_suspend Bool
-    pub suspend_state_id  Int
+    pub id                int
+    pub succs             List[int]
+    pub ends_with_suspend bool
+    pub suspend_state_id  int
 }
 
 impl CfgSegment {
-    pub pure fn new(id Int, ends_with_suspend Bool, suspend_state_id Int) CfgSegment {
+    pub pure fn new(id int, ends_with_suspend bool, suspend_state_id int) CfgSegment {
         CfgSegment {
             id,
             succs = [],
@@ -121,7 +121,7 @@ impl CfgSegment {
         }
     }
 
-    pub pure fn with_succ(self, succ_id Int) CfgSegment
+    pub pure fn with_succ(self, succ_id int) CfgSegment
         ensures result.id == self.id && len(result.succs) > 0
     {
         var next = self.succs
@@ -139,21 +139,21 @@ pub record LivenessResult {
     /// Bitmask of suspend states (`1 << state_id`) across which value `val_idx` is live.
     /// When `fallback_sequential == true` (`suspend_state_count > 60`), spilled values carry
     /// `CORO_FALLBACK_STATE_MASK` (`-1`) and stack-only values carry `0`.
-    pub live_state_masks    List[Int]
+    pub live_state_masks    List[int]
     /// Indices into `CoroMirFn.vals` that cross >= 1 suspend point (or are live at entry state).
-    pub spilled_val_ids     List[Int]
+    pub spilled_val_ids     List[int]
     /// Indices into `CoroMirFn.vals` that never cross a suspend point (stay on native stack!).
-    pub stack_only_val_ids  List[Int]
-    pub suspend_state_count Int
+    pub stack_only_val_ids  List[int]
+    pub suspend_state_count int
     /// True iff `suspend_state_count > CORO_MAX_SUSPEND_STATES` (60), triggering conservative
     /// sequential non-overlapping slot allocation instead of truncating 60-bit masks.
-    pub fallback_sequential Bool = false
+    pub fallback_sequential bool = false
     /// Explicit entry-state ID (`>= 0`, typically `0`) if entry-state liveness was modeled; `-1` otherwise.
-    pub entry_state_id      Int = -1
+    pub entry_state_id      int = -1
 }
 
 impl LivenessResult {
-    pub pure fn mask_of(self, val_idx Int) Int
+    pub pure fn mask_of(self, val_idx int) int
         ensures (val_idx >= 0 && val_idx < len(self.live_state_masks)) || result == 0
     {
         var m = 0
@@ -165,7 +165,7 @@ impl LivenessResult {
 
     /// Returns the single-state bitmask for `entry_state_id` (`1 << entry_state_id`), or `0` if
     /// entry-state modeling is disabled or in `> 60`-state fallback mode.
-    pub pure fn entry_live_mask(self) Int {
+    pub pure fn entry_live_mask(self) int {
         if !self.fallback_sequential && self.entry_state_id >= 0 && self.entry_state_id < CORO_MAX_SUSPEND_STATES {
             coro_state_bit(self.entry_state_id)
         } else {
@@ -174,7 +174,7 @@ impl LivenessResult {
     }
 
     /// Returns `true` iff `val_idx` is live at the coroutine entry state (`entry_state_id`).
-    pub pure fn is_entry_live(self, val_idx Int) Bool
+    pub pure fn is_entry_live(self, val_idx int) bool
         ensures self.entry_state_id >= 0 || !result
     {
         if self.entry_state_id < 0 {
@@ -196,13 +196,13 @@ pub record CoroMirFn {
     name              Text
     vals              List[CoroVal]
     segments          List[CfgSegment]
-    is_push_mvs       Bool
-    has_pinned_borrow Bool
-    entry_state_id    Int
+    is_push_mvs       bool
+    has_pinned_borrow bool
+    entry_state_id    int
 }
 
 impl CoroMirFn {
-    pub pure fn new(name Text, is_push_mvs Bool) CoroMirFn {
+    pub pure fn new(name Text, is_push_mvs bool) CoroMirFn {
         CoroMirFn {
             name,
             vals = [],
@@ -213,7 +213,7 @@ impl CoroMirFn {
         }
     }
 
-    pub fn add_segment(inout self, seg CfgSegment) Int
+    pub fn add_segment(inout self, seg CfgSegment) int
         ensures result >= 0
     {
         let id = len(self.segments)
@@ -221,7 +221,7 @@ impl CoroMirFn {
         id
     }
 
-    pub fn add_val(inout self, val CoroVal) Int
+    pub fn add_val(inout self, val CoroVal) int
         ensures result >= 0
     {
         let id = len(self.vals)
@@ -237,14 +237,14 @@ impl CoroMirFn {
     }
 
     /// Sets explicit entry-state ID (`-1` disables legacy-compatible entry state; `>= 0` enables it).
-    pub fn set_entry_state(inout self, state_id Int)
+    pub fn set_entry_state(inout self, state_id int)
         ensures self.entry_state_id == state_id
     {
         self.entry_state_id = state_id
     }
 
     /// Fluent builder enabling explicit entry-state modeling at `state_id` (typically `0`).
-    pub pure fn with_entry_state(self, state_id Int) CoroMirFn {
+    pub pure fn with_entry_state(self, state_id int) CoroMirFn {
         CoroMirFn {
             name = self.name,
             vals = self.vals,
@@ -256,7 +256,7 @@ impl CoroMirFn {
     }
 
     /// Adds a constructor-written entry parameter, automatically enabling `entry_state_id = 0` if unset.
-    pub fn add_entry_param(inout self, val CoroVal) Int
+    pub fn add_entry_param(inout self, val CoroVal) int
         ensures result >= 0 && self.entry_state_id >= 0
     {
         if self.entry_state_id < 0 {
@@ -267,7 +267,7 @@ impl CoroMirFn {
         id
     }
 
-    pub fn set_pinned_borrow(inout self, pinned Bool)
+    pub fn set_pinned_borrow(inout self, pinned bool)
         ensures self.entry_state_id == old(self.entry_state_id)
     {
         self.has_pinned_borrow = pinned
@@ -275,7 +275,7 @@ impl CoroMirFn {
 
     /// Validates CFG segment ID uniqueness, successor/def/use references, entry-state consistency,
     /// suspend state domain `[0, CORO_MAX_SEGMENTS)`, and value size/alignment domains fail-closed.
-    pub pure fn validate_cfg(self) Result[Bool, Text]
+    pub pure fn validate_cfg(self) Result[bool, Text]
         ensures match result {
         Ok(_) => len(self.segments) <= 2000000
             && self.entry_state_id >= -1
@@ -292,7 +292,7 @@ impl CoroMirFn {
                 f"coroutine `{self.name}` has invalid entry_state_id {self.entry_state_id} (expected -1 or [0, {CORO_MAX_SEGMENTS}))"
             )
         }
-        var seg_map = collections.Map[Int, Int].new()
+        var seg_map = collections.Map[int, int].new()
         for bi, seg in self.segments {
             match seg_map.get(seg.id) {
                 Some(_) => {
@@ -392,7 +392,7 @@ impl CoroMirFn {
         }
 
         // Build explicit `seg.id -> list_index` map and validate suspend state IDs in `[0, CORO_MAX_SEGMENTS)`.
-        var seg_map = collections.Map[Int, Int].new()
+        var seg_map = collections.Map[int, int].new()
         var max_state = if self.entry_state_id >= 0 { self.entry_state_id } else { -1 }
         for bi, seg in self.segments {
             match seg_map.get(seg.id) {
@@ -426,7 +426,7 @@ impl CoroMirFn {
         let fallback_seq = state_count > CORO_MAX_SUSPEND_STATES
 
         // Build exact predecessor adjacency lists `preds[succ_idx].push(pred_idx)` using mapped IDs.
-        var preds List[List[Int]] = []
+        var preds List[List[int]] = []
         var pi = 0
         while pi < nsegs
             invariant pi >= 0
@@ -436,7 +436,7 @@ impl CoroMirFn {
         }
         for bi, seg in self.segments {
             for _, succ_id in seg.succs {
-                let succ_idx Int = match seg_map.get(succ_id) {
+                let succ_idx int = match seg_map.get(succ_id) {
                     Some(si) => si
                     None => {
                         return Err(
@@ -450,9 +450,9 @@ impl CoroMirFn {
             }
         }
 
-        var masks List[Int] = []
-        var spilled List[Int] = []
-        var stack_only List[Int] = []
+        var masks List[int] = []
+        var spilled List[int] = []
+        var stack_only List[int] = []
 
         for vi, v in self.vals {
             if v.is_entry_param && self.entry_state_id < 0 {
@@ -471,11 +471,11 @@ impl CoroMirFn {
 
             var live_in = List.filled(nsegs, false)
             var live_out = List.filled(nsegs, false)
-            var worklist List[Int] = []
+            var worklist List[int] = []
 
             // Seed worklist with every use segment `u_idx != def_idx`.
             for _, u_id in v.use_segs {
-                let u_idx Int = match seg_map.get(u_id) {
+                let u_idx int = match seg_map.get(u_id) {
                     Some(ui) => ui
                     None => {
                         return Err(
@@ -507,7 +507,7 @@ impl CoroMirFn {
                 if cur >= 0 && cur < len(preds) {
                     let cur_preds = preds[cur]
                     for _, pred_idx in cur_preds {
-                        let pidx Int = pred_idx
+                        let pidx int = pred_idx
                         if pidx >= 0 && pidx < len(live_out) {
                             live_out[pidx] = true
                         }

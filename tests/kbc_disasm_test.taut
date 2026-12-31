@@ -2,12 +2,12 @@
 //   1. `coro_kit` / `kova_sdk` / `verifykit` cross-package Stage-0 contract literal invariance
 //   2. `K_OP_ATOMIC_CAS` (opcode 93, `try_emit_atomic_cas`) & `TargetTriple.arm32()` / ELF32 parity
 //   3. Canonical `.kbc` v1 -> Kova KIR v0.1 text disassembler (`KbcDisasm`) round-trip verified
-//      against BOTH live `/Users/lijie/.local/bin/kova check` AND in-process `LibKova.verify_kir`
+//      against BOTH live `$HOME/.local/bin/kova check` AND in-process `LibKova.verify_kir`
 //   4. Adversarial negative controls (truncated streams, bad magic/version/flags, trailing garbage,
 //      unknown opcode/type/cc/pred/intrin, OOB block/value/const/callee refs, arity mismatch, OOM forge).
 
 import coro_kit
-import kova_kbc.{K_CC_C, K_CC_TAILCC, K_FLAG_NONE, K_FLAG_WRAP, K_ICMP_SLE, K_FCMP_OLT, K_OP_ADD, K_OP_AND, K_OP_ATOMIC_ADD, K_OP_ATOMIC_AND, K_OP_ATOMIC_CAS, K_OP_ATOMIC_OR, K_OP_ATOMIC_XCHG, K_OP_FADD, K_OP_FDIV, K_OP_FMUL, K_OP_FNEG, K_OP_FPTOSI, K_OP_FSUB, K_OP_NEG, K_OP_OR, K_OP_SEXT, K_OP_SHL, K_OP_SITOFP, K_OP_SUB, K_OP_TRUNC, K_OP_XOR, K_OP_ZEXT, K_ORD_ACQUIRE, K_ORD_ACQ_REL, K_ORD_RELEASE, K_ORD_SEQ_CST, K_SYM_LINK_LOCAL, K_SYM_PRESERVE_ALL, K_TY_F32, K_TY_F64, K_TY_I1, K_TY_I32, K_TY_I64, K_TY_I8, K_TY_PTR, K_TY_V128, K_TY_VOID, KbcBuilder, KbcDataReloc, KbcDecodedModule, KbcDisasm, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf, KbcTarget, ObjectFormat, TargetArch, TargetOs, TargetTriple}
+import kova_sdk.{K_CC_C, K_CC_TAILCC, K_FLAG_NONE, K_FLAG_WRAP, K_ICMP_SLE, K_FCMP_OLT, K_OP_ADD, K_OP_AND, K_OP_ATOMIC_ADD, K_OP_ATOMIC_AND, K_OP_ATOMIC_CAS, K_OP_ATOMIC_OR, K_OP_ATOMIC_XCHG, K_OP_FADD, K_OP_FDIV, K_OP_FMUL, K_OP_FNEG, K_OP_FPTOSI, K_OP_FSUB, K_OP_NEG, K_OP_OR, K_OP_SEXT, K_OP_SHL, K_OP_SITOFP, K_OP_SUB, K_OP_TRUNC, K_OP_XOR, K_OP_ZEXT, K_ORD_ACQUIRE, K_ORD_ACQ_REL, K_ORD_RELEASE, K_ORD_SEQ_CST, K_SYM_LINK_LOCAL, K_SYM_PRESERVE_ALL, K_TY_F32, K_TY_F64, K_TY_I1, K_TY_I32, K_TY_I64, K_TY_I8, K_TY_PTR, K_TY_V128, K_TY_VOID, KbcBuilder, KbcDataReloc, KbcDecodedModule, KbcDisasm, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf, KbcTarget, ObjectFormat, TargetArch, TargetOs, TargetTriple}
 import kova_sdk
 import std.os.env
 import std.os.fs
@@ -450,18 +450,18 @@ fn test_kbc_disasm_rel32_ext_and_sym_flags() {
 
 /// Builds a minimal valid 1-function KBC stream with custom single-instruction words for negative testing.
 pure fn build_raw_1inst_kbc(
-    magic_bad Bool,
-    ver Int,
-    flags Int,
-    cc_word Int,
-    param_ty Int,
-    inst_op Int,
-    inst_flags Int,
-    inst_ty Int,
-    inst_extra Int,
-    inst_a0 Int,
-    inst_a1 Int,
-    trailing_byte Bool,
+    magic_bad bool,
+    ver int,
+    flags int,
+    cc_word int,
+    param_ty int,
+    inst_op int,
+    inst_flags int,
+    inst_ty int,
+    inst_extra int,
+    inst_a0 int,
+    inst_a1 int,
+    trailing_byte bool,
 ) Bytes
     requires inst_op >= 0
     && inst_op <= 65535

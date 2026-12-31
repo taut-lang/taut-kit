@@ -23,7 +23,7 @@ import diag
 
 /// Classifies a token identifier into the 19-entry `D-89` legacy primitive table (`1..=19`, `0 = other`).
 /// `1` uniquely identifies `Int` (the mathematical-context-guarded scalar).
-pure fn s068_legacy_prim_id_core(name Text) Int {
+pure fn s068_legacy_prim_id_core(name Text) int {
     match name {
         "Int" => 1
         "Int8" => 2
@@ -49,12 +49,12 @@ pure fn s068_legacy_prim_id_core(name Text) Int {
 }
 
 /// Public classifier for the 19 `D-89` legacy PascalCase runtime scalar primitives (`1..=19`, else `0`).
-pub pure fn s068_legacy_prim_id(name Text) Int {
+pub pure fn s068_legacy_prim_id(name Text) int {
     s068_legacy_prim_id_core(name)
 }
 
 /// Maps a validated `D-89` primitive ID (`1..=19`) to its canonical lowercase scalar name (`""` if `0`).
-pure fn s068_canonical_prim_name_core(prim_id Int) Text {
+pure fn s068_canonical_prim_name_core(prim_id int) Text {
     match prim_id {
         1 => "int"
         2 => "i8"
@@ -84,22 +84,22 @@ pub pure fn s068_canonical_prim_name(name Text) Text {
     s068_canonical_prim_name_core(s068_legacy_prim_id_core(name))
 }
 
-pure fn sl_s68_is_cast_method(name Text) Bool {
+pure fn sl_s68_is_cast_method(name Text) bool {
     name.match(
         "as"
-        | "wrapping_as"
-        | "saturating_as"
-        | "checked_as"
-        | "truncating_as"
-        | "trunc_as"
-        | "bitcast_as"
-        | "floor_as"
-        | "ceil_as"
-        | "round_as"
+            | "wrapping_as"
+            | "saturating_as"
+            | "checked_as"
+            | "truncating_as"
+            | "trunc_as"
+            | "bitcast_as"
+            | "floor_as"
+            | "ceil_as"
+            | "round_as"
     )
 }
 
-pure fn sl_s68_is_scalar_assoc_member(name Text) Bool {
+pure fn sl_s68_is_scalar_assoc_member(name Text) bool {
     if name.len() == 0 {
         return false
     }
@@ -110,21 +110,21 @@ pure fn sl_s68_is_scalar_assoc_member(name Text) Bool {
     name.match("MIN" | "MAX" | "BITS" | "ZERO" | "ONE" | "NAN" | "INFINITY" | "NEG_INFINITY" | "EPSILON")
 }
 
-pure fn sl_s68_is_contract_kw(name Text) Bool {
+pure fn sl_s68_is_contract_kw(name Text) bool {
     name.match("where" | "requires" | "ensures" | "invariant" | "decreases" | "reads" | "writes" | "effects")
 }
 
-pure fn sl_s68_is_param_modifier(name Text) Bool {
+pure fn sl_s68_is_param_modifier(name Text) bool {
     name.match("inout" | "mut" | "own" | "ref" | "comptime" | "ghost")
 }
 
-pure fn sl_s68_is_decl_head_kw(name Text) Bool {
+pure fn sl_s68_is_decl_head_kw(name Text) bool {
     name.match("fn" | "record" | "struct" | "enum" | "trait" | "type" | "alias" | "union")
 }
 
 /// Finds the end byte offset of a `proof fn` / `ghost fn` / `ghost record` / `ghost type` item
 /// starting at `scan` (handling both `{ ... }` bodies and bodyless `trait`/signature decls).
-pure fn sl_s68_find_decl_end_byte(toks List[StyleToken], scan Int) Int {
+pure fn sl_s68_find_decl_end_byte(toks List[StyleToken], scan int) int {
     let nt = toks.len()
     if scan < 0 || scan >= nt {
         return 0
@@ -157,9 +157,9 @@ pure fn sl_s68_find_decl_end_byte(toks List[StyleToken], scan Int) Int {
             let prev_t = toks[p - 1].text
             let next_is_cont = sl_s68_is_contract_kw(tk)
                 || tk.match("{" | "->" | "=" | "&&" | "||" | "==>" | "==" | "!=" | "<=" | ">=" | "<" | ">"
-                | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^")
+                    | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^")
             let prev_is_cont = prev_t.match("," | "=" | "->" | "(" | "[" | "+" | "-" | "*" | "/" | "%"
-                | "&&" | "||" | "|" | "&" | "^" | "==>" | "==" | "!=" | "<=" | ">=" | "<" | ">")
+                    | "&&" | "||" | "|" | "&" | "^" | "==>" | "==" | "!=" | "<=" | ">=" | "<" | ">")
             if !next_is_cont && !prev_is_cont {
                 return if toks[p - 1].end >= 0 { toks[p - 1].end } else { last_end }
             }
@@ -170,7 +170,7 @@ pure fn sl_s68_find_decl_end_byte(toks List[StyleToken], scan Int) Int {
 }
 
 /// Finds the end byte offset of a `ghost let` / `ghost var` / `ghost const` statement.
-pure fn sl_s68_find_stmt_end_byte(toks List[StyleToken], start_idx Int) Int {
+pure fn sl_s68_find_stmt_end_byte(toks List[StyleToken], start_idx int) int {
     let nt = toks.len()
     if start_idx < 0 || start_idx >= nt {
         return 0
@@ -304,7 +304,7 @@ pure fn sl_s68_collect_math_int_spans(toks List[StyleToken]) List[SpanPair] {
                     out.push(SpanPair { start = cur.start, end = toks[cb].end })
                 }
             } else if nxt.match("fn" | "pure" | "pub" | "inline" | "unsafe" | "record" | "struct" | "enum"
-                | "type" | "alias" | "trait" | "impl") {
+                    | "type" | "alias" | "trait" | "impl") {
                 let ed = sl_s68_find_decl_end_byte(toks, i + 1)
                 if cur.start >= 0 && ed >= cur.start {
                     out.push(SpanPair { start = cur.start, end = ed })
@@ -349,7 +349,7 @@ pure fn sl_s68_collect_math_int_spans(toks List[StyleToken]) List[SpanPair] {
 
 /// Marks all legacy primitive type tokens inside the type expression slice `toks[lo..hi)`
 /// (respecting nested `[...]`, `(...)`, `fn(...) -> ...`, skipping `.Field` access and `where` clauses).
-pure fn sl_s68_mark_type_slice(toks List[StyleToken], lo Int, hi Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_type_slice(toks List[StyleToken], lo int, hi int, inout marks List[bool]) {
     let nt = toks.len()
     let nm = marks.len()
     let stop = if hi < nt { hi } else { nt }
@@ -397,10 +397,10 @@ pure fn sl_s68_mark_type_slice(toks List[StyleToken], lo Int, hi Int, inout mark
 /// Marks parameter types inside `(...)` (or closure `|...|`) of a `fn` declaration, closure, or fn type.
 pure fn sl_s68_mark_fn_params_ex(
     toks List[StyleToken],
-    open_delim Int,
-    close_delim Int,
-    allow_unnamed Bool,
-    inout marks List[Bool],
+    open_delim int,
+    close_delim int,
+    allow_unnamed bool,
+    inout marks List[bool],
 ) {
     let nt = toks.len()
     if open_delim < 0 || close_delim <= open_delim || close_delim >= nt {
@@ -434,7 +434,7 @@ pure fn sl_s68_mark_fn_params_ex(
         var cur = p
         while cur < pe && cur < nt && cur < 1000000000
             && ((toks[cur].kind == STK_IDENT && sl_s68_is_param_modifier(toks[cur].text))
-            || toks[cur].text == "...") invariant cur >= 0 {
+                || toks[cur].text == "...") invariant cur >= 0 {
             cur += 1
         }
         if cur < pe && cur < nt {
@@ -450,9 +450,9 @@ pure fn sl_s68_mark_fn_params_ex(
                 // Distinguish unnamed fn-type param `fn(Int, List[UInt8])` from named param `x Int [= 0]`
                 let is_unnamed_type = allow_unnamed
                     && ((cur + 1 >= pe)
-                    || (cur + 1 < nt && toks[cur + 1].text == "[")
-                    || (cur + 1 < nt && toks[cur + 1].text == "." && cur + 2 < pe && cur + 2 < nt
-                        && toks[cur + 2].kind == STK_IDENT))
+                        || (cur + 1 < nt && toks[cur + 1].text == "[")
+                        || (cur + 1 < nt && toks[cur + 1].text == "." && cur + 2 < pe && cur + 2 < nt
+                            && toks[cur + 2].kind == STK_IDENT))
                 if is_unnamed_type {
                     sl_s68_mark_type_slice(toks, cur, pe, marks)
                 } else {
@@ -471,12 +471,12 @@ pure fn sl_s68_mark_fn_params_ex(
 }
 
 /// Marks parameter types inside `(...)` of a `fn` declaration or function type `fn(Int, Bool) Int`.
-pure fn sl_s68_mark_fn_params(toks List[StyleToken], open_paren Int, close_paren Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_fn_params(toks List[StyleToken], open_paren int, close_paren int, inout marks List[bool]) {
     sl_s68_mark_fn_params_ex(toks, open_paren, close_paren, true, marks)
 }
 
 /// Marks field types inside `record Name { ... }`, `union Name { ... }`, or record-variant `{ ... }` braces.
-pure fn sl_s68_mark_record_fields(toks List[StyleToken], open_brace Int, close_brace Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_record_fields(toks List[StyleToken], open_brace int, close_brace int, inout marks List[bool]) {
     let nt = toks.len()
     if open_brace < 0 || close_brace <= open_brace || close_brace >= nt {
         return
@@ -560,7 +560,7 @@ pure fn sl_s68_mark_record_fields(toks List[StyleToken], open_brace Int, close_b
 
 /// Marks payload types inside `enum Name { ... }` while strictly preserving variant constructor names
 /// (e.g., `enum Val { Int, Bool(Bool), Pair { k UInt8, v Int } }` -> `Int` & `Bool` variant names untouched!).
-pure fn sl_s68_mark_enum_variants(toks List[StyleToken], open_brace Int, close_brace Int, inout marks List[Bool]) {
+pure fn sl_s68_mark_enum_variants(toks List[StyleToken], open_brace int, close_brace int, inout marks List[bool]) {
     let nt = toks.len()
     if open_brace < 0 || close_brace <= open_brace || close_brace >= nt {
         return
@@ -613,7 +613,7 @@ pure fn sl_s68_mark_enum_variants(toks List[StyleToken], open_brace Int, close_b
 /// (cast targets `.as(T)`/`.as!(T)`/`.as?(T)`/`.wrapping_as(T)`, `T.type.*`/`T.min_value()`/`T.max_value()`,
 /// generic type args `[T]`, `@ffi.repr(T)`, `fn` signatures, `record`/`enum` payloads, `type`/`alias` RHS,
 /// `let`/`var`/`const` explicit type annotations, and `impl` target types).
-pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
+pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[bool] {
     let nt = toks.len()
     var marks = List.filled(nt, false)
     var i = 0
@@ -914,10 +914,10 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
 /// of a single `.taut` file, delegating all rewrite/disjoint/bounds decisions to the Lean 4-verified
 /// `@verify.checkfree` kernels `fmt_s068_*` in `fmt_lint/kernels.taut`.
 pure fn sl_check_s068(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
@@ -982,7 +982,7 @@ pure fn sl_check_s068(
 pub pure fn check_d89_lowercase_primitives(
     file_id diag.FileId,
     src Text,
-    strict Bool,
+    strict bool,
 ) List[LintFinding]
     ensures result.len() >= 0
 {
