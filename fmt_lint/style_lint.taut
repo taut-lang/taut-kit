@@ -15,7 +15,7 @@
 //   - `style_d85_tactics.taut`: `S064` (`d85_tactics` D-85 canonical call-syntax tactic rule & `--fix` auto-migrator)
 //   - `style_loop_boilerplate.taut`: `S065` (`c89_index_while`) & `S066` (`loop_alloc_quadratic`)
 //   - `style_bounds_guard.taut`: `S067` (`redundant_bounds_guard`)
-//   - `style_d89_primitives.taut`: `S068` (`legacy_uppercase_primitive`, opt-in D-89 migrator & `--fix`)
+//   - `style_d89_primitives.taut` & `style_d89_contexts.taut`: `S068` (`legacy_uppercase_primitive`, opt-in D-89/D-90 zero-legacy migrator & `--fix`)
 //   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)

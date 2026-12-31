@@ -322,3 +322,237 @@ pub fn with_spec(v SpecView[Int]) int {
     let sup_src = "let x Int = 0 // lint:allow(S068)\n// @allow(S068: legacy ABI mirror)\nlet y UInt8 = 1u8\n"
     assert fmt_lint.check_d89_lowercase_primitives(fid, sup_src, true).len() == 0
 }
+
+@test
+fn test_s068_zero_legacy_hardening_edge_cases_and_negatives() {
+    let fid = diag.FileId.from(0)
+    let only_s68 = match fmt_lint.StyleLinter.from_rule_filter(["S068"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    // Covers ALL 10 real-world edge-case families audited across the 10-repo ecosystem:
+    //   1. Paren-less field/param/variant attributes (`@serde.skip`, `@ddl.primary_key`, `@inline`)
+    //   2. Variadic params (`...rest Int`, `...rest Float`) & bare C variadic (`...`)
+    //   3. Generic param lists (`const P Int`, `R Int`, `...Shape Int`, `DType = Float32`, `trait`, `union`)
+    //   4. Extended cast methods (`.trunc_as?(Int)`, `.bitcast_as(UInt32)`)
+    //   5. Scalar associated methods (`Float.parse_lossy`, `Float32.deserialize`, `Float.from_int`, `Float.sqrt`)
+    //      while preserving PascalCase enum variants (`Bool.True`)
+    //   6. Typed closure params (`|x Int, v UInt32|`) while preserving bitwise OR (`x | 0xFF`)
+    //      and leading-pipe match arms (`| Int | Bool =>`)
+    //   7. Attributes (`@file(ffi.repr(UInt8))`, `@gpu.specialize(k = Float16, k2 = Float32)`)
+    //   8. Live `f"..."` / `f"""..."""` `{expr}` interpolations (incl. nested `{...}` & `:fmt_spec`)
+    //      while strictly preserving literal f-string text & escaped `{{ ... }}` braces
+    //   9. Typed quantifiers (`forall x Int`, `exists y UInt64`), `[UInt8; 64].type.size`, bare `@embed const`
+    //  10. Multiline `proof fn` `&&` contracts preserving body mathematical `Int` while rewriting `UInt8`
+    let input = """@file(ffi.repr(UInt8))
+import std.core.Int
+
+@gpu.specialize(k_norm = Float32, k_norm_f16 = Float16)
+pub record DerivedRec[const N Int, DType = Float32] {
+    @ddl.primary_key
+    pub id       Int where self > 0
+    @serde.skip
+    pub is_admin Bool = false
+    pub buf      [UInt8; 64]
+}
+
+pub union RawOverlay[const W Int] {
+    pub bits UInt64
+    pub fp   Float64
+}
+
+pub trait TensorOps[const R Int, DType = Float32] {
+    fn rank(self) Int
+}
+
+pub alias Matrix[R Int, C Int, DType = Float32] =
+    List[DType]
+
+pub alias Tensor[...Shape Int, DType = Float32] =
+    List[DType]
+
+impl[const P Int] DerivedRec[P, Float32] {
+    pub pure fn sum_variadic(first Int, ...rest Int) Int {
+        first + rest.len()
+    }
+}
+
+@embed("blob.bin")
+pub const EMBED_SIZE UInt64
+
+pub fn edge_cases(x Float, y UInt32, @inline z Int) Result[UInt32, Text]
+    requires forall k Int { k == k }
+    requires exists u UInt64 { u >= 0u64 }
+{
+    let t = (x.trunc_as?(Int) ?? 0).wrapping_as(UInt32)
+    let bc = y.bitcast_as(Float32)
+    let p1 = Float.parse_lossy("3.14")
+    let p2 = Float32.deserialize(bc)
+    let p3 = Float.from_int(z)
+    let p4 = Float.sqrt(p1)
+    let arr_sz = [UInt8; 64].type.size
+    let cl1 = |a Int, b UInt8| { a | b.as(Int) }
+    let cl2 = |v UInt32| { v ^ 0xFFu32 }
+    let untyped_cl = |Int| 1
+    let variant_stay = Bool.True
+    let match_stay = match z {
+        | Int | Bool => 1
+        | _ => 0
+    }
+    let f1 = f"val={y.as(Int)} f={((x).as(Float)):.2f} raw=Int Bool"
+    let f2 = f"{{\"i32\":{y.wrapping_as(Int32)},\"u32\":{y.wrapping_as(UInt32)}}}"
+    let f3 = f"nested={unsafe { z.as(Int64) }} escaped={{ let a Int = 0; x.as(Int) }}"
+    discard p2
+    discard p3
+    discard p4
+    discard arr_sz
+    discard cl1(z, 1u8)
+    discard cl2(y)
+    discard untyped_cl
+    discard variant_stay
+    discard match_stay
+    discard f1
+    discard f2
+    discard f3
+    Ok(t)
+}
+
+pub proof fn multiline_math_int_preserved(a Int, b Int, tag UInt8)
+    requires a >= 0
+        && b >= 0
+    ensures a + b >= 0
+{
+    let m Int = a + b
+    let u UInt8 = tag
+    let msg = f"{m.as(Int)} {u.as(UInt8)}"
+    discard msg
+}
+"""
+
+    let expected = """@file(ffi.repr(u8))
+import std.core.Int
+
+@gpu.specialize(k_norm = f32, k_norm_f16 = f16)
+pub record DerivedRec[const N int, DType = f32] {
+    @ddl.primary_key
+    pub id       int where self > 0
+    @serde.skip
+    pub is_admin bool = false
+    pub buf      [u8; 64]
+}
+
+pub union RawOverlay[const W int] {
+    pub bits u64
+    pub fp   f64
+}
+
+pub trait TensorOps[const R int, DType = f32] {
+    fn rank(self) int
+}
+
+pub alias Matrix[R int, C int, DType = f32] =
+    List[DType]
+
+pub alias Tensor[...Shape int, DType = f32] =
+    List[DType]
+
+impl[const P int] DerivedRec[P, f32] {
+    pub pure fn sum_variadic(first int, ...rest int) int {
+        first + rest.len()
+    }
+}
+
+@embed("blob.bin")
+pub const EMBED_SIZE u64
+
+pub fn edge_cases(x float, y u32, @inline z int) Result[u32, Text]
+    requires forall k int { k == k }
+    requires exists u u64 { u >= 0u64 }
+{
+    let t = (x.trunc_as?(int) ?? 0).wrapping_as(u32)
+    let bc = y.bitcast_as(f32)
+    let p1 = float.parse_lossy("3.14")
+    let p2 = f32.deserialize(bc)
+    let p3 = float.from_int(z)
+    let p4 = float.sqrt(p1)
+    let arr_sz = [u8; 64].type.size
+    let cl1 = |a int, b u8| { a | b.as(int) }
+    let cl2 = |v u32| { v ^ 0xFFu32 }
+    let untyped_cl = |Int| 1
+    let variant_stay = Bool.True
+    let match_stay = match z {
+        | Int | Bool => 1
+        | _ => 0
+    }
+    let f1 = f"val={y.as(int)} f={((x).as(float)):.2f} raw=Int Bool"
+    let f2 = f"{{\"i32\":{y.wrapping_as(i32)},\"u32\":{y.wrapping_as(u32)}}}"
+    let f3 = f"nested={unsafe { z.as(i64) }} escaped={{ let a Int = 0; x.as(Int) }}"
+    discard p2
+    discard p3
+    discard p4
+    discard arr_sz
+    discard cl1(z, 1u8)
+    discard cl2(y)
+    discard untyped_cl
+    discard variant_stay
+    discard match_stay
+    discard f1
+    discard f2
+    discard f3
+    Ok(t)
+}
+
+pub proof fn multiline_math_int_preserved(a Int, b Int, tag u8)
+    requires a >= 0
+        && b >= 0
+    ensures a + b >= 0
+{
+    let m Int = a + b
+    let u u8 = tag
+    let msg = f"{m.as(Int)} {u.as(u8)}"
+    discard msg
+}
+"""
+
+    // Pass 1: exact rewrite of ALL newly closed edge cases, 0 false positives on negative controls!
+    let res1 = match only_s68.fix_file(fid, input) {
+        Ok(r) => r
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert res1.patched_src == expected
+    assert res1.findings.len() == 0
+
+    // Pass 2: exact byte-identical fixed-point idempotence!
+    let res2 = match only_s68.fix_file(fid, res1.patched_src) {
+        Ok(r) => r
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    assert res2.applied_fixes == 0
+    assert res2.patched_src == res1.patched_src
+    assert res2.findings.len() == 0
+
+    // Triple-quoted f-string (`f"""..."""`) interpolation vs literal & escaped braces
+    let f4_in = "let f4 = f\"\"\"multi={z.as(USize)} literal=Int {{ pub x Int }}\"\"\"\n"
+    let f4_exp = "let f4 = f\"\"\"multi={z.as(usize)} literal=Int {{ pub x Int }}\"\"\"\n"
+    match only_s68.fix_file(fid, f4_in) {
+        Ok(r4) => {
+            assert r4.patched_src == f4_exp
+            assert r4.applied_fixes == 1
+            match only_s68.fix_file(fid, r4.patched_src) {
+                Ok(r4b) => { assert r4b.applied_fixes == 0 && r4b.patched_src == f4_exp }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}

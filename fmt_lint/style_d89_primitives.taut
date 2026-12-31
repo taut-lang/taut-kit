@@ -85,34 +85,29 @@ pub pure fn s068_canonical_prim_name(name Text) Text {
 }
 
 pure fn sl_s68_is_cast_method(name Text) Bool {
-    name.match("as" | "wrapping_as" | "saturating_as" | "checked_as" | "truncating_as")
+    name.match(
+        "as"
+        | "wrapping_as"
+        | "saturating_as"
+        | "checked_as"
+        | "truncating_as"
+        | "trunc_as"
+        | "bitcast_as"
+        | "floor_as"
+        | "ceil_as"
+        | "round_as"
+    )
 }
 
 pure fn sl_s68_is_scalar_assoc_member(name Text) Bool {
-    name.match(
-        "type"
-        | "min_value"
-        | "max_value"
-        | "MIN"
-        | "MAX"
-        | "BITS"
-        | "ZERO"
-        | "ONE"
-        | "from_bits"
-        | "from_le_bytes"
-        | "from_be_bytes"
-        | "from_str"
-        | "parse"
-        | "default"
-        | "try_from"
-        | "from"
-        | "nan"
-        | "infinity"
-        | "neg_infinity"
-        | "epsilon"
-        | "is_nan"
-        | "is_finite"
-    )
+    if name.len() == 0 {
+        return false
+    }
+    let b0 = name.byte_at(0)
+    if b0 >= 97 && b0 <= 122 {
+        return true
+    }
+    name.match("MIN" | "MAX" | "BITS" | "ZERO" | "ONE" | "NAN" | "INFINITY" | "NEG_INFINITY" | "EPSILON")
 }
 
 pure fn sl_s68_is_contract_kw(name Text) Bool {
@@ -160,8 +155,11 @@ pure fn sl_s68_find_decl_end_byte(toks List[StyleToken], scan Int) Int {
             return if cur.end >= 0 { cur.end } else { last_end }
         } else if p > scan && pd == 0 && bd == 0 && cur.line > toks[p - 1].line {
             let prev_t = toks[p - 1].text
-            let next_is_cont = sl_s68_is_contract_kw(tk) || tk.match("{" | "->" | "=")
-            let prev_is_cont = prev_t.match("," | "=" | "->" | "(" | "[" | "+" | "&&" | "||" | "|")
+            let next_is_cont = sl_s68_is_contract_kw(tk)
+                || tk.match("{" | "->" | "=" | "&&" | "||" | "==>" | "==" | "!=" | "<=" | ">=" | "<" | ">"
+                | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^")
+            let prev_is_cont = prev_t.match("," | "=" | "->" | "(" | "[" | "+" | "-" | "*" | "/" | "%"
+                | "&&" | "||" | "|" | "&" | "^" | "==>" | "==" | "!=" | "<=" | ">=" | "<" | ">")
             if !next_is_cont && !prev_is_cont {
                 return if toks[p - 1].end >= 0 { toks[p - 1].end } else { last_end }
             }
@@ -396,31 +394,28 @@ pure fn sl_s68_mark_type_slice(toks List[StyleToken], lo Int, hi Int, inout mark
     }
 }
 
-/// Marks parameter types inside `(...)` of a `fn` declaration or function type `fn(Int, Bool) Int`.
-pure fn sl_s68_mark_fn_params(toks List[StyleToken], open_paren Int, close_paren Int, inout marks List[Bool]) {
+/// Marks parameter types inside `(...)` (or closure `|...|`) of a `fn` declaration, closure, or fn type.
+pure fn sl_s68_mark_fn_params_ex(
+    toks List[StyleToken],
+    open_delim Int,
+    close_delim Int,
+    allow_unnamed Bool,
+    inout marks List[Bool],
+) {
     let nt = toks.len()
-    if open_paren < 0 || close_paren <= open_paren || close_paren >= nt {
+    if open_delim < 0 || close_delim <= open_delim || close_delim >= nt {
         return
     }
-    var p = open_paren + 1
-    while p < close_paren && p < 1000000000 invariant p >= 0 {
-        // Skip attributes `@...`
-        while p < close_paren && p < 1000000000 && toks[p].text == "@" invariant p >= 0 {
-            p += 1
-            while p < close_paren && p < 1000000000
-                && (toks[p].kind == STK_IDENT || toks[p].text == ".") invariant p >= 0 {
-                p += 1
-            }
-            if p < close_paren && toks[p].text == "(" {
-                let ap = sl_find_matching(toks, p, "(", ")")
-                if ap > p && ap < close_paren { p = ap + 1 } else { break }
-            }
-        }
+    var p = open_delim + 1
+    while p < close_delim && p < 1000000000 invariant p >= 0 {
+        // Skip attributes `@...` accurately without eating following identifiers
+        let p_after_attr = sl_s68_skip_attrs(toks, p, close_delim)
+        if p_after_attr > p { p = p_after_attr }
         // Find end of this comma-separated parameter at depth 0
         var pe = p
         var pd = 0
         var bd = 0
-        while pe < close_paren && pe < 1000000000 invariant pe >= 0 && pd >= 0 && bd >= 0 {
+        while pe < close_delim && pe < 1000000000 invariant pe >= 0 && pd >= 0 && bd >= 0 {
             let t = toks[pe].text
             if pd == 0 && bd == 0 && t == "," {
                 break
@@ -437,23 +432,27 @@ pure fn sl_s68_mark_fn_params(toks List[StyleToken], open_paren Int, close_paren
             pe += 1
         }
         var cur = p
-        while cur < pe && cur < nt && cur < 1000000000 && toks[cur].kind == STK_IDENT
-            && sl_s68_is_param_modifier(toks[cur].text) invariant cur >= 0 {
+        while cur < pe && cur < nt && cur < 1000000000
+            && ((toks[cur].kind == STK_IDENT && sl_s68_is_param_modifier(toks[cur].text))
+            || toks[cur].text == "...") invariant cur >= 0 {
             cur += 1
         }
         if cur < pe && cur < nt {
             let head = toks[cur]
-            if head.text == "*" || head.text == "..." || (head.text == "self" && cur + 1 >= pe) {
-                // keyword-only separator, variadic, or untyped `self`
+            if head.text == "*" || (head.text == "self" && cur + 1 >= pe) {
+                // keyword-only separator or untyped `self`
             } else if head.text.match("(" | "[" | "fn") {
                 // Anonymous function/tuple/array type parameter
-                sl_s68_mark_type_slice(toks, cur, pe, marks)
+                if allow_unnamed {
+                    sl_s68_mark_type_slice(toks, cur, pe, marks)
+                }
             } else if head.kind == STK_IDENT {
                 // Distinguish unnamed fn-type param `fn(Int, List[UInt8])` from named param `x Int [= 0]`
-                let is_unnamed_type = (cur + 1 >= pe)
+                let is_unnamed_type = allow_unnamed
+                    && ((cur + 1 >= pe)
                     || (cur + 1 < nt && toks[cur + 1].text == "[")
                     || (cur + 1 < nt && toks[cur + 1].text == "." && cur + 2 < pe && cur + 2 < nt
-                    && toks[cur + 2].kind == STK_IDENT)
+                        && toks[cur + 2].kind == STK_IDENT))
                 if is_unnamed_type {
                     sl_s68_mark_type_slice(toks, cur, pe, marks)
                 } else {
@@ -467,11 +466,16 @@ pure fn sl_s68_mark_fn_params(toks List[StyleToken], open_paren Int, close_paren
                 }
             }
         }
-        p = if pe < close_paren { pe + 1 } else { close_paren }
+        p = if pe < close_delim { pe + 1 } else { close_delim }
     }
 }
 
-/// Marks field types inside `record Name { ... }` or record-variant `{ ... }` braces.
+/// Marks parameter types inside `(...)` of a `fn` declaration or function type `fn(Int, Bool) Int`.
+pure fn sl_s68_mark_fn_params(toks List[StyleToken], open_paren Int, close_paren Int, inout marks List[Bool]) {
+    sl_s68_mark_fn_params_ex(toks, open_paren, close_paren, true, marks)
+}
+
+/// Marks field types inside `record Name { ... }`, `union Name { ... }`, or record-variant `{ ... }` braces.
 pure fn sl_s68_mark_record_fields(toks List[StyleToken], open_brace Int, close_brace Int, inout marks List[Bool]) {
     let nt = toks.len()
     if open_brace < 0 || close_brace <= open_brace || close_brace >= nt {
@@ -483,17 +487,18 @@ pure fn sl_s68_mark_record_fields(toks List[StyleToken], open_brace Int, close_b
             p += 1
             continue
         }
-        // Skip field attributes `@...`
-        while p < close_brace && p < 1000000000 && toks[p].text == "@" invariant p >= 0 {
+        // Skip field attributes `@...` accurately without eating subsequent field tokens
+        let p_after_attr = sl_s68_skip_attrs(toks, p, close_brace)
+        if p_after_attr > p { p = p_after_attr }
+        // Skip standalone multiline `where ...` clause attached to a previous field
+        if p < close_brace && toks[p].text == "where" {
+            let wline = toks[p].line
             p += 1
-            while p < close_brace && p < 1000000000
-                && (toks[p].kind == STK_IDENT || toks[p].text == ".") invariant p >= 0 {
+            while p < close_brace && p < 1000000000 && !toks[p].text.match("," | ";")
+                && toks[p].line == wline invariant p >= 0 {
                 p += 1
             }
-            if p < close_brace && toks[p].text == "(" {
-                let ap = sl_find_matching(toks, p, "(", ")")
-                if ap > p && ap < close_brace { p = ap + 1 } else { break }
-            }
+            continue
         }
         // Skip visibility / `ghost` modifiers
         while p < close_brace && p < 1000000000 && toks[p].kind == STK_IDENT invariant p >= 0 {
@@ -566,18 +571,9 @@ pure fn sl_s68_mark_enum_variants(toks List[StyleToken], open_brace Int, close_b
             p += 1
             continue
         }
-        // Skip variant attributes `@...`
-        while p < close_brace && p < 1000000000 && toks[p].text == "@" invariant p >= 0 {
-            p += 1
-            while p < close_brace && p < 1000000000
-                && (toks[p].kind == STK_IDENT || toks[p].text == ".") invariant p >= 0 {
-                p += 1
-            }
-            if p < close_brace && toks[p].text == "(" {
-                let ap = sl_find_matching(toks, p, "(", ")")
-                if ap > p && ap < close_brace { p = ap + 1 } else { break }
-            }
-        }
+        // Skip variant attributes `@...` accurately without eating subsequent variant names
+        let p_after_attr = sl_s68_skip_attrs(toks, p, close_brace)
+        if p_after_attr > p { p = p_after_attr }
         if p >= close_brace {
             break
         }
@@ -648,16 +644,12 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             }
         }
 
-        // 3. `@ffi.repr(T)`
-        if tk == "@" && i + 4 < nt && toks[i + 1].text == "ffi" && toks[i + 2].text == "."
-            && toks[i + 3].text == "repr" && toks[i + 4].text == "(" {
-            let rp = sl_find_matching(toks, i + 4, "(", ")")
-            if rp > i + 4 && rp < nt {
-                sl_s68_mark_type_slice(toks, i + 5, rp, marks)
-            }
+        // 3. `@ffi.repr(T)`, `@gpu.specialize(k = T, ...)`, `@file(ffi.repr(T), ...)`
+        if tk == "@" {
+            sl_s68_mark_attr_type_args(toks, i, marks)
         }
 
-        // 4. Generic type arguments `TypeName[T]` or turbofish `fn_name[T](...)` / `TypeName[T].method(...)`
+        // 4. Generic type arguments `TypeName[T]`, turbofish `fn_name[T](...)`, or array type `[UInt8; N]`
         if cur.kind == STK_IDENT && i + 1 < nt && toks[i + 1].text == "[" {
             let prev_is_decl = i > 0 && toks[i - 1].kind == STK_IDENT && sl_s68_is_decl_head_kw(toks[i - 1].text)
             if !prev_is_decl {
@@ -671,6 +663,10 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
                 }
             }
         }
+        if tk == "[" && i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == ";"
+            && s068_legacy_prim_id_core(toks[i + 1].text) > 0 && i + 1 < marks.len() {
+            marks[i + 1] = true
+        }
 
         // 5. `fn` declarations and anonymous `fn(Types) RetType`
         if !after_dot && cur.kind == STK_IDENT && tk == "fn" {
@@ -680,7 +676,10 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             }
             if p < nt && toks[p].text == "[" {
                 let rb = sl_find_matching(toks, p, "[", "]")
-                if rb > p { p = rb + 1 }
+                if rb > p && rb < nt {
+                    sl_s68_mark_generic_params(toks, p, rb, marks)
+                    p = rb + 1
+                }
             }
             if p < nt && toks[p].text == "(" {
                 let rp = sl_find_matching(toks, p, "(", ")")
@@ -728,13 +727,16 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             }
         }
 
-        // 6. `record Name[<T>] { ... }` / `struct Name[<T>] { ... }`
-        if !after_dot && cur.kind == STK_IDENT && tk.match("record" | "struct") && i + 1 < nt
+        // 6. `record Name[<T>] { ... }` / `struct Name[<T>] { ... }` / `union Name[<T>] { ... }`
+        if !after_dot && cur.kind == STK_IDENT && tk.match("record" | "struct" | "union") && i + 1 < nt
             && toks[i + 1].kind == STK_IDENT {
             var p = i + 2
             if p < nt && toks[p].text == "[" {
                 let rb = sl_find_matching(toks, p, "[", "]")
-                if rb > p { p = rb + 1 }
+                if rb > p && rb < nt {
+                    sl_s68_mark_generic_params(toks, p, rb, marks)
+                    p = rb + 1
+                }
             }
             if p < nt && toks[p].text == "{" {
                 let cb = sl_find_matching(toks, p, "{", "}")
@@ -744,18 +746,28 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             }
         }
 
-        // 7. `enum Name[<T>] { ... }`
+        // 7. `enum Name[<T>] { ... }` & `trait Name[<T>] ...`
         if !after_dot && cur.kind == STK_IDENT && tk == "enum" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
             var p = i + 2
             if p < nt && toks[p].text == "[" {
                 let rb = sl_find_matching(toks, p, "[", "]")
-                if rb > p { p = rb + 1 }
+                if rb > p && rb < nt {
+                    sl_s68_mark_generic_params(toks, p, rb, marks)
+                    p = rb + 1
+                }
             }
             if p < nt && toks[p].text == "{" {
                 let cb = sl_find_matching(toks, p, "{", "}")
                 if cb > p && cb < nt {
                     sl_s68_mark_enum_variants(toks, p, cb, marks)
                 }
+            }
+        }
+        if !after_dot && cur.kind == STK_IDENT && tk == "trait" && i + 2 < nt && toks[i + 1].kind == STK_IDENT
+            && toks[i + 2].text == "[" {
+            let rb = sl_find_matching(toks, i + 2, "[", "]")
+            if rb > i + 2 && rb < nt {
+                sl_s68_mark_generic_params(toks, i + 2, rb, marks)
             }
         }
 
@@ -765,21 +777,24 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             var p = i + 2
             if p < nt && toks[p].text == "[" {
                 let rb = sl_find_matching(toks, p, "[", "]")
-                if rb > p { p = rb + 1 }
+                if rb > p && rb < nt {
+                    sl_s68_mark_generic_params(toks, p, rb, marks)
+                    p = rb + 1
+                }
             }
             if p < nt && toks[p].text == "=" {
                 let rhs = p + 1
                 var re = rhs
                 var pd = 0
                 var bd = 0
-                let eq_line = toks[p].line
+                let rhs_line = if rhs < nt { toks[rhs].line } else { toks[p].line }
                 while re < nt && re < 1000000000 invariant re >= 0 && pd >= 0 && bd >= 0 {
                     let t = toks[re].text
                     if pd == 0 && bd == 0 {
                         if t.match(";" | "{") || sl_s68_is_contract_kw(t) {
                             break
                         }
-                        if re > rhs && toks[re].line > eq_line && !toks[re - 1].text.match("(" | "[" | "->" | ",") {
+                        if re > rhs && toks[re].line > rhs_line && !toks[re - 1].text.match("(" | "[" | "->" | ",") {
                             break
                         }
                     }
@@ -800,7 +815,7 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             }
         }
 
-        // 9. `let` / `var` / `const` explicit type annotation before `=`
+        // 9. `let` / `var` / `const` explicit type annotation before `=` (or bare `@embed`/`extern` `const NAME Type`)
         if !after_dot && cur.kind == STK_IDENT && tk.match("let" | "var" | "const") && i + 1 < nt {
             var p = i + 1
             if toks[p].kind == STK_IDENT {
@@ -825,7 +840,7 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
                             found_eq = true
                             break
                         }
-                        if t.match(";" | "{" | "}") || toks[eq].line > cur.line {
+                        if t.match(";" | "{" | "}" | "," | "]") || toks[eq].line > cur.line {
                             break
                         }
                     }
@@ -840,7 +855,7 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
                     }
                     eq += 1
                 }
-                if found_eq && p < eq {
+                if (found_eq || tk == "const") && p < eq {
                     sl_s68_mark_type_slice(toks, p, eq, marks)
                 }
             }
@@ -851,7 +866,10 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             var p = i + 1
             if p < nt && toks[p].text == "[" {
                 let rb = sl_find_matching(toks, p, "[", "]")
-                if rb > p { p = rb + 1 }
+                if rb > p && rb < nt {
+                    sl_s68_mark_generic_params(toks, p, rb, marks)
+                    p = rb + 1
+                }
             }
             var end_hdr = p
             var pd = 0
@@ -875,6 +893,16 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[Bool] {
             if p < end_hdr {
                 sl_s68_mark_type_slice(toks, p, end_hdr, marks)
             }
+        }
+
+        // 11. Typed closure parameters `|x Int, y UInt8|`
+        if tk == "|" {
+            sl_s68_mark_closure_params(toks, i, marks)
+        }
+
+        // 12. Typed quantifiers `forall x Int { ... }` / `exists y UInt64 { ... }`
+        if !after_dot && cur.kind == STK_IDENT && tk.match("forall" | "exists") {
+            sl_s68_mark_quantifier_binders(toks, i, marks)
         }
 
         i += 1
@@ -905,55 +933,46 @@ pure fn sl_check_s068(
     let sev = if fmt_s068_severity_lsp(strict) == 1 { diag.Severity.Error } else { diag.Severity.Warning }
     var last_fix_end = 0
     var i = 0
-    while i < nt && i < type_marks.len() && i < 1000000000 invariant i >= 0 && last_fix_end >= 0 {
+    while i < nt && i < type_marks.len() && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
         if tok.kind == STK_IDENT {
             let pid = s068_legacy_prim_id_core(tok.text)
             if pid >= 1 && pid <= 19 {
-                let in_type = type_marks[i]
                 let after_dot = i > 0 && toks[i - 1].text == "."
                 let in_math = sl_span_in_pairs(tok.start, tok.end, math_int_spans)
-                let do_rewrite = fmt_s068_should_rewrite(pid, in_type, in_math, after_dot)
-                if do_rewrite {
-                    let st = tok.start
-                    let ed = tok.end
-                    let sup = sl_is_suppressed("S068", st, tok.line, comment_allows, range_allows)
-                    if !sup && st >= 0 && st <= 1073741824 && ed >= 0 && ed <= 1073741824 {
-                        let span_ok = fmt_s068_fix_span_valid(st, ed, slen)
-                        if span_ok && st < ed && ed <= slen {
-                            let canon = s068_canonical_prim_name_core(pid)
-                            let has_icmt = sl_span_in_pairs(st, ed, comment_spans)
-                            let disjoint = last_fix_end <= 1073741824 && fmt_s068_fix_edits_disjoint(last_fix_end, st)
-                            let can_fix = fmt_s068_can_autofix(do_rewrite, has_icmt, span_ok, disjoint)
-                            let base = LintFinding.new(
-                                "S068",
-                                sev,
-                                f"S068 (legacy_uppercase_primitive): legacy PascalCase primitive `{tok.text}` should use D-89 lowercase `{canon}`",
-                                diag.Span.new(fid, st, ed),
-                                f"replace `{tok.text}` with `{canon}`",
-                            )
-                            let rlen = canon.len()
-                            if can_fix && rlen >= 2 {
-                                if slen >= 1 && slen <= 536870912 && st <= 536870912 && ed <= 536870912
-                                    && rlen <= 536870912 {
-                                    let new_len = fmt_s068_fix_applied_len(slen, st, ed, rlen)
-                                    if new_len >= rlen {
-                                        findings.push(base.with_fix(TextEdit.new(st, ed, canon)))
-                                        last_fix_end = ed
-                                    } else {
-                                        findings.push(base)
-                                    }
-                                } else {
-                                    findings.push(base.with_fix(TextEdit.new(st, ed, canon)))
-                                    last_fix_end = ed
-                                }
-                            } else {
-                                findings.push(base)
-                            }
-                        }
-                    }
-                }
+                sl_s68_emit_token_finding(
+                    fid,
+                    slen,
+                    tok.text,
+                    tok.start,
+                    tok.end,
+                    tok.line,
+                    pid,
+                    type_marks[i],
+                    in_math,
+                    after_dot,
+                    sev,
+                    comment_allows,
+                    range_allows,
+                    comment_spans,
+                    last_fix_end,
+                    findings,
+                )
             }
+        } else if tok.kind == STK_STR && tok.text.len() >= 4 && tok.text.byte_at(0) == 102
+            && tok.text.byte_at(1) == 34 {
+            sl_s68_scan_fstring_interps(
+                fid,
+                slen,
+                tok,
+                sev,
+                math_int_spans,
+                comment_allows,
+                range_allows,
+                comment_spans,
+                last_fix_end,
+                findings,
+            )
         }
         i += 1
     }
