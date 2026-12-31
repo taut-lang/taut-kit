@@ -347,6 +347,14 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
+      - name: Exclude CI directories from Windows Defender (fail-safe)
+        shell: pwsh
+        run: |
+          $paths = @($env:RUNNER_TEMP, $env:RUNNER_TOOL_CACHE, $env:GITHUB_WORKSPACE, $env:LOCALAPPDATA, 'C:\t', 'C:\taut-ci-z3') | Where-Object { $_ -and $_.Trim() -ne '' } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+          }
+
       - uses: actions/checkout@v4
 
       - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)

@@ -1,7 +1,7 @@
 name: Setup Taut & Kova Toolchain
 description: >
   Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
-  (0) 3-OS `taut-ci-env` fast-path: auto-detects pre-baked Linux containers (`/opt/taut-ci-env/bin/taut`, <2s, 0 network) and supports opt-in SHA-256-verified 1-shot desktop Release bundles (`ci-env-tag`) on macOS ARM64 & Windows x86_64 with bundled `taut`, `tautc`, `kova`, `libkova`/`kova.dll`, `taut-lean`, `lint_style`, `z3`, and pre-warmed `std_meta`,
+  (0) 3-OS `taut-ci-env` fast-path: auto-detects pre-baked Linux containers (`/opt/taut-ci-env/bin/taut`, <2s, 0 network) and supports opt-in SHA-256-verified 1-shot desktop Release bundles (`ci-env-tag`) on macOS ARM64 & Windows x86_64/ARM64 with bundled `taut`, `tautc`, `kova`, `libkova`/`kova.dll`, `taut-lean`, `lint_style`, `z3`, and pre-warmed `std_meta`,
   (1) decoupled, content-addressed restore+immediate-save caches for taut, kova, taut-lean, and version-pinned Windows Z3 so builds persist even if downstream tests fail or time out,
   (2) ~3s rolling nightly & versioned release (`v0.7.0+` via `taut-release-tag` or `v*` `taut-ref`) prebuilt fast-paths with SHA256SUMS.txt + manifest verification across Unix & Windows — installing canonical `bin/tautc[.exe]` (with backwards-compat `bin/tautc-pure[.exe]` alias) and `bin/tautc-stage0[.exe]` alongside `bin/taut[.exe]`,
   (3) SHA-256-pinned frozen Stage-0 seed fallback (`taut-lang/taut-stage0` v0.6.1-stage0-frozen) overlaid with exact target `taut_sha` `std/`, `api/`, `targets/`, `skills/`, and `packages/` (zero Cargo/Rust),
@@ -62,7 +62,7 @@ inputs:
     required: false
     default: 'true'
   ci-env-tag:
-    description: Optional taut-lang/taut-ci-env GitHub Release tag (e.g. 'latest' or 'v2026.12-taut0.8.0-kova1.4.0-lean4.36.0') for 1-shot SHA-256-verified desktop prebuilt bundle fast-path on macOS ARM64 and Windows x86_64 (default empty for 100% backwards compatibility; pre-baked Linux containers at /opt/taut-ci-env are always auto-detected)
+    description: Optional taut-lang/taut-ci-env GitHub Release tag (e.g. 'latest' or 'v2026.12-taut0.8.0-kova1.4.0-lean4.36.0') for 1-shot SHA-256-verified desktop prebuilt bundle fast-path on macOS ARM64 and Windows x86_64/ARM64 (default empty for 100% backwards compatibility; pre-baked Linux containers at /opt/taut-ci-env are always auto-detected)
     required: false
     default: ''
   ci-env-fallback:
@@ -157,7 +157,7 @@ runs:
           Linux:X64)     TRIPLE="x86_64-unknown-linux-gnu";  EXT="tar.gz"; DESKTOP_BUNDLE="false" ;;
           Linux:ARM64)   TRIPLE="aarch64-unknown-linux-gnu"; EXT="tar.gz"; DESKTOP_BUNDLE="false" ;;
           Windows:X64)   TRIPLE="x86_64-pc-windows-msvc";    EXT="zip";    DESKTOP_BUNDLE="true"  ;;
-          Windows:ARM64) TRIPLE="aarch64-pc-windows-msvc";   EXT="zip";    DESKTOP_BUNDLE="false" ;;
+          Windows:ARM64) TRIPLE="aarch64-pc-windows-msvc";   EXT="zip";    DESKTOP_BUNDLE="true"  ;;
           *)             TRIPLE="";                          EXT="tar.gz"; DESKTOP_BUNDLE="false" ;;
         esac
 
@@ -210,7 +210,7 @@ runs:
           fi
         fi
 
-        # 0b. Opt-in desktop prebuilt Release bundle (`ci-env-tag` on macOS ARM64 / Windows x86_64).
+        # 0b. Opt-in desktop prebuilt Release bundle (`ci-env-tag` on macOS ARM64 / Windows x86_64 / Windows ARM64).
         if [ -z "$INPUT_CI_ENV_TAG" ]; then
           emit_out "false" "" "false" "" "" "" ""
           exit 0
@@ -804,12 +804,21 @@ runs:
         }
         $TautLeanShaShort = if ($TautLeanSha.Length -ge 12) { $TautLeanSha.Substring(0, 12) } else { $TautLeanSha }
 
-        foreach ($dir in @(
+        $llvmCandidates = @()
+        if ("${{ runner.arch }}" -eq "ARM64") {
+          $llvmCandidates += @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\ARM64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\ARM64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\ARM64\bin"
+          )
+        }
+        $llvmCandidates += @(
           "C:\Program Files\LLVM\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\x64\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin"
-        )) {
+        )
+        foreach ($dir in $llvmCandidates) {
           if (Test-Path (Join-Path $dir "clang.exe")) {
             $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             break
