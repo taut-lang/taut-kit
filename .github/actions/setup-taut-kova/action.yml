@@ -1298,7 +1298,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v8-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v9-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Fast-path download prebuilt Taut release/nightly (Unix, SHA-256 verified)
       id: taut_nightly_unix
@@ -1492,6 +1492,23 @@ runs:
           }
           if ($winShimFile) {
             Copy-Item $winShimFile.FullName "$Prefix\share\taut\win_spawn_shim.c"
+            $shimDst = "$Prefix\share\taut\win_spawn_shim.c"
+            $shimText = Get-Content -Raw -LiteralPath $shimDst
+            if ($shimText -notmatch '__mir_ptr_read8') {
+              $extraStubs = @(
+                'uint8_t __mir_ptr_read8(const void *p, int64_t off) { return ((const uint8_t *)p)[off]; }'
+                'uint16_t __mir_ptr_read16(const void *p, int64_t off) { return *(const uint16_t *)((const uint8_t *)p + off); }'
+                'uint64_t __mir_ptr_read64(const void *p, int64_t off) { return *(const uint64_t *)((const uint8_t *)p + off); }'
+                'void __mir_ptr_write8(void *p, int64_t off, uint8_t v) { ((uint8_t *)p)[off] = v; }'
+                'void __mir_ptr_write16(void *p, int64_t off, uint16_t v) { *(uint16_t *)((uint8_t *)p + off) = v; }'
+                'void __mir_ptr_write32(void *p, int64_t off, uint32_t v) { *(uint32_t *)((uint8_t *)p + off) = v; }'
+                'void __mir_ptr_write64(void *p, int64_t off, uint64_t v) { *(uint64_t *)((uint8_t *)p + off) = v; }'
+                '#endif /* _WIN32 */'
+              ) -join "`n"
+              $shimText = $shimText -replace '#endif /\* _WIN32 \*/\s*$', $extraStubs
+              Set-Content -LiteralPath $shimDst -Value $shimText -NoNewline -Encoding utf8
+              Write-Host "Patched share/taut/win_spawn_shim.c with missing __mir_ptr_{read,write}* COFF stubs."
+            }
             Write-Host "Preserved bundled share/taut/win_spawn_shim.c from $ReleaseTag archive."
           }
           Remove-Item -Recurse -Force $DlDir
@@ -1520,7 +1537,7 @@ runs:
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v8-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v9-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Restore cached fallback Taut toolchain (strictly separated from prebuilt cache)
       id: taut_src_cache
