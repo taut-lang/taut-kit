@@ -6,25 +6,25 @@ import std.text
 
 /// Half-open byte-range replacement `[start, end) -> replacement`.
 pub record TextEdit {
-    pub start       Int
-    pub end         Int
+    pub start       int
+    pub end         int
     pub replacement Text
 } where start >= 0 && end >= start
 
 impl TextEdit {
-    pub pure fn new(start Int, end Int, replacement Text) TextEdit
+    pub pure fn new(start int, end int, replacement Text) TextEdit
         requires start >= 0 && end >= start
     {
         TextEdit { start, end, replacement }
     }
 
-    pub pure fn insert(offset Int, text Text) TextEdit
+    pub pure fn insert(offset int, text Text) TextEdit
         requires offset >= 0
     {
         TextEdit { start = offset, end = offset, replacement = text }
     }
 
-    pub pure fn delete(start Int, end Int) TextEdit
+    pub pure fn delete(start int, end int) TextEdit
         requires start >= 0 && end >= start
     {
         TextEdit { start, end, replacement = "" }
@@ -35,7 +35,7 @@ pub record LintRule {
     pub id              Text
     pub summary         Text
     pub severity        diag.Severity
-    pub default_enabled Bool
+    pub default_enabled bool
 }
 
 impl LintRule {
@@ -48,7 +48,7 @@ impl LintRule {
         }
     }
 
-    pub pure fn with_enabled(self, enabled Bool) LintRule {
+    pub pure fn with_enabled(self, enabled bool) LintRule {
         LintRule {
             id = self.id,
             summary = self.summary,
@@ -127,7 +127,7 @@ pure fn sort_edits(edits List[TextEdit]) List[TextEdit] {
 
 /// File-scoped auto-fix edit binding a `TextEdit` to its owning `file_id` (`-1` = single-file unscoped).
 record ScopedEdit {
-    file_id Int
+    file_id int
     edit    TextEdit
 }
 
@@ -166,7 +166,7 @@ impl FixEngine {
         self.scoped_edits.push(ScopedEdit { file_id = -1, edit })
     }
 
-    pub fn add_edit_for_file(inout self, file_id Int, edit TextEdit)
+    pub fn add_edit_for_file(inout self, file_id int, edit TextEdit)
         requires file_id >= 0
         ensures len(self.edits) == old(len(self.edits)) + 1
     {
@@ -194,15 +194,15 @@ impl FixEngine {
         self.findings.push(finding)
     }
 
-    pub pure fn finding_count(self) Int {
+    pub pure fn finding_count(self) int {
         len(self.findings)
     }
 
-    pub pure fn edit_count(self) Int {
+    pub pure fn edit_count(self) int {
         len(self.edits)
     }
 
-    pub pure fn edit_count_for_file(self, file_id Int) Int
+    pub pure fn edit_count_for_file(self, file_id int) int
         ensures result >= 0
     {
         var cnt = 0
@@ -216,7 +216,7 @@ impl FixEngine {
         cnt
     }
 
-    pure fn validate_edit_batch(edits List[TextEdit], doc_len Int) Result[List[TextEdit], Text]
+    pure fn validate_edit_batch(edits List[TextEdit], doc_len int) Result[List[TextEdit], Text]
         requires doc_len >= 0 && doc_len <= 536870912
     {
         let sorted = sort_edits(edits)
@@ -225,14 +225,14 @@ impl FixEngine {
             invariant i >= 0 && i <= len(sorted)
         {
             let e = sorted[i]
-            let es Int = e.start
-            let ee Int = e.end
+            let es int = e.start
+            let ee int = e.end
             if es < 0 || ee < 0 || es > 536870912 || ee > 536870912 || !edit_span_valid(es, ee, doc_len) {
                 return Err(f"edit [{es}..{ee}) out of bounds for document length {doc_len}")
             }
             if i > 0 {
                 let prev = sorted[i - 1]
-                let pe Int = prev.end
+                let pe int = prev.end
                 if pe < 0 || pe > 1073741824 || es > 1073741824 || !edits_non_overlapping(pe, es) {
                     return Err(
                         f"overlapping edits rejected fail-closed: [{prev.start}..{pe}) overlaps [{es}..{ee})"
@@ -258,8 +258,8 @@ impl FixEngine {
             invariant si >= 0 && si <= len(sorted)
         {
             let e = sorted[si]
-            let es Int = e.start
-            let ee Int = e.end
+            let es int = e.start
+            let ee int = e.end
             if cursor >= 0 && es >= cursor && es <= doc_len {
                 if es > cursor {
                     tb.push(src[cursor..es])
@@ -280,7 +280,7 @@ impl FixEngine {
         Ok(tb.finish())
     }
 
-    pure fn check_single_file_scope(self) Result[Bool, Text] {
+    pure fn check_single_file_scope(self) Result[bool, Text] {
         var seen_fid = -1
         for _, se in self.scoped_edits {
             if se.file_id >= 0 {
@@ -298,7 +298,7 @@ impl FixEngine {
 
     /// Deterministically sorts edits and verifies strict bounds + non-overlapping disjointness fail-closed.
     /// Rejects multi-file batches fail-closed (use `validate_and_sort_for_file`).
-    pub pure fn validate_and_sort(self, doc_len Int) Result[List[TextEdit], Text]
+    pub pure fn validate_and_sort(self, doc_len int) Result[List[TextEdit], Text]
         requires doc_len >= 0 && doc_len <= 536870912
         ensures match result {
         Ok(xs) => len(xs) >= 0
@@ -311,7 +311,7 @@ impl FixEngine {
     }
 
     /// Deterministically sorts and validates ONLY the edits scoped to `file_id`.
-    pub pure fn validate_and_sort_for_file(self, file_id Int, doc_len Int) Result[List[TextEdit], Text]
+    pub pure fn validate_and_sort_for_file(self, file_id int, doc_len int) Result[List[TextEdit], Text]
         requires file_id >= 0 && doc_len >= 0 && doc_len <= 536870912
         ensures match result {
         Ok(xs) => len(xs) >= 0
@@ -329,7 +329,7 @@ impl FixEngine {
     }
 
     /// Applies ONLY the registered edits associated with `file_id` to `src` in a verified linear pass.
-    pub pure fn apply_for_file(self, file_id Int, src Text) Result[Text, Text]
+    pub pure fn apply_for_file(self, file_id int, src Text) Result[Text, Text]
         requires file_id >= 0
         ensures match result {
         Ok(s) => s.len() >= 0

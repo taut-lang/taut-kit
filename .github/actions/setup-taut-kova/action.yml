@@ -1,7 +1,7 @@
 name: Setup Taut & Kova Toolchain
 description: >
   Canonical cross-ecosystem Taut + Kova installer for macOS (arm64/x64), Linux (x86_64/arm64), and Windows (x86_64/arm64):
-  (0) 3-OS `taut-ci-env` fast-path: auto-detects pre-baked Linux containers (`/opt/taut-ci-env/bin/taut`, <2s, 0 network) and supports opt-in SHA-256-verified 1-shot desktop Release bundles (`ci-env-tag`) on macOS ARM64 & Windows x86_64 with bundled `taut`, `tautc`, `kova`, `libkova`/`kova.dll`, `taut-lean`, `lint_style`, `z3`, and pre-warmed `std_meta`,
+  (0) 3-OS `taut-ci-env` fast-path: auto-detects pre-baked Linux containers (`/opt/taut-ci-env/bin/taut`, <2s, 0 network) and supports opt-in SHA-256-verified 1-shot desktop Release bundles (`ci-env-tag`) on macOS ARM64 & Windows x86_64/ARM64 with bundled `taut`, `tautc`, `kova`, `libkova`/`kova.dll`, `taut-lean`, `lint_style`, `z3`, and pre-warmed `std_meta`,
   (1) decoupled, content-addressed restore+immediate-save caches for taut, kova, taut-lean, and version-pinned Windows Z3 so builds persist even if downstream tests fail or time out,
   (2) ~3s rolling nightly & versioned release (`v0.7.0+` via `taut-release-tag` or `v*` `taut-ref`) prebuilt fast-paths with SHA256SUMS.txt + manifest verification across Unix & Windows — installing canonical `bin/tautc[.exe]` (with backwards-compat `bin/tautc-pure[.exe]` alias) and `bin/tautc-stage0[.exe]` alongside `bin/taut[.exe]`,
   (3) SHA-256-pinned frozen Stage-0 seed fallback (`taut-lang/taut-stage0` v0.6.1-stage0-frozen) overlaid with exact target `taut_sha` `std/`, `api/`, `targets/`, `skills/`, and `packages/` (zero Cargo/Rust),
@@ -62,7 +62,7 @@ inputs:
     required: false
     default: 'true'
   ci-env-tag:
-    description: Optional taut-lang/taut-ci-env GitHub Release tag (e.g. 'latest' or 'v2026.12-taut0.8.0-kova1.4.0-lean4.36.0') for 1-shot SHA-256-verified desktop prebuilt bundle fast-path on macOS ARM64 and Windows x86_64 (default empty for 100% backwards compatibility; pre-baked Linux containers at /opt/taut-ci-env are always auto-detected)
+    description: Optional taut-lang/taut-ci-env GitHub Release tag (e.g. 'latest' or 'v2026.12-taut0.8.0-kova1.4.0-lean4.36.0') for 1-shot SHA-256-verified desktop prebuilt bundle fast-path on macOS ARM64 and Windows x86_64/ARM64 (default empty for 100% backwards compatibility; pre-baked Linux containers at /opt/taut-ci-env are always auto-detected)
     required: false
     default: ''
   ci-env-fallback:
@@ -157,7 +157,7 @@ runs:
           Linux:X64)     TRIPLE="x86_64-unknown-linux-gnu";  EXT="tar.gz"; DESKTOP_BUNDLE="false" ;;
           Linux:ARM64)   TRIPLE="aarch64-unknown-linux-gnu"; EXT="tar.gz"; DESKTOP_BUNDLE="false" ;;
           Windows:X64)   TRIPLE="x86_64-pc-windows-msvc";    EXT="zip";    DESKTOP_BUNDLE="true"  ;;
-          Windows:ARM64) TRIPLE="aarch64-pc-windows-msvc";   EXT="zip";    DESKTOP_BUNDLE="false" ;;
+          Windows:ARM64) TRIPLE="aarch64-pc-windows-msvc";   EXT="zip";    DESKTOP_BUNDLE="true"  ;;
           *)             TRIPLE="";                          EXT="tar.gz"; DESKTOP_BUNDLE="false" ;;
         esac
 
@@ -210,7 +210,7 @@ runs:
           fi
         fi
 
-        # 0b. Opt-in desktop prebuilt Release bundle (`ci-env-tag` on macOS ARM64 / Windows x86_64).
+        # 0b. Opt-in desktop prebuilt Release bundle (`ci-env-tag` on macOS ARM64 / Windows x86_64 / Windows ARM64).
         if [ -z "$INPUT_CI_ENV_TAG" ]; then
           emit_out "false" "" "false" "" "" "" ""
           exit 0
@@ -804,12 +804,21 @@ runs:
         }
         $TautLeanShaShort = if ($TautLeanSha.Length -ge 12) { $TautLeanSha.Substring(0, 12) } else { $TautLeanSha }
 
-        foreach ($dir in @(
+        $llvmCandidates = @()
+        if ("${{ runner.arch }}" -eq "ARM64") {
+          $llvmCandidates += @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\ARM64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\ARM64\bin",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\ARM64\bin"
+          )
+        }
+        $llvmCandidates += @(
           "C:\Program Files\LLVM\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\x64\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin",
           "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin"
-        )) {
+        )
+        foreach ($dir in $llvmCandidates) {
           if (Test-Path (Join-Path $dir "clang.exe")) {
             $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             break
@@ -1289,7 +1298,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v7-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v9-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Fast-path download prebuilt Taut release/nightly (Unix, SHA-256 verified)
       id: taut_nightly_unix
@@ -1447,6 +1456,7 @@ runs:
           $targetsDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]targets$" } | Select-Object -First 1
           $skillsDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]skills$" } | Select-Object -First 1
           $packagesDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]packages$" } | Select-Object -First 1
+          $winShimFile = Get-ChildItem -Path "$DlDir\unpack" -Filter "win_spawn_shim.c" -File -Recurse | Select-Object -First 1
           $commitFile = Get-ChildItem -Path "$DlDir\unpack" -Filter "COMMIT_SHA" -Recurse -Depth 2 | Select-Object -First 1
           if (-not $tautBin -or -not $stdDir) {
             Fail-Fallback "Unexpected archive layout in $Archive"
@@ -1480,6 +1490,27 @@ runs:
             Copy-Item -Recurse $packagesDir.FullName "$Prefix\share\taut\packages"
             Write-Host "Preserved bundled share/taut/packages from $ReleaseTag archive."
           }
+          if ($winShimFile) {
+            Copy-Item $winShimFile.FullName "$Prefix\share\taut\win_spawn_shim.c"
+            $shimDst = "$Prefix\share\taut\win_spawn_shim.c"
+            $shimText = Get-Content -Raw -LiteralPath $shimDst
+            if ($shimText -notmatch '__mir_ptr_read8') {
+              $extraStubs = @(
+                'uint8_t __mir_ptr_read8(const void *p, int64_t off) { return ((const uint8_t *)p)[off]; }'
+                'uint16_t __mir_ptr_read16(const void *p, int64_t off) { return *(const uint16_t *)((const uint8_t *)p + off); }'
+                'uint64_t __mir_ptr_read64(const void *p, int64_t off) { return *(const uint64_t *)((const uint8_t *)p + off); }'
+                'void __mir_ptr_write8(void *p, int64_t off, uint8_t v) { ((uint8_t *)p)[off] = v; }'
+                'void __mir_ptr_write16(void *p, int64_t off, uint16_t v) { *(uint16_t *)((uint8_t *)p + off) = v; }'
+                'void __mir_ptr_write32(void *p, int64_t off, uint32_t v) { *(uint32_t *)((uint8_t *)p + off) = v; }'
+                'void __mir_ptr_write64(void *p, int64_t off, uint64_t v) { *(uint64_t *)((uint8_t *)p + off) = v; }'
+                '#endif /* _WIN32 */'
+              ) -join "`n"
+              $shimText = $shimText -replace '#endif /\* _WIN32 \*/\s*$', $extraStubs
+              Set-Content -LiteralPath $shimDst -Value $shimText -NoNewline -Encoding utf8
+              Write-Host "Patched share/taut/win_spawn_shim.c with missing __mir_ptr_{read,write}* COFF stubs."
+            }
+            Write-Host "Preserved bundled share/taut/win_spawn_shim.c from $ReleaseTag archive."
+          }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\taut.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
@@ -1506,7 +1537,7 @@ runs:
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v7-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v9-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Restore cached fallback Taut toolchain (strictly separated from prebuilt cache)
       id: taut_src_cache

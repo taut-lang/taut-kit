@@ -26,7 +26,7 @@ import std.verify
 /// (`2 * dot_pairs` tokens for `(. ident)` pairs), stopping strictly BEFORE any subsequent
 /// non-dot identifier (e.g. `pub` / field name).
 @verify.checkfree
-pub pure fn s068_attr_path_end(at_idx Int, dot_toks Int) Int
+pub pure fn s068_attr_path_end(at_idx int, dot_toks int) int
     requires at_idx >= 0 && at_idx <= 500000000
     requires dot_toks >= 0 && dot_toks <= 32
     ensures result == at_idx + 2 + dot_toks
@@ -38,7 +38,7 @@ pub pure fn s068_attr_path_end(at_idx Int, dot_toks Int) Int
 /// Exact variadic parameter token step: skipping `...` lands strictly on the parameter name `dots_idx + 1`,
 /// and the type token starts at `dots_idx + 2 + colon_tok` (`colon_tok in 0..=1`), never skipping the type.
 @verify.checkfree
-pub pure fn s068_variadic_type_start(dots_idx Int, colon_tok Int) Int
+pub pure fn s068_variadic_type_start(dots_idx int, colon_tok int) int
     requires dots_idx >= 0 && dots_idx <= 500000000
     requires colon_tok >= 0 && colon_tok <= 1
     ensures result == dots_idx + 2 + colon_tok
@@ -49,7 +49,7 @@ pub pure fn s068_variadic_type_start(dots_idx Int, colon_tok Int) Int
 
 /// Exact file-coordinate base of an `f"..."` interpolation slice (`tok_start + expr_rel_start`).
 @verify.checkfree
-pub pure fn s068_fstr_slice_base(tok_start Int, expr_rel_start Int) Int
+pub pure fn s068_fstr_slice_base(tok_start int, expr_rel_start int) int
     requires tok_start >= 0 && tok_start <= 268435456
     requires expr_rel_start >= 0 && expr_rel_start <= 268435456
     ensures result == tok_start + expr_rel_start
@@ -60,7 +60,7 @@ pub pure fn s068_fstr_slice_base(tok_start Int, expr_rel_start Int) Int
 
 /// Exact file-coordinate projection for a token offset inside an `f"..."` interpolation slice.
 @verify.checkfree
-pub pure fn s068_fstr_abs_pos(slice_base Int, inner_off Int) Int
+pub pure fn s068_fstr_abs_pos(slice_base int, inner_off int) int
     requires slice_base >= 0 && slice_base <= 536870912
     requires inner_off >= 0 && inner_off <= 268435456
     ensures result == slice_base + inner_off
@@ -72,7 +72,7 @@ pub pure fn s068_fstr_abs_pos(slice_base Int, inner_off Int) Int
 /// Exact non-negative gap between an earlier document edit ending at `last_fix_end` and a
 /// strictly non-overlapping subsequent edit starting at `next_start >= last_fix_end`.
 @verify.checkfree
-pub pure fn s068_edit_disjoint_gap(last_fix_end Int, next_start Int) Int
+pub pure fn s068_edit_disjoint_gap(last_fix_end int, next_start int) int
     requires last_fix_end >= 0 && last_fix_end <= 1073741824
     requires next_start >= last_fix_end && next_start <= 1073741824
     ensures result == next_start - last_fix_end
@@ -84,7 +84,7 @@ pub pure fn s068_edit_disjoint_gap(last_fix_end Int, next_start Int) Int
 /// Exact non-negative shrink delta (`legacy_len - repl_len >= 0`) for any of the 19 `D-90`
 /// legacy-to-lowercase replacements (`2 <= repl_len <= legacy_len <= 8`).
 @verify.checkfree
-pub pure fn s068_d90_shrink_delta(legacy_len Int, repl_len Int) Int
+pub pure fn s068_d90_shrink_delta(legacy_len int, repl_len int) int
     requires legacy_len >= 2 && legacy_len <= 8
     requires repl_len >= 2 && repl_len <= legacy_len
     ensures result == legacy_len - repl_len
@@ -95,7 +95,7 @@ pub pure fn s068_d90_shrink_delta(legacy_len Int, repl_len Int) Int
 
 /// Exact post-edit document length after applying a single shrinking `D-90` rewrite (`doc_len - delta`).
 @verify.checkfree
-pub pure fn s068_post_edit_doc_len(doc_len Int, delta Int) Int
+pub pure fn s068_post_edit_doc_len(doc_len int, delta int) int
     requires doc_len >= 2 && doc_len <= 536870912
     requires delta >= 0 && delta <= 6
     requires doc_len >= delta + 2
@@ -107,7 +107,7 @@ pub pure fn s068_post_edit_doc_len(doc_len Int, delta Int) Int
 
 /// Exact two-condition guard pair sum (`a + b` where `a, b in 0..=1`): equals `2` iff both hold.
 @verify.checkfree
-pub pure fn s068_guard_pair_score(a Int, b Int) Int
+pub pure fn s068_guard_pair_score(a int, b int) int
     requires a >= 0 && a <= 1
     requires b >= 0 && b <= 1
     ensures result == a + b
@@ -119,7 +119,7 @@ pub pure fn s068_guard_pair_score(a Int, b Int) Int
 /// Exact four-condition combined guard score (`pair1 + pair2` where each pair is in `0..=2`):
 /// equals `4` iff ALL four closure or f-string safety preconditions hold simultaneously.
 @verify.checkfree
-pub pure fn s068_guard_quad_score(pair1 Int, pair2 Int) Int
+pub pure fn s068_guard_quad_score(pair1 int, pair2 int) int
     requires pair1 >= 0 && pair1 <= 2
     requires pair2 >= 0 && pair2 <= 2
     ensures result == pair1 + pair2
@@ -131,7 +131,7 @@ pub pure fn s068_guard_quad_score(pair1 Int, pair2 Int) Int
 /// Exact generic-parameter name separation margin (`scan_start - name_idx >= 1`):
 /// guarantees the parameter name identifier itself is strictly before the scanned type/default slice.
 @verify.checkfree
-pub pure fn s068_generic_param_name_margin(name_idx Int, scan_start Int) Int
+pub pure fn s068_generic_param_name_margin(name_idx int, scan_start int) int
     requires name_idx >= 0 && name_idx <= 500000000
     requires scan_start >= name_idx + 1 && scan_start <= 500000002
     ensures result == scan_start - name_idx

@@ -1,7 +1,7 @@
 /build/
 /target/
-/.taut/
-/.taut-cache/
+.taut/
+.taut-cache/
 proofs/lean4/.lake/
 *.olean
 *.o

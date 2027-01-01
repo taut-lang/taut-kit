@@ -7,7 +7,7 @@ import std.os.process
 import std.text
 import verifykit
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum DocTestMode {
     Run = 0
     NoRun = 1
@@ -84,23 +84,23 @@ impl TryFrom[Text] for DocTestMode {}
 
 pub record DocTestBlock {
     pub source_path      Text
-    pub start_line       Int
+    pub start_line       int
     pub mode             DocTestMode
     pub code             Text
-    pub from_doc_comment Bool
+    pub from_doc_comment bool
 }
 
 pub record DocTestSummary {
-    pub files_scanned Int
-    pub total_blocks  Int
-    pub passed        Int
-    pub failed        Int
-    pub ignored       Int
+    pub files_scanned int
+    pub total_blocks  int
+    pub passed        int
+    pub failed        int
+    pub ignored       int
     pub failures      List[Text]
 }
 
 impl DocTestSummary {
-    pub pure fn is_ok(self) Bool
+    pub pure fn is_ok(self) bool
         ensures result == (self.failed == 0)
     {
         self.failed == 0
@@ -136,7 +136,7 @@ impl DocTestBlock {
         {
             let raw_line = strip_trailing_cr(lines[i])
             if !in_block {
-                match raw_line.as?(DocTestMode) {
+                match DocTestMode.parse_fence(raw_line) {
                     Some(m) => {
                         in_block = true
                         cur_mode = m
@@ -192,7 +192,7 @@ impl DocTestBlock {
                     trimmed[3..]
                 }
                 if !in_block {
-                    match body.as?(DocTestMode) {
+                    match DocTestMode.parse_fence(body) {
                         Some(m) => {
                             in_block = true
                             cur_mode = m
@@ -251,14 +251,14 @@ pub pure fn wrap_doctest_snippet(code Text) Text
     }
     let imps = imports_tb.finish()
     let body = body_tb.finish()
-    f"{imps}\npub fn main() Int {{\n{body}    0\n}}\n"
+    f"{imps}\npub fn main() int {{\n{body}    0\n}}\n"
 }
 
-pure fn is_path_token_boundary(b Int) Bool {
+pure fn is_path_token_boundary(b int) bool {
     b.match(47 | 92 | 32 | 9 | 39 | 34 | 96)
 }
 
-pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) Bool {
+pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) bool {
     let hn = haystack.len()
     let nn = loc_needle.len()
     if nn <= 0 || nn > hn {
@@ -286,11 +286,11 @@ pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) Bool {
 /// diagnostic block (either on the error header line or its immediately following `--> ...<tmp_name>:`
 /// location line, at a path/token boundary), rejecting OS/infra failures and unrelated ambient errors fail-closed.
 pub pure fn is_valid_compile_fail_output(
-    exit_code Int,
+    exit_code int,
     stdout Text,
     stderr Text,
     tmp_name Text,
-) Bool
+) bool
     ensures !result || (exit_code != 0 && exit_code != 127 && tmp_name.len() > 0)
 {
     if exit_code == 0 || exit_code == 127 || tmp_name.len() == 0 {
@@ -349,7 +349,7 @@ impl DocTestRunner {
         DocTestRunner {
             taut_bin = verifykit.discover_tool_bin("taut"),
             work_dir,
-            backend = "aot",
+            backend = "kova",
         }
     }
 
@@ -361,7 +361,7 @@ impl DocTestRunner {
         DocTestRunner { taut_bin = self.taut_bin, work_dir = self.work_dir, backend }
     }
 
-    pub fn run_blocks(self, files_scanned Int, blocks List[DocTestBlock]) DocTestSummary
+    pub fn run_blocks(self, files_scanned int, blocks List[DocTestBlock]) DocTestSummary
         ensures result.total_blocks == len(blocks) && result.passed >= 0 && result.failed >= 0 && result.ignored >= 0
     {
         var passed = 0
@@ -428,7 +428,10 @@ impl DocTestRunner {
                             )
                         }
                         Ok(_) => {
-                            let out = process.Process.spawn_capture(self.taut_bin, ["check", tmp_file])
+                            let out = process.Process.spawn_capture(
+                                self.taut_bin,
+                                ["check", "--allow-partial-coverage", tmp_file],
+                            )
                             discard fs.remove_file(tmp_file)
                             if out.exit_code == 0 {
                                 if passed < 1000000 { passed += 1 }
@@ -453,7 +456,10 @@ impl DocTestRunner {
                             )
                         }
                         Ok(_) => {
-                            let out = process.Process.spawn_capture(self.taut_bin, ["check", tmp_file])
+                            let out = process.Process.spawn_capture(
+                                self.taut_bin,
+                                ["check", "--allow-partial-coverage", tmp_file],
+                            )
                             discard fs.remove_file(tmp_file)
                             if is_valid_compile_fail_output(out.exit_code, out.stdout, out.stderr, tmp_name) {
                                 if passed < 1000000 { passed += 1 }

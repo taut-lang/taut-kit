@@ -4,18 +4,18 @@
 import kova_kbc
 import kova_sdk
 
-pure fn inspect_as_sdk_builder(fb kova_sdk.KbcBuilder) Int {
+pure fn inspect_as_sdk_builder(fb kova_sdk.KbcBuilder) int {
     fb.block_count()
 }
 
 /// Pure CFG & SSA edge arity verifier operating directly on `kova_kbc.KbcBuilder` with ZERO local mirror lists.
-pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[Int, Text] {
+pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[int, Text] {
     let nb = fb.block_count()
     if nb <= 0 {
         return Err("empty function")
     }
     var visited = List.filled(nb, false)
-    var bfs List[Int] = [0]
+    var bfs List[int] = [0]
     visited[0] = true
     var qh = 0
     var inst_total = 0
@@ -30,11 +30,11 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[Int, Text] 
             None => { return Err(f"block bb{bb} missing terminator") }
         }
         assert term.is_terminator()
-        let lop = term.op.as(Int)
+        let lop = term.op.as(int)
         if lop == kova_kbc.K_OP_JMP {
-            let tgt = term.extra.as(Int)
-            let arg_start = term.a0.as(Int)
-            let arg_cnt = term.a1.as(Int)
+            let tgt = term.extra.as(int)
+            let arg_start = term.a0.as(int)
+            let arg_cnt = term.a1.as(int)
             if tgt < 0 || tgt >= nb {
                 return Err(f"jmp target bb{tgt} out of bounds")
             }
@@ -54,16 +54,16 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[Int, Text] 
                 bfs.push(tgt)
             }
         } else if lop == kova_kbc.K_OP_BR {
-            let br = match fb.br_desc(term.a1.as(Int)) {
+            let br = match fb.br_desc(term.a1.as(int)) {
                 Some(d) => d
                 None => { return Err("missing branch descriptor") }
             }
-            let tb = br.tbb.as(Int)
-            let fbb = br.fbb.as(Int)
+            let tb = br.tbb.as(int)
+            let fbb = br.fbb.as(int)
             if tb < 0 || tb >= nb || fbb < 0 || fbb >= nb {
                 return Err("branch target out of bounds")
             }
-            if (br.tcnt.as(Int)) != fb.block_param_count(tb) || (br.fcnt.as(Int)) != fb.block_param_count(fbb) {
+            if (br.tcnt.as(int)) != fb.block_param_count(tb) || (br.fcnt.as(int)) != fb.block_param_count(fbb) {
                 return Err("branch edge arg count mismatch")
             }
             if !visited[tb] {
@@ -75,11 +75,11 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[Int, Text] 
                 bfs.push(fbb)
             }
         } else if lop == kova_kbc.K_OP_SWITCH {
-            let sw = match fb.switch_desc(term.a1.as(Int)) {
+            let sw = match fb.switch_desc(term.a1.as(int)) {
                 Some(d) => d
                 None => { return Err("missing switch descriptor") }
             }
-            let db = sw.def_bb.as(Int)
+            let db = sw.def_bb.as(int)
             if db < 0 || db >= nb {
                 return Err("switch default out of bounds")
             }
@@ -88,11 +88,15 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[Int, Text] 
                 bfs.push(db)
             }
             let sbbs = fb.switch_bbs()
-            let st = sw.start.as(Int)
-            let cnt = sw.cnt.as(Int)
+            let st = sw.start.as(int)
+            let cnt = sw.cnt.as(int)
             var ci = 0
             while ci < cnt {
-                let cbb = sbbs[st + ci].as(Int)
+                let sidx = st + ci
+                if sidx < 0 || sidx >= len(sbbs) {
+                    return Err("switch case table out of bounds")
+                }
+                let cbb = sbbs[sidx].as(int)
                 if cbb < 0 || cbb >= nb {
                     return Err("switch case out of bounds")
                 }
@@ -122,9 +126,11 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
     assert !fb.is_extern_decl()
     assert fb.calling_conv() == kova_kbc.K_CC_FAST
     assert fb.symbol_flags() == kova_kbc.K_SYM_NO_INLINE
-    assert len(fb.param_types()) == 3 && fb.param_types()[0] == kova_kbc.K_TY_PTR
-        && fb.param_types()[1] == kova_kbc.K_TY_I64 && fb.param_types()[2] == kova_kbc.K_TY_F64
-    assert len(fb.ret_types()) == 1 && fb.ret_types()[0] == kova_kbc.K_TY_I64
+    let ptys = fb.param_types()
+    assert len(ptys) == 3 && ptys[0] == kova_kbc.K_TY_PTR
+        && ptys[1] == kova_kbc.K_TY_I64 && ptys[2] == kova_kbc.K_TY_F64
+    let rtys = fb.ret_types()
+    assert len(rtys) == 1 && rtys[0] == kova_kbc.K_TY_I64
     assert fb.cur_block() == kova_kbc.KbcBlockId.entry()
     assert fb.block_count() == 1
     assert fb.vreg_count() == 3 && fb.next_vreg() == kova_kbc.KbcVReg.from(3)
@@ -165,10 +171,10 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
     assert fb.br_count() == 1 && len(fb.branch_descs()) == 1
     match fb.br_desc(0) {
         Some(br) => {
-            assert (br.tbb.as(Int)) == merge_bb && (br.tcnt.as(Int)) == 1
-            assert (br.fbb.as(Int)) == alt_bb && (br.fcnt.as(Int)) == 1
-            assert fb.pool_vid(br.tstart.as(Int)) == sel
-            assert fb.pool_vid(br.fstart.as(Int)) == c42
+            assert (br.tbb.as(int)) == merge_bb && (br.tcnt.as(int)) == 1
+            assert (br.fbb.as(int)) == alt_bb && (br.fcnt.as(int)) == 1
+            assert fb.pool_vid(br.tstart.as(int)) == sel
+            assert fb.pool_vid(br.fstart.as(int)) == c42
         }
         None => { assert false }
     }
@@ -184,11 +190,13 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
     fb.switch_to(merge_bb)
     fb.emit_switch(merge_phi, def_bb, [0, 42], [case0_bb, case0_bb])
     assert fb.switch_count() == 1 && len(fb.switch_descs()) == 1
-    assert len(fb.switch_vals()) == 2 && (fb.switch_vals()[0].as(Int)) == 0 && (fb.switch_vals()[1].as(Int)) == 42
-    assert len(fb.switch_bbs()) == 2 && (fb.switch_bbs()[0].as(Int)) == case0_bb
+    let sw_vals = fb.switch_vals()
+    assert len(sw_vals) == 2 && (sw_vals[0].as(int)) == 0 && (sw_vals[1].as(int)) == 42
+    let sw_bbs = fb.switch_bbs()
+    assert len(sw_bbs) == 2 && (sw_bbs[0].as(int)) == case0_bb
     match fb.switch_desc(0) {
         Some(sw) => {
-            assert (sw.def_bb.as(Int)) == def_bb && (sw.start.as(Int)) == 0 && (sw.cnt.as(Int)) == 2
+            assert (sw.def_bb.as(int)) == def_bb && (sw.start.as(int)) == 0 && (sw.cnt.as(int)) == 2
         }
         None => { assert false }
     }
@@ -202,17 +210,17 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
     assert fb.block_inst_count(0) == 6
     match fb.block_inst(0, 0) {
         Some(ins) => {
-            assert (ins.op.as(Int)) == kova_kbc.K_OP_CONST_INT
-            assert (ins.ty.as(Int)) == kova_kbc.K_TY_I64
-            assert (ins.mode.as(Int)) == kova_kbc.MK_RAW
+            assert (ins.op.as(int)) == kova_kbc.K_OP_CONST_INT
+            assert (ins.ty.as(int)) == kova_kbc.K_TY_I64
+            assert (ins.mode.as(int)) == kova_kbc.MK_RAW
             assert !ins.is_terminator()
         }
         None => { assert false }
     }
     match fb.block_terminator(0) {
         Some(t) => {
-            assert (t.op.as(Int)) == kova_kbc.K_OP_BR && (t.flags.as(Int)) == kova_kbc.K_FLAG_HOT
-            assert (t.mode.as(Int)) == kova_kbc.MK_BR && t.is_terminator()
+            assert (t.op.as(int)) == kova_kbc.K_OP_BR && (t.flags.as(int)) == kova_kbc.K_FLAG_HOT
+            assert (t.mode.as(int)) == kova_kbc.MK_BR && t.is_terminator()
         }
         None => { assert false }
     }
@@ -226,6 +234,7 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
 
     // 4. Value-semantics encapsulation: mutating returned lists MUST NOT desync `fb`!
     var insts_copy = fb.block_insts(0)
+    assert len(insts_copy) >= 1
     let first_inst = insts_copy[0]
     insts_copy.push(first_inst)
     assert len(insts_copy) == 7 && fb.block_inst_count(0) == 6

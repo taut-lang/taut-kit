@@ -17,11 +17,11 @@ import std.os.process
 import std.text
 import std.time
 
-pure fn is_skipped_dir_name(name Text) Bool {
+pure fn is_skipped_dir_name(name Text) bool {
     name.match("." | ".." | ".git" | "target" | "build" | ".lake" | "node_modules")
 }
 
-pure fn is_excluded_path(p Text, excludes List[Text]) Bool {
+pure fn is_excluded_path(p Text, excludes List[Text]) bool {
     for _, ex in excludes {
         if !ex.is_empty() && p.contains(ex) {
             return true
@@ -47,7 +47,7 @@ pure fn dir_group_key(file_path Text) Text
     if parent.len() > 0 { parent } else { "." }
 }
 
-fn symlink_state(p Text) Int
+fn symlink_state(p Text) int
     ensures result == 0 || result == 1
 {
     if p.is_empty() {
@@ -63,10 +63,10 @@ fn symlink_state(p Text) Int
 fn collect_taut_files(
     target Text,
     excludes List[Text],
-    fix_mode Bool,
-    depth Int,
+    fix_mode bool,
+    depth int,
     inout out List[Text],
-) Result[Int, Text]
+) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     if depth > 64 {
@@ -143,7 +143,7 @@ pure fn sort_paths_unique(paths List[Text]) List[Text] {
     uniq
 }
 
-fn atomic_write_text(file_path Text, content Text) Result[Int, Text]
+fn atomic_write_text(file_path Text, content Text) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     var file_mode = 420
@@ -269,7 +269,7 @@ pure fn strip_trailing_slash(raw Text) Text {
     s
 }
 
-pure fn parse_positive_int(raw Text) Option[Int]
+pure fn parse_positive_int(raw Text) Option[int]
     ensures match result { Some(v) => v > 0, None => true }
 {
     let s = raw.trim()
@@ -290,7 +290,7 @@ pure fn parse_positive_int(raw Text) Option[Int]
     if acc > 0 { Some(acc) } else { None }
 }
 
-pure fn is_abs_path(p Text) Bool {
+pure fn is_abs_path(p Text) bool {
     if p.starts_with("/") {
         return true
     }
@@ -327,7 +327,7 @@ pure fn strip_dag_root_prefix(file_path Text, dag_root Text) Text {
     nf
 }
 
-pure fn matches_any_target(file_path Text, targets List[Text]) Bool {
+pure fn matches_any_target(file_path Text, targets List[Text]) bool {
     if len(targets) == 0 {
         return true
     }
@@ -350,7 +350,7 @@ const LINT_STYLE_VERSION Text = "0.13.0"
 record GitIncrementalInfo {
     filter      fmt_lint.IncrementalFilter
     added_files collections.Set[Text]
-    added_count Int
+    added_count int
 }
 
 fn build_incremental_from_git(base_ref Text) Result[GitIncrementalInfo, Text]
@@ -411,7 +411,7 @@ fn git_show_base_source(base_ref Text, rel_path Text) Text
     if res.is_ok() { res.stdout } else { "" }
 }
 
-fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFilter) Result[Int, Text]
+fn load_changed_files_arg(raw_vals List[Text], inout filt fmt_lint.IncrementalFilter) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     var loaded = 0
@@ -474,22 +474,22 @@ fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text]
 }
 
 record LintCliConfig {
-    fix_mode         Bool
-    sarif_mode       Bool
-    deny_warnings    Bool
-    strict_mode      Bool
-    jobs             Int
+    fix_mode         bool
+    sarif_mode       bool
+    deny_warnings    bool
+    strict_mode      bool
+    jobs             int
     excludes         List[Text]
-    max_file_loc     Int
-    max_fn_loc       Int
-    yellow_file_loc  Int
-    check_s062       Bool
-    has_dag_cfg      Bool
+    max_file_loc     int
+    max_fn_loc       int
+    yellow_file_loc  int
+    check_s062       bool
+    has_dag_cfg      bool
     dag_cfg_path     Text
     dag_cfg          fmt_lint.ArchDagConfig
     linter           fmt_lint.StyleLinter
-    incremental_mode Bool
-    has_git_base     Bool
+    incremental_mode bool
+    has_git_base     bool
     base_ref         Text
     changed_files    List[Text]
     positionals      List[Text]
@@ -500,20 +500,20 @@ record TargetSelection {
     inc_filter            fmt_lint.IncrementalFilter
     changed_file_set      collections.Set[Text]
     added_file_set        collections.Set[Text]
-    checked_changed_files Int
+    checked_changed_files int
 }
 
 record LintRunStats {
-    total_files          Int
-    total_fixes          Int
-    fixed_files          Int
-    total_errors         Int
-    total_warnings       Int
-    total_notes          Int
-    pre_existing_skipped Int
-    dag_pkgs_checked     Int
-    dag_files_checked    Int
-    dag_violations_count Int
+    total_files          int
+    total_fixes          int
+    fixed_files          int
+    total_errors         int
+    total_warnings       int
+    total_notes          int
+    pre_existing_skipped int
+    dag_pkgs_checked     int
+    dag_files_checked    int
+    dag_violations_count int
 }
 
 impl LintRunStats {
@@ -536,8 +536,8 @@ impl LintRunStats {
         inout self,
         f fmt_lint.LintFinding,
         fpath Text,
-        line_no Int,
-        sarif_mode Bool,
+        line_no int,
+        sarif_mode bool,
         inout sarif_eng fmt_lint.FixEngine,
     )
         ensures self.total_errors >= 0 && self.total_warnings >= 0 && self.total_notes >= 0
@@ -587,7 +587,7 @@ pure fn build_cli_app() cli_kit.CliApp {
     .with_global_flag(cli_kit.FlagSpec.bool_flag("list-rules", "", "List all registered style rules and exit"))
 }
 
-fn parse_optional_pos_flag(pa cli_kit.ParsedArgs, flag_name Text) Result[Int, Text]
+fn parse_optional_pos_flag(pa cli_kit.ParsedArgs, flag_name Text) Result[int, Text]
     ensures match result { Ok(v) => v >= 0, Err(_) => true }
 {
     let raw_n = match pa.get_value(flag_name) {
@@ -790,10 +790,10 @@ fn run_arch_dag_scan(
     inout sm diag.SourceMap,
     inout sarif_eng fmt_lint.FixEngine,
     inout loaded_sources collections.Map[Text, Text],
-    inout loaded_fids collections.Map[Text, Int],
+    inout loaded_fids collections.Map[Text, int],
     cached_dag_imports collections.Map[Text, List[fmt_lint.ExtractedImport]],
     inout stats LintRunStats,
-) Result[Int, Text]
+) Result[int, Text]
     ensures match result { Ok(n) => n >= 0, Err(_) => true }
 {
     if !cfg.has_dag_cfg {
@@ -849,7 +849,7 @@ fn run_arch_dag_scan(
         if stats.total_errors < 1000000000 { stats.total_errors += 1 }
         let disp_path = dag_rel_to_full.get(v.file_path) ?? v.file_path
         if cfg.sarif_mode {
-            let v_fid Int = match loaded_fids.get(disp_path) {
+            let v_fid int = match loaded_fids.get(disp_path) {
                 Some(existing_fid) => existing_fid
                 None => {
                     let v_src = loaded_sources.get(disp_path) ?? ""
@@ -858,8 +858,8 @@ fn run_arch_dag_scan(
                     new_fid
                 }
             }
-            let v_st Int = v.start
-            let v_ed Int = v.end
+            let v_st int = v.start
+            let v_ed int = v.end
             if v_fid >= 0 && v_st >= 0 && v_ed >= v_st {
                 sarif_eng.add_finding(
                     fmt_lint.LintFinding.new(
@@ -884,7 +884,7 @@ fn report_lint_outcome(
     sm diag.SourceMap,
     sarif_eng fmt_lint.FixEngine,
     stats LintRunStats,
-) Int
+) int
     ensures result == 0 || result == 1
 {
     let failed = stats.total_errors > 0 || (cfg.deny_warnings && stats.total_warnings > 0)
@@ -933,7 +933,7 @@ fn report_lint_outcome(
     0
 }
 
-pub fn main() Int
+pub fn main() int
     ensures result == 0 || result == 1
 {
     let app = build_cli_app()
@@ -1034,7 +1034,7 @@ pub fn main() Int
     }
 
     var loaded_sources = collections.Map[Text, Text].new()
-    var loaded_fids = collections.Map[Text, Int].new()
+    var loaded_fids = collections.Map[Text, int].new()
     var cached_dag_imports = collections.Map[Text, List[fmt_lint.ExtractedImport]].new()
     var stats = LintRunStats.new()
 

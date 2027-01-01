@@ -13,16 +13,16 @@ pub enum TestOutcome {
 }
 
 impl TestOutcome {
-    pub pure fn is_pass(self) Bool {
+    pub pure fn is_pass(self) bool {
         self.match(.Pass)
     }
 
-    pub pure fn is_fail(self) Bool {
+    pub pure fn is_fail(self) bool {
         self.match(.Fail(_))
     }
 }
 
-pure fn first_diff_line_core(expected Text, actual Text) Option[(Int, Text, Text)] {
+pure fn first_diff_line_core(expected Text, actual Text) Option[(int, Text, Text)] {
     if expected == actual {
         return None
     }
@@ -53,7 +53,7 @@ pure fn first_diff_line_core(expected Text, actual Text) Option[(Int, Text, Text
 }
 
 /// Returns the first 1-indexed line where `expected` and `actual` differ, or `None` if identical.
-pub pure fn first_diff_line(expected Text, actual Text) Option[(Int, Text, Text)] {
+pub pure fn first_diff_line(expected Text, actual Text) Option[(int, Text, Text)] {
     first_diff_line_core(expected, actual)
 }
 
@@ -74,9 +74,9 @@ pub record TestCase {
     pub name            Text
     pub bin             Text
     pub args            List[Text]
-    pub expected_exit   Int
+    pub expected_exit   int
     pub expected_stdout Text
-    pub exact_stdout    Bool
+    pub exact_stdout    bool
 }
 
 impl TestCase {
@@ -91,7 +91,7 @@ impl TestCase {
         }
     }
 
-    pub pure fn expect_exit(self, code Int) TestCase {
+    pub pure fn expect_exit(self, code int) TestCase {
         TestCase {
             name = self.name,
             bin = self.bin,
@@ -128,8 +128,8 @@ impl TestCase {
 pub record TestResult {
     pub name       Text
     pub outcome    TestOutcome
-    pub elapsed_ms Int
-    pub exit_code  Int
+    pub elapsed_ms int
+    pub exit_code  int
     pub stdout     Text
     pub stderr     Text
 }
@@ -139,9 +139,9 @@ pub record TestRunner {
     pub suite_name Text
     cases          List[TestCase]
     pub results    List[TestResult]
-    pub passed     Int
-    pub failed     Int
-    pub skipped    Int
+    pub passed     int
+    pub failed     int
+    pub skipped    int
 }
 
 impl TestRunner {
@@ -169,12 +169,12 @@ impl TestRunner {
         process.Process.spawn_capture(bin, args)
     }
 
-    pub fn run_case(inout self, tc TestCase) Bool
+    pub fn run_case(inout self, tc TestCase) bool
         ensures len(self.results) == old(len(self.results)) + 1
     {
-        let t0 = time.monotonic_ms()
+        let t0 = time.monotonic_ns() / 1000000
         let out = process.Process.spawn_capture(tc.bin, tc.args)
-        let t1 = time.monotonic_ms()
+        let t1 = time.monotonic_ns() / 1000000
         let elapsed = if t0 >= 0 && t1 >= t0 { t1 - t0 } else { 0 }
 
         var outcome = TestOutcome.Pass
@@ -207,7 +207,7 @@ impl TestRunner {
         ok
     }
 
-    pub fn run_all(inout self) Bool
+    pub fn run_all(inout self) bool
         ensures len(self.results) >= 0
     {
         var all_ok = true
@@ -232,13 +232,13 @@ impl TestRunner {
         left_args List[Text],
         right_bin Text,
         right_args List[Text],
-    ) Bool
+    ) bool
         ensures len(self.results) == old(len(self.results)) + 1
     {
-        let t0 = time.monotonic_ms()
+        let t0 = time.monotonic_ns() / 1000000
         let lo = process.Process.spawn_capture(left_bin, left_args)
         let ro = process.Process.spawn_capture(right_bin, right_args)
-        let t1 = time.monotonic_ms()
+        let t1 = time.monotonic_ns() / 1000000
         let elapsed = if t0 >= 0 && t1 >= t0 { t1 - t0 } else { 0 }
 
         var outcome = TestOutcome.Pass

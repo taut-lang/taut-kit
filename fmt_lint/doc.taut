@@ -4,7 +4,7 @@ import std.core.{Default}
 import std.ffi
 import std.text
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 enum DocKind {
     Nil = 0
     Text = 1
@@ -17,32 +17,32 @@ enum DocKind {
 }
 
 @derive(Eq, Ord, Hash)
-type DocNodeId = Int
+type DocNodeId = int
 
 const NO_DOC_NODE DocNodeId = DocNodeId.from(-1)
 
 record DocNode {
     kind  DocKind
     text  Text
-    arg   Int
+    arg   int
     left  DocNodeId
     right DocNodeId
 }
 
 record LayoutCmd {
-    indent  Int
-    is_flat Bool
+    indent  int
+    is_flat bool
     node_id DocNodeId
 }
 
 /// Value-semantic Wadler-Lindig document IR supporting O(N) optimal line-breaking.
 pub record Doc {
     nodes List[DocNode]
-    root  Int
+    root  int
 }
 
 impl DocNode {
-    pure fn shifted(self, offset Int) DocNode {
+    pure fn shifted(self, offset int) DocNode {
         let lr = self.left.raw()
         let rr = self.right.raw()
         let l = if lr >= 0 && offset >= 0 && lr <= 100000000 && offset <= 100000000 {
@@ -65,7 +65,7 @@ impl DocNode {
     }
 }
 
-pure fn push_spaces(tb text.TextBuilder, count Int) {
+pure fn push_spaces(tb text.TextBuilder, count int) {
     var i = 0
     while i < count {
         tb.push(" ")
@@ -73,7 +73,7 @@ pure fn push_spaces(tb text.TextBuilder, count Int) {
     }
 }
 
-pure fn fits_remaining(nodes List[DocNode], rem_in Int, stack_in List[LayoutCmd]) Bool {
+pure fn fits_remaining(nodes List[DocNode], rem_in int, stack_in List[LayoutCmd]) bool {
     var rem = rem_in
     var stack = stack_in
     var steps = 0
@@ -204,7 +204,7 @@ impl Doc {
         Doc.concat(self, other)
     }
 
-    pub pure fn nest(indent Int, inner Doc) Doc
+    pub pure fn nest(indent int, inner Doc) Doc
         requires indent >= 0 && indent <= 256
     {
         var nodes = inner.nodes
@@ -221,7 +221,7 @@ impl Doc {
         Doc { nodes, root }
     }
 
-    pub pure fn nested(self, indent Int) Doc
+    pub pure fn nested(self, indent int) Doc
         requires indent >= 0 && indent <= 256
     {
         Doc.nest(indent, self)
@@ -264,7 +264,7 @@ impl Doc {
     }
 
     /// Renders this `Doc` using Wadler-Lindig layout within `max_width` columns.
-    pub pure fn render(self, max_width Int) Text
+    pub pure fn render(self, max_width int) Text
         requires max_width >= 0 && max_width <= 65536
         ensures result.len() >= 0
     {

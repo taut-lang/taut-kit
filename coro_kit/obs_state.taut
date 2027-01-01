@@ -20,10 +20,10 @@ import std.ffi
 import std.text
 
 pub const CORO_OBS_COST_UNIT_STATES Text = "persistent_states"
-pub const CORO_OBS_MAX_STATES       Int = 1024
+pub const CORO_OBS_MAX_STATES       int = 1024
 
 /// External driving event applied to a suspendable coroutine task.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum CoroTaskEvent {
     Wake = 0
     Cancel = 1
@@ -49,14 +49,14 @@ impl Display for CoroTaskEvent {}
 /// One persistent source state of a finite suspendable task and its observable behavior
 /// under `Wake` (resume/complete) and `Cancel` (early drop/close).
 pub record ObsStateRow {
-    pub source_state_id     Int
-    pub is_closed           Bool
-    pub wake_output         Int
-    pub wake_releases       Int
-    pub cancel_releases     Int
-    pub remaining_resources Int
-    pub wake_next_state     Int
-    pub cancel_next_state   Int
+    pub source_state_id     int
+    pub is_closed           bool
+    pub wake_output         int
+    pub wake_releases       int
+    pub cancel_releases     int
+    pub remaining_resources int
+    pub wake_next_state     int
+    pub cancel_next_state   int
 }
 
 impl ObsStateRow {
@@ -64,10 +64,10 @@ impl ObsStateRow {
     /// to `closed_state_id` on both `Wake` (emitting `wake_output` and releasing `resources`)
     /// and `Cancel` (releasing `resources` with no output).
     pub pure fn pending(
-        source_state_id Int,
-        wake_output Int,
-        resources Int,
-        closed_state_id Int,
+        source_state_id int,
+        wake_output int,
+        resources int,
+        closed_state_id int,
     ) ObsStateRow
         requires resources >= 0
     {
@@ -84,7 +84,7 @@ impl ObsStateRow {
     }
 
     /// Constructs an idempotent absorbing closed state (`0` remaining resources, `0` releases).
-    pub pure fn closed(source_state_id Int) ObsStateRow {
+    pub pure fn closed(source_state_id int) ObsStateRow {
         ObsStateRow {
             source_state_id,
             is_closed = true,
@@ -108,42 +108,42 @@ impl ObsStateRow {
 
 /// One compressed equivalence-class representative in the minimized observable quotient.
 pub record ObsQuotientClass {
-    pub class_id            Int
-    pub is_closed           Bool
-    pub wake_output         Int
-    pub wake_releases       Int
-    pub cancel_releases     Int
-    pub remaining_resources Int
-    pub wake_next_class     Int
-    pub cancel_next_class   Int
-    pub member_count        Int
+    pub class_id            int
+    pub is_closed           bool
+    pub wake_output         int
+    pub wake_releases       int
+    pub cancel_releases     int
+    pub remaining_resources int
+    pub wake_next_class     int
+    pub cancel_next_class   int
+    pub member_count        int
 }
 
 /// Result of simulating a finite `List[CoroTaskEvent]` trace on BOTH the naive source machine
 /// and its compressed observable quotient machine.
 pub record ObsTraceSummary {
-    pub event_count          Int
-    pub initial_resources    Int
-    pub released_count       Int
-    pub remaining_resources  Int
-    pub trace_equivalent     Bool
-    pub resource_conserved   Bool
-    pub final_source_closed  Bool
-    pub final_class_closed   Bool
-    pub observed_wake_values List[Int]
+    pub event_count          int
+    pub initial_resources    int
+    pub released_count       int
+    pub remaining_resources  int
+    pub trace_equivalent     bool
+    pub resource_conserved   bool
+    pub final_source_closed  bool
+    pub final_class_closed   bool
+    pub observed_wake_values List[int]
 }
 
 /// Exact observable equivalence quotient over a finite suspendable task's persistent states.
 pub record ObsStateQuotient {
     pub task_name          Text
     pub rows               List[ObsStateRow]
-    pub state_to_class     List[Int]
+    pub state_to_class     List[int]
     pub classes            List[ObsQuotientClass]
-    pub naive_live_states  Int
-    pub naive_total_states Int
-    pub min_states         Int
-    pub closed_class_id    Int
-    pub all_transitions_conserve_resources Bool
+    pub naive_live_states  int
+    pub naive_total_states int
+    pub min_states         int
+    pub closed_class_id    int
+    pub all_transitions_conserve_resources bool
 }
 
 /// Unclipped, fail-closed observable state-count witness (`L_states <= U_states`).
@@ -152,18 +152,18 @@ pub record ObsStateQuotient {
 pub record CoroObsStateWitness {
     pub task_name          Text
     pub cost_unit          Text
-    pub naive_states       Int
-    pub min_states_l_raw   Int
-    pub actual_states_u    Int
-    pub resource_conserved Bool
+    pub naive_states       int
+    pub min_states_l_raw   int
+    pub actual_states_u    int
+    pub resource_conserved bool
     pub verdict            CoroCostVerdict
     pub witness_sha256     Text
 }
 
 pure fn derive_obs_state_verdict_unclipped(
-    naive_states Int,
-    min_states_l_raw Int,
-    actual_states_u Int,
+    naive_states int,
+    min_states_l_raw int,
+    actual_states_u int,
 ) CoroCostVerdict {
     if min_states_l_raw > actual_states_u {
         return CoroCostVerdict.Contradiction
@@ -183,10 +183,10 @@ pure fn derive_obs_state_verdict_unclipped(
 pure fn compute_obs_witness_sha256(
     task_name Text,
     cost_unit Text,
-    naive_states Int,
-    min_states_l_raw Int,
-    actual_states_u Int,
-    resource_conserved Bool,
+    naive_states int,
+    min_states_l_raw int,
+    actual_states_u int,
+    resource_conserved bool,
     verdict CoroCostVerdict,
 ) Text {
     let rc = if resource_conserved { 1 } else { 0 }
@@ -267,7 +267,7 @@ impl ObsStateQuotient {
 
         // Step 0: Seed initial partition by immediate observable signature.
         var cur_class = List.filled(n, 0)
-        var sig_map = collections.Map[Text, Int].new()
+        var sig_map = collections.Map[Text, int].new()
         var num_classes = 0
         i = 0
         while i < n
@@ -297,7 +297,7 @@ impl ObsStateQuotient {
             invariant iter >= 0 && num_classes >= 0
         {
             var next_class = List.filled(n, 0)
-            var ref_map = collections.Map[Text, Int].new()
+            var ref_map = collections.Map[Text, int].new()
             var next_num = 0
             i = 0
             while i < n
@@ -441,7 +441,7 @@ impl ObsStateQuotient {
     /// resource conservation (`released + remaining == initial`) including idempotent post-close calls.
     pub pure fn simulate_trace(
         self,
-        start_state_id Int,
+        start_state_id int,
         events List[CoroTaskEvent],
     ) Result[ObsTraceSummary, Text]
         ensures match result {
@@ -463,7 +463,7 @@ impl ObsStateQuotient {
         var q_released = 0
         var equiv = true
         var conserved = coro_resource_release_conservation(init_res, 0, init_res)
-        var wake_vals List[Int] = []
+        var wake_vals List[int] = []
 
         for _, ev in events {
             if s_cur < 0 || s_cur >= len(self.rows) || q_cur < 0 || q_cur >= len(self.classes) {
@@ -541,10 +541,10 @@ impl CoroObsStateWitness {
     /// Rejects `min_states_l_raw > actual_states_u` as `Contradiction` without ever clipping `L_raw`.
     pub pure fn from_bounds(
         task_name Text,
-        naive_states Int,
-        min_states_l_raw Int,
-        actual_states_u Int,
-        resource_conserved Bool,
+        naive_states int,
+        min_states_l_raw int,
+        actual_states_u int,
+        resource_conserved bool,
     ) Result[CoroObsStateWitness, Text]
         ensures match result {
         Ok(w) => w.naive_states >= 1 && w.min_states_l_raw >= 1 && w.actual_states_u >= w.min_states_l_raw
@@ -592,7 +592,7 @@ impl CoroObsStateWitness {
     /// Constructs a verified witness directly from a computed `ObsStateQuotient`.
     pub pure fn from_quotient(
         quotient ObsStateQuotient,
-        actual_states_u Int,
+        actual_states_u int,
     ) Result[CoroObsStateWitness, Text]
         ensures match result {
         Ok(w) => w.min_states_l_raw >= 1 && w.actual_states_u >= w.min_states_l_raw
@@ -613,7 +613,7 @@ impl CoroObsStateWitness {
     }
 
     /// Returns `true` iff this witness proves exact persistent-state optimality (`L_raw == U`).
-    pub pure fn is_exact_optimal(self) Bool
+    pub pure fn is_exact_optimal(self) bool
         ensures !result || self.min_states_l_raw >= 1
     {
         var ok = false
@@ -626,7 +626,7 @@ impl CoroObsStateWitness {
     }
 
     /// Fail-closed independent witness verifier against `quotient`.
-    pub pure fn verify(self, quotient ObsStateQuotient) Result[Bool, Text]
+    pub pure fn verify(self, quotient ObsStateQuotient) Result[bool, Text]
         ensures match result {
         Ok(_) => self.min_states_l_raw == quotient.min_states && self.min_states_l_raw <= self.actual_states_u
         Err(_) => true

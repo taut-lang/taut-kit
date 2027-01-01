@@ -101,9 +101,11 @@ fn verify_atomic_cas_with_live_kova_cli(kbc Bytes) {
             let host_triple = kova_sdk.KovaTargetId.host().triple_name()
             let cmp = process.Process.spawn_capture(kova_bin, ["compile", kbc_path, host_triple, obj_path, "-O2"])
             assert cmp.exit_code == 0
-            match fs.read_bytes(obj_path) {
+            let obj_read = fs.read_bytes(obj_path)
+            assert obj_read.is_ok()
+            match obj_read {
                 Ok(obj_bs) => { assert len(obj_bs) >= 64 }
-                Err(_) => { assert false }
+                Err(_) => {}
             }
 
             discard fs.remove_file(kbc_path)
@@ -398,15 +400,19 @@ pure fn build_reloc_rel32_ext_kbc() Result[Bytes, Text] {
     modb.encode()
 }
 
-pure fn verify_rel32_ext_wire_encoding(kbc_rel32 Bytes) {
-    match kova_sdk.KbcHeaderInfo.validate(kbc_rel32) {
+pure fn verify_rel32_ext_wire_encoding(kbc_rel32 Bytes)
+    requires len(kbc_rel32) >= 29
+{
+    let hdr_res = kova_sdk.KbcHeaderInfo.validate(kbc_rel32)
+    assert hdr_res.is_ok()
+    match hdr_res {
         Ok(hdr) => {
             assert hdr.version == 1
             assert hdr.flags == 33
             assert (hdr.flags & kova_sdk.KBC_FLAG_DATA_RELOC_EXT) != 0
             assert hdr.fn_count == 1
         }
-        Err(_) => { assert false }
+        Err(_) => {}
     }
     // Exact trailer after `target_op_names` (`0u32`):
     //   blob 0 reloc 0: kind=1u8 (Rel32) + base_sym="" (4B len 0)               -> 5B
@@ -414,7 +420,6 @@ pure fn verify_rel32_ext_wire_encoding(kbc_rel32 Bytes) {
     //   blob 1 reloc 0: kind=0u8 (Abs64) + base_sym="" (4B len 0)               -> 5B
     // Total trailer = 25B, preceded by 4B `target_op_names = 0u32`.
     let n = len(kbc_rel32)
-    assert n >= 29
     let t = n - 29
     // `target_op_names` count == 0u32
     assert kbc_rel32[t] == 0u8 && kbc_rel32[t + 1] == 0u8 && kbc_rel32[t + 2] == 0u8 && kbc_rel32[t + 3] == 0u8
@@ -437,7 +442,8 @@ pure fn verify_rel32_ext_wire_encoding(kbc_rel32 Bytes) {
         && kbc_rel32[t + 28] == 0u8
 }
 
-pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
+@test
+fn test_kova_sdk_kbc_v1_roundtrip_simd_call_ind_reloc_and_reentrant() {
     // 1. Encode all 4 canonical `.kbc` v1 modules and validate headers fail-closed
     let kbc_scalar = match build_scalar_loop_switch_smulh_kbc() {
         Ok(b) => b
@@ -492,6 +498,7 @@ pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
         }
         Err(_) => { assert false }
     }
+    assert len(kbc_rel32) >= 29
     verify_rel32_ext_wire_encoding(kbc_rel32)
 
     // 1b. Fail-closed negative controls on KBC v1 builder, reloc bounds (P1 #2), BSS u32 limit (P1 #3), & flags (P1 #1)
@@ -760,9 +767,4 @@ pub fn verify_kova_sdk_kbc_v1_roundtrip_all() {
             assert allow_skip
         }
     }
-}
-
-@test
-fn test_kova_sdk_kbc_v1_roundtrip_simd_call_ind_reloc_and_reentrant() {
-    verify_kova_sdk_kbc_v1_roundtrip_all()
 }

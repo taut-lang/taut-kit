@@ -6,7 +6,7 @@
 
 import std.text
 
-pure fn disasm_push_flags(tb text.TextBuilder, flags Int) {
+pure fn disasm_push_flags(tb text.TextBuilder, flags int) {
     if (flags & K_FLAG_WRAP) != 0 { tb.push(".wrap") }
     if (flags & K_FLAG_NSW) != 0 { tb.push(".nsw") }
     if (flags & K_FLAG_NUW) != 0 { tb.push(".nuw") }
@@ -23,7 +23,7 @@ pure fn disasm_push_flags(tb text.TextBuilder, flags Int) {
     if (flags & K_FLAG_PRECOND) != 0 { tb.push(".precond") }
 }
 
-pure fn disasm_check_val_ref(f KbcDecodedFunc, cur_idx Int, vid Int, ctx Text) Result[KbcWireType, Text] {
+pure fn disasm_check_val_ref(f KbcDecodedFunc, cur_idx int, vid int, ctx Text) Result[KbcWireType, Text] {
     if vid == cur_idx {
         return Err(f"self-referential SSA register %v{vid} in {ctx}")
     }
@@ -37,7 +37,7 @@ pure fn disasm_check_val_ref(f KbcDecodedFunc, cur_idx Int, vid Int, ctx Text) R
     Ok(def_ty)
 }
 
-pure fn disasm_pool_at(f KbcDecodedFunc, idx Int, ctx Text) Result[Int, Text] {
+pure fn disasm_pool_at(f KbcDecodedFunc, idx int, ctx Text) Result[int, Text] {
     if idx < 0 || idx >= f.arg_pool.len() {
         return Err(f"arg_pool index {idx} out of bounds (len={f.arg_pool.len()}) in {ctx}")
     }
@@ -47,11 +47,11 @@ pure fn disasm_pool_at(f KbcDecodedFunc, idx Int, ctx Text) Result[Int, Text] {
 pure fn disasm_push_arg_list(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    cur_idx Int,
-    start Int,
-    count Int,
+    cur_idx int,
+    start int,
+    count int,
     ctx Text,
-) Result[Bool, Text]
+) Result[bool, Text]
     ensures match result {
     Ok(_) => start >= 0 && count >= 0
     Err(_) => true
@@ -76,9 +76,9 @@ pure fn disasm_push_arg_list(
 
 pure fn disasm_collect_arg_tys(
     f KbcDecodedFunc,
-    cur_idx Int,
-    start Int,
-    count Int,
+    cur_idx int,
+    start int,
+    count int,
     ctx Text,
 ) Result[List[KbcWireType], Text] {
     if start < 0 || start > 1000000000 || count < 0 || count > 1000000 || start + count > f.arg_pool.len() {
@@ -99,10 +99,10 @@ pure fn disasm_collect_arg_tys(
 
 pure fn disasm_check_block_target(
     f KbcDecodedFunc,
-    target_bb Int,
-    arg_count Int,
+    target_bb int,
+    arg_count int,
     ctx Text,
-) Result[Bool, Text]
+) Result[bool, Text]
     ensures match result {
     Ok(_) => target_bb >= 0 && target_bb < f.blocks.len()
     Err(_) => true
@@ -122,13 +122,13 @@ pure fn disasm_binop_inst(
     tb text.TextBuilder,
     mnemonic Text,
     f KbcDecodedFunc,
-    idx Int,
-    flags Int,
+    idx int,
+    flags int,
     ty KbcWireType,
-    a0 Int,
-    a1 Int,
+    a0 int,
+    a1 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     if ty.is_void() { return Err(f"binary op `{mnemonic}` cannot have void result type in {ctx}") }
     discard disasm_check_val_ref(f, idx, a0, ctx)?
     discard disasm_check_val_ref(f, idx, a1, ctx)?
@@ -147,11 +147,11 @@ pure fn disasm_unary_cast_inst(
     tb text.TextBuilder,
     mnemonic Text,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     ty KbcWireType,
-    a0 Int,
+    a0 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     if ty.is_void() { return Err(f"unary op `{mnemonic}` cannot have void result type in {ctx}") }
     discard disasm_check_val_ref(f, idx, a0, ctx)?
     tb.push(mnemonic)
@@ -166,13 +166,13 @@ pure fn disasm_atomic_rmw_inst(
     tb text.TextBuilder,
     mnemonic Text,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     ty KbcWireType,
-    extra Int,
-    a0 Int,
-    a1 Int,
+    extra int,
+    a0 int,
+    a1 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let ord = match KbcMemOrder.from_int(extra) {
         Some(o) => o
         None => { return Err(f"invalid atomic memory order {extra} in {ctx}") }
@@ -195,10 +195,10 @@ pure fn disasm_atomic_rmw_inst(
 pure fn disasm_invoke_edges(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    idx Int,
-    dp Int,
+    idx int,
+    dp int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     if dp < 0 || dp > 1000000000 {
         return Err(f"invoke edge descriptor offset {dp} out of range in {ctx}")
     }
@@ -225,13 +225,13 @@ pure fn disasm_invoke_edges(
 pure fn disasm_switch_inst(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    idx Int,
-    flags Int,
-    extra Int,
-    a0 Int,
-    a1 Int,
+    idx int,
+    flags int,
+    extra int,
+    a0 int,
+    a1 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     if extra < 0 || extra > 65535 || a1 < 0 || a1 > 1000000000 {
         return Err(f"switch table bounds invalid (cases={extra}, pool={a1}) in {ctx}")
     }
@@ -274,7 +274,7 @@ pure fn disasm_require_all_v128(
     intr_name Text,
     arg_tys List[KbcWireType],
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     for i, at in arg_tys {
         if !at.is_v128() {
             return Err(
@@ -291,7 +291,7 @@ pure fn disasm_validate_intrin_types(
     ty KbcWireType,
     arg_tys List[KbcWireType],
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let nm = intr.kir_name()
     if intr.is_void() && !ty.is_void() {
         return Err(f"void intrinsic `intrin.{nm}` cannot return `{ty.kir_name()}` in {ctx}")
@@ -383,16 +383,16 @@ pure fn disasm_validate_intrin_types(
 
 pure fn disasm_intrin_inst(
     tb text.TextBuilder,
-    pinned_reg_count Int,
+    pinned_reg_count int,
     f KbcDecodedFunc,
-    idx Int,
-    flags Int,
+    idx int,
+    flags int,
     ty KbcWireType,
-    extra Int,
-    a0 Int,
-    a1 Int,
+    extra int,
+    a0 int,
+    a1 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let intr = match KbcIntrin.from_int(extra) {
         Some(k) => k
         None => { return Err(f"unknown .kbc intrinsic id {extra} in {ctx}") }
@@ -446,14 +446,14 @@ pure fn disasm_target_op_inst(
     tb text.TextBuilder,
     m KbcDecodedModule,
     f KbcDecodedFunc,
-    idx Int,
-    flags Int,
+    idx int,
+    flags int,
     ty KbcWireType,
-    extra Int,
-    a0 Int,
-    a1 Int,
+    extra int,
+    a0 int,
+    a1 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     if extra < 0 || extra >= m.target_op_names.len() {
         return Err(f"out-of-bounds target_op index {extra} (table={m.target_op_names.len()}) in {ctx}")
     }
@@ -497,13 +497,13 @@ pure fn disasm_target_op_inst(
 pure fn disasm_landingpad_inst(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    flags Int,
+    flags int,
     ty KbcWireType,
-    extra Int,
-    a0 Int,
-    a1 Int,
+    extra int,
+    a0 int,
+    a1 int,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     if ty.is_void() { return Err(f"landingpad cannot have void type in {ctx}") }
     if extra == 1 {
         tb.push("landingpad_sel.")
@@ -545,10 +545,10 @@ pure fn disasm_call_inst(
     tb text.TextBuilder,
     m KbcDecodedModule,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     inst KbcDecodedInst,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let flags = inst.flags
     let ty = inst.ty
     let extra = inst.extra
@@ -678,10 +678,10 @@ pure fn disasm_call_inst(
 pure fn disasm_cfg_inst(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     inst KbcDecodedInst,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let flags = inst.flags
     let extra = inst.extra
     let a0 = inst.arg0
@@ -758,10 +758,10 @@ pure fn disasm_cfg_inst(
 pure fn disasm_v128_and_atomic_inst(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     inst KbcDecodedInst,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let ty = inst.ty
     let extra = inst.extra
     let a0 = inst.arg0
@@ -883,10 +883,10 @@ pure fn disasm_v128_and_atomic_inst(
 pure fn disasm_const_cmp_inst(
     tb text.TextBuilder,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     inst KbcDecodedInst,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let flags = inst.flags
     let ty = inst.ty
     let extra = inst.extra
@@ -976,10 +976,10 @@ pure fn disasm_mem_sym_inst(
     tb text.TextBuilder,
     m KbcDecodedModule,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     inst KbcDecodedInst,
     ctx Text,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let flags = inst.flags
     let ty = inst.ty
     let extra = inst.extra
@@ -1085,9 +1085,9 @@ pure fn disasm_instruction(
     tb text.TextBuilder,
     m KbcDecodedModule,
     f KbcDecodedFunc,
-    idx Int,
+    idx int,
     inst KbcDecodedInst,
-) Result[Bool, Text] {
+) Result[bool, Text] {
     let ctx = f"`@{f.name}`:%v{idx}"
     tb.push("    ")
     if !inst.ty.is_void() {

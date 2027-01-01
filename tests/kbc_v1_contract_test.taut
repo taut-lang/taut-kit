@@ -12,7 +12,7 @@
 //      fail-closed arity rejection matching `kova/ir/verify.taut`.
 //   4. Drop-in selective-import compatibility and type identity through the thin `kova_kbc` shim.
 
-import kova_kbc.{
+import kova_sdk.{
     K_FLAG_CALL_SWIFTSELF, K_FLAG_NONE, K_FLAG_WRAP, K_INTRIN_V128_USUM_U8_I64, K_OP_ADD, K_OP_ATOMIC_CAS, K_OP_CALL,
     K_ORD_SEQ_CST, K_TY_I64, K_TY_PTR, KbcBuilder, KbcInst, KbcMemOrder, KbcModuleBuilder, KbcStreamBuf,
     MK_A0_A1_VID, MK_ATOMIC_CAS,
@@ -20,7 +20,7 @@ import kova_kbc.{
 import kova_sdk
 import std.crypto
 
-pure fn bytes_equal(a Bytes, b Bytes) Bool {
+pure fn bytes_equal(a Bytes, b Bytes) bool {
     if len(a) != len(b) { return false }
     var i = 0
     while i < len(a) && i < 1000000 {
@@ -30,12 +30,12 @@ pure fn bytes_equal(a Bytes, b Bytes) Bool {
     true
 }
 
-pure fn bytes_contains_u32_le(buf Bytes, word Int) Bool {
+pure fn bytes_contains_u32_le(buf Bytes, word int) bool {
     let n = len(buf)
-    let b0 = (word & 255).as!(UInt8)
-    let b1 = ((word >> 8) & 255).as!(UInt8)
-    let b2 = ((word >> 16) & 255).as!(UInt8)
-    let b3 = ((word >> 24) & 255).as!(UInt8)
+    let b0 = (word & 255).as!(u8)
+    let b1 = ((word >> 8) & 255).as!(u8)
+    let b2 = ((word >> 16) & 255).as!(u8)
+    let b3 = ((word >> 24) & 255).as!(u8)
     var i = 0
     while i + 4 <= n && i < 1000000 {
         if buf[i] == b0 && buf[i + 1] == b1 && buf[i + 2] == b2 && buf[i + 3] == b3 {
@@ -115,8 +115,8 @@ pure fn build_golden_add_via_stream_buf() Bytes {
     s.finish()
 }
 
-pure fn accept_sdk_builder_and_inst(fb kova_sdk.KbcBuilder, ins kova_sdk.KbcInst) Bool {
-    fb.block_count() >= 1 && (ins.op.as(Int)) == K_OP_ADD
+pure fn accept_sdk_builder_and_inst(fb kova_sdk.KbcBuilder, ins kova_sdk.KbcInst) bool {
+    fb.block_count() >= 1 && (ins.op.as(int)) == K_OP_ADD
 }
 
 @test
@@ -304,26 +304,26 @@ fn test_kbc_v1_k5_swiftself_and_v128_usum_u8_i64_contract() {
     // Verify SSA view exposes exact K5 opcode/flag/intrinsic words
     match f_caller.block_inst(0, 0) {
         Some(ins) => {
-            assert (ins.op.as(Int)) == kova_sdk.K_OP_INTRIN
-            assert (ins.ty.as(Int)) == kova_sdk.K_TY_V128
-            assert (ins.extra.as(Int)) == K_INTRIN_V128_USUM_U8_I64
-            assert (ins.a1.as(Int)) == 2
+            assert (ins.op.as(int)) == kova_sdk.K_OP_INTRIN
+            assert (ins.ty.as(int)) == kova_sdk.K_TY_V128
+            assert (ins.extra.as(int)) == K_INTRIN_V128_USUM_U8_I64
+            assert (ins.a1.as(int)) == 2
         }
         None => { assert false }
     }
     match f_caller.block_inst(0, 2) {
         Some(ins) => {
-            assert (ins.op.as(Int)) == K_OP_CALL
-            assert (ins.flags.as(Int)) == K_FLAG_CALL_SWIFTSELF
-            assert (ins.a1.as(Int)) == 2
+            assert (ins.op.as(int)) == K_OP_CALL
+            assert (ins.flags.as(int)) == K_FLAG_CALL_SWIFTSELF
+            assert (ins.a1.as(int)) == 2
         }
         None => { assert false }
     }
     match f_caller.block_inst(0, 4) {
         Some(ins) => {
-            assert (ins.op.as(Int)) == kova_sdk.K_OP_CALL_INDIRECT
-            assert (ins.flags.as(Int)) == K_FLAG_CALL_SWIFTSELF
-            assert (ins.extra.as(Int)) == 2
+            assert (ins.op.as(int)) == kova_sdk.K_OP_CALL_INDIRECT
+            assert (ins.flags.as(int)) == K_FLAG_CALL_SWIFTSELF
+            assert (ins.extra.as(int)) == 2
         }
         None => { assert false }
     }
@@ -338,9 +338,9 @@ fn test_kbc_v1_k5_swiftself_and_v128_usum_u8_i64_contract() {
     }
     assert kova_sdk.KbcHeaderInfo.validate(kbc_k5).is_ok()
     // Verify packed K5 wire words are preserved verbatim inside `.kbc` binary output
-    let w_usum_te = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_V128, K_INTRIN_V128_USUM_U8_I64)
-    let w_call_of = kova_sdk.kbc_pack_u16_pair(K_OP_CALL, K_FLAG_CALL_SWIFTSELF)
-    let w_cind_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL_INDIRECT, K_FLAG_CALL_SWIFTSELF)
+    let w_usum_te = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_V128, kova_sdk.K_INTRIN_V128_USUM_U8_I64)
+    let w_call_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL, kova_sdk.K_FLAG_CALL_SWIFTSELF)
+    let w_cind_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL_INDIRECT, kova_sdk.K_FLAG_CALL_SWIFTSELF)
     assert bytes_contains_u32_le(kbc_k5, w_usum_te)
     assert bytes_contains_u32_le(kbc_k5, w_call_of)
     assert bytes_contains_u32_le(kbc_k5, w_cind_of)
@@ -462,13 +462,13 @@ fn test_kbc_v1_atomic_cas_wire_contract_and_negative_controls() {
     fb.emit_ret1(old_v)
     match fb.block_inst(0, 0) {
         Some(ins) => {
-            assert (ins.op.as(Int)) == K_OP_ATOMIC_CAS
-            assert (ins.flags.as(Int)) == K_FLAG_NONE
-            assert (ins.ty.as(Int)) == K_TY_I64
-            assert (ins.extra.as(Int)) == K_ORD_SEQ_CST
-            assert (ins.a0.as(Int)) == 0
-            assert (ins.mode.as(Int)) == MK_ATOMIC_CAS
-            let pst = ins.a1.as(Int)
+            assert (ins.op.as(int)) == K_OP_ATOMIC_CAS
+            assert (ins.flags.as(int)) == K_FLAG_NONE
+            assert (ins.ty.as(int)) == K_TY_I64
+            assert (ins.extra.as(int)) == K_ORD_SEQ_CST
+            assert (ins.a0.as(int)) == 0
+            assert (ins.mode.as(int)) == MK_ATOMIC_CAS
+            let pst = ins.a1.as(int)
             assert fb.pool_vid(pst) == 1 && fb.pool_vid(pst + 1) == 2
         }
         None => { assert false }

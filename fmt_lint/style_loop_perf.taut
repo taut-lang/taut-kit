@@ -29,68 +29,68 @@ record S54Binding {
     name     Text
     kind     S54VarKind
     rec_name Text
-    depth    Int
+    depth    int
 }
 
 record S54LoopSpan {
-    kw_idx   Int
-    is_while Bool
-    cond_end Int
-    lb       Int
-    rb       Int
-    kw_line  Int
+    kw_idx   int
+    is_while bool
+    cond_end int
+    lb       int
+    rb       int
+    kw_line  int
 }
 
-pure fn sl_s54_is_prim_type_name(name Text) Bool {
+pure fn sl_s54_is_prim_type_name(name Text) bool {
     name.match(
         "Int"
-        | "Int8"
-        | "Int16"
-        | "Int32"
-        | "Int64"
-        | "UInt8"
-        | "UInt16"
-        | "UInt32"
-        | "UInt64"
-        | "ISize"
-        | "USize"
-        | "Byte"
-        | "Bool"
-        | "Float"
-        | "Float16"
-        | "BFloat16"
-        | "Float32"
-        | "Float64"
-        | "Char"
-        | "CInt"
-        | "CUInt"
-        | "Unit"
+            | "Int8"
+            | "Int16"
+            | "Int32"
+            | "Int64"
+            | "UInt8"
+            | "UInt16"
+            | "UInt32"
+            | "UInt64"
+            | "ISize"
+            | "USize"
+            | "Byte"
+            | "Bool"
+            | "Float"
+            | "Float16"
+            | "BFloat16"
+            | "Float32"
+            | "Float64"
+            | "Char"
+            | "CInt"
+            | "CUInt"
+            | "Unit"
     )
 }
 
-pure fn sl_s54_is_known_non_list_type_name(name Text) Bool {
+pure fn sl_s54_is_known_non_list_type_name(name Text) bool {
     name.match(
         "Text"
-        | "Bytes"
-        | "Map"
-        | "HashMap"
-        | "OrderedMap"
-        | "Set"
-        | "HashSet"
-        | "OrderedSet"
-        | "BitVec"
-        | "BitSet"
-        | "Span"
-        | "MutSpan"
-        | "BytesView"
-        | "TextBuilder"
-        | "Option"
-        | "Result"
-        | "Ptr"
-        | "MutPtr"
-        | "CStr"
-        | "AtomicInt"
-        | "AtomicBool"
+            | "Bytes"
+            | "Map"
+            | "HashMap"
+            | "OrderedMap"
+            | "Set"
+            | "HashSet"
+            | "OrderedSet"
+            | "BitVec"
+            | "BitSet"
+            | "Span"
+            | "MutSpan"
+            | "BytesView"
+            | "TextBuilder"
+            | "Option"
+            | "Result"
+            | "Ptr"
+            | "MutPtr"
+            | "CStr"
+            | "AtomicInt"
+            | "AtomicBool"
     )
 }
 
@@ -152,7 +152,7 @@ pure fn sl_s54_classify_type_str(
     raw_ty Text,
     list_aliases collections.Set[Text],
     record_names collections.Set[Text],
-    depth Int,
+    depth int,
 ) (S54VarKind, Text) {
     let ty = raw_ty.trim()
     if ty.is_empty() || depth > 8 {
@@ -501,7 +501,7 @@ pure fn sl_s54_lookup_binding(bindings List[S54Binding], name Text) Option[S54Bi
     None
 }
 
-pure fn sl_s54_pop_depth(inout bindings List[S54Binding], target_depth Int) {
+pure fn sl_s54_pop_depth(inout bindings List[S54Binding], target_depth int) {
     while len(bindings) > 0 invariant len(bindings) >= 0 {
         let last = bindings[len(bindings) - 1]
         if last.depth >= target_depth {
@@ -514,8 +514,8 @@ pure fn sl_s54_pop_depth(inout bindings List[S54Binding], target_depth Int) {
 
 pure fn sl_s54_infer_init_kind(
     toks List[StyleToken],
-    rhs_s Int,
-    rhs_e Int,
+    rhs_s int,
+    rhs_e int,
     bindings List[S54Binding],
     list_aliases collections.Set[Text],
     record_names collections.Set[Text],
@@ -644,7 +644,7 @@ pure fn sl_s54_infer_init_kind(
     (S54VarKind.Unknown, "")
 }
 
-pure fn sl_s54_find_stmt_rhs_end(toks List[StyleToken], rhs_s Int, limit Int) Int
+pure fn sl_s54_find_stmt_rhs_end(toks List[StyleToken], rhs_s int, limit int) int
     ensures result >= 0 && result <= len(toks)
 {
     let nt = len(toks)
@@ -689,8 +689,8 @@ pure fn sl_s54_find_stmt_rhs_end(toks List[StyleToken], rhs_s Int, limit Int) In
 
 pure fn sl_s54_parse_fn_params(
     toks List[StyleToken],
-    lp Int,
-    rp Int,
+    lp int,
+    rp int,
     owner_rec Text,
     list_aliases collections.Set[Text],
     record_names collections.Set[Text],
@@ -770,13 +770,13 @@ pure fn sl_s54_parse_fn_params(
 
 pure fn sl_s54_resolve_recv_for_dot(
     toks List[StyleToken],
-    dot_idx Int,
+    dot_idx int,
     bindings List[S54Binding],
     list_aliases collections.Set[Text],
     record_names collections.Set[Text],
     rec_fields collections.Map[Text, Text],
     global_list_vars collections.Set[Text],
-) (S54VarKind, Int, Text) {
+) (S54VarKind, int, Text) {
     let nt = len(toks)
     if dot_idx <= 0 || dot_idx >= nt { return (S54VarKind.Unknown, dot_idx, "") }
     let prev = toks[dot_idx - 1]
@@ -864,12 +864,12 @@ pure fn sl_s54_resolve_recv_for_dot(
 }
 
 pure fn sl_s54_in_active_loop(
-    idx Int,
+    idx int,
     loops List[S54LoopSpan],
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
-) (Bool, Bool) {
+) (bool, bool) {
     var inside = false
     var suppressed = false
     for _, lp in loops {
@@ -887,12 +887,12 @@ pure fn sl_s54_in_active_loop(
 }
 
 pure fn sl_s54_scan_fn_body(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    fn_lp Int,
-    fn_rp Int,
-    fn_lb Int,
-    fn_rb Int,
+    fn_lp int,
+    fn_rp int,
+    fn_lb int,
+    fn_rb int,
     owner_rec Text,
     sev diag.Severity,
     loops List[S54LoopSpan],
@@ -1065,7 +1065,7 @@ pure fn sl_s54_scan_fn_body(
                             rec_fields,
                             global_list_vars,
                         )
-                        let rstart_idx Int = rstart_raw
+                        let rstart_idx int = rstart_raw
                         let st_tok = if rstart_idx >= 0 && rstart_idx < nt { toks[rstart_idx] } else { toks[i] }
                         let ed_tok = toks[rp]
                         if fid >= 0 && st_tok.start >= 0 && ed_tok.end >= st_tok.start
@@ -1115,10 +1115,10 @@ pure fn sl_s54_scan_fn_body(
 }
 
 pure fn sl_s54_scan_block_fns(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    start_idx Int,
-    end_idx Int,
+    start_idx int,
+    end_idx int,
     owner_rec Text,
     sev diag.Severity,
     loops List[S54LoopSpan],
@@ -1245,8 +1245,8 @@ pure fn sl_check_s054_package(
     file_ids List[diag.FileId],
     file_paths List[Text],
     caches List[FileLexCache],
-    n Int,
-    strict Bool,
+    n int,
+    strict bool,
     inout findings List[LintFinding],
 ) {
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }

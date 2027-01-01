@@ -21,14 +21,14 @@ import std.sync
 import std.verify
 
 /// Minimum `libkova` ABI version for KIR verification & file compilation.
-pub const MIN_LIBKOVA_ABI Int = 700
+pub const MIN_LIBKOVA_ABI int = 700
 
 /// Minimum `libkova` ABI version for binary `.kbc` v1 & KJIT v1 in-memory JIT compilation.
-pub const MIN_LIBKOVA_KBC_ABI Int = 710
+pub const MIN_LIBKOVA_KBC_ABI int = 710
 
 /// Little-endian magic `"KJIT"` (`0x54494A4B` = 1414089291) for Kova JIT metadata headers.
-pub const KJIT_MAGIC_U32 UInt32 = 0x54494A4Bu32
-pub const KJIT_MAGIC_INT Int = 1414089291
+pub const KJIT_MAGIC_U32 u32 = 0x54494A4Bu32
+pub const KJIT_MAGIC_INT int = 1414089291
 
 /// Nominal dynamic-library handle returned by `dlopen` / `LoadLibraryA` (`null` = not loaded).
 @derive(Eq)
@@ -40,27 +40,27 @@ pub type NativeFnPtr = Ptr[CVoid]
 
 /// Nominal `libkova` ABI version returned by `kova_abi_version()`.
 @derive(Eq, Ord, Hash, Display)
-pub type KovaAbiVer = Int
+pub type KovaAbiVer = int
 
 /// Nominal unsigned native executable code pointer address (`0usize` = null).
 @derive(Eq, Ord)
-pub type NativeCodeAddr = USize
+pub type NativeCodeAddr = usize
 
 impl DlHandle {
     pub pure fn null() DlHandle { DlHandle.from(0.as(MutPtr[CVoid])) }
-    pub pure fn is_null(self) Bool { self.raw().is_null() }
+    pub pure fn is_null(self) bool { self.raw().is_null() }
 }
 
 impl NativeFnPtr {
     pub pure fn null() NativeFnPtr { NativeFnPtr.from(0.as(Ptr[CVoid])) }
-    pub pure fn is_null(self) Bool { self.raw().is_null() }
-    pub pure fn addr(self) Int { self.raw().as(Int) }
+    pub pure fn is_null(self) bool { self.raw().is_null() }
+    pub pure fn addr(self) int { self.raw().as(int) }
 }
 
 impl KovaAbiVer {
     pub pure fn zero() KovaAbiVer { KovaAbiVer.from(0) }
 
-    pub pure fn is_compatible(self, min_abi Int) Bool {
+    pub pure fn is_compatible(self, min_abi int) bool {
         let v = self.raw()
         v >= 0 && v <= 100000 && min_abi >= 700 && min_abi <= 100000 && kova_abi_compatible(v, min_abi)
     }
@@ -68,14 +68,14 @@ impl KovaAbiVer {
 
 impl NativeCodeAddr {
     pub pure fn null() NativeCodeAddr { NativeCodeAddr.from(0usize) }
-    pub pure fn from_ptr(ptr Ptr[CVoid]) NativeCodeAddr { NativeCodeAddr.from(ptr.as(USize)) }
-    pub pure fn from_usize(raw USize) NativeCodeAddr { NativeCodeAddr.from(raw) }
-    pub pure fn is_null(self) Bool { self.raw() == 0usize }
-    pub pure fn as_int(self) Int { self.raw().wrapping_as(Int) }
+    pub pure fn from_ptr(ptr Ptr[CVoid]) NativeCodeAddr { NativeCodeAddr.from(ptr.as(usize)) }
+    pub pure fn from_usize(raw usize) NativeCodeAddr { NativeCodeAddr.from(raw) }
+    pub pure fn is_null(self) bool { self.raw() == 0usize }
+    pub pure fn as_int(self) int { self.raw().wrapping_as(int) }
 }
 
 /// Optimization levels accepted by `libkova` (`kova_compile_*`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KovaOptLevel {
     O0        = 0
@@ -87,7 +87,7 @@ pub enum KovaOptLevel {
 }
 
 /// Numeric `target_id` values matching `kova/backend/pipeline/driver.taut` (`kova_compile_*`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KovaTargetId {
     DarwinArm64  = 1
@@ -101,7 +101,7 @@ pub enum KovaTargetId {
 }
 
 /// Structured status codes returned by `LibKova` loading and compilation calls.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum LibKovaStatus {
     Loaded          = 0
@@ -132,9 +132,9 @@ pub record LibKovaLoadOptions {
     pub env_prefix        Text
     pub legacy_env_prefix Text
     pub explicit_path     Text
-    pub min_abi           Int
-    pub require_kbc_jit   Bool
-    pub allow_linux_arm64 Bool
+    pub min_abi           int
+    pub require_kbc_jit   bool
+    pub allow_linux_arm64 bool
 } where min_abi >= 700 && min_abi <= 100000
 
 impl LibKovaLoadOptions {
@@ -160,7 +160,7 @@ impl LibKovaLoadOptions {
         }
     }
 
-    pub pure fn with_min_abi(self, min_abi Int) LibKovaLoadOptions
+    pub pure fn with_min_abi(self, min_abi int) LibKovaLoadOptions
         requires min_abi >= 700 && min_abi <= 100000
         ensures result.min_abi == min_abi
     {
@@ -174,7 +174,7 @@ impl LibKovaLoadOptions {
         }
     }
 
-    pub pure fn with_require_kbc_jit(self, require Bool) LibKovaLoadOptions
+    pub pure fn with_require_kbc_jit(self, require bool) LibKovaLoadOptions
         ensures result.min_abi >= 700 && result.min_abi <= 100000
     {
         let cur_min = if self.min_abi >= 700 && self.min_abi <= 100000 { self.min_abi } else { MIN_LIBKOVA_ABI }
@@ -207,7 +207,7 @@ impl LibKovaLoadOptions {
         }
     }
 
-    pub pure fn with_allow_linux_arm64(self, allow Bool) LibKovaLoadOptions
+    pub pure fn with_allow_linux_arm64(self, allow bool) LibKovaLoadOptions
         ensures result.min_abi >= 700 && result.min_abi <= 100000
     {
         let cur_min = if self.min_abi >= 700 && self.min_abi <= 100000 { self.min_abi } else { MIN_LIBKOVA_ABI }
@@ -288,15 +288,15 @@ pure fn host_kova_target() KovaTargetId { KovaTargetId.WindowsAmd64 }
 pure fn host_kova_target() KovaTargetId { KovaTargetId.WindowsArm64 }
 
 @target(os = "linux", arch = "aarch64")
-fn host_is_linux_arm64() Bool { true }
+fn host_is_linux_arm64() bool { true }
 @target(os = "macos")
-fn host_is_linux_arm64() Bool { false }
+fn host_is_linux_arm64() bool { false }
 @target(os = "linux", arch = "x86_64")
-fn host_is_linux_arm64() Bool { false }
+fn host_is_linux_arm64() bool { false }
 @target(os = "linux", arch = "riscv64")
-fn host_is_linux_arm64() Bool { false }
+fn host_is_linux_arm64() bool { false }
 @target(os = "windows")
-fn host_is_linux_arm64() Bool { false }
+fn host_is_linux_arm64() bool { false }
 
 @target(os = "macos")
 fn os_dlopen(path Text) DlHandle {
@@ -310,7 +310,7 @@ fn os_dlopen(path Text) DlHandle {
 /// exhausted (~512 cycles), causing silent key-0 type confusion (`SIGSEGV`/`SIGBUS`).
 /// `RTLD_NODELETE` keeps the DSO resident for process lifetime while `LibKova.close()`
 /// still atomically transitions `open_state` and decrements the dynamic linker refcount.
-pub const LINUX_DLOPEN_RTLD_NOW_NODELETE Int = 4098
+pub const LINUX_DLOPEN_RTLD_NOW_NODELETE int = 4098
 
 @target(os = "linux")
 fn os_dlopen(path Text) DlHandle {
@@ -409,7 +409,7 @@ impl KovaTargetId {
 
 impl TryFrom[TargetTriple] for KovaTargetId {}
 
-fn env_flag_enabled(prefix Text, suffix Text) Bool {
+fn env_flag_enabled(prefix Text, suffix Text) bool {
     if prefix.is_empty() { return false }
     (env.Env.get(f"{prefix}_{suffix}") ?? "") == "1"
 }
@@ -419,7 +419,7 @@ fn env_path_for(prefix Text, suffix Text) Text {
     env.Env.get(f"{prefix}_{suffix}") ?? ""
 }
 
-pure fn copy_bytes_prefix(src Bytes, count Int) Bytes
+pure fn copy_bytes_prefix(src Bytes, count int) Bytes
     ensures len(result) >= 0
 {
     let n = if count < 0 { 0 } else if count > len(src) { len(src) } else { count }
@@ -434,28 +434,28 @@ pure fn copy_bytes_prefix(src Bytes, count Int) Bytes
     out
 }
 
-pure fn read_u32_le_bytes(buf Bytes, off Int) Int
+pure fn read_u32_le_bytes(buf Bytes, off int) int
     ensures result >= 0
 {
     var out = 0
     if off >= 0 && off <= 1000000000 && off + 4 <= len(buf) {
-        let v = buf.read_u32_le(off).as(Int)
+        let v = buf.read_u32_le(off).as(int)
         if v >= 0 { out = v }
     }
     out
 }
 
-pure fn read_i64_le_bytes(buf Bytes, off Int) Int {
+pure fn read_i64_le_bytes(buf Bytes, off int) int {
     let n = len(buf)
     if off < 0 || off > 1000000000 || off + 8 > n { return 0 }
-    buf.read_u64_le(off).wrapping_as(Int)
+    buf.read_u64_le(off).wrapping_as(int)
 }
 
-pure fn read_ptr_le_bytes(buf Bytes, off Int) Ptr[UInt8] {
-    read_i64_le_bytes(buf, off).as(Ptr[UInt8])
+pure fn read_ptr_le_bytes(buf Bytes, off int) Ptr[u8] {
+    read_i64_le_bytes(buf, off).as(Ptr[u8])
 }
 
-fn copy_raw_ptr_to_bytes(src Ptr[UInt8], count Int) Bytes {
+fn copy_raw_ptr_to_bytes(src Ptr[u8], count int) Bytes {
     if src.is_null() || count <= 0 || count > 268435456 {
         return Bytes.new(0)
     }
@@ -468,7 +468,7 @@ fn copy_raw_ptr_to_bytes(src Ptr[UInt8], count Int) Bytes {
     out
 }
 
-fn copy_cstr_ptr_to_text(src Ptr[UInt8], max_len Int) Text {
+fn copy_cstr_ptr_to_text(src Ptr[u8], max_len int) Text {
     if src.is_null() || max_len <= 0 {
         return ""
     }
@@ -590,7 +590,7 @@ impl LibKova {
         Err(last_err)
     }
 
-    pub fn is_open(self) Bool
+    pub fn is_open(self) bool
         ensures !result || self.path.len() >= 0
     {
         if self.handle.is_null() {
@@ -601,30 +601,30 @@ impl LibKova {
 
     pub pure fn abi_ver(self) KovaAbiVer { self.abi }
     pub pure fn lib_path(self) Text { self.path }
-    pure fn supports_kbc_buf_core(self) Bool { !self.fn_compile_kbc_buf.is_null() }
-    pub pure fn supports_kbc_buf(self) Bool { self.supports_kbc_buf_core() }
-    pure fn supports_kbc_mem_core(self) Bool { !self.fn_compile_kbc_mem.is_null() && !self.fn_free_buf.is_null() }
-    pub pure fn supports_kbc_mem(self) Bool { self.supports_kbc_mem_core() }
-    pure fn supports_kbc_mem_reentrant_core(self) Bool {
+    pure fn supports_kbc_buf_core(self) bool { !self.fn_compile_kbc_buf.is_null() }
+    pub pure fn supports_kbc_buf(self) bool { self.supports_kbc_buf_core() }
+    pure fn supports_kbc_mem_core(self) bool { !self.fn_compile_kbc_mem.is_null() && !self.fn_free_buf.is_null() }
+    pub pure fn supports_kbc_mem(self) bool { self.supports_kbc_mem_core() }
+    pure fn supports_kbc_mem_reentrant_core(self) bool {
         !self.fn_compile_kbc_reentrant.is_null() && !self.fn_free_buf.is_null()
     }
-    pub pure fn supports_kbc_mem_reentrant(self) Bool { self.supports_kbc_mem_reentrant_core() }
-    pure fn supports_kbc_jit_core(self) Bool { !self.fn_jit_compile_kbc.is_null() }
-    pub pure fn supports_kbc_jit(self) Bool { self.supports_kbc_jit_core() }
+    pub pure fn supports_kbc_mem_reentrant(self) bool { self.supports_kbc_mem_reentrant_core() }
+    pure fn supports_kbc_jit_core(self) bool { !self.fn_jit_compile_kbc.is_null() }
+    pub pure fn supports_kbc_jit(self) bool { self.supports_kbc_jit_core() }
 
     /// Queries `kova_supports_target(target_cstr)` if exported by the loaded `libkova`.
-    pub fn supports_target_name(self, triple Text) Bool {
+    pub fn supports_target_name(self, triple Text) bool {
         if !self.is_open() || self.fn_supports_target.is_null() { return false }
-        let rc = unsafe { c_call_ptr(self.fn_supports_target.addr(), triple.as_cstr_ptr().as(Int)) }
+        let rc = unsafe { c_call_ptr(self.fn_supports_target.addr(), triple.as_cstr_ptr().as(int)) }
         rc != 0
     }
 
     /// Verifies a KIR text module completely in-process (`Ok(fn_count)` on success).
-    pub fn verify_kir(self, kir_text Text) Result[Int, LibKovaError] {
+    pub fn verify_kir(self, kir_text Text) Result[int, LibKovaError] {
         if !self.is_open() {
             return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
         }
-        let rc = unsafe { c_call_ptr(self.fn_verify_kir.addr(), kir_text.as_cstr_ptr().as(Int)) }
+        let rc = unsafe { c_call_ptr(self.fn_verify_kir.addr(), kir_text.as_cstr_ptr().as(int)) }
         if rc < 0 {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_verify_kir_cstr failed (rc={rc})"))
         }
@@ -638,17 +638,17 @@ impl LibKova {
         target KovaTargetId,
         opt_level KovaOptLevel,
         out_path Text,
-    ) Result[Int, LibKovaError] {
+    ) Result[int, LibKovaError] {
         if !self.is_open() {
             return Err(LibKovaError.new(LibKovaStatus.Disabled, "libkova handle is closed"))
         }
         let rc = unsafe {
             c_call_ptr(
                 self.fn_compile_kir_file.addr(),
-                kir_text.as_cstr_ptr().as(Int),
-                target.tag().as(Int),
-                opt_level.tag().as(Int),
-                out_path.as_cstr_ptr().as(Int),
+                kir_text.as_cstr_ptr().as(int),
+                target.tag().as(int),
+                opt_level.tag().as(int),
+                out_path.as_cstr_ptr().as(int),
             )
         }
         if rc < 0 {
@@ -663,7 +663,7 @@ impl LibKova {
         kbc Bytes,
         target KovaTargetId,
         opt_level KovaOptLevel,
-        out_cap Int,
+        out_cap int,
     ) Result[Bytes, LibKovaError]
         requires out_cap > 0 && out_cap <= 67108864
     {
@@ -677,12 +677,12 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
         let fn_ptr = self.fn_compile_kbc_buf.addr()
-        let tid = target.tag().as(Int)
-        let opt = opt_level.tag().as(Int)
+        let tid = target.tag().as(int)
+        let opt = opt_level.tag().as(int)
         let out_buf = Bytes.zeroed(out_cap)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                 ffi.with_bytes_slice(out_buf, |op, oc| {
-                        unsafe { c_call_ptr(fn_ptr, kp.as(Int), kl, tid, opt, op.as(Int), oc) }
+                        unsafe { c_call_ptr(fn_ptr, kp.as(int), kl, tid, opt, op.as(int), oc) }
                 })
         })
         if rc <= 0 || rc > out_cap {
@@ -716,17 +716,17 @@ impl LibKova {
         }
         let fn_ptr = self.fn_compile_kbc_reentrant.addr()
         let free_ptr = self.fn_free_buf.addr()
-        let opt = opt_level.tag().as(Int)
+        let opt = opt_level.tag().as(int)
         let slots = Bytes.zeroed(32)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                 ffi.with_bytes_slice(slots, |sp, _| {
-                        let base = sp.as(Int)
+                        let base = sp.as(int)
                         unsafe {
                             c_call_ptr(
                                 fn_ptr,
-                                kp.as(Int),
+                                kp.as(int),
                                 kl,
-                                target_triple.as_cstr_ptr().as(Int),
+                                target_triple.as_cstr_ptr().as(int),
                                 opt,
                                 base,
                                 wrapping { base + 8 },
@@ -746,8 +746,8 @@ impl LibKova {
             } else {
                 ""
             }
-            if !err_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, err_ptr.as(Int), err_len) } }
-            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
+            if !err_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, err_ptr.as(int), err_len) } }
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(int), out_len) } }
             let msg = if !detail.is_empty() {
                 detail
             } else {
@@ -755,9 +755,9 @@ impl LibKova {
             }
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, msg))
         }
-        if !err_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, err_ptr.as(Int), err_len) } }
+        if !err_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, err_ptr.as(int), err_len) } }
         if out_ptr.is_null() || out_len <= 0 || out_len > 268435456 {
-            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(int), out_len) } }
             return Err(
                 LibKovaError.new(
                     LibKovaStatus.CompileFailed,
@@ -766,7 +766,7 @@ impl LibKova {
             )
         }
         let copied = copy_raw_ptr_to_bytes(out_ptr, out_len)
-        unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) }
+        unsafe { discard c_call_ptr(free_ptr, out_ptr.as(int), out_len) }
         Ok(copied)
     }
 
@@ -797,17 +797,17 @@ impl LibKova {
         }
         let fn_ptr = self.fn_compile_kbc_mem.addr()
         let free_ptr = self.fn_free_buf.addr()
-        let opt = opt_level.tag().as(Int)
+        let opt = opt_level.tag().as(int)
         let slots = Bytes.zeroed(16)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                 ffi.with_bytes_slice(slots, |sp, _| {
-                        let base = sp.as(Int)
+                        let base = sp.as(int)
                         unsafe {
                             c_call_ptr(
                                 fn_ptr,
-                                kp.as(Int),
+                                kp.as(int),
                                 kl,
-                                target_triple.as_cstr_ptr().as(Int),
+                                target_triple.as_cstr_ptr().as(int),
                                 opt,
                                 base,
                                 wrapping { base + 8 },
@@ -818,9 +818,9 @@ impl LibKova {
         let out_ptr = read_ptr_le_bytes(slots, 0)
         let out_len = read_i64_le_bytes(slots, 8)
         if rc != 0 {
-            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(int), out_len) } }
             let detail = if !self.fn_last_error.is_null() {
-                copy_cstr_ptr_to_text(unsafe { c_call_ptr(self.fn_last_error.addr()) }.as(Ptr[UInt8]), 4096)
+                copy_cstr_ptr_to_text(unsafe { c_call_ptr(self.fn_last_error.addr()) }.as(Ptr[u8]), 4096)
             } else {
                 ""
             }
@@ -828,11 +828,11 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, msg))
         }
         if out_ptr.is_null() || out_len <= 0 || out_len > 268435456 {
-            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) } }
+            if !out_ptr.is_null() { unsafe { discard c_call_ptr(free_ptr, out_ptr.as(int), out_len) } }
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_compile_kbc_mem returned invalid len={out_len}"))
         }
         let copied = copy_raw_ptr_to_bytes(out_ptr, out_len)
-        unsafe { discard c_call_ptr(free_ptr, out_ptr.as(Int), out_len) }
+        unsafe { discard c_call_ptr(free_ptr, out_ptr.as(int), out_len) }
         Ok(copied)
     }
 
@@ -842,8 +842,8 @@ impl LibKova {
         kbc Bytes,
         target KovaTargetId,
         opt_level KovaOptLevel,
-        code_cap Int,
-        meta_cap Int,
+        code_cap int,
+        meta_cap int,
     ) Result[KjitCompiledBlob, LibKovaError]
         requires code_cap > 0 && code_cap <= 67108864
         requires meta_cap >= 32 && meta_cap <= 16777216
@@ -858,14 +858,14 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
         let fn_ptr = self.fn_jit_compile_kbc.addr()
-        let tid = target.tag().as(Int)
-        let opt = opt_level.tag().as(Int)
+        let tid = target.tag().as(int)
+        let opt = opt_level.tag().as(int)
         let code_buf = Bytes.zeroed(code_cap)
         let meta_buf = Bytes.zeroed(meta_cap)
         let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                 ffi.with_bytes_slice(code_buf, |cp, cc| {
                         ffi.with_bytes_slice(meta_buf, |mp, mc| {
-                                unsafe { c_call_ptr(fn_ptr, kp.as(Int), kl, tid, opt, cp.as(Int), cc, mp.as(Int), mc) }
+                                unsafe { c_call_ptr(fn_ptr, kp.as(int), kl, tid, opt, cp.as(int), cc, mp.as(int), mc) }
                         })
                 })
         })
@@ -873,9 +873,9 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.CompileFailed, f"kova_jit_compile_kbc_buf failed (rc={rc})"))
         }
         let (n_fn, n_rel, fn0_off) = KjitCompiledBlob.parse_v1_meta(meta_buf, rc)?
-        let n_fn_i Int = n_fn
-        let n_rel_i Int = n_rel
-        let fn0_i Int = fn0_off
+        let n_fn_i int = n_fn
+        let n_rel_i int = n_rel
+        let fn0_i int = fn0_off
         if fn0_i < 0 {
             return Err(LibKovaError.new(LibKovaStatus.InvalidKjitMeta, "KJIT v1 invariants violated"))
         }
@@ -912,8 +912,8 @@ impl LibKova {
             return Err(LibKovaError.new(LibKovaStatus.InvalidInput, "empty KBC buffer"))
         }
         let fn_ptr = self.fn_jit_compile_kbc.addr()
-        let tid = target.tag().as(Int)
-        let opt = opt_level.tag().as(Int)
+        let tid = target.tag().as(int)
+        let opt = opt_level.tag().as(int)
         var code_cap = if klen <= 16777216 && klen * 4 > 65536 { klen * 4 } else { 65536 }
         var meta_cap = if klen > 16384 && klen <= 16777216 { klen } else { 16384 }
         var attempt = 0
@@ -926,7 +926,7 @@ impl LibKova {
             let rc = ffi.with_bytes_slice(kbc, |kp, kl| {
                     ffi.with_bytes_slice(code_buf, |cp, cc| {
                             ffi.with_bytes_slice(meta_buf, |mp, mc| {
-                                    unsafe { c_call_ptr(fn_ptr, kp.as(Int), kl, tid, opt, cp.as(Int), cc, mp.as(Int), mc) }
+                                    unsafe { c_call_ptr(fn_ptr, kp.as(int), kl, tid, opt, cp.as(int), cc, mp.as(int), mc) }
                             })
                     })
             })

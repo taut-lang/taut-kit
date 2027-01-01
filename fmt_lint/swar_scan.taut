@@ -7,7 +7,6 @@
 
 import std.collections
 import std.mem
-import swar_scan
 pub import swar_scan.{
     swar_ascii_ws_lane_mask,
     swar_broadcast_u8,
@@ -33,28 +32,28 @@ pub import swar_scan.{
 
 /// Advances `pos` to the first `'\n'` byte (or `limit`) using `swar_scan.swar_find_newline`.
 @mem.no_cow
-pub pure fn swar_scan_to_newline(inout raw Bytes, pos Int, limit Int) Int
+pub pure fn swar_scan_to_newline(inout raw Bytes, pos int, limit int) int
     ensures result >= 0
 {
-    let r = swar_scan.swar_find_newline(raw, pos, limit)
+    let r int = swar_find_newline(raw, pos, limit)
     if r >= 0 { r } else { 0 }
 }
 
 /// Advances `pos` past contiguous identifier bytes (`[A-Za-z0-9_]`) using `swar_scan.swar_skip_ident_tail`.
 @mem.no_cow
-pub pure fn swar_scan_ident_end(inout raw Bytes, pos Int, limit Int) Int
+pub pure fn swar_scan_ident_end(inout raw Bytes, pos int, limit int) int
     ensures result >= 0
 {
-    let r = swar_scan.swar_skip_ident_tail(raw, pos, limit)
+    let r int = swar_skip_ident_tail(raw, pos, limit)
     if r >= 0 { r } else { 0 }
 }
 
 /// Counts exact `'\n'` occurrences in `src[0..lim)` using `swar_scan`.
-pub pure fn swar_count_newlines_prefix(src Text, lim Int) Int
+pub pure fn swar_count_newlines_prefix(src Text, lim int) int
     ensures result >= 0
 {
     var raw = Bytes.from_text(src)
-    let r = swar_scan.swar_count_newlines(raw, 0, lim)
+    let r int = swar_count_newlines(raw, 0, lim)
     if r >= 0 { r } else { 0 }
 }
 
@@ -79,7 +78,7 @@ impl FileLexCache {
         FileLexCache { lexed, range_allows, test_spans, non_runtime_spans }
     }
 
-    pub pure fn token_count(self) Int {
+    pub pure fn token_count(self) int {
         self.lexed.tokens.len()
     }
 

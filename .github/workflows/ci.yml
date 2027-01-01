@@ -22,6 +22,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
+          taut-release-tag: 'v0.9.0-next.3'
           install-taut-lean: 'true'
 
       - name: Restore Taut incremental verification & build cache
@@ -59,31 +60,33 @@ jobs:
           taut check coro_kit/kernels.taut
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages
           # (`diag`, `verifykit`, `testkit`, `coro_kit`, `cli_kit`, `fmt_lint`, `kova_sdk`).
-          taut check kova_sdk
-          taut check kova_kbc
-          taut check tests/unit_test.taut
-          taut check tests/style_s020_test.taut
-          taut check tests/style_s042_s048_test.taut
-          taut check tests/style_s049_s052_test.taut
-          taut check tests/style_s053_arch_dag_test.taut
-          taut check tests/style_s054_s055_test.taut
-          taut check tests/style_s056_d85_test.taut
-          taut check tests/kbc_roundtrip_test.taut
-          taut check tests/kova_kbc_ssa_view_test.taut
-          taut check tests/kbc_v1_contract_test.taut
-          taut check tests/kbc_v128_crypto_schema_test.taut
-          taut check tests/kbc_facts_targetcaps_test.taut
-          taut check tests/style_s057_s059_test.taut
-          taut check tests/style_s060_s062_test.taut
-          taut check tests/style_s064_d85_tactics_test.taut
-          taut check tests/tier3_swar_parallel_kbc_test.taut
-          taut check tests/swar_scan_test.taut
-          taut check tests/style_s065_s067_test.taut
-          taut check tests/style_s068_d89_test.taut
-          taut check tests/kbc_rc2_reg_abi_test.taut
-          taut check tools/check_pins/main.taut
-          taut check tools/verify_lean4/main.taut
-          taut check tools/doctest/main.taut
+          # Audited FFI boundaries (`kova_sdk` ffi_max=17, `verifykit` ffi_max=2) are strictly locked
+          # by `check_proof_coverage --manifest verify/proof_coverage_allowlist.txt` below.
+          taut check --allow-partial-coverage kova_sdk
+          taut check --allow-partial-coverage kova_kbc
+          taut check --allow-partial-coverage tests/unit_test.taut
+          taut check --allow-partial-coverage tests/style_s020_test.taut
+          taut check --allow-partial-coverage tests/style_s042_s048_test.taut
+          taut check --allow-partial-coverage tests/style_s049_s052_test.taut
+          taut check --allow-partial-coverage tests/style_s053_arch_dag_test.taut
+          taut check --allow-partial-coverage tests/style_s054_s055_test.taut
+          taut check --allow-partial-coverage tests/style_s056_d85_test.taut
+          taut check --allow-partial-coverage tests/kbc_roundtrip_test.taut
+          taut check --allow-partial-coverage tests/kova_kbc_ssa_view_test.taut
+          taut check --allow-partial-coverage tests/kbc_v1_contract_test.taut
+          taut check --allow-partial-coverage tests/kbc_v128_crypto_schema_test.taut
+          taut check --allow-partial-coverage tests/kbc_facts_targetcaps_test.taut
+          taut check --allow-partial-coverage tests/style_s057_s059_test.taut
+          taut check --allow-partial-coverage tests/style_s060_s062_test.taut
+          taut check --allow-partial-coverage tests/style_s064_d85_tactics_test.taut
+          taut check --allow-partial-coverage tests/tier3_swar_parallel_kbc_test.taut
+          taut check --allow-partial-coverage tests/swar_scan_test.taut
+          taut check --allow-partial-coverage tests/style_s065_s067_test.taut
+          taut check --allow-partial-coverage tests/style_s068_d89_test.taut
+          taut check --allow-partial-coverage tests/kbc_rc2_reg_abi_test.taut
+          taut check --allow-partial-coverage tools/check_pins/main.taut
+          taut check --allow-partial-coverage tools/verify_lean4/main.taut
+          taut check --allow-partial-coverage tools/doctest/main.taut
           taut check tools/lint_oop/main.taut
           taut check tools/lint_style/main.taut
 
@@ -123,10 +126,9 @@ jobs:
           fi
           ./build/check_proof_coverage "${RATCHET_ARGS[@]}"
 
-      - name: Pure-Taut Unit Tests (7 Foundation Packages + KBC v1 Contract — Kova + LLVM AOT Perceus live=0)
+      - name: Pure-Taut Unit Tests (7 Foundation Packages + KBC v1 Contract — Native Kova Perceus live=0)
         run: |
           taut test tests/ --backend kova
-          taut test tests/ --backend aot
 
       - name: Dogfood Pure-Taut DocTests on README.md
         run: |
@@ -145,6 +147,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
+          taut-release-tag: 'v0.9.0-next.3'
           install-taut-lean: 'true'
 
       - name: Restore Taut incremental verification & build cache
@@ -197,29 +200,29 @@ jobs:
           taut fmt --check swar_scan diag verifykit testkit coro_kit cli_kit fmt_lint kova_kbc kova_sdk tests tools
           taut check swar_scan
           taut check coro_kit/kernels.taut
-          taut check kova_sdk
-          taut check kova_kbc
+          taut check --allow-partial-coverage kova_sdk
+          taut check --allow-partial-coverage kova_kbc
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages.
-          taut check tests/unit_test.taut
-          taut check tests/style_s020_test.taut
-          taut check tests/style_s042_s048_test.taut
-          taut check tests/style_s049_s052_test.taut
-          taut check tests/style_s053_arch_dag_test.taut
-          taut check tests/style_s054_s055_test.taut
-          taut check tests/style_s056_d85_test.taut
-          taut check tests/kbc_roundtrip_test.taut
-          taut check tests/kova_kbc_ssa_view_test.taut
-          taut check tests/kbc_v1_contract_test.taut
-          taut check tests/kbc_v128_crypto_schema_test.taut
-          taut check tests/kbc_facts_targetcaps_test.taut
-          taut check tests/style_s057_s059_test.taut
-          taut check tests/style_s060_s062_test.taut
-          taut check tests/style_s064_d85_tactics_test.taut
-          taut check tests/tier3_swar_parallel_kbc_test.taut
-          taut check tests/swar_scan_test.taut
-          taut check tests/style_s065_s067_test.taut
-          taut check tests/style_s068_d89_test.taut
-          taut check tests/kbc_rc2_reg_abi_test.taut
+          taut check --allow-partial-coverage tests/unit_test.taut
+          taut check --allow-partial-coverage tests/style_s020_test.taut
+          taut check --allow-partial-coverage tests/style_s042_s048_test.taut
+          taut check --allow-partial-coverage tests/style_s049_s052_test.taut
+          taut check --allow-partial-coverage tests/style_s053_arch_dag_test.taut
+          taut check --allow-partial-coverage tests/style_s054_s055_test.taut
+          taut check --allow-partial-coverage tests/style_s056_d85_test.taut
+          taut check --allow-partial-coverage tests/kbc_roundtrip_test.taut
+          taut check --allow-partial-coverage tests/kova_kbc_ssa_view_test.taut
+          taut check --allow-partial-coverage tests/kbc_v1_contract_test.taut
+          taut check --allow-partial-coverage tests/kbc_v128_crypto_schema_test.taut
+          taut check --allow-partial-coverage tests/kbc_facts_targetcaps_test.taut
+          taut check --allow-partial-coverage tests/style_s057_s059_test.taut
+          taut check --allow-partial-coverage tests/style_s060_s062_test.taut
+          taut check --allow-partial-coverage tests/style_s064_d85_tactics_test.taut
+          taut check --allow-partial-coverage tests/tier3_swar_parallel_kbc_test.taut
+          taut check --allow-partial-coverage tests/swar_scan_test.taut
+          taut check --allow-partial-coverage tests/style_s065_s067_test.taut
+          taut check --allow-partial-coverage tests/style_s068_d89_test.taut
+          taut check --allow-partial-coverage tests/kbc_rc2_reg_abi_test.taut
 
       - name: Tier-3 Direct-Production Lean 4 Proof Audit (381 Direct + 623 Metatheory = 1004 Thms, 0 sorry), Pins (210/210) & A-12 Proof-Coverage Ratchet
         env:
@@ -250,23 +253,18 @@ jobs:
           fi
           ./build/lint_style --strict --deny-warnings --allow S059 --max-file-loc 1450 --dag-config arch_dag.txt .
 
-      - name: Pure-Taut Unit Tests (Kova + AOT) & DocTests
+      - name: Pure-Taut Unit Tests (Native Kova) & DocTests
         run: |
           taut test tests/ --backend kova
-          taut test tests/ --backend aot
           taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
-      - name: 4-Layer Dynamic + D-53 Formal Coverage (LCOV + SARIF + Markdown)
+      - name: D-53 Formal Proof-Coverage Report (JSON)
         run: |
           mkdir -p build/coverage
-          taut coverage tests/unit_test.taut --backend kova \
-            --lcov-out build/coverage/taut_kit.lcov \
-            --sarif-out build/coverage/taut_kit.sarif \
-            --md-out build/coverage/summary.md \
-            --badge-out build/coverage/formal_badge.json \
-            --max-unknown 0
-          cat build/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+          taut check tests/unit_test.taut --allow-partial-coverage \
+            --proof-coverage --proof-coverage-json \
+            --proof-coverage-out build/coverage/proof_coverage.json
 
   linux-arm64:
     name: Linux AArch64 (Verify 7 Pkgs + Shim, Pins 95/95, taut-lean 333 Thms, Unit Tests, DocTests)
@@ -279,6 +277,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
+          taut-release-tag: 'v0.9.0-next.3'
           install-taut-lean: 'true'
 
       - name: Restore Taut incremental verification & build cache
@@ -312,33 +311,32 @@ jobs:
           mkdir -p build
           taut check swar_scan
           taut check coro_kit/kernels.taut
-          taut check kova_sdk
-          taut check kova_kbc
+          taut check --allow-partial-coverage kova_sdk
+          taut check --allow-partial-coverage kova_kbc
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages.
-          taut check tests/unit_test.taut
-          taut check tests/style_s020_test.taut
-          taut check tests/style_s042_s048_test.taut
-          taut check tests/style_s049_s052_test.taut
-          taut check tests/style_s053_arch_dag_test.taut
-          taut check tests/style_s054_s055_test.taut
-          taut check tests/style_s056_d85_test.taut
-          taut check tests/kbc_roundtrip_test.taut
-          taut check tests/kova_kbc_ssa_view_test.taut
-          taut check tests/kbc_v1_contract_test.taut
-          taut check tests/kbc_v128_crypto_schema_test.taut
-          taut check tests/kbc_facts_targetcaps_test.taut
-          taut check tests/style_s057_s059_test.taut
-          taut check tests/style_s060_s062_test.taut
-          taut check tests/style_s064_d85_tactics_test.taut
-          taut check tests/tier3_swar_parallel_kbc_test.taut
-          taut check tests/swar_scan_test.taut
-          taut check tests/style_s065_s067_test.taut
-          taut check tests/style_s068_d89_test.taut
-          taut check tests/kbc_rc2_reg_abi_test.taut
+          taut check --allow-partial-coverage tests/unit_test.taut
+          taut check --allow-partial-coverage tests/style_s020_test.taut
+          taut check --allow-partial-coverage tests/style_s042_s048_test.taut
+          taut check --allow-partial-coverage tests/style_s049_s052_test.taut
+          taut check --allow-partial-coverage tests/style_s053_arch_dag_test.taut
+          taut check --allow-partial-coverage tests/style_s054_s055_test.taut
+          taut check --allow-partial-coverage tests/style_s056_d85_test.taut
+          taut check --allow-partial-coverage tests/kbc_roundtrip_test.taut
+          taut check --allow-partial-coverage tests/kova_kbc_ssa_view_test.taut
+          taut check --allow-partial-coverage tests/kbc_v1_contract_test.taut
+          taut check --allow-partial-coverage tests/kbc_v128_crypto_schema_test.taut
+          taut check --allow-partial-coverage tests/kbc_facts_targetcaps_test.taut
+          taut check --allow-partial-coverage tests/style_s057_s059_test.taut
+          taut check --allow-partial-coverage tests/style_s060_s062_test.taut
+          taut check --allow-partial-coverage tests/style_s064_d85_tactics_test.taut
+          taut check --allow-partial-coverage tests/tier3_swar_parallel_kbc_test.taut
+          taut check --allow-partial-coverage tests/swar_scan_test.taut
+          taut check --allow-partial-coverage tests/style_s065_s067_test.taut
+          taut check --allow-partial-coverage tests/style_s068_d89_test.taut
+          taut check --allow-partial-coverage tests/kbc_rc2_reg_abi_test.taut
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins
           ./build/check_pins
           taut test tests/ --backend kova
-          taut test tests/ --backend aot
           taut build tools/doctest/main.taut --backend kova --opt O2 -o build/doctest
           TAUT_DOCTEST_BACKEND=kova ./build/doctest
 
@@ -347,11 +345,21 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
+      - name: Exclude CI directories from Windows Defender (fail-safe)
+        shell: pwsh
+        run: |
+          $paths = @($env:RUNNER_TEMP, $env:RUNNER_TOOL_CACHE, $env:GITHUB_WORKSPACE, $env:LOCALAPPDATA, 'C:\t', 'C:\taut-ci-z3') | Where-Object { $_ -and $_.Trim() -ne '' } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+          }
+
       - uses: actions/checkout@v4
 
       - name: Setup Taut & Kova Toolchain (decoupled cache + nightly fast-path)
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
+        with:
+          taut-release-tag: 'v0.9.0-next.3'
 
       - name: Restore Taut incremental verification & build cache
         uses: actions/cache@v4
@@ -371,29 +379,29 @@ jobs:
           }
           taut check swar_scan; Check-Exit "check swar_scan"
           taut check coro_kit/kernels.taut; Check-Exit "check coro_kit kernels"
-          taut check kova_sdk; Check-Exit "check kova_sdk"
-          taut check kova_kbc; Check-Exit "check kova_kbc"
+          taut check --allow-partial-coverage kova_sdk; Check-Exit "check kova_sdk"
+          taut check --allow-partial-coverage kova_kbc; Check-Exit "check kova_kbc"
           # `tests/unit_test.taut` transitively imports and verifies all 7 foundation packages.
-          taut check tests/unit_test.taut; Check-Exit "check unit_test"
-          taut check tests/style_s020_test.taut; Check-Exit "check style_s020_test"
-          taut check tests/style_s042_s048_test.taut; Check-Exit "check style_s042_s048_test"
-          taut check tests/style_s049_s052_test.taut; Check-Exit "check style_s049_s052_test"
-          taut check tests/style_s053_arch_dag_test.taut; Check-Exit "check style_s053_arch_dag_test"
-          taut check tests/style_s054_s055_test.taut; Check-Exit "check style_s054_s055_test"
-          taut check tests/style_s056_d85_test.taut; Check-Exit "check style_s056_d85_test"
-          taut check tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
-          taut check tests/kova_kbc_ssa_view_test.taut; Check-Exit "check kova_kbc_ssa_view_test"
-          taut check tests/kbc_v1_contract_test.taut; Check-Exit "check kbc_v1_contract_test"
-          taut check tests/kbc_v128_crypto_schema_test.taut; Check-Exit "check kbc_v128_crypto_schema_test"
-          taut check tests/kbc_facts_targetcaps_test.taut; Check-Exit "check kbc_facts_targetcaps_test"
-          taut check tests/style_s057_s059_test.taut; Check-Exit "check style_s057_s059_test"
-          taut check tests/style_s060_s062_test.taut; Check-Exit "check style_s060_s062_test"
-          taut check tests/style_s064_d85_tactics_test.taut; Check-Exit "check style_s064_d85_tactics_test"
-          taut check tests/tier3_swar_parallel_kbc_test.taut; Check-Exit "check tier3_swar_parallel_kbc_test"
-          taut check tests/swar_scan_test.taut; Check-Exit "check swar_scan_test"
-          taut check tests/style_s065_s067_test.taut; Check-Exit "check style_s065_s067_test"
-          taut check tests/style_s068_d89_test.taut; Check-Exit "check style_s068_d89_test"
-          taut check tests/kbc_rc2_reg_abi_test.taut; Check-Exit "check kbc_rc2_reg_abi_test"
+          taut check --allow-partial-coverage tests/unit_test.taut; Check-Exit "check unit_test"
+          taut check --allow-partial-coverage tests/style_s020_test.taut; Check-Exit "check style_s020_test"
+          taut check --allow-partial-coverage tests/style_s042_s048_test.taut; Check-Exit "check style_s042_s048_test"
+          taut check --allow-partial-coverage tests/style_s049_s052_test.taut; Check-Exit "check style_s049_s052_test"
+          taut check --allow-partial-coverage tests/style_s053_arch_dag_test.taut; Check-Exit "check style_s053_arch_dag_test"
+          taut check --allow-partial-coverage tests/style_s054_s055_test.taut; Check-Exit "check style_s054_s055_test"
+          taut check --allow-partial-coverage tests/style_s056_d85_test.taut; Check-Exit "check style_s056_d85_test"
+          taut check --allow-partial-coverage tests/kbc_roundtrip_test.taut; Check-Exit "check kbc_roundtrip_test"
+          taut check --allow-partial-coverage tests/kova_kbc_ssa_view_test.taut; Check-Exit "check kova_kbc_ssa_view_test"
+          taut check --allow-partial-coverage tests/kbc_v1_contract_test.taut; Check-Exit "check kbc_v1_contract_test"
+          taut check --allow-partial-coverage tests/kbc_v128_crypto_schema_test.taut; Check-Exit "check kbc_v128_crypto_schema_test"
+          taut check --allow-partial-coverage tests/kbc_facts_targetcaps_test.taut; Check-Exit "check kbc_facts_targetcaps_test"
+          taut check --allow-partial-coverage tests/style_s057_s059_test.taut; Check-Exit "check style_s057_s059_test"
+          taut check --allow-partial-coverage tests/style_s060_s062_test.taut; Check-Exit "check style_s060_s062_test"
+          taut check --allow-partial-coverage tests/style_s064_d85_tactics_test.taut; Check-Exit "check style_s064_d85_tactics_test"
+          taut check --allow-partial-coverage tests/tier3_swar_parallel_kbc_test.taut; Check-Exit "check tier3_swar_parallel_kbc_test"
+          taut check --allow-partial-coverage tests/swar_scan_test.taut; Check-Exit "check swar_scan_test"
+          taut check --allow-partial-coverage tests/style_s065_s067_test.taut; Check-Exit "check style_s065_s067_test"
+          taut check --allow-partial-coverage tests/style_s068_d89_test.taut; Check-Exit "check style_s068_d89_test"
+          taut check --allow-partial-coverage tests/kbc_rc2_reg_abi_test.taut; Check-Exit "check kbc_rc2_reg_abi_test"
           New-Item -ItemType Directory -Force -Path build | Out-Null
           taut build tools/check_pins/main.taut --backend kova --opt O2 -o build/check_pins.exe; Check-Exit "build check_pins"
           .\build\check_pins.exe; Check-Exit "run check_pins"

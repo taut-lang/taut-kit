@@ -4,7 +4,7 @@ import diag
 import std.collections
 
 pure fn sl_check_s041(
-    fid Int,
+    fid int,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
@@ -126,7 +126,7 @@ pure fn sl_check_s041(
     }
 }
 
-pure fn sl_s020_find_matching_back(toks List[StyleToken], close_idx Int, open_ch Text, close_ch Text) Int
+pure fn sl_s020_find_matching_back(toks List[StyleToken], close_idx int, open_ch Text, close_ch Text) int
     ensures result >= -1 && result < toks.len()
 {
     let nt = toks.len()
@@ -150,7 +150,7 @@ pure fn sl_s020_find_matching_back(toks List[StyleToken], close_idx Int, open_ch
     -1
 }
 
-pure fn sl_s020_skip_modifiers_back(toks List[StyleToken], item_idx Int) Int
+pure fn sl_s020_skip_modifiers_back(toks List[StyleToken], item_idx int) int
     ensures result >= -1 && result < toks.len()
 {
     let nt = toks.len()
@@ -181,7 +181,7 @@ pure fn sl_s020_skip_modifiers_back(toks List[StyleToken], item_idx Int) Int
     k
 }
 
-pure fn sl_s020_is_extern_fn(toks List[StyleToken], fn_idx Int) Bool {
+pure fn sl_s020_is_extern_fn(toks List[StyleToken], fn_idx int) bool {
     let nt = toks.len()
     if fn_idx <= 0 || fn_idx > nt {
         return false
@@ -208,7 +208,7 @@ pure fn sl_s020_is_extern_fn(toks List[StyleToken], fn_idx Int) Bool {
     false
 }
 
-pure fn sl_s020_is_pub_top_fn(toks List[StyleToken], fn_idx Int) Bool {
+pure fn sl_s020_is_pub_top_fn(toks List[StyleToken], fn_idx int) bool {
     let nt = toks.len()
     if fn_idx <= 0 || fn_idx > nt {
         return false
@@ -239,7 +239,7 @@ pure fn sl_s020_is_pub_top_fn(toks List[StyleToken], fn_idx Int) Bool {
     false
 }
 
-pure fn sl_s020_item_has_attr(toks List[StyleToken], item_idx Int, target_ns Text, target_name Text) Bool {
+pure fn sl_s020_item_has_attr(toks List[StyleToken], item_idx int, target_ns Text, target_name Text) bool {
     let nt = toks.len()
     var k = sl_s020_skip_modifiers_back(toks, item_idx)
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
@@ -282,7 +282,7 @@ pure fn sl_s020_item_has_attr(toks List[StyleToken], item_idx Int, target_ns Tex
     false
 }
 
-pure fn sl_s020_item_has_allow_procedural(toks List[StyleToken], item_idx Int) Bool {
+pure fn sl_s020_item_has_allow_procedural(toks List[StyleToken], item_idx int) bool {
     let nt = toks.len()
     var k = sl_s020_skip_modifiers_back(toks, item_idx)
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
@@ -329,7 +329,7 @@ pure fn sl_s020_item_has_allow_procedural(toks List[StyleToken], item_idx Int) B
     false
 }
 
-pure fn sl_s020_first_param_type(toks List[StyleToken], lp_idx Int) Text {
+pure fn sl_s020_first_param_type(toks List[StyleToken], lp_idx int) Text {
     let nt = toks.len()
     if lp_idx < 0 || lp_idx >= nt {
         return ""
@@ -473,7 +473,7 @@ pure fn sl_s020_collect_impl_types(
 }
 
 pure fn sl_s020_scan_file_cached(
-    fid Int,
+    fid int,
     src Text,
     cache FileLexCache,
     impl_types collections.Set[Text],
@@ -577,7 +577,7 @@ pure fn sl_check_s020_package(
     file_ids List[diag.FileId],
     sources List[Text],
     caches List[FileLexCache],
-    n Int,
+    n int,
     inout findings List[LintFinding],
 ) {
     var impl_types = collections.Set[Text].new()

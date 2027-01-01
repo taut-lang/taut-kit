@@ -3,7 +3,7 @@
 
 import verifykit
 
-pure fn diags_contain_cause(diags List[verifykit.SlowDiagnosis], target verifykit.SlowCauseKind) Bool {
+pure fn diags_contain_cause(diags List[verifykit.SlowDiagnosis], target verifykit.SlowCauseKind) bool {
     var i = 0
     while i < len(diags) {
         if diags[i].cause == target {
@@ -60,7 +60,7 @@ fn test_watchdog_nominal_types_and_closed_enums() {
         match verifykit.SlowCauseKind.from_index(idx) {
             Some(c) => {
                 assert c.index() == idx
-                assert c.tag().as(Int) == idx
+                assert c.tag().as(int) == idx
                 assert verifykit.SlowCauseKind.from_tag(c.tag()).is_some()
                 assert c.code().len() > 0
                 assert c.label().len() > 0

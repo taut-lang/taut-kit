@@ -27,7 +27,7 @@ import diag
 import std.core.{Default}
 import std.text
 
-pure fn sl_collect_attr_allows(toks List[StyleToken], src_len Int) List[RangeAllow] {
+pure fn sl_collect_attr_allows(toks List[StyleToken], src_len int) List[RangeAllow] {
     var out List[RangeAllow] = []
     let nt = len(toks)
     var i = 0
@@ -212,7 +212,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
     }
 }
 
-pure fn sl_rules_match(entries List[Text], aliases List[Text]) Bool {
+pure fn sl_rules_match(entries List[Text], aliases List[Text]) bool {
     for _, e in entries {
         for _, a in aliases {
             if e == a {
@@ -225,11 +225,11 @@ pure fn sl_rules_match(entries List[Text], aliases List[Text]) Bool {
 
 pure fn sl_is_suppressed_aliases(
     aliases List[Text],
-    start_off Int,
-    line_no Int,
+    start_off int,
+    line_no int,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
-) Bool {
+) bool {
     for _, ca in comment_allows {
         let line_hit = ca.line == line_no || (ca.standalone && ca.target_line == line_no)
         if line_hit && sl_rules_match(ca.rules, aliases) {
@@ -246,53 +246,53 @@ pure fn sl_is_suppressed_aliases(
 
 pure fn sl_is_suppressed(
     rule_id Text,
-    start_off Int,
-    line_no Int,
+    start_off int,
+    line_no int,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
-) Bool {
+) bool {
     sl_is_suppressed_aliases(sl_rule_aliases(rule_id), start_off, line_no, comment_allows, range_allows)
 }
 
 /// Unified Pure-Taut idiomatic style, OOP, FFI, formal & architecture right-sizing linter (`S001`–`S067`).
 pub record StyleLinter {
-    pub check_s001 Bool
-    pub check_s003 Bool
-    pub check_s004 Bool
-    pub check_s010 Bool
-    pub check_s011 Bool
-    pub check_s012 Bool
-    pub check_s020 Bool
-    pub check_s041 Bool
-    pub check_s042 Bool
-    pub check_s043 Bool
-    pub check_s044 Bool
-    pub check_s045 Bool
-    pub check_s046 Bool
-    pub check_s047 Bool
-    pub check_s048 Bool
-    pub check_s049 Bool
-    pub check_s050 Bool
-    pub check_s051 Bool
-    pub check_s052 Bool
-    pub check_s053 Bool
-    pub check_s054 Bool
-    pub check_s055 Bool
-    pub check_s056 Bool
-    pub check_s057 Bool
-    pub check_s058 Bool
-    pub check_s059 Bool
-    pub check_s060 Bool
-    pub max_fn_loc Int
-    pub check_s061 Bool
-    pub check_s062 Bool
-    pub check_s063 Bool
-    pub check_s064 Bool
-    pub check_s065 Bool
-    pub check_s066 Bool
-    pub check_s067 Bool
-    pub check_s068 Bool
-    pub strict     Bool
+    pub check_s001 bool
+    pub check_s003 bool
+    pub check_s004 bool
+    pub check_s010 bool
+    pub check_s011 bool
+    pub check_s012 bool
+    pub check_s020 bool
+    pub check_s041 bool
+    pub check_s042 bool
+    pub check_s043 bool
+    pub check_s044 bool
+    pub check_s045 bool
+    pub check_s046 bool
+    pub check_s047 bool
+    pub check_s048 bool
+    pub check_s049 bool
+    pub check_s050 bool
+    pub check_s051 bool
+    pub check_s052 bool
+    pub check_s053 bool
+    pub check_s054 bool
+    pub check_s055 bool
+    pub check_s056 bool
+    pub check_s057 bool
+    pub check_s058 bool
+    pub check_s059 bool
+    pub check_s060 bool
+    pub max_fn_loc int
+    pub check_s061 bool
+    pub check_s062 bool
+    pub check_s063 bool
+    pub check_s064 bool
+    pub check_s065 bool
+    pub check_s066 bool
+    pub check_s067 bool
+    pub check_s068 bool
+    pub strict     bool
 }
 
 pure fn sl_core_rules() List[LintRule] {
@@ -531,20 +531,20 @@ impl StyleLinter {
     }
 
     /// Enables or disables opt-in `S068` (`legacy_uppercase_primitive`, D-89 migrator).
-    pub pure fn with_migrate_d89(self, enable Bool) StyleLinter
+    pub pure fn with_migrate_d89(self, enable bool) StyleLinter
         ensures result.check_s068 == enable
     {
         StyleLinter { ..self, check_s068 = enable }
     }
 
     /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S067` Warning -> Error, `S047` Note -> Warning).
-    pub pure fn with_strict(self, strict Bool) StyleLinter
+    pub pure fn with_strict(self, strict bool) StyleLinter
         ensures result.strict == strict
     {
         StyleLinter { ..self, strict }
     }
 
-    pure fn with_max_fn_loc_core(self, max_lines Int) StyleLinter {
+    pure fn with_max_fn_loc_core(self, max_lines int) StyleLinter {
         if max_lines > 0 {
             StyleLinter { ..self, check_s060 = true, max_fn_loc = max_lines }
         } else {
@@ -553,7 +553,7 @@ impl StyleLinter {
     }
 
     /// Configures the `S060` production function length cap (`max_lines > 0` enables `S060`, `<= 0` disables).
-    pub pure fn with_max_fn_loc(self, max_lines Int) StyleLinter {
+    pub pure fn with_max_fn_loc(self, max_lines int) StyleLinter {
         self.with_max_fn_loc_core(max_lines)
     }
 

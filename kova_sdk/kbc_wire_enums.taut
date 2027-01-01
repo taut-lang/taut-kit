@@ -8,7 +8,7 @@ import std.ffi
 import std.verify
 
 /// Complete `.kbc` v1 wire type tags (`0..=16`) matching `kova/ir/types.taut`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcWireType {
     Void      = 0
@@ -53,22 +53,22 @@ impl KbcWireType {
         }
     }
 
-    pub pure fn is_void(self) Bool {
+    pub pure fn is_void(self) bool {
         self == KbcWireType.Void
     }
 
-    pub pure fn is_v128(self) Bool {
+    pub pure fn is_v128(self) bool {
         self == KbcWireType.V128
     }
 
-    pub pure fn is_ptr(self) Bool {
+    pub pure fn is_ptr(self) bool {
         match self {
             .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal => true
             .Void | .I1 | .I8 | .I16 | .I32 | .I64 | .F16 | .Bf16 | .F32 | .F64 | .V128 => false
         }
     }
 
-    pub pure fn is_int(self) Bool {
+    pub pure fn is_int(self) bool {
         match self {
             .I1 | .I8 | .I16 | .I32 | .I64 => true
             .Void | .F16 | .Bf16 | .F32 | .F64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal
@@ -76,7 +76,7 @@ impl KbcWireType {
         }
     }
 
-    pub pure fn is_float(self) Bool {
+    pub pure fn is_float(self) bool {
         match self {
             .F16 | .Bf16 | .F32 | .F64 => true
             .Void | .I1 | .I8 | .I16 | .I32 | .I64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared
@@ -86,7 +86,7 @@ impl KbcWireType {
 
     @codegen.used
     @verify.lean("proofs/lean4/TautKitMetatheory.lean#kbc_wire_type_int_width_pos_iff_is_int")
-    pub pure fn int_bit_width(self) Int
+    pub pure fn int_bit_width(self) int
         ensures result == 0 || result == 1 || result == 8 || result == 16 || result == 32 || result == 64 // lint:allow(S011)
     {
         match self {
@@ -100,7 +100,7 @@ impl KbcWireType {
         }
     }
 
-    pub pure fn is_atomic_cas_ty(self) Bool {
+    pub pure fn is_atomic_cas_ty(self) bool {
         match self {
             .I8 | .I16 | .I32 | .I64 | .PtrAs0 | .PtrIram | .PtrFlash | .PtrMmio | .PtrShared | .PtrLocal => true
             .Void | .I1 | .F16 | .Bf16 | .F32 | .F64 | .V128 => false
@@ -109,7 +109,7 @@ impl KbcWireType {
 }
 
 /// Complete `.kbc` v1 calling conventions (`0..=6`) matching `kova/ir/types.taut`.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcCallConv {
     Fast      = 0
@@ -136,7 +136,7 @@ impl KbcCallConv {
 }
 
 /// Complete `.kbc` v1 integer comparison predicates (`0..=9`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcIcmpPred {
     Eq  = 0
@@ -169,7 +169,7 @@ impl KbcIcmpPred {
 }
 
 /// Complete `.kbc` v1 floating-point comparison predicates (`0..=5`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcFcmpPred {
     Oeq = 0
@@ -194,7 +194,7 @@ impl KbcFcmpPred {
 }
 
 /// Complete `.kbc` v1 barrier execution scopes (`0..=4`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcMemScope {
     Thread = 0
@@ -217,7 +217,7 @@ impl KbcMemScope {
 }
 
 /// Complete `.kbc` v1 declarative C-ABI aggregate field kinds (`0..=8`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcCabiFieldKind {
     I1        = 0
@@ -248,7 +248,7 @@ impl KbcCabiFieldKind {
 }
 
 /// Complete `.kbc` v1 opcode enumeration (`kova/ir/types.taut::KirOp`) for exhaustive dispatch.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcOp {
     Param            = 1
@@ -328,7 +328,7 @@ pub enum KbcOp {
 }
 
 impl KbcOp {
-    pub pure fn is_terminator(self) Bool {
+    pub pure fn is_terminator(self) bool {
         match self {
             .Jmp | .Br | .Switch | .Tailcall | .Ret | .Trap | .Unreachable | .Invoke | .TailcallIndirect
                 | .InvokeIndirect | .Resume => true
@@ -502,7 +502,7 @@ impl KbcOp {
 }
 
 /// Complete `.kbc` v1 portable semantic intrinsic registry (`kova/ir/intrin.taut`, IDs `1..=120`).
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 @derive(FromRepr, Name)
 pub enum KbcIntrin {
     Memcpy            = 1
@@ -674,7 +674,7 @@ pure fn kbc_intrin_from_kir_name_v128(name Text) Option[KbcIntrin] {
     }
 }
 
-pure fn kbc_intrin_kir_name_core(tag Int) Text {
+pure fn kbc_intrin_kir_name_core(tag int) Text {
     match tag {
         1 => "memcpy"
         2 => "memmove"
@@ -730,7 +730,7 @@ pure fn kbc_intrin_kir_name_core(tag Int) Text {
     }
 }
 
-pure fn kbc_intrin_kir_name_ext(tag Int) Text {
+pure fn kbc_intrin_kir_name_ext(tag int) Text {
     match tag {
         63 => "v128_load"
         64 => "v128_store"
@@ -865,7 +865,7 @@ impl KbcIntrin {
 
     /// Exact expected SSA operand count in `arg_pool[arg0..arg0+arg1]` (`kova/ir/intrin.taut::intrin_arity`).
     /// Arms are chunked to `<= 12` variants per arm so Lean 4 `Decidable` elaboration stays shallow.
-    pub pure fn arity(self) Int
+    pub pure fn arity(self) int
         ensures result >= 0 && result <= 3
     {
         match self {
@@ -894,7 +894,7 @@ impl KbcIntrin {
     }
 
     /// Returns `true` iff this intrinsic has a `void` result (`kova/ir/intrin.taut::intrin_is_void`).
-    pub pure fn is_void(self) Bool {
+    pub pure fn is_void(self) bool {
         match self {
             .Memcpy | .Memmove | .Memset | .Prefetch | .PinnedSet0 | .PinnedSet1 | .PinnedSet2 => true
             .PinnedSet3 | .Pause | .V128Store | .AsmBarrier | .AsmNop | .AsmWord => true
@@ -945,14 +945,14 @@ impl KbcIntrin {
         }
     }
 
-    pub pure fn pinned_get_slot(self) Option[Int]
+    pub pure fn pinned_get_slot(self) Option[int]
         ensures match result {
         Some(s) => s >= 0 && s <= 3
         None => true
     }
     {
         var slot = 0
-        let t = self.tag().as(Int)
+        let t = self.tag().as(int)
         if t < 40 || t > 43 {
             return None
         }
@@ -960,14 +960,14 @@ impl KbcIntrin {
         Some(slot)
     }
 
-    pub pure fn pinned_set_slot(self) Option[Int]
+    pub pure fn pinned_set_slot(self) Option[int]
         ensures match result {
         Some(s) => s >= 0 && s <= 3
         None => true
     }
     {
         var slot = 0
-        let t = self.tag().as(Int)
+        let t = self.tag().as(int)
         if t < 44 || t > 47 {
             return None
         }
@@ -976,7 +976,7 @@ impl KbcIntrin {
     }
 
     pub pure fn kir_name(self) Text {
-        let t = self.tag().as(Int)
+        let t = self.tag().as(int)
         if t < 63 {
             kbc_intrin_kir_name_core(t)
         } else {

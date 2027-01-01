@@ -62,7 +62,7 @@ import taut_kit.kova_sdk
 Run the full test, DocTest, pin, proof-coverage, and Lean 4 suites locally:
 
 ```bash
-taut test tests/ --backend kova && taut test tests/ --backend aot
+taut test tests/ --backend kova
 taut build tools/doctest/main.taut              --backend kova --opt O2 -o build/doctest              && ./build/doctest
 taut build tools/check_pins/main.taut           --backend kova --opt O2 -o build/check_pins           && ./build/check_pins --self-test
 taut build tools/check_proof_coverage/main.taut --backend kova --opt O2 -o build/check_proof_coverage && ./build/check_proof_coverage --self-test --manifest verify/proof_coverage_allowlist.txt
@@ -86,10 +86,11 @@ assert rendered.contains("^^^^^ overflow risk")
 ```taut
 import verifykit
 
-match verifykit.run_pin_self_test() {
-    Ok(ok) => { assert ok }
-    Err(_) => { assert false }
+let pin_ok = match verifykit.run_pin_self_test() {
+    Ok(ok) => ok
+    Err(_) => false
 }
+assert pin_ok
 let receipt = verifykit.VerificationReceipt.new("demo", "0.1.0", "HEAD")
     .with_layers(42, 3, 0, 34, 40, 33, 0)
 assert receipt.is_clean() && receipt.to_json().contains("\"d53_non_conflating\": true")
@@ -113,10 +114,11 @@ import cli_kit
 
 let app = cli_kit.CliApp.new("kit", "0.2.0", "Demo")
     .with_command(cli_kit.Command.new("check", "Verify files").with_flag(cli_kit.FlagSpec.bool_flag("strict", "s", "Strict")))
-match app.parse(["check", "-s", "main.taut"]) {
-    Ok(pa) => { assert pa.command == "check" && pa.has_flag("strict") && pa.positional(0).unwrap_or("") == "main.taut" }
-    Err(_) => { assert false }
+let parsed_ok = match app.parse(["check", "-s", "main.taut"]) {
+    Ok(pa) => pa.command == "check" && pa.has_flag("strict") && pa.positional(0).unwrap_or("") == "main.taut"
+    Err(_) => false
 }
+assert parsed_ok
 ```
 
 ```taut

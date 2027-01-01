@@ -21,7 +21,7 @@ pure fn sl_ascii_lower(s Text) Text {
     tb.finish()
 }
 
-pure fn sl_compact_type_text(toks List[StyleToken], start Int, end Int) Text {
+pure fn sl_compact_type_text(toks List[StyleToken], start int, end int) Text {
     let nt = len(toks)
     if start < 0 || end <= start || end > nt {
         return ""
@@ -38,24 +38,24 @@ pure fn sl_compact_type_text(toks List[StyleToken], start Int, end Int) Text {
 record ExternParam {
     name     Text
     ty       Text
-    ty_start Int
-    ty_end   Int
-    line     Int
+    ty_start int
+    ty_end   int
+    line     int
 }
 
 record ExternCFn {
     name      Text
-    fn_start  Int
-    fn_end    Int
-    fn_line   Int
+    fn_start  int
+    fn_end    int
+    fn_line   int
     params    List[ExternParam]
     ret_ty    Text
-    ret_start Int
-    ret_end   Int
-    ret_line  Int
+    ret_start int
+    ret_end   int
+    ret_line  int
 }
 
-pure fn sl_is_decl_start_kw(tk Text) Bool {
+pure fn sl_is_decl_start_kw(tk Text) bool {
     tk.match("pub" | "extern" | "fn" | "record" | "enum" | "type" | "alias" | "const" | "impl" | "trait" | "union" |
         "import" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline")
 }
@@ -225,11 +225,11 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
     out
 }
 
-pure fn sl_is_bare_int_ptr_ty(ty Text) Bool {
+pure fn sl_is_bare_int_ptr_ty(ty Text) bool {
     ty.match("Int" | "Int32" | "Int64" | "UInt64")
 }
 
-pure fn sl_is_non_ptr_suffix(lo Text) Bool {
+pure fn sl_is_non_ptr_suffix(lo Text) bool {
     lo.match("buflen" | "bufsize" | "bufsiz" | "dirfd" | "namelen" | "pathlen" | "strlen" | "msglen" | "ptrsize")
         || lo.ends_with("_len")
         || lo.ends_with("_size")
@@ -250,7 +250,7 @@ pure fn sl_is_non_ptr_suffix(lo Text) Bool {
         || lo.ends_with("_words")
 }
 
-pure fn sl_is_ptr_like_param_name(name Text) Bool {
+pure fn sl_is_ptr_like_param_name(name Text) bool {
     let lo = sl_ascii_lower(name)
     if sl_is_non_ptr_suffix(lo) {
         return false
@@ -273,34 +273,34 @@ pure fn sl_is_ptr_like_param_name(name Text) Bool {
         || lo.ends_with("_env")
 }
 
-pure fn sl_is_known_ptr_ret_fn(fn_name Text) Bool {
+pure fn sl_is_known_ptr_ret_fn(fn_name Text) bool {
     fn_name.match(
         "dlopen"
-        | "dlsym"
-        | "LoadLibraryA"
-        | "LoadLibraryW"
-        | "GetProcAddress"
-        | "malloc"
-        | "calloc"
-        | "realloc"
-        | "mmap"
-        | "fopen"
-        | "fdopen"
-        | "opendir"
-        | "readdir"
-        | "getenv"
-        | "memcpy"
-        | "memmove"
-        | "memset"
-        | "pthread_self"
-        | "CreateThread"
-        | "VirtualAlloc"
-        | "FindFirstFileA"
-        | "FindFirstFileW"
+            | "dlsym"
+            | "LoadLibraryA"
+            | "LoadLibraryW"
+            | "GetProcAddress"
+            | "malloc"
+            | "calloc"
+            | "realloc"
+            | "mmap"
+            | "fopen"
+            | "fdopen"
+            | "opendir"
+            | "readdir"
+            | "getenv"
+            | "memcpy"
+            | "memmove"
+            | "memset"
+            | "pthread_self"
+            | "CreateThread"
+            | "VirtualAlloc"
+            | "FindFirstFileA"
+            | "FindFirstFileW"
     )
 }
 
-pure fn sl_is_ptr_like_fn_name(fn_name Text) Bool {
+pure fn sl_is_ptr_like_fn_name(fn_name Text) bool {
     let lo = sl_ascii_lower(fn_name)
     lo.ends_with("_alloc")
         || lo.ends_with("_alloc_raw")
@@ -313,70 +313,70 @@ pure fn sl_is_ptr_like_fn_name(fn_name Text) Bool {
         || lo.ends_with("_get_addr")
 }
 
-pure fn sl_is_known_handle_param_fn(fn_name Text) Bool {
+pure fn sl_is_known_handle_param_fn(fn_name Text) bool {
     fn_name.match(
         "dlclose"
-        | "dlsym"
-        | "FreeLibrary"
-        | "GetProcAddress"
-        | "free"
-        | "munmap"
-        | "fclose"
-        | "closedir"
-        | "pthread_join"
-        | "pthread_detach"
-        | "CloseHandle"
-        | "WaitForSingleObject"
-        | "FindNextFileA"
-        | "FindClose"
+            | "dlsym"
+            | "FreeLibrary"
+            | "GetProcAddress"
+            | "free"
+            | "munmap"
+            | "fclose"
+            | "closedir"
+            | "pthread_join"
+            | "pthread_detach"
+            | "CloseHandle"
+            | "WaitForSingleObject"
+            | "FindNextFileA"
+            | "FindClose"
     )
 }
 
-pure fn sl_is_raw_byte_buf_fn(fn_name Text) Bool {
+pure fn sl_is_raw_byte_buf_fn(fn_name Text) bool {
     fn_name.match(
         "read"
-        | "write"
-        | "pread"
-        | "pwrite"
-        | "send"
-        | "recv"
-        | "sendto"
-        | "recvfrom"
-        | "memcpy"
-        | "memmove"
-        | "memcmp"
-        | "memset"
-        | "fread"
-        | "fwrite"
-        | "getcwd"
-        | "readlink"
-        | "readlinkat"
+            | "write"
+            | "pread"
+            | "pwrite"
+            | "send"
+            | "recv"
+            | "sendto"
+            | "recvfrom"
+            | "memcpy"
+            | "memmove"
+            | "memcmp"
+            | "memset"
+            | "fread"
+            | "fwrite"
+            | "getcwd"
+            | "readlink"
+            | "readlinkat"
     )
 }
 
-pure fn sl_is_cstr_param_name(name Text) Bool {
+pure fn sl_is_cstr_param_name(name Text) bool {
     let lo = sl_ascii_lower(name)
     lo.match(
         "path"
-        | "mode"
-        | "name"
-        | "key"
-        | "val"
-        | "cmd"
-        | "fmt"
-        | "msg"
-        | "sym"
-        | "lib"
-        | "sql"
-        | "filename"
-        | "pathname"
-        | "file"
-        | "host"
-        | "service"
-        | "target"
-        | "oldpath"
-        | "newpath"
-        | "linkpath"
+            | "mode"
+            | "name"
+            | "key"
+            | "val"
+            | "cmd"
+            | "fmt"
+            | "msg"
+            | "sym"
+            | "lib"
+            | "sql"
+            | "filename"
+            | "pathname"
+            | "file"
+            | "host"
+            | "service"
+            | "target"
+            | "oldpath"
+            | "newpath"
+            | "linkpath"
     )
         || lo.ends_with("_path")
         || lo.ends_with("_name")
@@ -387,46 +387,46 @@ pure fn sl_is_cstr_param_name(name Text) Bool {
         || lo.ends_with("_key")
 }
 
-pure fn sl_is_opaque_cvoid_fn(fn_name Text) Bool {
+pure fn sl_is_opaque_cvoid_fn(fn_name Text) bool {
     fn_name.starts_with("pthread_")
         || fn_name.match(
         "malloc"
-        | "calloc"
-        | "realloc"
-        | "free"
-        | "memcpy"
-        | "memmove"
-        | "memcmp"
-        | "memset"
-        | "mmap"
-        | "munmap"
-        | "mprotect"
-        | "VirtualAlloc"
-        | "VirtualFree"
-        | "VirtualProtect"
-        | "setsockopt"
-        | "getsockopt"
-        | "getsockname"
-        | "getpeername"
-        | "bind"
-        | "connect"
-        | "accept"
-        | "fopen"
-        | "fdopen"
-        | "fclose"
-        | "fread"
-        | "fwrite"
-        | "fflush"
-        | "fseek"
-        | "ftell"
-        | "opendir"
-        | "readdir"
-        | "closedir"
-        | "poll"
+            | "calloc"
+            | "realloc"
+            | "free"
+            | "memcpy"
+            | "memmove"
+            | "memcmp"
+            | "memset"
+            | "mmap"
+            | "munmap"
+            | "mprotect"
+            | "VirtualAlloc"
+            | "VirtualFree"
+            | "VirtualProtect"
+            | "setsockopt"
+            | "getsockopt"
+            | "getsockname"
+            | "getpeername"
+            | "bind"
+            | "connect"
+            | "accept"
+            | "fopen"
+            | "fdopen"
+            | "fclose"
+            | "fread"
+            | "fwrite"
+            | "fflush"
+            | "fseek"
+            | "ftell"
+            | "opendir"
+            | "readdir"
+            | "closedir"
+            | "poll"
     )
 }
 
-pure fn sl_is_ffi_size_param_name(name Text) Bool {
+pure fn sl_is_ffi_size_param_name(name Text) bool {
     let lo = sl_ascii_lower(name)
     lo.match("size" | "len" | "n" | "count" | "cap" | "nmemb" | "buflen" | "bufsize" | "bufsiz")
         || lo.ends_with("_size")
@@ -436,12 +436,12 @@ pure fn sl_is_ffi_size_param_name(name Text) Bool {
 }
 
 pure fn sl_check_s042_s043_s044(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    check_s042 Bool,
-    check_s043 Bool,
-    check_s044 Bool,
-    strict Bool,
+    check_s042 bool,
+    check_s043 bool,
+    check_s044 bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -457,10 +457,10 @@ pure fn sl_check_s042_s043_s044(
                 let skip_int32_name = prm.ty == "Int32" && (is_posix_conf_fn || plo == "name")
                 let ptr_param = !skip_int32_name
                     && (sl_is_ptr_like_param_name(prm.name)
-                    || (idx == 0 && sl_is_known_handle_param_fn(ef.name) && plo != "fd"))
+                        || (idx == 0 && sl_is_known_handle_param_fn(ef.name) && plo != "fd"))
                 if sl_is_bare_int_ptr_ty(prm.ty) && ptr_param {
-                    let st Int = prm.ty_start
-                    let ed Int = prm.ty_end
+                    let st int = prm.ty_start
+                    let ed int = prm.ty_end
                     if fid >= 0 && st >= 0 && ed >= st
                         && !sl_is_suppressed("S042", st, prm.line, comment_allows, range_allows)
                         && !sl_is_suppressed("S042", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
@@ -478,8 +478,8 @@ pure fn sl_check_s042_s043_s044(
             }
             if !ef.ret_ty.is_empty() && sl_is_bare_int_ptr_ty(ef.ret_ty)
                 && (sl_is_known_ptr_ret_fn(ef.name) || sl_is_ptr_like_fn_name(ef.name)) {
-                let rst Int = ef.ret_start
-                let red Int = ef.ret_end
+                let rst int = ef.ret_start
+                let red int = ef.ret_end
                 if fid >= 0 && rst >= 0 && red >= rst
                     && !sl_is_suppressed("S042", rst, ef.ret_line, comment_allows, range_allows)
                     && !sl_is_suppressed("S042", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
@@ -501,8 +501,8 @@ pure fn sl_check_s042_s043_s044(
             let is_byte_buf = sl_is_raw_byte_buf_fn(ef.name)
             let is_cvoid = sl_is_opaque_cvoid_fn(ef.name)
             for _, prm in ef.params {
-                let st Int = prm.ty_start
-                let ed Int = prm.ty_end
+                let st int = prm.ty_start
+                let ed int = prm.ty_end
                 let flagged_cstr = !is_byte_buf && prm.ty == "Ptr[UInt8]" && sl_is_cstr_param_name(prm.name)
                 if flagged_cstr {
                     if fid >= 0 && st >= 0 && ed >= st
@@ -536,8 +536,8 @@ pure fn sl_check_s042_s043_s044(
                 }
             }
             if is_cvoid && ef.ret_ty.match("Ptr[UInt8]" | "MutPtr[UInt8]") {
-                let rst Int = ef.ret_start
-                let red Int = ef.ret_end
+                let rst int = ef.ret_start
+                let red int = ef.ret_end
                 if fid >= 0 && rst >= 0 && red >= rst
                     && !sl_is_suppressed("S043", rst, ef.ret_line, comment_allows, range_allows)
                     && !sl_is_suppressed("S043", ef.fn_start, ef.fn_line, comment_allows, range_allows) {
@@ -558,8 +558,8 @@ pure fn sl_check_s042_s043_s044(
         // S044: bare `Int` for size_t / length / count parameters in extern "C" fn
         if check_s044 {
             for _, prm in ef.params {
-                let st Int = prm.ty_start
-                let ed Int = prm.ty_end
+                let st int = prm.ty_start
+                let ed int = prm.ty_end
                 if prm.ty == "Int" && sl_is_ffi_size_param_name(prm.name) {
                     if fid >= 0 && st >= 0 && ed >= st
                         && !sl_is_suppressed("S044", st, prm.line, comment_allows, range_allows)
@@ -581,9 +581,9 @@ pure fn sl_check_s042_s043_s044(
 }
 
 pure fn sl_check_s045(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -639,11 +639,11 @@ pure fn sl_check_s045(
 record PreOopRecordDecl {
     name     Text
     snake    Text
-    file_idx Int
-    fid      Int
-    start    Int
-    end      Int
-    line     Int
+    file_idx int
+    fid      int
+    start    int
+    end      int
+    line     int
 }
 
 record PreOopFreeFn {
@@ -652,7 +652,7 @@ record PreOopFreeFn {
     ret_tys  List[Text]
 }
 
-pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
+pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx int) bool {
     let nt = len(toks)
     if rec_idx <= 0 || rec_idx > nt { return false }
     var k = rec_idx - 1
@@ -717,7 +717,7 @@ pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx Int) Bool {
     false
 }
 
-pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
+pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx int) bool {
     let nt = len(toks)
     if fn_idx <= 0 || fn_idx > nt { return false }
     var k = fn_idx - 1
@@ -777,7 +777,7 @@ pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx Int) Bool {
     false
 }
 
-pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp Int) Text {
+pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp int) Text {
     let nt = len(toks)
     if lp < 0 || lp >= nt { return "" }
     var p = lp + 1
@@ -794,7 +794,7 @@ pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp Int) Text {
     last
 }
 
-pure fn sl_extract_ret_type_idents(toks List[StyleToken], rp Int) List[Text] {
+pure fn sl_extract_ret_type_idents(toks List[StyleToken], rp int) List[Text] {
     var out List[Text] = []
     let nt = len(toks)
     if rp < 0 || rp >= nt { return out }
@@ -841,8 +841,8 @@ pure fn sl_collect_impl_target_names(toks List[StyleToken], inout impl_types col
 pure fn sl_check_s046_package(
     file_ids List[diag.FileId],
     caches List[FileLexCache],
-    n Int,
-    strict Bool,
+    n int,
+    strict bool,
     inout findings List[LintFinding],
 ) {
     let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
@@ -935,13 +935,13 @@ pure fn sl_check_s046_package(
                 matched_names.push(ff.name)
             }
         }
-        let rfidx Int = rec.file_idx
+        let rfidx int = rec.file_idx
         if matched_names.len() >= 2 && rfidx >= 0 && rfidx < caches.len() {
             let c_allows = caches[rfidx].lexed.comment_allow
             let r_allows = caches[rfidx].range_allows
-            let rfid Int = rec.fid
-            let rst Int = rec.start
-            let red Int = rec.end
+            let rfid int = rec.fid
+            let rst int = rec.start
+            let red int = rec.end
             if rfid >= 0 && rst >= 0 && red >= rst && !sl_is_suppressed("S046", rst, rec.line, c_allows, r_allows) {
                 let sample = f"`{matched_names[0]}`, `{matched_names[1]}`"
                 findings.push(
@@ -985,7 +985,7 @@ pure fn sl_const_prefix(name Text) Text {
     if first_us + 1 <= n { name[0..(first_us + 1)] } else { "" }
 }
 
-pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
+pure fn sl_parse_simple_int_lit(tok StyleToken, neg bool) Option[int] {
     let raw = tok.text
     let n = raw.len()
     if n == 0 || n > 24 { return None }
@@ -1034,11 +1034,11 @@ pure fn sl_parse_simple_int_lit(tok StyleToken, neg Bool) Option[Int] {
     None
 }
 
-pure fn sl_is_pow2_pos(v Int) Bool {
+pure fn sl_is_pow2_pos(v int) bool {
     v > 0 && (v & (v - 1)) == 0
 }
 
-pure fn sl_is_bitmask_prefix(pfx Text) Bool {
+pure fn sl_is_bitmask_prefix(pfx Text) bool {
     pfx.contains("FLAG")
         || pfx.contains("MASK")
         || pfx.contains("BIT")
@@ -1048,7 +1048,7 @@ pure fn sl_is_bitmask_prefix(pfx Text) Bool {
         || pfx == "MAP_"
 }
 
-pure fn sl_is_layout_const_name(name Text) Bool {
+pure fn sl_is_layout_const_name(name Text) bool {
     name.ends_with("_OFF")
         || name.ends_with("_OFFSET")
         || name.ends_with("_SIZE")
@@ -1065,18 +1065,18 @@ pure fn sl_is_layout_const_name(name Text) Bool {
 
 record ConstRunItem {
     name     Text
-    val      Int
-    start    Int
-    end      Int
-    line     Int
-    is_layout Bool
+    val      int
+    start    int
+    end      int
+    line     int
+    is_layout bool
 }
 
 pure fn sl_flush_const_run(
-    fid Int,
+    fid int,
     pfx Text,
     run List[ConstRunItem],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -1087,7 +1087,7 @@ pure fn sl_flush_const_run(
     }
     // Skip bitmask runs where all non-zero values are powers of 2 (with >= 4 distinct bit flags)
     var all_pow2_or_zero = true
-    var distinct_pow2 = collections.Set[Int].new()
+    var distinct_pow2 = collections.Set[int].new()
     var layout_cnt = 0
     for _, item in run {
         if item.is_layout {
@@ -1124,9 +1124,9 @@ pure fn sl_flush_const_run(
 }
 
 pure fn sl_check_s047(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     inout findings List[LintFinding],
@@ -1146,7 +1146,7 @@ pure fn sl_check_s047(
                 && toks[eq_idx].text != "=" invariant eq_idx >= 0 {
                 eq_idx += 1
             }
-            var parsed_val Option[Int] = None
+            var parsed_val Option[int] = None
             var next_i = eq_idx + 1
             if eq_idx < nt && toks[eq_idx].text == "=" && eq_idx + 1 < nt {
                 var val_idx = eq_idx + 1
@@ -1227,46 +1227,46 @@ pure fn sl_check_s047(
     sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
 }
 
-pure fn sl_is_non_type_pred_kw(tk Text) Bool {
+pure fn sl_is_non_type_pred_kw(tk Text) bool {
     tk.match(
         "alias"
-        | "type"
-        | "record"
-        | "enum"
-        | "trait"
-        | "union"
-        | "fn"
-        | "let"
-        | "var"
-        | "const"
-        | "impl"
-        | "match"
-        | "return"
-        | "if"
-        | "else"
-        | "while"
-        | "for"
-        | "in"
-        | "pub"
-        | "pure"
-        | "async"
-        | "unsafe"
-        | "comptime"
-        | "ghost"
-        | "proof"
-        | "import"
-        | "as"
-        | "case"
-        | "where"
-        | "requires"
-        | "ensures"
-        | "invariant"
-        | "discard"
+            | "type"
+            | "record"
+            | "enum"
+            | "trait"
+            | "union"
+            | "fn"
+            | "let"
+            | "var"
+            | "const"
+            | "impl"
+            | "match"
+            | "return"
+            | "if"
+            | "else"
+            | "while"
+            | "for"
+            | "in"
+            | "pub"
+            | "pure"
+            | "async"
+            | "unsafe"
+            | "comptime"
+            | "ghost"
+            | "proof"
+            | "import"
+            | "as"
+            | "case"
+            | "where"
+            | "requires"
+            | "ensures"
+            | "invariant"
+            | "discard"
     )
 }
 
 pure fn sl_check_s048(
-    fid Int,
+    fid int,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],

@@ -5,7 +5,7 @@ import diag
 import fmt_lint
 import std.text
 
-pure fn make_fn_of_loc(header Text, name Text, total_loc Int) Text {
+pure fn make_fn_of_loc(header Text, name Text, total_loc int) Text {
     let tb = text.TextBuilder.new()
     if !header.is_empty() {
         tb.push(header)
@@ -23,7 +23,7 @@ pure fn make_fn_of_loc(header Text, name Text, total_loc Int) Text {
     tb.finish()
 }
 
-pure fn make_n_lines_file(n Int) Text {
+pure fn make_n_lines_file(n int) Text {
     let tb = text.TextBuilder.new()
     var i = 0
     while i < n && i < 10000 {

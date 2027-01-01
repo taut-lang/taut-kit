@@ -542,12 +542,6 @@ def CORO_SEARCH_SPACE_2D : String := "coro_frame:partitioned_ptr_prefix_2d_v1"
 def CORO_COST_MODEL_BYTES : String := "cost-v1:frame_bytes"
 def CORO_FALLBACK_REASON_60 : String := "suspend_state_count_exceeds_60_bitmask_limit"
 
-inductive CompactTextTag where
-  | Inline
-  | Heap
-  deriving Inhabited, DecidableEq
-open CompactTextTag
-
 inductive CoroCostVerdict where
   | OptimalWithinZero
   | ProvenImprovement
@@ -557,6 +551,19 @@ inductive CoroCostVerdict where
   deriving Inhabited, DecidableEq
 open CoroCostVerdict
 
+def CoroCostVerdict_tag (self : CoroCostVerdict) : Int :=
+  (match self with | CoroCostVerdict.OptimalWithinZero => 0 | CoroCostVerdict.ProvenImprovement => 1 | CoroCostVerdict.BoundedGap => 2 | CoroCostVerdict.Unknown => 3 | CoroCostVerdict.Contradiction => 4)
+
+-- Taut Obligation: CoroCostVerdict_tag::ensures_0 [ensures] sha256=ee772f313e09e451
+theorem taut_obl_CoroCostVerdict_tag_ensures_0 (self : CoroCostVerdict) : (let result := (CoroCostVerdict_tag self); ((result ≥ 0) ∧ (result ≤ 4))) := by
+  cases self <;> dsimp only [CoroCostVerdict_tag] at * <;> omega
+
+def CoroCostVerdict_from_tag (raw : Int) : (Option CoroCostVerdict) :=
+  (match raw with | 0 => some CoroCostVerdict.OptimalWithinZero | 1 => some CoroCostVerdict.ProvenImprovement | 2 => some CoroCostVerdict.BoundedGap | 3 => some CoroCostVerdict.Unknown | 4 => some CoroCostVerdict.Contradiction | _ => none)
+
+def CoroCostVerdict_name (self : CoroCostVerdict) : String :=
+  (match self with | CoroCostVerdict.OptimalWithinZero => "OptimalWithinZero" | CoroCostVerdict.ProvenImprovement => "ProvenImprovement" | CoroCostVerdict.BoundedGap => "BoundedGap" | CoroCostVerdict.Unknown => "Unknown" | CoroCostVerdict.Contradiction => "Contradiction")
+
 inductive SuspendEffect where
   | Plain
   | StaticParam
@@ -564,17 +571,56 @@ inductive SuspendEffect where
   deriving Inhabited, DecidableEq
 open SuspendEffect
 
+def SuspendEffect_tag (self : SuspendEffect) : Int :=
+  (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
+
+-- Taut Obligation: SuspendEffect_tag::ensures_0 [ensures] sha256=cf4b39d7d99efab0
+theorem taut_obl_SuspendEffect_tag_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_tag self); ((result ≥ 0) ∧ (result ≤ 2))) := by
+  cases self <;> dsimp only [SuspendEffect_tag] at * <;> omega
+
+def SuspendEffect_from_tag (raw : Int) : (Option SuspendEffect) :=
+  (match raw with | 0 => some SuspendEffect.Plain | 1 => some SuspendEffect.StaticParam | 2 => some SuspendEffect.MaySuspend | _ => none)
+
+def SuspendEffect_name (self : SuspendEffect) : String :=
+  (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
+
 inductive CoroTaskEvent where
   | Wake
   | Cancel
   deriving Inhabited, DecidableEq
 open CoroTaskEvent
 
+def CoroTaskEvent_tag (self : CoroTaskEvent) : Int :=
+  (match self with | CoroTaskEvent.Wake => 0 | CoroTaskEvent.Cancel => 1)
+
+-- Taut Obligation: CoroTaskEvent_tag::ensures_0 [ensures] sha256=ac7c4669873fc131
+theorem taut_obl_CoroTaskEvent_tag_ensures_0 (self : CoroTaskEvent) : (let result := (CoroTaskEvent_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
+  cases self <;> dsimp only [CoroTaskEvent_tag] at * <;> omega
+
+def CoroTaskEvent_from_tag (raw : Int) : (Option CoroTaskEvent) :=
+  (match raw with | 0 => some CoroTaskEvent.Wake | 1 => some CoroTaskEvent.Cancel | _ => none)
+
+def CoroTaskEvent_name (self : CoroTaskEvent) : String :=
+  (match self with | CoroTaskEvent.Wake => "Wake" | CoroTaskEvent.Cancel => "Cancel")
+
 inductive CoroModel where
   | PullBased
   | MvsPushBased
   deriving Inhabited, DecidableEq
 open CoroModel
+
+def CoroModel_tag (self : CoroModel) : Int :=
+  (match self with | CoroModel.PullBased => 0 | CoroModel.MvsPushBased => 1)
+
+-- Taut Obligation: CoroModel_tag::ensures_0 [ensures] sha256=5a1167258722ed19
+theorem taut_obl_CoroModel_tag_ensures_0 (self : CoroModel) : (let result := (CoroModel_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
+  cases self <;> dsimp only [CoroModel_tag] at * <;> omega
+
+def CoroModel_from_tag (raw : Int) : (Option CoroModel) :=
+  (match raw with | 0 => some CoroModel.PullBased | 1 => some CoroModel.MvsPushBased | _ => none)
+
+def CoroModel_name (self : CoroModel) : String :=
+  (match self with | CoroModel.PullBased => "PullBased" | CoroModel.MvsPushBased => "MvsPushBased")
 
 inductive OptimalityState where
   | OptimalWithin
@@ -585,14 +631,18 @@ inductive OptimalityState where
   deriving Inhabited, DecidableEq
 open OptimalityState
 
-structure TextBuilder where
-  handle : Int
-  deriving Inhabited
+def OptimalityState_tag (self : OptimalityState) : Int :=
+  (match self with | OptimalityState.OptimalWithin => 0 | OptimalityState.ProvenImprovement => 1 | OptimalityState.BoundedGap => 2 | OptimalityState.LocallyIrreducible => 3 | OptimalityState.Unknown => 4)
 
-structure Handle where
-  index : Int
-  gen : Int
-  deriving Inhabited
+-- Taut Obligation: OptimalityState_tag::ensures_0 [ensures] sha256=e36fae4cb6e0b2e4
+theorem taut_obl_OptimalityState_tag_ensures_0 (self : OptimalityState) : (let result := (OptimalityState_tag self); ((result ≥ 0) ∧ (result ≤ 4))) := by
+  cases self <;> dsimp only [OptimalityState_tag] at * <;> omega
+
+def OptimalityState_from_tag (raw : Int) : (Option OptimalityState) :=
+  (match raw with | 0 => some OptimalityState.OptimalWithin | 1 => some OptimalityState.ProvenImprovement | 2 => some OptimalityState.BoundedGap | 3 => some OptimalityState.LocallyIrreducible | 4 => some OptimalityState.Unknown | _ => none)
+
+def OptimalityState_name (self : OptimalityState) : String :=
+  (match self with | OptimalityState.OptimalWithin => "OptimalWithin" | OptimalityState.ProvenImprovement => "ProvenImprovement" | OptimalityState.BoundedGap => "BoundedGap" | OptimalityState.LocallyIrreducible => "LocallyIrreducible" | OptimalityState.Unknown => "Unknown")
 
 structure CoroLayoutContractSpec where
   abi_version : Int
@@ -795,111 +845,40 @@ structure PartitionPackResult where
   grp_cnt : Int
   deriving Inhabited
 
-abbrev NonNegative (T : Type) := T
-
-def CoroCostVerdict_tag (self : CoroCostVerdict) : Int :=
-  (match self with | CoroCostVerdict.OptimalWithinZero => 0 | CoroCostVerdict.ProvenImprovement => 1 | CoroCostVerdict.BoundedGap => 2 | CoroCostVerdict.Unknown => 3 | CoroCostVerdict.Contradiction => 4)
-
--- Taut Obligation: CoroCostVerdict_tag::ensures_0 [ensures] sha256=ee772f313e09e451
-theorem taut_obl_CoroCostVerdict_tag_ensures_0 (self : CoroCostVerdict) : (let result := (CoroCostVerdict_tag self); ((result ≥ 0) ∧ (result ≤ 4))) := by
-  cases self <;> dsimp only [CoroCostVerdict_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
-
-def CoroCostVerdict_from_tag (v : Int) : (Option CoroCostVerdict) :=
-  (match v with | 0 => (Option.some CoroCostVerdict.OptimalWithinZero) | 1 => (Option.some CoroCostVerdict.ProvenImprovement) | 2 => (Option.some CoroCostVerdict.BoundedGap) | 3 => (Option.some CoroCostVerdict.Unknown) | 4 => (Option.some CoroCostVerdict.Contradiction) | _ => Option.none)
-
-def CoroCostVerdict_name (self : CoroCostVerdict) : String :=
-  (match self with | CoroCostVerdict.OptimalWithinZero => "OptimalWithinZero" | CoroCostVerdict.ProvenImprovement => "ProvenImprovement" | CoroCostVerdict.BoundedGap => "BoundedGap" | CoroCostVerdict.Unknown => "Unknown" | CoroCostVerdict.Contradiction => "Contradiction")
-
-def SuspendEffect_tag (self : SuspendEffect) : Int :=
-  (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
-
--- Taut Obligation: SuspendEffect_tag::ensures_0 [ensures] sha256=cf4b39d7d99efab0
-theorem taut_obl_SuspendEffect_tag_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_tag self); ((result ≥ 0) ∧ (result ≤ 2))) := by
-  cases self <;> dsimp only [SuspendEffect_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
-
-def SuspendEffect_from_tag (v : Int) : (Option SuspendEffect) :=
-  (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)
-
-def SuspendEffect_name (self : SuspendEffect) : String :=
-  (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
-
-def CoroTaskEvent_tag (self : CoroTaskEvent) : Int :=
-  (match self with | CoroTaskEvent.Wake => 0 | CoroTaskEvent.Cancel => 1)
-
--- Taut Obligation: CoroTaskEvent_tag::ensures_0 [ensures] sha256=ac7c4669873fc131
-theorem taut_obl_CoroTaskEvent_tag_ensures_0 (self : CoroTaskEvent) : (let result := (CoroTaskEvent_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
-  cases self <;> dsimp only [CoroTaskEvent_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
-
-def CoroTaskEvent_from_tag (v : Int) : (Option CoroTaskEvent) :=
-  (match v with | 0 => (Option.some CoroTaskEvent.Wake) | 1 => (Option.some CoroTaskEvent.Cancel) | _ => Option.none)
-
-def CoroTaskEvent_name (self : CoroTaskEvent) : String :=
-  (match self with | CoroTaskEvent.Wake => "Wake" | CoroTaskEvent.Cancel => "Cancel")
-
-def CoroModel_tag (self : CoroModel) : Int :=
-  (match self with | CoroModel.PullBased => 0 | CoroModel.MvsPushBased => 1)
-
--- Taut Obligation: CoroModel_tag::ensures_0 [ensures] sha256=5a1167258722ed19
-theorem taut_obl_CoroModel_tag_ensures_0 (self : CoroModel) : (let result := (CoroModel_tag self); ((result ≥ 0) ∧ (result ≤ 1))) := by
-  cases self <;> dsimp only [CoroModel_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
-
-def CoroModel_from_tag (v : Int) : (Option CoroModel) :=
-  (match v with | 0 => (Option.some CoroModel.PullBased) | 1 => (Option.some CoroModel.MvsPushBased) | _ => Option.none)
-
-def CoroModel_name (self : CoroModel) : String :=
-  (match self with | CoroModel.PullBased => "PullBased" | CoroModel.MvsPushBased => "MvsPushBased")
-
-def OptimalityState_tag (self : OptimalityState) : Int :=
-  (match self with | OptimalityState.OptimalWithin => 0 | OptimalityState.ProvenImprovement => 1 | OptimalityState.BoundedGap => 2 | OptimalityState.LocallyIrreducible => 3 | OptimalityState.Unknown => 4)
-
--- Taut Obligation: OptimalityState_tag::ensures_0 [ensures] sha256=e36fae4cb6e0b2e4
-theorem taut_obl_OptimalityState_tag_ensures_0 (self : OptimalityState) : (let result := (OptimalityState_tag self); ((result ≥ 0) ∧ (result ≤ 4))) := by
-  cases self <;> dsimp only [OptimalityState_tag] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
-
-def OptimalityState_from_tag (v : Int) : (Option OptimalityState) :=
-  (match v with | 0 => (Option.some OptimalityState.OptimalWithin) | 1 => (Option.some OptimalityState.ProvenImprovement) | 2 => (Option.some OptimalityState.BoundedGap) | 3 => (Option.some OptimalityState.LocallyIrreducible) | 4 => (Option.some OptimalityState.Unknown) | _ => Option.none)
-
-def OptimalityState_name (self : OptimalityState) : String :=
-  (match self with | OptimalityState.OptimalWithin => "OptimalWithin" | OptimalityState.ProvenImprovement => "ProvenImprovement" | OptimalityState.BoundedGap => "BoundedGap" | OptimalityState.LocallyIrreducible => "LocallyIrreducible" | OptimalityState.Unknown => "Unknown")
-
--- Imperative/loop obligation `coro_provider_impl_sha256::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
 def CoroCostVerdict_label (self : CoroCostVerdict) : String :=
   (match self with | CoroCostVerdict.OptimalWithinZero => "optimal_within(0)" | CoroCostVerdict.ProvenImprovement => "proven_improvement" | CoroCostVerdict.BoundedGap => "bounded_gap" | CoroCostVerdict.Unknown => "unknown" | CoroCostVerdict.Contradiction => "contradiction")
 
 def CoroCostVerdict_display (self : CoroCostVerdict) : String :=
   (CoroCostVerdict_label self)
 
--- Imperative/loop obligation `CoroFrameLayout_layout_artifact_sha256::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
 def CoroLayoutContractSpec_new (abi_version : Int) (header_bytes : Int) (frame_align : Int) (max_frame_bytes : Int) (slot_align_bytes : Int) (target_abi : String) : CoroLayoutContractSpec :=
   ({ abi_version := abi_version, header_bytes := header_bytes, frame_align := frame_align, max_frame_bytes := max_frame_bytes, slot_align_bytes := slot_align_bytes, target_abi := target_abi, cost_unit := CORO_LAYOUT_COST_UNIT_BYTES } : CoroLayoutContractSpec)
 
--- Imperative/loop obligation `CoroLayoutContractSpec_validate::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+def CoroProviderWitness_verify (self : CoroProviderWitness) (spec : CoroLayoutContractSpec) (lay : CoroFrameLayout) : (TautResult Bool String) :=
+  (if ((self.u_actual_bytes ≠ lay.total_bytes) ∨ (self.l_raw_bytes ≠ lay.lower_bound_bytes)) then (TautResult.Err "E_CORO_WITNESS_COST_MISMATCH: witness bounds mismatch") else (TautResult.Ok true))
 
--- Imperative/loop obligation `CoroLayoutContractSpec_verify_provider_layout_witness::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroProviderWitness_from_layout::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroProviderWitness_verify::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+-- Taut Obligation: CoroProviderWitness_verify::ensures_0 [ensures] sha256=7a84832070418f36
+theorem taut_obl_CoroProviderWitness_verify_ensures_0 (self : CoroProviderWitness) (spec : CoroLayoutContractSpec) (lay : CoroFrameLayout) : (let result := (CoroProviderWitness_verify self spec lay); (match result with | TautResult.Ok _ => ((self.u_actual_bytes = lay.total_bytes) ∧ (self.l_raw_bytes = lay.lower_bound_bytes)) | TautResult.Err _ => True)) := by
+  dsimp only [CoroProviderWitness_verify] at *
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def CoroProviderWitness_is_exact_optimal (self : CoroProviderWitness) : Bool :=
   ((((CoroCostVerdict_tag self.optimality_verdict) == 0) && (decide (self.l_raw_bytes ≥ 0))) && (self.l_raw_bytes == self.u_actual_bytes))
-
--- Imperative/loop obligation `CoroMirFn_pack_frame_with_provider::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
 
 def SuspendEffect_to_int (self : SuspendEffect) : Int :=
   (match self with | SuspendEffect.Plain => 0 | SuspendEffect.StaticParam => 1 | SuspendEffect.MaySuspend => 2)
 
 -- Taut Obligation: SuspendEffect_to_int::ensures_0 [ensures] sha256=8eb2c1d81eeb0069
 theorem taut_obl_SuspendEffect_to_int_ensures_0 (self : SuspendEffect) : (let result := (SuspendEffect_to_int self); ((result ≥ 0) ∧ (result ≤ 2))) := by
-  cases self <;> dsimp only [SuspendEffect_to_int] at * <;> repeat' (first | rfl | decide | omega | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  dsimp only [SuspendEffect_to_int] at *
+  cases self
+  all_goals repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def SuspendEffect_from_int (v : Int) : SuspendEffect :=
   (if (v ≤ 0) then SuspendEffect.Plain else (if (v ≥ 2) then SuspendEffect.MaySuspend else SuspendEffect.StaticParam))
 
 def SuspendEffect_try_from (v : Int) : (Option SuspendEffect) :=
-  (match v with | 0 => (Option.some SuspendEffect.Plain) | 1 => (Option.some SuspendEffect.StaticParam) | 2 => (Option.some SuspendEffect.MaySuspend) | _ => Option.none)
+  (match v with | 0 => (some SuspendEffect.Plain) | 1 => (some SuspendEffect.StaticParam) | 2 => (some SuspendEffect.MaySuspend) | _ => none)
 
 def SuspendEffect_label (self : SuspendEffect) : String :=
   (match self with | SuspendEffect.Plain => "Plain" | SuspendEffect.StaticParam => "StaticParam" | SuspendEffect.MaySuspend => "MaySuspend")
@@ -969,7 +948,7 @@ def CallGraph_new  : CallGraph :=
   ({ fn_names := [], initial_effects := [], edges := [] } : CallGraph)
 
 def CallGraph_default  : CallGraph :=
-  CallGraph_new
+  (CallGraph_new)
 
 -- Sequential single-inout state-transition projection (CallGraph × A → CallGraph × Int)
 def CallGraph_add_fn (self : CallGraph) (name : String) (base_effect : SuspendEffect) : CallGraph × Int :=
@@ -988,8 +967,8 @@ theorem taut_obl_CallGraph_add_fn_frame (self : CallGraph) (name : String) (base
   all_goals (try dsimp only at *)
   all_goals (first | rfl | (repeat constructor) <;> rfl)
 
--- Taut Obligation: CallGraph_add_fn::ensures_0 [ensures] sha256=10e725b72a09c72c
-theorem taut_obl_CallGraph_add_fn_ensures_0 (self : CallGraph) (name : String) (base_effect : SuspendEffect) : (let result := ((CallGraph_add_fn self name base_effect)).2; (result ≥ 0)) := by
+-- Taut Obligation: CallGraph_add_fn::ensures_0 [ensures] sha256=9efb6a89a8e4e09d
+theorem taut_obl_CallGraph_add_fn_ensures_0 (self : CallGraph) (name : String) (base_effect : SuspendEffect) : (let self_out := ((CallGraph_add_fn self name base_effect)).1; let result := ((CallGraph_add_fn self name base_effect)).2; (result ≥ 0)) := by
   rcases h_call : (CallGraph_add_fn self name base_effect) with ⟨__s_out, __r_out⟩
   dsimp only [CallGraph_add_fn, SuspendEffect_to_int] at h_call
   repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
@@ -1000,7 +979,7 @@ theorem taut_obl_CallGraph_add_fn_ensures_0 (self : CallGraph) (name : String) (
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
   all_goals (try dsimp only [tautListView] at *)
-  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (try repeat intro _)
   all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
@@ -1036,7 +1015,7 @@ theorem taut_obl_CallGraph_add_call_ensures_0 (self : CallGraph) (caller_id : In
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
   all_goals (try dsimp only [tautListView] at *)
-  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (try repeat intro _)
   all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
@@ -1072,20 +1051,12 @@ theorem taut_obl_CallGraph_add_hof_call_ensures_0 (self : CallGraph) (caller_id 
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
   all_goals (try dsimp only [tautListView] at *)
-  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (try repeat intro _)
   all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
   all_goals (try simp (discharger := first | omega | (simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast]; omega)) only [tautIdx_tautSet_eq, tautIdx_tautSet_ne, tautIdx_append_self, tautIdx_append_eq, tautIdx_append_left, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast])
   all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
-
--- Imperative/loop obligation `CallGraph_validate_edges::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Loop-invariant VC for `CallGraph_solve_fixed_point` skipped fail-closed (loop body/contracts reference unmodeled FFI/raw-pointer/unsafe/imperative operation; verified by Taut L0/L1)
-
--- Imperative/loop obligation `CallGraph_solve_fixed_point::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CallGraph_try_solve_fixed_point::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
 
 def coro_is_pow2_align (align : Int) : Bool :=
   (((((((align == 1) || (align == 2)) || (align == 4)) || (align == 8)) || (align == 16)) || (align == 32)) || (align == 64))
@@ -1108,15 +1079,15 @@ def coro_align8 (off : Int) : Int :=
 -- Taut Obligation: coro_align8::ensures_0 [ensures] sha256=327f5103e14220d1
 theorem taut_obl_coro_align8_ensures_0 (off : Int) (h_req_0 : ((off ≥ 0) ∧ (off ≤ 1000000000))) : (let result := (coro_align8 off); (((result ≥ off) ∧ (result < (off + 8))) ∧ ((result % 8) = 0))) := by
   dsimp only [coro_align8] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def coro_ptr_prefix_advance (cursor : Int) (slot_size : Int) : Int :=
-  (let next := (cursor + slot_size); let r := (next % 8); (if (r = 0) then next else (next + (8 - r))))
+  (let next := (cursor + slot_size); (let r := (next % 8); (if (r = 0) then next else (next + (8 - r)))))
 
 -- Taut Obligation: coro_ptr_prefix_advance::ensures_0 [ensures] sha256=ebd8348d72439a04
 theorem taut_obl_coro_ptr_prefix_advance_ensures_0 (cursor : Int) (slot_size : Int) (h_req_0 : ((((cursor ≥ 0) ∧ (cursor ≤ 1000000000)) ∧ (slot_size ≥ 1)) ∧ (slot_size ≤ 1000000))) : (let result := (coro_ptr_prefix_advance cursor slot_size); (((result ≥ (cursor + slot_size)) ∧ (result < ((cursor + slot_size) + 8))) ∧ ((result % 8) = 0))) := by
   dsimp only [coro_ptr_prefix_advance] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def coro_nonptr_offset (ptrdata_bytes : Int) (rel_off : Int) : Int :=
   (ptrdata_bytes + rel_off)
@@ -1124,7 +1095,7 @@ def coro_nonptr_offset (ptrdata_bytes : Int) (rel_off : Int) : Int :=
 -- Taut Obligation: coro_nonptr_offset::ensures_0 [ensures] sha256=212cebe016923d5a
 theorem taut_obl_coro_nonptr_offset_ensures_0 (ptrdata_bytes : Int) (rel_off : Int) (h_req_0 : ((((ptrdata_bytes ≥ 0) ∧ (ptrdata_bytes ≤ 1000000000)) ∧ (rel_off ≥ 0)) ∧ (rel_off ≤ 1000000000))) : (let result := (coro_nonptr_offset ptrdata_bytes rel_off); ((result ≥ ptrdata_bytes) ∧ (result = (ptrdata_bytes + rel_off)))) := by
   dsimp only [coro_nonptr_offset] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def coro_slots_disjoint (mask_a : Int) (mask_b : Int) : Bool :=
   ((tautBand mask_a mask_b) == 0)
@@ -1167,7 +1138,7 @@ def coro_suspend_lattice_join (a : Int) (b : Int) : Int :=
 -- Taut Obligation: coro_suspend_lattice_join::ensures_0 [ensures] sha256=10042abda971787d
 theorem taut_obl_coro_suspend_lattice_join_ensures_0 (a : Int) (b : Int) (h_req_0 : ((((a ≥ 0) ∧ (a ≤ 2)) ∧ (b ≥ 0)) ∧ (b ≤ 2))) : (let result := (coro_suspend_lattice_join a b); ((((result ≥ a) ∧ (result ≥ b)) ∧ (result ≤ 2)) ∧ ((result = a) ∨ (result = b)))) := by
   dsimp only [coro_suspend_lattice_join] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def coro_static_param_barrier (callee_eff : Int) (callback_eff : Int) : Int :=
   (if (callee_eff = 1) then callback_eff else (if (callee_eff ≥ callback_eff) then callee_eff else callback_eff))
@@ -1175,17 +1146,17 @@ def coro_static_param_barrier (callee_eff : Int) (callback_eff : Int) : Int :=
 -- Taut Obligation: coro_static_param_barrier::ensures_0 [ensures] sha256=67997b7ef6fa631d
 theorem taut_obl_coro_static_param_barrier_ensures_0 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((result ≥ 0) ∧ (result ≤ 2))) := by
   dsimp only [coro_static_param_barrier] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 -- Taut Obligation: coro_static_param_barrier::ensures_1 [ensures] sha256=0a6fea1bea4d02cc
 theorem taut_obl_coro_static_param_barrier_ensures_1 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((callee_eff = 1) → (result = callback_eff))) := by
   dsimp only [coro_static_param_barrier] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 -- Taut Obligation: coro_static_param_barrier::ensures_2 [ensures] sha256=22ae62e117ac0634
 theorem taut_obl_coro_static_param_barrier_ensures_2 (callee_eff : Int) (callback_eff : Int) (h_req_0 : ((((callee_eff ≥ 0) ∧ (callee_eff ≤ 2)) ∧ (callback_eff ≥ 0)) ∧ (callback_eff ≤ 2))) : (let result := (coro_static_param_barrier callee_eff callback_eff); ((callee_eff ≠ 1) → (((result ≥ callee_eff) ∧ (result ≥ callback_eff)) ∧ ((result = callee_eff) ∨ (result = callback_eff))))) := by
   dsimp only [coro_static_param_barrier] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def coro_pack_frame_header (state_id : Int) (is_mvs_push : Int) (is_movable : Int) (try_sync : Int) (ptr_slots : Int) : Int :=
   (tautBor (tautBor (tautBor (tautBor (tautShl (tautBand ptr_slots 4095) 19) (tautShl (tautBand try_sync 1) 18)) (tautShl (tautBand is_movable 1) 17)) (tautShl (tautBand is_mvs_push 1) 16)) (tautBand state_id 65535))
@@ -1195,7 +1166,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_0 (state_id : Int) (is_mvs_push 
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
   simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_and_or]
-  rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi0 _ 19 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 18 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 17 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 16 16 (by omega) (by omega), taut_bv_extract_self0 state_id 16 (by omega) (by omega)]
+  rw [show ((19 : Int)).toNat = 19 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((16 : Int)).toNat = 16 from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi0 _ 19 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 18 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 17 16 (by omega) (by omega), taut_bv_disjoint_hi0 _ 16 16 (by omega) (by omega), taut_bv_extract_self0 state_id 16 (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
 -- Taut Obligation: coro_pack_frame_header::ensures_1 [ensures] sha256=e49032c170fe6728
@@ -1203,7 +1174,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_1 (state_id : Int) (is_mvs_push 
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
   simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
-  rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 16 1 (by omega) (by omega), taut_bv_disjoint_hi _ 18 16 1 (by omega) (by omega), taut_bv_disjoint_hi _ 17 16 1 (by omega) (by omega), taut_bv_extract_masked_self is_mvs_push 16 1 (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 16 1 (by omega) (by omega) (by omega)]
+  rw [show ((16 : Int)).toNat = 16 from rfl, show ((19 : Int)).toNat = 19 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((17 : Int)).toNat = 17 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 16 1 (by omega) (by omega), taut_bv_disjoint_hi _ 18 16 1 (by omega) (by omega), taut_bv_disjoint_hi _ 17 16 1 (by omega) (by omega), taut_bv_extract_masked_self is_mvs_push 16 1 (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 16 1 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
 -- Taut Obligation: coro_pack_frame_header::ensures_2 [ensures] sha256=df116f74eb7e9884
@@ -1211,7 +1182,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_2 (state_id : Int) (is_mvs_push 
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
   simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
-  rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 17 1 (by omega) (by omega), taut_bv_disjoint_hi _ 18 17 1 (by omega) (by omega), taut_bv_extract_masked_self is_movable 17 1 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 17 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 17 1 (by omega) (by omega) (by omega)]
+  rw [show ((17 : Int)).toNat = 17 from rfl, show ((19 : Int)).toNat = 19 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((16 : Int)).toNat = 16 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 17 1 (by omega) (by omega), taut_bv_disjoint_hi _ 18 17 1 (by omega) (by omega), taut_bv_extract_masked_self is_movable 17 1 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 17 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 17 1 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
 -- Taut Obligation: coro_pack_frame_header::ensures_3 [ensures] sha256=1287c91f3288a3c8
@@ -1219,7 +1190,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_3 (state_id : Int) (is_mvs_push 
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
   simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
-  rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 18 1 (by omega) (by omega), taut_bv_extract_masked_self try_sync 18 1 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 17 18 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 18 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 18 1 (by omega) (by omega) (by omega)]
+  rw [show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((16 : Int)).toNat = 16 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_disjoint_hi _ 19 18 1 (by omega) (by omega), taut_bv_extract_masked_self try_sync 18 1 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 17 18 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 18 1 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 18 1 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
 -- Taut Obligation: coro_pack_frame_header::ensures_4 [ensures] sha256=4a4bb29b33f3cb6c
@@ -1227,7 +1198,7 @@ theorem taut_obl_coro_pack_frame_header_ensures_4 (state_id : Int) (is_mvs_push 
   dsimp only [coro_pack_frame_header]
   apply taut_bv_band_eq_int _ _ _ (by omega)
   simp only [taut_bv_ofInt_band, taut_bv_ofInt_shr, taut_bv_ofInt_ushr, taut_bv_ofInt_bor, taut_bv_ofInt_shl, taut_bv_and_idem, taut_bv_extract_or]
-  rw [show ((16 : Int)).toNat = 16 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((19 : Int)).toNat = 19 from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_extract_masked_self ptr_slots 19 12 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 18 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 17 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 19 12 (by omega) (by omega) (by omega)]
+  rw [show ((19 : Int)).toNat = 19 from rfl, show ((18 : Int)).toNat = 18 from rfl, show ((17 : Int)).toNat = 17 from rfl, show ((16 : Int)).toNat = 16 from rfl, show (4095 : Int) = ((2^12 - 1 : Nat) : Int) from rfl, show (1 : Int) = ((2^1 - 1 : Nat) : Int) from rfl, show (65535 : Int) = ((2^16 - 1 : Nat) : Int) from rfl, taut_bv_extract_masked_self ptr_slots 19 12 (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 18 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 17 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked _ 1 16 19 12 (by omega) (by omega) (by omega), taut_bv_disjoint_lo_masked0 _ 16 19 12 (by omega) (by omega) (by omega)]
   simp only [BitVec.zero_or, BitVec.or_zero]
 
 def coro_state_bit (state_id : Int) : Int :=
@@ -1294,16 +1265,14 @@ theorem taut_obl_coro_state_id_in_bitmask_limit_ensures_0 (state_id : Int) : (le
   first | rfl | (dsimp only [coro_state_id_in_bitmask_limit]; rfl)
 
 def coro_cost_verdict_tag (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) : Int :=
-  (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if (is_fallback ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ is_exact_opt) then 0 else (if (u_actual < naive) then 1 else 2))))
+  (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if ((is_fallback = true) ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ (is_exact_opt = true)) then 0 else (if (u_actual < naive) then 1 else 2))))
 
--- Taut Obligation: coro_cost_verdict_tag::ensures_0 [ensures] sha256=9a2a97944f220d86
-theorem taut_obl_coro_cost_verdict_tag_ensures_0 (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) (h_req_0 : ((l_raw ≥ (-1)) ∧ (l_raw ≤ 1000000000))) (h_req_1 : ((u_actual ≥ 0) ∧ (u_actual ≤ 1000000000))) (h_req_2 : ((naive ≥ 0) ∧ (naive ≤ 1000000000))) : (let result := (coro_cost_verdict_tag l_raw u_actual naive is_fallback is_exact_opt); (result = (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if (is_fallback ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ is_exact_opt) then 0 else (if (u_actual < naive) then 1 else 2)))))) := by
+-- Taut Obligation: coro_cost_verdict_tag::ensures_0 [ensures] sha256=64df2dff75feab4b
+theorem taut_obl_coro_cost_verdict_tag_ensures_0 (l_raw : Int) (u_actual : Int) (naive : Int) (is_fallback : Bool) (is_exact_opt : Bool) (h_req_0 : ((l_raw ≥ (-1)) ∧ (l_raw ≤ 1000000000))) (h_req_1 : ((u_actual ≥ 0) ∧ (u_actual ≤ 1000000000))) (h_req_2 : ((naive ≥ 0) ∧ (naive ≤ 1000000000))) : (let result := (coro_cost_verdict_tag l_raw u_actual naive is_fallback is_exact_opt); (result = (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then 4 else (if ((is_fallback = true) ∨ (l_raw < 0)) then 3 else (if ((l_raw = u_actual) ∧ (is_exact_opt = true)) then 0 else (if (u_actual < naive) then 1 else 2)))))) := by
   first | rfl | (dsimp only [coro_cost_verdict_tag]; rfl)
 
 def CoroVal_new (id : Int) (name : String) (size_bytes : Int) (align_bytes : Int) (is_gc_ptr : Bool) (def_seg : Int) : CoroVal :=
   ({ id := id, name := name, size_bytes := size_bytes, align_bytes := align_bytes, is_gc_ptr := is_gc_ptr, has_self_ref := false, def_seg := def_seg, use_segs := [], is_entry_param := false } : CoroVal)
-
--- Imperative/loop obligation `CoroVal_with_use::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
 
 def CoroVal_with_self_ref (self : CoroVal) (has_self_ref : Bool) : CoroVal :=
   ({ id := self.id, name := self.name, size_bytes := self.size_bytes, align_bytes := self.align_bytes, is_gc_ptr := self.is_gc_ptr, has_self_ref := has_self_ref, def_seg := self.def_seg, use_segs := self.use_segs, is_entry_param := self.is_entry_param } : CoroVal)
@@ -1314,14 +1283,24 @@ def CoroVal_with_entry_param (self : CoroVal) (is_entry_param : Bool) : CoroVal 
 def CfgSegment_new (id : Int) (ends_with_suspend : Bool) (suspend_state_id : Int) : CfgSegment :=
   ({ id := id, succs := [], ends_with_suspend := ends_with_suspend, suspend_state_id := suspend_state_id } : CfgSegment)
 
--- Imperative/loop obligation `CfgSegment_with_succ::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+def LivenessResult_mask_of (self : LivenessResult) (val_idx : Int) : Int :=
+  (let m := 0; (if ((val_idx ≥ 0) ∧ (val_idx < (Int.ofNat (self.live_state_masks).length))) then (let m := (tautIdx self.live_state_masks val_idx); m) else m))
 
--- Imperative/loop obligation `LivenessResult_mask_of::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+-- Taut Obligation: LivenessResult_mask_of::ensures_0 [ensures] sha256=8d0b0190e017b974
+theorem taut_obl_LivenessResult_mask_of_ensures_0 (self : LivenessResult) (val_idx : Int) : (let result := (LivenessResult_mask_of self val_idx); (((val_idx ≥ 0) ∧ (val_idx < (Int.ofNat (self.live_state_masks).length))) ∨ (result = 0))) := by
+  dsimp only [LivenessResult_mask_of] at *
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | intro _h | trivial)
 
 def LivenessResult_entry_live_mask (self : LivenessResult) : Int :=
-  (if (((¬ self.fallback_sequential) ∧ (self.entry_state_id ≥ 0)) ∧ (self.entry_state_id < CORO_MAX_SUSPEND_STATES)) then (coro_state_bit self.entry_state_id) else 0)
+  (if (((¬ (self.fallback_sequential = true)) ∧ (self.entry_state_id ≥ 0)) ∧ (self.entry_state_id < CORO_MAX_SUSPEND_STATES)) then (coro_state_bit self.entry_state_id) else 0)
 
--- Imperative/loop obligation `LivenessResult_is_entry_live::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+def LivenessResult_is_entry_live (self : LivenessResult) (val_idx : Int) : Bool :=
+  (if (self.entry_state_id < 0) then false else (let m := (LivenessResult_mask_of self val_idx); (if (self.fallback_sequential = true) then (m != 0) else (if (self.entry_state_id < CORO_MAX_SUSPEND_STATES) then ((tautBand m (coro_state_bit self.entry_state_id)) != 0) else false))))
+
+-- Taut Obligation: LivenessResult_is_entry_live::ensures_0 [ensures] sha256=7b39b660b3da9b51
+theorem taut_obl_LivenessResult_is_entry_live_ensures_0 (self : LivenessResult) (val_idx : Int) : (let result := (LivenessResult_is_entry_live self val_idx); ((self.entry_state_id ≥ 0) ∨ (¬ (result = true)))) := by
+  dsimp only [LivenessResult_is_entry_live, CORO_MAX_SUSPEND_STATES] at *
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | dsimp only [LivenessResult_mask_of] at * | dsimp only [coro_state_bit] at * | intro _h | trivial)
 
 def CoroMirFn_new (name : String) (is_push_mvs : Bool) : CoroMirFn :=
   ({ name := name, vals := [], segments := [], is_push_mvs := is_push_mvs, has_pinned_borrow := false, entry_state_id := (-1) } : CoroMirFn)
@@ -1343,8 +1322,8 @@ theorem taut_obl_CoroMirFn_add_segment_frame (self : CoroMirFn) (seg : CfgSegmen
   all_goals (try dsimp only at *)
   all_goals (first | rfl | (repeat constructor) <;> rfl)
 
--- Taut Obligation: CoroMirFn_add_segment::ensures_0 [ensures] sha256=5bd79a049d91b77b
-theorem taut_obl_CoroMirFn_add_segment_ensures_0 (self : CoroMirFn) (seg : CfgSegment) : (let result := ((CoroMirFn_add_segment self seg)).2; (result ≥ 0)) := by
+-- Taut Obligation: CoroMirFn_add_segment::ensures_0 [ensures] sha256=b9865dd945949208
+theorem taut_obl_CoroMirFn_add_segment_ensures_0 (self : CoroMirFn) (seg : CfgSegment) : (let self_out := ((CoroMirFn_add_segment self seg)).1; let result := ((CoroMirFn_add_segment self seg)).2; (result ≥ 0)) := by
   rcases h_call : (CoroMirFn_add_segment self seg) with ⟨__s_out, __r_out⟩
   dsimp only [CoroMirFn_add_segment] at h_call
   repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
@@ -1355,7 +1334,7 @@ theorem taut_obl_CoroMirFn_add_segment_ensures_0 (self : CoroMirFn) (seg : CfgSe
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
   all_goals (try dsimp only [tautListView] at *)
-  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (try repeat intro _)
   all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
@@ -1379,8 +1358,8 @@ theorem taut_obl_CoroMirFn_add_val_frame (self : CoroMirFn) (val : CoroVal) : ((
   all_goals (try dsimp only at *)
   all_goals (first | rfl | (repeat constructor) <;> rfl)
 
--- Taut Obligation: CoroMirFn_add_val::ensures_0 [ensures] sha256=11f718a7e3f2c6cf
-theorem taut_obl_CoroMirFn_add_val_ensures_0 (self : CoroMirFn) (val : CoroVal) : (let result := ((CoroMirFn_add_val self val)).2; (result ≥ 0)) := by
+-- Taut Obligation: CoroMirFn_add_val::ensures_0 [ensures] sha256=c98dd90622346dcb
+theorem taut_obl_CoroMirFn_add_val_ensures_0 (self : CoroMirFn) (val : CoroVal) : (let self_out := ((CoroMirFn_add_val self val)).1; let result := ((CoroMirFn_add_val self val)).2; (result ≥ 0)) := by
   rcases h_call : (CoroMirFn_add_val self val) with ⟨__s_out, __r_out⟩
   dsimp only [CoroMirFn_add_val] at h_call
   repeat (any_goals (first | split at h_call | (dsimp only at h_call; split at h_call)))
@@ -1391,7 +1370,7 @@ theorem taut_obl_CoroMirFn_add_val_ensures_0 (self : CoroMirFn) (val : CoroVal) 
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
   all_goals (try dsimp only [tautListView] at *)
-  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (try repeat intro _)
   all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
@@ -1400,7 +1379,7 @@ theorem taut_obl_CoroMirFn_add_val_ensures_0 (self : CoroMirFn) (val : CoroVal) 
 
 -- Sequential single-inout state-transition projection (CoroMirFn × A → CoroMirFn × Unit)
 def CoroMirFn_enable_entry_state (self : CoroMirFn) : CoroMirFn × Unit :=
-  (let self := { self with entry_state_id := 0 }; (self, ()))
+  ({ self with entry_state_id := 0 }, ())
 
 -- Taut Obligation: CoroMirFn_enable_entry_state::inout_frame [inout_frame] sha256=0902da57309c349e
 theorem taut_obl_CoroMirFn_enable_entry_state_frame (self : CoroMirFn) : ((((CoroMirFn_enable_entry_state self)).1.name = self.name) ∧ (((CoroMirFn_enable_entry_state self)).1.vals = self.vals) ∧ (((CoroMirFn_enable_entry_state self)).1.segments = self.segments) ∧ (((CoroMirFn_enable_entry_state self)).1.is_push_mvs = self.is_push_mvs) ∧ (((CoroMirFn_enable_entry_state self)).1.has_pinned_borrow = self.has_pinned_borrow)) := by
@@ -1426,13 +1405,13 @@ theorem taut_obl_CoroMirFn_enable_entry_state_ensures_0 (self : CoroMirFn) : (le
   all_goals (try subst h_s_eq)
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
-  all_goals (try simp only [List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
 
 -- Sequential single-inout state-transition projection (CoroMirFn × A → CoroMirFn × Unit)
 def CoroMirFn_set_entry_state (self : CoroMirFn) (state_id : Int) : CoroMirFn × Unit :=
-  (let self := { self with entry_state_id := state_id }; (self, ()))
+  ({ self with entry_state_id := state_id }, ())
 
 -- Taut Obligation: CoroMirFn_set_entry_state::inout_frame [inout_frame] sha256=6df6c89b4691bdd8
 theorem taut_obl_CoroMirFn_set_entry_state_frame (self : CoroMirFn) (state_id : Int) : ((((CoroMirFn_set_entry_state self state_id)).1.name = self.name) ∧ (((CoroMirFn_set_entry_state self state_id)).1.vals = self.vals) ∧ (((CoroMirFn_set_entry_state self state_id)).1.segments = self.segments) ∧ (((CoroMirFn_set_entry_state self state_id)).1.is_push_mvs = self.is_push_mvs) ∧ (((CoroMirFn_set_entry_state self state_id)).1.has_pinned_borrow = self.has_pinned_borrow)) := by
@@ -1458,7 +1437,7 @@ theorem taut_obl_CoroMirFn_set_entry_state_ensures_0 (self : CoroMirFn) (state_i
   all_goals (try subst h_s_eq)
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
-  all_goals (try simp only [List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
 
@@ -1494,7 +1473,7 @@ theorem taut_obl_CoroMirFn_add_entry_param_ensures_0 (self : CoroMirFn) (val : C
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
   all_goals (try dsimp only [tautListView] at *)
-  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [tautSet_length, List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (try repeat intro _)
   all_goals (try repeat ((first | rw [Decidable.or_iff_not_imp_left] | rw [Classical.or_iff_not_imp_left]); intro _))
@@ -1503,7 +1482,7 @@ theorem taut_obl_CoroMirFn_add_entry_param_ensures_0 (self : CoroMirFn) (val : C
 
 -- Sequential single-inout state-transition projection (CoroMirFn × A → CoroMirFn × Unit)
 def CoroMirFn_set_pinned_borrow (self : CoroMirFn) (pinned : Bool) : CoroMirFn × Unit :=
-  (let self := { self with has_pinned_borrow := pinned }; (self, ()))
+  ({ self with has_pinned_borrow := pinned }, ())
 
 -- Taut Obligation: CoroMirFn_set_pinned_borrow::inout_frame [inout_frame] sha256=e1009d32163f94a5
 theorem taut_obl_CoroMirFn_set_pinned_borrow_frame (self : CoroMirFn) (pinned : Bool) : ((((CoroMirFn_set_pinned_borrow self pinned)).1.name = self.name) ∧ (((CoroMirFn_set_pinned_borrow self pinned)).1.vals = self.vals) ∧ (((CoroMirFn_set_pinned_borrow self pinned)).1.segments = self.segments) ∧ (((CoroMirFn_set_pinned_borrow self pinned)).1.is_push_mvs = self.is_push_mvs) ∧ (((CoroMirFn_set_pinned_borrow self pinned)).1.entry_state_id = self.entry_state_id)) := by
@@ -1529,15 +1508,9 @@ theorem taut_obl_CoroMirFn_set_pinned_borrow_ensures_0 (self : CoroMirFn) (pinne
   all_goals (try subst h_s_eq)
   all_goals (try subst h_r_eq)
   all_goals (try dsimp only at *)
-  all_goals (try simp only [List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at *)
+  all_goals (try simp only [List.length_append, List.length_cons, List.length_nil, Int.ofNat_eq_natCast, Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at *)
   all_goals (try repeat (any_goals split))
   all_goals (first | rfl | trivial | omega | (repeat constructor) <;> first | rfl | trivial | omega)
-
--- Imperative/loop obligation `CoroMirFn_validate_cfg::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Loop-invariant VC for `CoroMirFn_compute_liveness` skipped fail-closed (loop body/contracts reference unmodeled FFI/raw-pointer/unsafe/imperative operation; verified by Taut L0/L1)
-
--- Imperative/loop obligation `CoroMirFn_compute_liveness::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
 
 def CoroTaskEvent_label (self : CoroTaskEvent) : String :=
   (match self with | CoroTaskEvent.Wake => "wake" | CoroTaskEvent.Cancel => "cancel")
@@ -1551,24 +1524,17 @@ def ObsStateRow_pending (source_state_id : Int) (wake_output : Int) (resources :
 def ObsStateRow_closed (source_state_id : Int) : ObsStateRow :=
   ({ source_state_id := source_state_id, is_closed := true, wake_output := (-1), wake_releases := 0, cancel_releases := 0, remaining_resources := 0, wake_next_state := source_state_id, cancel_next_state := source_state_id } : ObsStateRow)
 
--- Imperative/loop obligation `ObsStateRow_immediate_obs_key::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
 def derive_obs_state_verdict_unclipped (naive_states : Int) (min_states_l_raw : Int) (actual_states_u : Int) : CoroCostVerdict :=
   (if (min_states_l_raw > actual_states_u) then CoroCostVerdict.Contradiction else (if (((min_states_l_raw < 1) ∨ (actual_states_u < 1)) ∨ (naive_states < 1)) then CoroCostVerdict.Unknown else (if (min_states_l_raw = actual_states_u) then CoroCostVerdict.OptimalWithinZero else (if (actual_states_u < naive_states) then CoroCostVerdict.ProvenImprovement else CoroCostVerdict.BoundedGap))))
 
--- Imperative/loop obligation `ObsStateQuotient_compute_min_observable_states::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+def CoroObsStateWitness_is_exact_optimal (self : CoroObsStateWitness) : Bool :=
+  (let ok := false; (if (self.min_states_l_raw ≥ 1) then (let ok := ((((CoroCostVerdict_tag self.verdict) == 0) && self.resource_conserved) && (self.min_states_l_raw == self.actual_states_u)); ok) else ok))
 
--- Imperative/loop obligation `ObsStateQuotient_canonical_two_bool_xor_task::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `ObsStateQuotient_simulate_trace::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroObsStateWitness_from_bounds::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroObsStateWitness_from_quotient::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroObsStateWitness_is_exact_optimal::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroObsStateWitness_verify::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+-- Taut Obligation: CoroObsStateWitness_is_exact_optimal::ensures_0 [ensures] sha256=e01cd57f4075087a
+theorem taut_obl_CoroObsStateWitness_is_exact_optimal_ensures_0 (self : CoroObsStateWitness) : (let result := (CoroObsStateWitness_is_exact_optimal self); ((¬ (result = true)) ∨ (self.min_states_l_raw ≥ 1))) := by
+  dsimp only [CoroObsStateWitness_is_exact_optimal] at *
+  cases _hef_0 : self.verdict
+  all_goals repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | dsimp only [CoroCostVerdict_tag] at * | intro _h | trivial)
 
 def CoroModel_label (self : CoroModel) : String :=
   (match self with | CoroModel.PullBased => "pull" | CoroModel.MvsPushBased => "mvs_push")
@@ -1590,7 +1556,14 @@ theorem taut_obl_FrameOptimalityCert_unknown_ensures_0 (reason : String) (frame_
   dsimp only [FrameOptimalityCert_unknown]
   repeat (first | rfl | omega | split | decide | (constructor <;> first | rfl | omega))
 
--- Imperative/loop obligation `FrameOptimalityCert_is_exact_optimal::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+def FrameOptimalityCert_is_exact_optimal (self : FrameOptimalityCert) : Bool :=
+  (let ok := false; (if ((self.lower_bound_bytes ≥ 0) ∧ (self.epsilon_bytes = 0)) then (let ok := (((OptimalityState_tag self.state) == 0) && (self.candidate_bytes == self.lower_bound_bytes)); ok) else ok))
+
+-- Taut Obligation: FrameOptimalityCert_is_exact_optimal::ensures_0 [ensures] sha256=76296d614a4937e7
+theorem taut_obl_FrameOptimalityCert_is_exact_optimal_ensures_0 (self : FrameOptimalityCert) : (let result := (FrameOptimalityCert_is_exact_optimal self); ((¬ (result = true)) ∨ ((self.lower_bound_bytes ≥ 0) ∧ (self.epsilon_bytes = 0)))) := by
+  dsimp only [FrameOptimalityCert_is_exact_optimal] at *
+  cases _hef_0 : self.state
+  all_goals repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | dsimp only [OptimalityState_tag] at * | intro _h | trivial)
 
 def FrameOptimalityCert_is_optimal_within (self : FrameOptimalityCert) (max_eps : Int) : Bool :=
   (((((((OptimalityState_tag self.state) == 0) && (decide (self.lower_bound_bytes ≥ 0))) && (decide (self.epsilon_bytes ≥ 0))) && (decide (self.epsilon_bytes ≤ max_eps))) && (decide (self.candidate_bytes ≥ self.lower_bound_bytes))) && (decide ((self.candidate_bytes - self.lower_bound_bytes) ≤ max_eps)))
@@ -1599,35 +1572,13 @@ def FrameOptimalityCert_is_optimal_within (self : FrameOptimalityCert) (max_eps 
 theorem taut_obl_FrameOptimalityCert_is_optimal_within_ensures_0 (self : FrameOptimalityCert) (max_eps : Int) : (let result := (FrameOptimalityCert_is_optimal_within self max_eps); (result = (((((((OptimalityState_tag self.state) == 0) && (decide (self.lower_bound_bytes ≥ 0))) && (decide (self.epsilon_bytes ≥ 0))) && (decide (self.epsilon_bytes ≤ max_eps))) && (decide (self.candidate_bytes ≥ self.lower_bound_bytes))) && (decide ((self.candidate_bytes - self.lower_bound_bytes) ≤ max_eps))))) := by
   first | rfl | (dsimp only [FrameOptimalityCert_is_optimal_within]; rfl)
 
--- Imperative/loop obligation `pack_partition::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `compute_partitioned_naive_bytes::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroFrameLayout_verify_invariants::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroFrameLayout_verify_packed_layout::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroFrameLayout_verify_against_liveness::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroMirFn_pack_frame_aligned_ordered::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroMirFn_pack_frame_aligned::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroMirFn_pack_frame_aligned_v2_alt::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroMirFn_pack_frame::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroMirFn_compile_frame_aligned::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `CoroMirFn_compile_frame::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
 def coro_align_up_checked (off : Int) (align : Int) : Int :=
   (let r := (if (align = 1) then (coro_align_up off 1) else (if (align = 2) then (coro_align_up off 2) else (if (align = 4) then (coro_align_up off 4) else (if (align = 8) then (coro_align_up off 8) else (if (align = 16) then (coro_align_up off 16) else (if (align = 32) then (coro_align_up off 32) else (coro_align_up off 64))))))); (if (r ≥ off) then r else off))
 
 -- Taut Obligation: coro_align_up_checked::ensures_0 [ensures] sha256=106588e8ee004db4
 theorem taut_obl_coro_align_up_checked_ensures_0 (off : Int) (align : Int) (h_req_0 : ((off ≥ 0) ∧ (off ≤ 1000000000))) : (let result := (coro_align_up_checked off align); (result ≥ off)) := by
   dsimp only [coro_align_up_checked] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | dsimp only [coro_align_up] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | dsimp only [coro_align_up] at * | intro _h | trivial)
 
 def coro_part_lb_checked (hdr : Int) (ptr_b : Int) (np_b : Int) (fa : Int) : Int :=
   (let r := (if (fa = 8) then (coro_partitioned_lower_bound hdr ptr_b np_b 8) else (if (fa = 16) then (coro_partitioned_lower_bound hdr ptr_b np_b 16) else (if (fa = 32) then (coro_partitioned_lower_bound hdr ptr_b np_b 32) else (coro_partitioned_lower_bound hdr ptr_b np_b 64)))); (if (r ≥ 0) then r else 0))
@@ -1635,7 +1586,7 @@ def coro_part_lb_checked (hdr : Int) (ptr_b : Int) (np_b : Int) (fa : Int) : Int
 -- Taut Obligation: coro_part_lb_checked::ensures_0 [ensures] sha256=99340b57cf885a55
 theorem taut_obl_coro_part_lb_checked_ensures_0 (hdr : Int) (ptr_b : Int) (np_b : Int) (fa : Int) (h_req_0 : ((hdr ≥ 0) ∧ (hdr ≤ 1000000))) (h_req_1 : ((((ptr_b ≥ 0) ∧ (ptr_b ≤ 400000000)) ∧ (np_b ≥ 0)) ∧ (np_b ≤ 400000000))) : (let result := (coro_part_lb_checked hdr ptr_b np_b fa); (result ≥ 0)) := by
   dsimp only [coro_part_lb_checked] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | dsimp only [coro_partitioned_lower_bound, coro_align8, coro_align_up] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | dsimp only [coro_partitioned_lower_bound] at * | dsimp only [coro_align_up] at * | dsimp only [coro_align8] at * | intro _h | trivial)
 
 def coro_rel_lb_checked (hdr : Int) (tot_b : Int) (fa : Int) : Int :=
   (let r := (if (fa = 8) then (coro_relaxed_lower_bound hdr tot_b 8) else (if (fa = 16) then (coro_relaxed_lower_bound hdr tot_b 16) else (if (fa = 32) then (coro_relaxed_lower_bound hdr tot_b 32) else (coro_relaxed_lower_bound hdr tot_b 64)))); (if (r ≥ 0) then r else 0))
@@ -1643,20 +1594,15 @@ def coro_rel_lb_checked (hdr : Int) (tot_b : Int) (fa : Int) : Int :=
 -- Taut Obligation: coro_rel_lb_checked::ensures_0 [ensures] sha256=405c3f2307a21a2d
 theorem taut_obl_coro_rel_lb_checked_ensures_0 (hdr : Int) (tot_b : Int) (fa : Int) (h_req_0 : ((((hdr ≥ 0) ∧ (hdr ≤ 1000000)) ∧ (tot_b ≥ 0)) ∧ (tot_b ≤ 800000000))) : (let result := (coro_rel_lb_checked hdr tot_b fa); (result ≥ 0)) := by
   dsimp only [coro_rel_lb_checked] at *
-  repeat' (first | omega | decide | split | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff] at * | dsimp only [coro_relaxed_lower_bound, coro_align8, coro_align_up] at * | intro _h | trivial)
+  repeat' (first | rfl | omega | decide | split | (rename_i _heq; split at _heq) | contradiction | apply And.intro | apply Iff.intro | (apply Bool.eq_iff_iff.mpr; try simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq]) | simp only [Bool.false_eq_true, Bool.true_eq_false, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.not_eq_false', Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq, beq_eq_false_iff_ne, bne_iff_ne, bne_eq_false_iff_eq, ite_eq_left_iff, ite_eq_right_iff, imp_false, Decidable.not_not, eq_self, and_true, true_and, true_iff, false_iff, or_assoc, not_false_eq_true, not_true_eq_false, or_true, true_or, or_false, false_or, Int.ofNat_eq_natCast, Option.some.injEq, TautResult.Ok.injEq, TautResult.Err.injEq, reduceCtorEq] at * | dsimp only [coro_relaxed_lower_bound] at * | dsimp only [coro_align_up] at * | dsimp only [coro_align8] at * | intro _h | trivial)
 
 def coro_is_frame_align (align : Int) : Bool :=
   (if ((align = 8) ∨ (align = 16) ∨ (align = 32) ∨ (align = 64)) then true else false)
 
 def candidate_before_ordered (a_al : Int) (a_sz : Int) (a_vid : Int) (b_al : Int) (b_sz : Int) (b_vid : Int) (reverse_tie_break : Bool) : Bool :=
-  (if (a_al ≠ b_al) then (decide (a_al > b_al)) else (if (a_sz ≠ b_sz) then (decide (a_sz > b_sz)) else (if reverse_tie_break then (decide (a_vid > b_vid)) else (decide (a_vid < b_vid)))))
+  (if (a_al ≠ b_al) then (decide (a_al > b_al)) else (if (a_sz ≠ b_sz) then (decide (a_sz > b_sz)) else (if (reverse_tie_break = true) then (decide (a_vid > b_vid)) else (decide (a_vid < b_vid)))))
 
--- Imperative/loop obligation `sort_candidates_desc_align_size_ordered::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Loop-invariant VC for `insert_placed_sorted` skipped fail-closed (loop body/contracts reference unmodeled FFI/raw-pointer/unsafe/imperative operation; verified by Taut L0/L1)
-
--- Imperative/loop obligation `insert_placed_sorted::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
-
--- Imperative/loop obligation `sort_slots_by_offset::ensures_0` verified by Taut L0/L1 Hoare verifier (not exported as unconstrained result theorem)
+def derive_cost_verdict_unclipped (lay : CoroFrameLayout) : CoroCostVerdict :=
+  (let l_raw := lay.lower_bound_bytes; (let u_actual := lay.total_bytes; (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then CoroCostVerdict.Contradiction else (if ((lay.is_fallback_sequential = true) ∨ ((OptimalityState_tag lay.optimality.state) = 4)) then CoroCostVerdict.Unknown else (if (l_raw < 0) then CoroCostVerdict.Unknown else (if ((l_raw = u_actual) ∧ ((FrameOptimalityCert_is_exact_optimal lay.optimality) = true)) then CoroCostVerdict.OptimalWithinZero else (if (u_actual < lay.naive_bytes) then CoroCostVerdict.ProvenImprovement else CoroCostVerdict.BoundedGap)))))))
 
 end kernels

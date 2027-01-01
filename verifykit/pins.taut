@@ -35,18 +35,18 @@ pub record PinDrift {
     pub proof_ref Text
     pub expected  Text
     pub actual    Text
-    pub missing   Bool
+    pub missing   bool
 }
 
 pub record PinAuditReport {
-    pub total      Int
-    pub matched    Int
-    pub mismatched Int
+    pub total      int
+    pub matched    int
+    pub mismatched int
     pub drifts     List[PinDrift]
 }
 
 impl PinAuditReport {
-    pub pure fn is_ok(self) Bool
+    pub pure fn is_ok(self) bool
         ensures result == (self.total >= 0 && self.matched >= 0 && self.mismatched >= 0 && self.mismatched == 0 && self.matched == self.total)
     {
         self.total >= 0 && self.matched >= 0 && self.mismatched >= 0 && self.mismatched == 0
@@ -59,7 +59,7 @@ pub record PinManifest {
     targets   List[PinTarget]
 }
 
-pure fn is_canonical_sha256_hex(h Text) Bool {
+pure fn is_canonical_sha256_hex(h Text) bool {
     if !verifykit_sha256_hex_len_valid(h.len()) {
         return false
     }
@@ -72,7 +72,7 @@ pure fn is_canonical_sha256_hex(h Text) Bool {
     true
 }
 
-pure fn has_ascii_ws(s Text) Bool {
+pure fn has_ascii_ws(s Text) bool {
     let n = s.len()
     var i = 0
     while i < n {
@@ -268,7 +268,7 @@ impl PinManifest {
     }
 
     /// Discovers annotated pins in `src` and registers them as `PinTarget`s on this manifest.
-    pub fn discover_source(inout self, file_path Text, src Text) Result[Int, Text]
+    pub fn discover_source(inout self, file_path Text, src Text) Result[int, Text]
         ensures match result {
         Ok(cnt) => cnt >= 0
         Err(_) => true
@@ -282,7 +282,7 @@ impl PinManifest {
     }
 
     /// Reads `file_path`, discovers annotated `@verify.lean` / `@verify.pin` pins, and registers them.
-    pub fn discover_file(inout self, file_path Text) Result[Int, Text]
+    pub fn discover_file(inout self, file_path Text) Result[int, Text]
         ensures match result {
         Ok(cnt) => cnt >= 0
         Err(_) => true
@@ -299,7 +299,7 @@ impl PinManifest {
         Ok(cnt)
     }
 
-    pub pure fn len(self) Int
+    pub pure fn len(self) int
         ensures result == len(self.targets)
     {
         len(self.targets)
@@ -308,7 +308,7 @@ impl PinManifest {
     /// Computes live SHA-256 canonical token hashes for every registered `PinTarget`, grouping by
     /// unique source file (single read + single SWAR64 tokenize per file) with bounded multi-core
     /// parallelism (`jobs <= 0` = auto, `jobs == 1` = sequential; 100% deterministic target order).
-    pub fn compute_all_jobs(self, jobs Int) Result[List[(PinTarget, Text)], Text]
+    pub fn compute_all_jobs(self, jobs int) Result[List[(PinTarget, Text)], Text]
         ensures match result {
         Ok(xs) => len(xs) >= 0
         Err(_) => true
@@ -330,7 +330,7 @@ impl PinManifest {
     }
 
     /// Writes/updates `self.pins_file` with canonical SHA-256 token digests using `jobs` workers.
-    pub fn write_manifest_jobs(self, header Text, jobs Int) Result[Int, Text]
+    pub fn write_manifest_jobs(self, header Text, jobs int) Result[int, Text]
         ensures match result {
         Ok(cnt) => cnt >= 0
         Err(_) => true
@@ -355,7 +355,7 @@ impl PinManifest {
     }
 
     /// Writes/updates `self.pins_file` with canonical SHA-256 token digests.
-    pub fn write_manifest(self, header Text) Result[Int, Text]
+    pub fn write_manifest(self, header Text) Result[int, Text]
         ensures match result {
         Ok(cnt) => cnt >= 0
         Err(_) => true
@@ -369,7 +369,7 @@ impl PinManifest {
     }
 
     /// Fail-closed verification of all registered targets against `self.pins_file` using `jobs` workers.
-    pub fn verify_jobs(self, jobs Int) Result[PinAuditReport, Text]
+    pub fn verify_jobs(self, jobs int) Result[PinAuditReport, Text]
         ensures match result {
         Ok(rep) => rep.total >= 0
         Err(_) => true
@@ -402,7 +402,7 @@ impl PinManifest {
     }
 
     /// Standard CLI driver with explicit `jobs` worker count (`<= 0` = auto, `1` = sequential).
-    pub fn run_cli_jobs(self, header Text, self_test Bool, update_mode Bool, jobs Int) Int
+    pub fn run_cli_jobs(self, header Text, self_test bool, update_mode bool, jobs int) int
         ensures result >= 0 && result <= 1
     {
         match run_pin_self_test() {
@@ -456,22 +456,22 @@ impl PinManifest {
     }
 
     /// Standard CLI driver allowing ecosystem repos to replace `tools/check_pins` in ~10 lines.
-    pub fn run_cli(self, header Text, self_test Bool, update_mode Bool) Int
+    pub fn run_cli(self, header Text, self_test bool, update_mode bool) int
         ensures result >= 0 && result <= 1
     {
         self.run_cli_jobs(header, self_test, update_mode, 0)
     }
 }
 
-pure fn is_pin_ident_byte(b Int) Bool {
+pure fn is_pin_ident_byte(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
 }
 
-pure fn is_pin_ident_start_byte(b Int) Bool {
+pure fn is_pin_ident_start_byte(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
 }
 
-pure fn is_pin_ident_tok(tok Text) Bool {
+pure fn is_pin_ident_tok(tok Text) bool {
     let n = tok.len()
     if n == 0 {
         return false
@@ -489,7 +489,7 @@ pure fn is_pin_ident_tok(tok Text) Bool {
     true
 }
 
-pure fn is_fn_modifier_tok(tok Text) Bool {
+pure fn is_fn_modifier_tok(tok Text) bool {
     tok.match("pub" | "pure" | "async" | "unsafe" | "extern" | "comptime" | "ghost" | "proof" | "inline")
 }
 
@@ -505,23 +505,23 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text]
     while i < n && i < 1000000000
         invariant i >= 0
     {
-        let b = raw.get(i).as(Int)
+        let b = raw.get(i).as(int)
         if b.match(32 | 9 | 10 | 13) {
             i = vk_swar_skip_taut_ws(raw, i + 1, n)
             continue
         }
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
             i = vk_swar_scan_to_newline(raw, i + 2, n)
             continue
         }
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 42 {
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 42 {
             if i < 1000000000 - 1 { i += 2 } else { break }
             while i < 1000000000 && i + 1 < n
                 invariant i >= 0
             {
                 i = vk_swar_scan_to_star(raw, i, n)
                 if i + 1 >= n { break }
-                if raw.get(i).as(Int) == 42 && raw.get(i + 1).as(Int) == 47 {
+                if raw.get(i).as(int) == 42 && raw.get(i + 1).as(int) == 47 {
                     if i < 1000000000 - 1 { i += 2 } else { break }
                     break
                 }
@@ -537,7 +537,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text]
             {
                 i = vk_swar_scan_string_quote_or_esc(raw, i, n)
                 if i >= n { break }
-                let c = raw.get(i).as(Int)
+                let c = raw.get(i).as(int)
                 if c == 92 && i + 1 < n {
                     if i < 1000000000 - 1 { i += 2 } else { break }
                     continue
@@ -558,13 +558,13 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text]
             }
             continue
         }
-        if i + 2 < n && b == 46 && raw.get(i + 1).as(Int) == 46 && raw.get(i + 2).as(Int) == 61 {
+        if i + 2 < n && b == 46 && raw.get(i + 1).as(int) == 46 && raw.get(i + 2).as(int) == 61 {
             toks.push("..=")
             if i < 1000000000 - 2 { i += 3 } else { break }
             continue
         }
         if i + 1 < n {
-            let b2 = raw.get(i + 1).as(Int)
+            let b2 = raw.get(i + 1).as(int)
             if b == 61 && b2 == 61 {
                 toks.push("==")
                 i += 2
@@ -649,7 +649,7 @@ pub pure fn tokenize_taut_canonical(src Text) List[Text]
 
 /// Attempts to consume a preceding `@attr` or `@ns.attr(...)` ending at `end_idx` (staying >= `min_pos`).
 /// Returns the index of `"@"` if matched, or `-1` otherwise.
-pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
+pure fn try_consume_attr_backward(toks List[Text], end_idx int, min_pos int) int
     ensures result >= -1
 {
     if min_pos < 0 || end_idx < min_pos || end_idx >= len(toks) || end_idx > 1000000000 {
@@ -707,7 +707,7 @@ pure fn try_consume_attr_backward(toks List[Text], end_idx Int, min_pos Int) Int
 
 /// Walks backward from `fn_idx` to include all attached modifiers (`pub`, `pub(pkg)`, `pure`,
 /// `unsafe`, `extern "C"`, ...) and attributes (`@verify.*`, `@deny(...)`, `@linear`, `@derive(...)`, `@ffi.repr(...)`, etc.).
-pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int
+pure fn find_fn_decl_start(toks List[Text], fn_idx int, min_pos int) int
     ensures result >= 0 || result == fn_idx
 {
     if min_pos < 0 || fn_idx < min_pos || fn_idx > 1000000000 || fn_idx > len(toks) {
@@ -758,7 +758,7 @@ pure fn find_fn_decl_start(toks List[Text], fn_idx Int, min_pos Int) Int
     start
 }
 
-pure fn skip_balanced_pair(toks List[Text], open_idx Int, open_tok Text, close_tok Text) Int {
+pure fn skip_balanced_pair(toks List[Text], open_idx int, open_tok Text, close_tok Text) int {
     let nt = len(toks)
     if open_idx < 0 || open_idx >= nt || toks[open_idx] != open_tok {
         return -1
@@ -780,11 +780,11 @@ pure fn skip_balanced_pair(toks List[Text], open_idx Int, open_tok Text, close_t
     -1
 }
 
-pure fn is_contract_clause_kw(tk Text) Bool {
+pure fn is_contract_clause_kw(tk Text) bool {
     tk.match("requires" | "ensures" | "where" | "decreases")
 }
 
-pure fn is_contract_continuation_tok(tk Text) Bool {
+pure fn is_contract_continuation_tok(tk Text) bool {
     is_contract_clause_kw(tk)
         || tk.match(
         "{" | "else" | "&&" | "||" | "==" | "!=" | "=>" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%" | "." | "," | "??"
@@ -795,7 +795,7 @@ pure fn is_contract_continuation_tok(tk Text) Bool {
 /// Skips generic `[...]`, parameters `(...)`, return type, and any `{ ... }` blocks inside
 /// `requires`/`ensures`/`where`/`decreases` contracts (such as `ensures if x > 0 { ... } else { ... }`
 /// or record literals) so hashing ALWAYS includes the entire implementation body!
-pure fn find_fn_body_end(toks List[Text], fn_idx Int) Int
+pure fn find_fn_body_end(toks List[Text], fn_idx int) int
     ensures result >= -1
 {
     let nt = len(toks)
@@ -1106,7 +1106,7 @@ pub pure fn hash_fn_tokens(src Text, fn_name Text) Result[Text, Text]
 ///   2. A 1-token body mutation (`x + 1` -> `x + 2`) produces a DIFFERENT SHA-256 digest.
 ///   3. Removing `@verify.checkfree` or `pure` produces a DIFFERENT SHA-256 digest.
 ///   4. Ambiguous unqualified methods are rejected fail-closed while qualified `Type.method` resolves.
-pure fn run_pin_self_test_core() Result[Bool, Text] {
+pure fn run_pin_self_test_core() Result[bool, Text] {
     let orig = "@verify.checkfree\npub pure fn sample(x Int) Int {\n    x + 1\n}\n"
     let reformatted = "// comment added\n@verify.checkfree\npub pure fn sample( x Int ) Int { /* inline */ x+1 }"
     let tampered_body = "@verify.checkfree\npub pure fn sample(x Int) Int {\n    x + 2\n}\n"
@@ -1187,6 +1187,6 @@ pure fn run_pin_self_test_core() Result[Bool, Text] {
     Ok(true)
 }
 
-pub pure fn run_pin_self_test() Result[Bool, Text] {
+pub pure fn run_pin_self_test() Result[bool, Text] {
     run_pin_self_test_core()
 }

@@ -16,12 +16,12 @@ import std.crypto
 import std.ffi
 import std.text
 
-pub const CORO_LAYOUT_CONTRACT_ABI_V1   Int = 1
+pub const CORO_LAYOUT_CONTRACT_ABI_V1   int = 1
 pub const CORO_LAYOUT_COST_UNIT_BYTES   Text = "frame_bytes"
 pub const CORO_PROVIDER_PACK_V1_INTERVAL Text = "coro_kit.pack_v1_interval"
 pub const CORO_PROVIDER_PACK_V2_ALT     Text = "coro_kit.pack_v2_alt"
 
-pure fn coro_is_sha256_hex(h Text) Bool {
+pure fn coro_is_sha256_hex(h Text) bool {
     if h.len() != 64 {
         return false
     }
@@ -61,7 +61,7 @@ pub pure fn coro_provider_impl_sha256(provider_impl_id Text) Result[Text, Text]
 /// Fail-closed cost-witness optimality verdict bound to unclipped `(L_raw, U)` in `frame_bytes`.
 /// `OptimalWithinZero` is signed ONLY when `L_raw == U` under the declared byte-interval model;
 /// `L_raw > U` ALWAYS maps to `Contradiction` and is rejected fail-closed.
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 pub enum CoroCostVerdict {
     OptimalWithinZero = 0
     ProvenImprovement = 1
@@ -92,11 +92,11 @@ impl Display for CoroCostVerdict {}
 /// Its canonical SHA-256 (`contract_sha256()`) depends ONLY on the contract & target ABI,
 /// never on the provider's internal packing implementation.
 pub record CoroLayoutContractSpec {
-    pub abi_version      Int
-    pub header_bytes     Int
-    pub frame_align      Int
-    pub max_frame_bytes  Int
-    pub slot_align_bytes Int
+    pub abi_version      int
+    pub header_bytes     int
+    pub frame_align      int
+    pub max_frame_bytes  int
+    pub slot_align_bytes int
     pub target_abi       Text
     pub cost_unit        Text
 }
@@ -107,8 +107,8 @@ pub record CoroProviderWitness {
     pub provider_impl_id       Text
     pub provider_impl_sha256   Text
     pub layout_artifact_sha256 Text
-    pub l_raw_bytes            Int
-    pub u_actual_bytes         Int
+    pub l_raw_bytes            int
+    pub u_actual_bytes         int
     pub optimality_verdict     CoroCostVerdict
 }
 
@@ -168,11 +168,11 @@ impl CoroFrameLayout {
 
 impl CoroLayoutContractSpec {
     pub pure fn new(
-        abi_version Int,
-        header_bytes Int,
-        frame_align Int,
-        max_frame_bytes Int,
-        slot_align_bytes Int,
+        abi_version int,
+        header_bytes int,
+        frame_align int,
+        max_frame_bytes int,
+        slot_align_bytes int,
         target_abi Text,
     ) CoroLayoutContractSpec {
         CoroLayoutContractSpec {
@@ -186,7 +186,7 @@ impl CoroLayoutContractSpec {
         }
     }
 
-    pub pure fn validate(self) Result[Bool, Text]
+    pub pure fn validate(self) Result[bool, Text]
         ensures match result {
         Ok(_) => self.abi_version >= 1
             && self.header_bytes >= 0
@@ -259,7 +259,7 @@ impl CoroLayoutContractSpec {
         self,
         lay CoroFrameLayout,
         witness CoroProviderWitness,
-    ) Result[Bool, Text]
+    ) Result[bool, Text]
         ensures match result {
         Ok(_) => witness.u_actual_bytes == lay.total_bytes
             && witness.l_raw_bytes == lay.lower_bound_bytes
@@ -421,7 +421,7 @@ impl CoroProviderWitness {
         Ok(w)
     }
 
-    pub pure fn verify(self, spec CoroLayoutContractSpec, lay CoroFrameLayout) Result[Bool, Text]
+    pub pure fn verify(self, spec CoroLayoutContractSpec, lay CoroFrameLayout) Result[bool, Text]
         ensures match result {
         Ok(_) => self.u_actual_bytes == lay.total_bytes && self.l_raw_bytes == lay.lower_bound_bytes
         Err(_) => true
@@ -434,7 +434,7 @@ impl CoroProviderWitness {
         Ok(true)
     }
 
-    pub pure fn is_exact_optimal(self) Bool {
+    pub pure fn is_exact_optimal(self) bool {
         self.optimality_verdict.tag() == 0
             && self.l_raw_bytes >= 0
             && self.l_raw_bytes == self.u_actual_bytes

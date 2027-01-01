@@ -14,45 +14,45 @@ import diag
 import std.collections
 import std.text
 
-pure fn sl_ab_is_assign_op(tk Text) Bool {
+pure fn sl_ab_is_assign_op(tk Text) bool {
     tk.match("=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=")
 }
 
-pure fn sl_ab_is_mutating_method(m Text) Bool {
+pure fn sl_ab_is_mutating_method(m Text) bool {
     m.match(
         "push"
-        | "pop"
-        | "clear"
-        | "remove"
-        | "append"
-        | "append_range"
-        | "append_text"
-        | "push_text"
-        | "push_byte"
-        | "set"
-        | "insert"
-        | "truncate"
-        | "resize"
-        | "swap_remove"
-        | "extend"
+            | "pop"
+            | "clear"
+            | "remove"
+            | "append"
+            | "append_range"
+            | "append_text"
+            | "push_text"
+            | "push_byte"
+            | "set"
+            | "insert"
+            | "truncate"
+            | "resize"
+            | "swap_remove"
+            | "extend"
     )
 }
 
-pure fn sl_ab_is_zero_int_tok(tok StyleToken) Bool {
+pure fn sl_ab_is_zero_int_tok(tok StyleToken) bool {
     if !tok.kind.match(STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT) {
         return false
     }
     tok.text.match("0" | "0i8" | "0i16" | "0i32" | "0i64" | "0isize" | "0u8" | "0u16" | "0u32" | "0u64" | "0usize")
 }
 
-pure fn sl_ab_is_one_int_tok(tok StyleToken) Bool {
+pure fn sl_ab_is_one_int_tok(tok StyleToken) bool {
     if tok.kind != STK_DEC_INT {
         return false
     }
     tok.text.match("1" | "1i8" | "1i16" | "1i32" | "1i64" | "1isize" | "1u8" | "1u16" | "1u32" | "1u64" | "1usize")
 }
 
-pure fn sl_ab_is_pos_int_tok(tok StyleToken) Bool {
+pure fn sl_ab_is_pos_int_tok(tok StyleToken) bool {
     if tok.kind != STK_DEC_INT {
         return false
     }
@@ -64,7 +64,7 @@ pure fn sl_ab_is_pos_int_tok(tok StyleToken) Bool {
     b0 >= 49 && b0 <= 57
 }
 
-pure fn sl_ab_is_stmt_start(toks List[StyleToken], idx Int) Bool {
+pure fn sl_ab_is_stmt_start(toks List[StyleToken], idx int) bool {
     if idx <= 0 || idx >= toks.len() {
         return true
     }
@@ -72,7 +72,7 @@ pure fn sl_ab_is_stmt_start(toks List[StyleToken], idx Int) Bool {
     prev.line < toks[idx].line || prev.text.match("{" | ";" | "=>" | "}")
 }
 
-pure fn sl_ab_is_var_mutated_at(toks List[StyleToken], idx Int, name Text) Bool {
+pure fn sl_ab_is_var_mutated_at(toks List[StyleToken], idx int, name Text) bool {
     let nt = toks.len()
     if idx < 0 || idx >= nt || idx >= 1000000000 || toks[idx].kind != STK_IDENT || toks[idx].text != name {
         return false
@@ -100,7 +100,7 @@ pure fn sl_ab_is_var_mutated_at(toks List[StyleToken], idx Int, name Text) Bool 
     false
 }
 
-pure fn sl_ab_var_mutated_in_range(toks List[StyleToken], start Int, end Int, name Text) Bool {
+pure fn sl_ab_var_mutated_in_range(toks List[StyleToken], start int, end int, name Text) bool {
     let nt = toks.len()
     if name.is_empty() || start < 0 || end <= start || end > nt {
         return false
@@ -115,7 +115,7 @@ pure fn sl_ab_var_mutated_in_range(toks List[StyleToken], start Int, end Int, na
     false
 }
 
-pure fn sl_ab_is_while_or_for_head(toks List[StyleToken], idx Int) Bool {
+pure fn sl_ab_is_while_or_for_head(toks List[StyleToken], idx int) bool {
     let nt = toks.len()
     if idx < 0 || idx >= nt || toks[idx].kind != STK_IDENT {
         return false
@@ -131,7 +131,7 @@ pure fn sl_ab_is_while_or_for_head(toks List[StyleToken], idx Int) Bool {
 // 1. `S065` — C89 Index-While Boilerplate (`c89_index_while`)
 // ===========================================================================
 
-pure fn sl_s65_is_simple_bound(toks List[StyleToken], bs Int, be Int, loop_var Text) Bool {
+pure fn sl_s65_is_simple_bound(toks List[StyleToken], bs int, be int, loop_var Text) bool {
     let nt = toks.len()
     if bs < 0 || be <= bs || be > nt {
         return false
@@ -170,7 +170,7 @@ pure fn sl_s65_is_simple_bound(toks List[StyleToken], bs Int, be Int, loop_var T
     pd == 0
 }
 
-pure fn sl_s65_find_zero_init(toks List[StyleToken], enc_lb Int, kw_idx Int, loop_var Text) Int
+pure fn sl_s65_find_zero_init(toks List[StyleToken], enc_lb int, kw_idx int, loop_var Text) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = toks.len()
@@ -234,7 +234,7 @@ pure fn sl_s65_find_zero_init(toks List[StyleToken], enc_lb Int, kw_idx Int, loo
     found_var
 }
 
-pure fn sl_s65_analyze_body(toks List[StyleToken], lb Int, rb Int, loop_var Text) (Bool, Bool) {
+pure fn sl_s65_analyze_body(toks List[StyleToken], lb int, rb int, loop_var Text) (bool, bool) {
     let nt = toks.len()
     if lb < 0 || rb <= lb + 1 || rb > nt || lb >= 1000000000 {
         return (false, false)
@@ -245,7 +245,7 @@ pure fn sl_s65_analyze_body(toks List[StyleToken], lb Int, rb Int, loop_var Text
     var mut_count = 0
     var tail_inc_ok = false
     var has_cont = false
-    var inner_loop_closes List[Int] = []
+    var inner_loop_closes List[int] = []
 
     var k = lb + 1
     while k < rb && k < nt && k < 1000000000 invariant k >= 0 && cd >= 0 && pd >= 0 && bd >= 0 {
@@ -357,7 +357,7 @@ pure fn sl_s65_analyze_body(toks List[StyleToken], lb Int, rb Int, loop_var Text
     (mut_count == 1 && tail_inc_ok, has_cont)
 }
 
-pure fn sl_s65_used_after_loop(toks List[StyleToken], rb Int, enc_rb Int, loop_var Text) Bool {
+pure fn sl_s65_used_after_loop(toks List[StyleToken], rb int, enc_rb int, loop_var Text) bool {
     let nt = toks.len()
     if rb < 0 || enc_rb <= rb + 1 || enc_rb > nt || rb >= 1000000000 {
         return false
@@ -412,11 +412,11 @@ pure fn sl_s65_used_after_loop(toks List[StyleToken], rb Int, enc_rb Int, loop_v
 }
 
 pure fn sl_check_s065(
-    fid Int,
+    fid int,
     file_path Text,
     src Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     test_spans List[SpanPair],
     non_runtime_spans List[SpanPair],
     comment_allows List[CommentAllow],
@@ -519,7 +519,7 @@ pub pure fn check_c89_index_while(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    strict Bool,
+    strict bool,
 ) List[LintFinding]
     ensures result.len() >= 0
 {
@@ -546,10 +546,10 @@ pub pure fn check_c89_index_while(
 
 record S66VarDecl {
     name        Text
-    decl_tok    Int
-    depth       Int
-    is_text     Bool
-    is_non_list Bool
+    decl_tok    int
+    depth       int
+    is_text     bool
+    is_non_list bool
 }
 
 pure fn sl_s66_lookup_decl(decls List[S66VarDecl], name Text) Option[S66VarDecl] {
@@ -563,7 +563,7 @@ pure fn sl_s66_lookup_decl(decls List[S66VarDecl], name Text) Option[S66VarDecl]
     None
 }
 
-pure fn sl_s66_pop_depth(inout decls List[S66VarDecl], target_depth Int) {
+pure fn sl_s66_pop_depth(inout decls List[S66VarDecl], target_depth int) {
     while decls.len() > 0 invariant decls.len() >= 0 {
         if decls[decls.len() - 1].depth >= target_depth {
             discard decls.pop()
@@ -573,7 +573,7 @@ pure fn sl_s66_pop_depth(inout decls List[S66VarDecl], target_depth Int) {
     }
 }
 
-pure fn sl_s66_type_head_at(toks List[StyleToken], s Int, e Int) Text {
+pure fn sl_s66_type_head_at(toks List[StyleToken], s int, e int) Text {
     let nt = toks.len()
     if s < 0 || e <= s || e > nt || e >= 1000000000 {
         return ""
@@ -590,23 +590,23 @@ pure fn sl_s66_type_head_at(toks List[StyleToken], s Int, e Int) Text {
     }
 }
 
-pure fn sl_s66_head_is_text(head Text) Bool {
+pure fn sl_s66_head_is_text(head Text) bool {
     head == "Text"
 }
 
-pure fn sl_s66_head_is_non_list(head Text) Bool {
+pure fn sl_s66_head_is_non_list(head Text) bool {
     head.match("Map" | "HashMap" | "OrderedMap" | "Set" | "HashSet" | "OrderedSet")
 }
 
 pure fn sl_s66_rhs_has_str_or_text_plus(
     toks List[StyleToken],
-    rhs_s Int,
-    rhs_e Int,
-    is_plus_eq Bool,
+    rhs_s int,
+    rhs_e int,
+    is_plus_eq bool,
     lhs_recv Text,
     lhs_name Text,
-    lhs_is_text Bool,
-) (Bool, Bool) {
+    lhs_is_text bool,
+) (bool, bool) {
     let nt = toks.len()
     if rhs_s < 0 || rhs_e <= rhs_s || rhs_e > nt {
         return (false, false)
@@ -675,7 +675,7 @@ pure fn sl_s66_rhs_has_str_or_text_plus(
     }
 }
 
-pure fn sl_s66_innermost_loop(idx Int, loops List[S54LoopSpan]) Option[S54LoopSpan] {
+pure fn sl_s66_innermost_loop(idx int, loops List[S54LoopSpan]) Option[S54LoopSpan] {
     var best Option[S54LoopSpan] = None
     var best_rb = 1000000001
     for _, lp in loops {
@@ -688,12 +688,12 @@ pure fn sl_s66_innermost_loop(idx Int, loops List[S54LoopSpan]) Option[S54LoopSp
 }
 
 pure fn sl_s66_any_enclosing_loop_suppressed(
-    idx Int,
+    idx int,
     loops List[S54LoopSpan],
     toks List[StyleToken],
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
-) Bool {
+) bool {
     for _, lp in loops {
         if lp.lb < idx && idx < lp.rb && lp.kw_idx >= 0 && lp.kw_idx < toks.len()
             && sl_is_suppressed("S066", toks[lp.kw_idx].start, lp.kw_line, comment_allows, range_allows) {
@@ -703,7 +703,7 @@ pure fn sl_s66_any_enclosing_loop_suppressed(
     false
 }
 
-pure fn sl_s66_parse_params(toks List[StyleToken], lp Int, rp Int, inout decls List[S66VarDecl]) {
+pure fn sl_s66_parse_params(toks List[StyleToken], lp int, rp int, inout decls List[S66VarDecl]) {
     decls.push(S66VarDecl { name = "self", decl_tok = lp, depth = 0, is_text = false, is_non_list = false })
     let nt = toks.len()
     if lp < 0 || rp <= lp || rp > nt || lp >= 1000000000 {
@@ -750,7 +750,7 @@ pure fn sl_s66_parse_params(toks List[StyleToken], lp Int, rp Int, inout decls L
     }
 }
 
-pure fn sl_s66_loops_have_trigger(toks List[StyleToken], loops List[S54LoopSpan]) Bool {
+pure fn sl_s66_loops_have_trigger(toks List[StyleToken], loops List[S54LoopSpan]) bool {
     let nt = toks.len()
     for _, lp in loops {
         let lb = lp.lb
@@ -778,12 +778,12 @@ pure fn sl_s66_loops_have_trigger(toks List[StyleToken], loops List[S54LoopSpan]
 }
 
 pure fn sl_s66_scan_fn_body(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    fn_lp Int,
-    fn_rp Int,
-    fn_lb Int,
-    fn_rb Int,
+    fn_lp int,
+    fn_rp int,
+    fn_lb int,
+    fn_rb int,
     sev diag.Severity,
     loops List[S54LoopSpan],
     skip_spans List[SpanPair],
@@ -1116,10 +1116,10 @@ pure fn sl_s66_scan_fn_body(
 }
 
 pure fn sl_s66_scan_block_fns(
-    fid Int,
+    fid int,
     toks List[StyleToken],
-    start_idx Int,
-    end_idx Int,
+    start_idx int,
+    end_idx int,
     sev diag.Severity,
     loops List[S54LoopSpan],
     skip_spans List[SpanPair],
@@ -1223,10 +1223,10 @@ pure fn sl_s66_scan_block_fns(
 }
 
 pure fn sl_check_s066(
-    fid Int,
+    fid int,
     file_path Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     test_spans List[SpanPair],
     non_runtime_spans List[SpanPair],
     comment_allows List[CommentAllow],
@@ -1253,7 +1253,7 @@ pub pure fn check_loop_alloc_quadratic(
     file_id diag.FileId,
     file_path Text,
     src Text,
-    strict Bool,
+    strict bool,
 ) List[LintFinding]
     ensures result.len() >= 0
 {

@@ -7,7 +7,7 @@
 import std.verify
 
 impl TargetCaps {
-    pure fn for_arch_features_core(arch_id Int, features TargetFeatureFlags) TargetCaps {
+    pure fn for_arch_features_core(arch_id int, features TargetFeatureFlags) TargetCaps {
         match TargetCapArch.from_int(arch_id) {
             Some(arch) => match arch {
                 .AArch64 => build_a64_target_caps(features)
@@ -22,14 +22,14 @@ impl TargetCaps {
     }
 
     /// Builds canonical `TargetCaps` from a Kova architecture ID (`1..=8`) and explicit `TargetFeatureFlags`.
-    pub pure fn for_arch_features(arch_id Int, features TargetFeatureFlags) TargetCaps {
+    pub pure fn for_arch_features(arch_id int, features TargetFeatureFlags) TargetCaps {
         TargetCaps.for_arch_features_core(arch_id, features)
     }
 
     pure fn aarch64_core() TargetCaps {
         let f = TargetFeatureFlags.from_lo(
             FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_FMA | FEAT_SIMD128
-            | FEAT_LSE | FEAT_CRC32 | FEAT_AES | FEAT_CLMUL | FEAT_SHA256 | FEAT_DOTPROD
+                | FEAT_LSE | FEAT_CRC32 | FEAT_AES | FEAT_CLMUL | FEAT_SHA256 | FEAT_DOTPROD
         )
         build_a64_target_caps(f)
     }
@@ -41,7 +41,7 @@ impl TargetCaps {
     pure fn x86_64_core() TargetCaps {
         let f = TargetFeatureFlags.from_lo(
             FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128 | FEAT_SSE42
-            | FEAT_BMI1 | FEAT_POPCNT | FEAT_LZCNT | FEAT_CRC32 | FEAT_AES | FEAT_CLMUL
+                | FEAT_BMI1 | FEAT_POPCNT | FEAT_LZCNT | FEAT_CRC32 | FEAT_AES | FEAT_CLMUL
         )
         build_x64_target_caps(f)
     }
@@ -66,7 +66,7 @@ impl TargetCaps {
     pure fn x86_64_v2_core() TargetCaps {
         let f = TargetFeatureFlags.from_lo(
             FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128 | FEAT_SSE42
-            | FEAT_POPCNT | FEAT_CRC32
+                | FEAT_POPCNT | FEAT_CRC32
         )
         build_x64_target_caps(f)
     }
@@ -79,7 +79,7 @@ impl TargetCaps {
     pure fn x86_64_v3_core() TargetCaps {
         let f = TargetFeatureFlags.from_lo(
             FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_OVF_FLAGS | FEAT_CMOV | FEAT_BARRIER | FEAT_SIMD128 | FEAT_SSE42
-            | FEAT_POPCNT | FEAT_BMI1 | FEAT_BMI2 | FEAT_LZCNT | FEAT_AVX2 | FEAT_FMA | FEAT_CRC32
+                | FEAT_POPCNT | FEAT_BMI1 | FEAT_BMI2 | FEAT_LZCNT | FEAT_AVX2 | FEAT_FMA | FEAT_CRC32
         )
         build_x64_target_caps(f)
     }
@@ -145,7 +145,7 @@ impl TargetCaps {
         TargetCaps.xtensa_core()
     }
 
-    pure fn wasm32_core(enable_simd128 Bool) TargetCaps {
+    pure fn wasm32_core(enable_simd128 bool) TargetCaps {
         let lo = if enable_simd128 {
             FEAT_MUL | FEAT_SDIV | FEAT_UDIV | FEAT_REM | FEAT_SIMD128
         } else {
@@ -154,7 +154,7 @@ impl TargetCaps {
         build_wasm32_target_caps(TargetFeatureFlags.from_lo(lo))
     }
 
-    pub pure fn wasm32(enable_simd128 Bool) TargetCaps {
+    pub pure fn wasm32(enable_simd128 bool) TargetCaps {
         TargetCaps.wasm32_core(enable_simd128)
     }
 
@@ -198,43 +198,43 @@ impl TargetCaps {
     }
 
     /// Returns a new `TargetCaps` with ISA feature mask `feat_mask` enabled and all derived flags synced.
-    pub pure fn with_feature(self, feat_mask Int) TargetCaps
+    pub pure fn with_feature(self, feat_mask int) TargetCaps
         ensures result.ptr_bytes >= 4 && result.ptr_bytes <= 8
     {
         TargetCaps.for_arch_features(self.arch_id, self.features.with_feat(feat_mask))
     }
 
     /// Returns a new `TargetCaps` with ISA feature mask `feat_mask` cleared and all derived flags synced.
-    pub pure fn without_feature(self, feat_mask Int) TargetCaps
+    pub pure fn without_feature(self, feat_mask int) TargetCaps
         ensures result.ptr_bytes >= 4 && result.ptr_bytes <= 8
     {
         TargetCaps.for_arch_features(self.arch_id, self.features.without_feat(feat_mask))
     }
 
     /// Checks whether all bits in `feat_mask` (`FEAT_*`) are enabled on this target.
-    pub pure fn has_feature(self, feat_mask Int) Bool {
+    pub pure fn has_feature(self, feat_mask int) bool {
         self.features.has(feat_mask)
     }
 
-    pure fn has_cap_feature_core(self, feat CapFeatureKind) Bool {
+    pure fn has_cap_feature_core(self, feat CapFeatureKind) bool {
         self.to_opt_caps().has_feature(feat)
     }
 
     /// Checks whether a high-level optimizer capability (`CapFeatureKind`) is available.
-    pub pure fn has_cap_feature(self, feat CapFeatureKind) Bool {
+    pub pure fn has_cap_feature(self, feat CapFeatureKind) bool {
         self.has_cap_feature_core(feat)
     }
 
     /// Explicit `DEF-295` guarantee: `K_INTRIN_FMA` ALWAYS mandates strict IEEE-754 single rounding
     /// (native HW FMA or exact Boldo-Melquiond/Dekker software FMA — NEVER double-rounded `FMUL+FADD`!).
-    pub pure fn requires_single_rounding_fma(self) Bool
+    pub pure fn requires_single_rounding_fma(self) bool
         ensures result
     {
         discard self.arch_id
         true
     }
 
-    pure fn can_contract_fma_core(self, is_vec Bool, inst_flags Int) Bool {
+    pure fn can_contract_fma_core(self, is_vec bool, inst_flags int) bool {
         if inst_flags < 0 || inst_flags > 65535 {
             return false
         }
@@ -243,21 +243,21 @@ impl TargetCaps {
     }
 
     /// Strict IEEE-754 dual-gate for contracting `FMUL + FADD -> FMA` (`kova/target/caps.taut`).
-    pub pure fn can_contract_fma(self, is_vec Bool, inst_flags Int) Bool {
+    pub pure fn can_contract_fma(self, is_vec bool, inst_flags int) bool {
         self.can_contract_fma_core(is_vec, inst_flags)
     }
 
-    pure fn can_contract_fma_mode_core(self, mode FpContractMode, is_vec Bool) Bool {
+    pure fn can_contract_fma_mode_core(self, mode FpContractMode, is_vec bool) bool {
         let hw = if is_vec { self.has_v128 && self.has_v128_fma } else { self.has_hw_fma }
         mode.allows_fma_contraction(hw)
     }
 
     /// Strict 4-way `DEF-295` FMA contraction gate taking an explicit `FpContractMode`.
-    pub pure fn can_contract_fma_mode(self, mode FpContractMode, is_vec Bool) Bool {
+    pub pure fn can_contract_fma_mode(self, mode FpContractMode, is_vec bool) bool {
         self.can_contract_fma_mode_core(mode, is_vec)
     }
 
-    pure fn intrin_req_feat_lo_core(self, iid Int) Int {
+    pure fn intrin_req_feat_lo_core(self, iid int) int {
         let raw = if self.arch_id == KOVA_ARCH_X86_64 {
             match iid {
                 K_INTRIN_CLZ => FEAT_LZCNT
@@ -304,11 +304,11 @@ impl TargetCaps {
     }
 
     /// Required ISA feature bitmask (`FEAT_*`) for native lowering of `iid` (`0` = base ISA).
-    pub pure fn intrin_req_feat_lo(self, iid Int) Int {
+    pub pure fn intrin_req_feat_lo(self, iid int) int {
         self.intrin_req_feat_lo_core(iid)
     }
 
-    pure fn supports_native_intrin_core(self, iid Int, bw Int) Bool {
+    pure fn supports_native_intrin_core(self, iid int, bw int) bool {
         if (iid >= K_INTRIN_PINNED_GET && iid <= K_INTRIN_PINNED_GET_3)
             || (iid >= K_INTRIN_PINNED_SET && iid <= K_INTRIN_PINNED_SET_3)
         {
@@ -352,11 +352,11 @@ impl TargetCaps {
     }
 
     /// Native ISA emitter support for intrinsic `iid` at bitwidth `bw` matching `kova/target/caps.taut`.
-    pub pure fn supports_native_intrin(self, iid Int, bw Int) Bool {
+    pub pure fn supports_native_intrin(self, iid int, bw int) bool {
         self.supports_native_intrin_core(iid, bw)
     }
 
-    pure fn can_legalize_intrin_kir_core(self, iid Int, bw Int) Bool {
+    pure fn can_legalize_intrin_kir_core(self, iid int, bw int) bool {
         match iid {
             K_INTRIN_SMIN | K_INTRIN_SMAX | K_INTRIN_UMIN | K_INTRIN_UMAX | K_INTRIN_ABS | K_INTRIN_ROTL
                 | K_INTRIN_ROTR | K_INTRIN_SAT_ADD_U | K_INTRIN_SAT_SUB_U | K_INTRIN_SAT_ADD_S | K_INTRIN_SAT_SUB_S
@@ -381,12 +381,12 @@ impl TargetCaps {
     }
 
     /// Whether Kova's `legalize_intrin` can lower `iid` at width `bw` into pure legal KIR (`DEF-295` exact FMA included).
-    pub pure fn can_legalize_intrin_kir(self, iid Int, bw Int) Bool {
+    pub pure fn can_legalize_intrin_kir(self, iid int, bw int) bool {
         self.can_legalize_intrin_kir_core(iid, bw)
     }
 
     /// Explicit 3-axis capability query (ISA feature × backend `LoweringPath` × `CostEstimate`).
-    pub pure fn query_intrin(self, iid Int, bw Int) IntrinCapQuery
+    pub pure fn query_intrin(self, iid int, bw int) IntrinCapQuery
         ensures result.req_feat_lo >= 0
     {
         let raw_req = self.intrin_req_feat_lo(iid)
@@ -408,31 +408,31 @@ impl TargetCaps {
         }
     }
 
-    pure fn lowering_path_core(self, iid Int, bw Int) LoweringPath {
+    pure fn lowering_path_core(self, iid int, bw int) LoweringPath {
         self.query_intrin(iid, bw).path
     }
 
     /// Returns the lowering path (`Native`, `LegalizeKir`, or `RejectUnsupported`) for `(iid, bw)`.
-    pub pure fn lowering_path(self, iid Int, bw Int) LoweringPath {
+    pub pure fn lowering_path(self, iid int, bw int) LoweringPath {
         self.lowering_path_core(iid, bw)
     }
 
-    pure fn can_lower_intrin_core(self, op KbcIntrin) Bool {
+    pure fn can_lower_intrin_core(self, op KbcIntrin) bool {
         let default_bw = if self.is_soft64 { 32 } else { 64 }
         self.can_lower_intrin_bw(op, default_bw)
     }
 
     /// Returns `true` iff `op` can be lowered (either `Native` or `LegalizeKir`) at native target scalar width.
-    pub pure fn can_lower_intrin(self, op KbcIntrin) Bool {
+    pub pure fn can_lower_intrin(self, op KbcIntrin) bool {
         self.can_lower_intrin_core(op)
     }
 
-    pure fn can_lower_intrin_bw_core(self, op KbcIntrin, bw Int) Bool {
-        self.query_intrin(op.tag().as(Int), bw).is_supported()
+    pure fn can_lower_intrin_bw_core(self, op KbcIntrin, bw int) bool {
+        self.query_intrin(op.tag().as(int), bw).is_supported()
     }
 
     /// Returns `true` iff `op` can be lowered at explicit bit-width `bw` (`8`/`16`/`32`/`64`).
-    pub pure fn can_lower_intrin_bw(self, op KbcIntrin, bw Int) Bool {
+    pub pure fn can_lower_intrin_bw(self, op KbcIntrin, bw int) bool {
         self.can_lower_intrin_bw_core(op, bw)
     }
 

@@ -58,13 +58,13 @@ fn v128_verify_kbc_live_kova(tag Text, kbc Bytes) {
 
 /// Builds a minimal raw 1-block `.kbc` v1 binary function with given param types, pool entries, and one body instruction.
 pure fn build_raw_wire_probe(
-    param_tys List[Int],
-    pool List[Int],
-    op Int,
-    ty Int,
-    extra Int,
-    a0 Int,
-    a1 Int,
+    param_tys List[int],
+    pool List[int],
+    op int,
+    ty int,
+    extra int,
+    a0 int,
+    a1 int,
 ) Bytes
     requires op >= 0 && op <= 65535 && ty >= 0 && ty <= 65535 && extra >= 0 && extra <= 65535
 {
@@ -84,12 +84,14 @@ pure fn build_raw_wire_probe(
     s.push_u32_le(inst_count)
     for pi, pt in param_tys {
         let pt_u16 = if pt >= 0 && pt <= 65535 { pt } else { 0 }
-        s.push_inst_words(
-            kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0),
-            kova_sdk.kbc_pack_u16_pair(pt_u16, 0),
-            pi,
-            0,
-        )
+        if pt_u16 >= 0 && pt_u16 <= 65535 {
+            s.push_inst_words(
+                kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0),
+                kova_sdk.kbc_pack_u16_pair(pt_u16, 0),
+                pi,
+                0,
+            )
+        }
     }
     s.push_inst_words(
         kova_sdk.kbc_pack_u16_pair(op, 0),
@@ -280,7 +282,7 @@ fn test_kbc_wire_schema_parity_and_lockstep_tags() {
     while iid <= kova_sdk.KBC_MAX_INTRIN_TAG {
         match kova_sdk.KbcIntrin.from_int(iid) {
             Some(intr) => {
-                assert intr.tag().as(Int) == iid
+                assert intr.tag().as(int) == iid
                 match kova_sdk.KbcIntrin.from_kir_name(intr.kir_name()) {
                     Some(back) => {
                         if intr.pinned_get_slot().is_some() || intr.pinned_set_slot().is_some() {

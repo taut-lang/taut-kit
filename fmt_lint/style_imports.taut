@@ -22,7 +22,7 @@ import std.ffi
 import std.text
 import std.verify
 
-@ffi.repr(UInt8)
+@ffi.repr(u8)
 enum ImportKind {
     Plain = 0
     Selective = 1
@@ -34,37 +34,37 @@ record SelectiveImportItem {
     orig_name  Text
     alias_name Text
     bound_name Text
-    start      Int
-    end        Int
-    orig_end   Int
-    as_start   Int
-    line       Int
+    start      int
+    end        int
+    orig_end   int
+    as_start   int
+    line       int
 }
 
 record ParsedImport {
     kind         ImportKind
-    is_pub       Bool
+    is_pub       bool
     mod_path     Text
     leaf         Text
     alias        Text
     bound_name   Text
-    tok_start    Int
-    tok_end      Int
-    start        Int
-    end          Int
-    path_end     Int
-    as_start     Int
-    alias_end    Int
-    line         Int
-    lbrace_start Int
-    rbrace_end   Int
+    tok_start    int
+    tok_end      int
+    start        int
+    end          int
+    path_end     int
+    as_start     int
+    alias_end    int
+    line         int
+    lbrace_start int
+    rbrace_end   int
     items        List[SelectiveImportItem]
 }
 
 pure fn sl_import_line_delete_edit(
     src Text,
-    start Int,
-    end Int,
+    start int,
+    end int,
     comment_spans List[SpanPair],
 ) Option[TextEdit] {
     let n = src.len()
@@ -104,7 +104,7 @@ pure fn sl_import_line_delete_edit(
     }
 }
 
-pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], depth Int) {
+pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], depth int) {
     let n = raw.len()
     if depth > 4 || n < 3 || raw.byte_at(0) != 102 || raw.byte_at(1) != 34 {
         return
@@ -426,13 +426,13 @@ pure fn sl_s57_parse_imports(toks List[StyleToken]) List[ParsedImport] {
     out
 }
 
-pure fn sl_s57_is_exempt_plain_unused(mod_path Text, alias Text, has_derive Bool) Bool {
+pure fn sl_s57_is_exempt_plain_unused(mod_path Text, alias Text, has_derive bool) bool {
     if !alias.is_empty() {
         return false
     }
     if mod_path.match(
         "std.proof" | "std.verify" | "std.testing" | "std.ffi" | "std.mem" | "std.layout" | "std.comptime"
-        | "std.text" | "std.collections" | "std.simd" | "std.core" | "std.core.ops"
+            | "std.text" | "std.collections" | "std.simd" | "std.core" | "std.core.ops"
     ) {
         return true
     }
@@ -452,7 +452,7 @@ pure fn sl_s57_is_exempt_plain_unused(mod_path Text, alias Text, has_derive Bool
     false
 }
 
-pure fn sl_s57_is_exempt_selective_mod(mod_path Text) Bool {
+pure fn sl_s57_is_exempt_selective_mod(mod_path Text) bool {
     mod_path.match("std.proof" | "std.verify" | "std.testing")
         || mod_path.starts_with("std.proof.")
         || mod_path.starts_with("std.verify.")
@@ -460,7 +460,7 @@ pure fn sl_s57_is_exempt_selective_mod(mod_path Text) Bool {
 }
 
 pure fn sl_check_s057(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
     comment_allows List[CommentAllow],
@@ -486,7 +486,7 @@ pure fn sl_check_s057(
             imp_cursor += 1
         }
         if imp_cursor < n_imp && ti >= imports[imp_cursor].tok_start && ti < imports[imp_cursor].tok_end {
-            let te Int = imports[imp_cursor].tok_end
+            let te int = imports[imp_cursor].tok_end
             if te > ti {
                 ti = te
                 continue
@@ -506,7 +506,7 @@ pure fn sl_check_s057(
 
     // Track per-import status: 0 = kept, 1 = removed as duplicate, 2 = warned duplicate (keep)
     let n_cap = if n_imp < 1000000 { n_imp } else { 1000000 }
-    var status List[Int] = []
+    var status List[int] = []
     var dup_reason List[Text] = []
     var si = 0
     while si < n_cap invariant si >= 0 && si <= n_cap && len(status) == si && len(dup_reason) == si {
@@ -516,7 +516,7 @@ pure fn sl_check_s057(
     }
 
     // Pass 1: Duplicate plain module imports (`dup_same_mod_import`) grouped by exact `mod_path`.
-    var mod_groups = collections.Map[Text, List[Int]].new()
+    var mod_groups = collections.Map[Text, List[int]].new()
     var mod_order List[Text] = []
     var idx = 0
     while idx < n_cap invariant idx >= 0 {
@@ -546,10 +546,10 @@ pure fn sl_check_s057(
             continue
         }
         // Step A: Deduplicate entries sharing the exact same `bound_name` (prefer unaliased, else first).
-        var keep_by_bound = collections.Map[Text, Int].new()
+        var keep_by_bound = collections.Map[Text, int].new()
         var gki = 0
         while gki < len(grp) && gki < 1000000 invariant gki >= 0 && len(status) == n_cap && len(dup_reason) == n_cap {
-            let gi Int = grp[gki]
+            let gi int = grp[gki]
             gki += 1
             if gi < 0 || gi >= n_cap {
                 continue
@@ -557,7 +557,7 @@ pure fn sl_check_s057(
             let imp = imports[gi]
             match keep_by_bound.get(imp.bound_name) {
                 Some(prev_gi_raw) => {
-                    let prev_gi Int = prev_gi_raw
+                    let prev_gi int = prev_gi_raw
                     if prev_gi >= 0 && prev_gi < n_cap {
                         let prev_imp = imports[prev_gi]
                         if !prev_imp.alias.is_empty() && imp.alias.is_empty() {
@@ -577,11 +577,11 @@ pure fn sl_check_s057(
         }
 
         // Step B: Resolve distinct remaining `bound_name`s for the same `mod_path`.
-        var live_used List[Int] = []
-        var live_unused List[Int] = []
+        var live_used List[int] = []
+        var live_unused List[int] = []
         var gbi = 0
         while gbi < len(grp) && gbi < 1000000 invariant gbi >= 0 && len(status) == n_cap && len(dup_reason) == n_cap {
-            let gi Int = grp[gbi]
+            let gi int = grp[gbi]
             gbi += 1
             if gi < 0 || gi >= n_cap || status[gi] != 0 {
                 continue
@@ -597,12 +597,12 @@ pure fn sl_check_s057(
         }
 
         if live_used.len() >= 1 {
-            let kept_idx Int = live_used[0]
+            let kept_idx int = live_used[0]
             let kept_name = if kept_idx >= 0 && kept_idx < n_cap { imports[kept_idx].bound_name } else { "" }
             var uui = 0
             while uui < len(live_unused) && uui < 1000000
                 invariant uui >= 0 && len(status) == n_cap && len(dup_reason) == n_cap {
-                let ui Int = live_unused[uui]
+                let ui int = live_unused[uui]
                 uui += 1
                 if ui >= 0 && ui < n_cap {
                     status[ui] = 1
@@ -612,7 +612,7 @@ pure fn sl_check_s057(
             var lu = 1
             while lu < live_used.len() && lu < 1000000
                 invariant lu >= 1 && len(status) == n_cap && len(dup_reason) == n_cap {
-                let ui Int = live_used[lu]
+                let ui int = live_used[lu]
                 if ui >= 0 && ui < n_cap {
                     status[ui] = 2
                     dup_reason[ui] = f"duplicate import of `{mpath}` with distinct active alias `{imports[ui].bound_name}` (consolidate with `{kept_name}`)"
@@ -623,7 +623,7 @@ pure fn sl_check_s057(
             var lu = 1
             while lu < live_unused.len() && lu < 1000000
                 invariant lu >= 1 && len(status) == n_cap && len(dup_reason) == n_cap {
-                let ui Int = live_unused[lu]
+                let ui int = live_unused[lu]
                 if ui >= 0 && ui < n_cap {
                     status[ui] = 1
                     dup_reason[ui] = f"duplicate import of `{mpath}`"
@@ -801,7 +801,7 @@ pure fn sl_check_s057(
 
 /// Checks whether an import's explicit `as <alias>` redundantly matches `<leaf>`,
 /// delegating directly to the Lean 4-verified `@verify.checkfree` kernel `fmt_s063_alias_is_redundant`.
-pure fn s063_alias_matches_leaf_core(leaf Text, alias Text) Bool {
+pure fn s063_alias_matches_leaf_core(leaf Text, alias Text) bool {
     let has_alias = !alias.is_empty()
     let leaf_len = leaf.len()
     let alias_len = alias.len()
@@ -811,14 +811,14 @@ pure fn s063_alias_matches_leaf_core(leaf Text, alias Text) Bool {
     fmt_s063_alias_is_redundant(has_alias, leaf_len, alias_len, alias == leaf)
 }
 
-pub pure fn s063_alias_matches_leaf(leaf Text, alias Text) Bool {
+pub pure fn s063_alias_matches_leaf(leaf Text, alias Text) bool {
     s063_alias_matches_leaf_core(leaf, alias)
 }
 
 pure fn sl_s063_make_delete_edit(
-    path_end Int,
-    alias_end Int,
-    slen Int,
+    path_end int,
+    alias_end int,
+    slen int,
     comment_spans List[SpanPair],
 ) Option[TextEdit] {
     if path_end < 0 || path_end > 1073741824 || alias_end < 0 || alias_end > 1073741824
@@ -838,10 +838,10 @@ pure fn sl_s063_make_delete_edit(
 /// Uses the verified `@verify.checkfree` kernel `fmt_s063_alias_is_redundant` and emits
 /// indentation- and trailing-comment-preserving `TextEdit.delete` auto-fixes.
 pure fn sl_check_s063(
-    fid Int,
+    fid int,
     src Text,
     toks List[StyleToken],
-    strict Bool,
+    strict bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
     comment_spans List[SpanPair],
@@ -856,8 +856,8 @@ pure fn sl_check_s063(
     for _, imp in imports {
         match imp.kind {
             ImportKind.Plain => {
-                let st Int = imp.as_start
-                let ed Int = imp.alias_end
+                let st int = imp.as_start
+                let ed int = imp.alias_end
                 if s063_alias_matches_leaf(imp.leaf, imp.alias)
                     && st >= 0 && imp.path_end >= 0
                     && ed >= imp.path_end && ed <= slen
@@ -882,8 +882,8 @@ pure fn sl_check_s063(
             ImportKind.Selective => {
                 let sup_imp = sl_is_suppressed("S063", imp.start, imp.line, comment_allows, range_allows)
                 for _, it in imp.items {
-                    let st Int = it.as_start
-                    let ed Int = it.end
+                    let st int = it.as_start
+                    let ed int = it.end
                     if s063_alias_matches_leaf(it.orig_name, it.alias_name)
                         && st >= 0 && it.orig_end >= 0
                         && ed >= it.orig_end && ed <= slen
@@ -916,7 +916,7 @@ pure fn sl_check_s063(
 pub pure fn check_redundant_import_aliases(
     file_id diag.FileId,
     src Text,
-    strict Bool,
+    strict bool,
 ) List[LintFinding]
     ensures len(result) >= 0
 {

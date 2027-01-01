@@ -5,45 +5,44 @@
 
 import std.collections
 import std.text
-import swar_scan
 
 // lint_style:allow(S047)
-const STK_IDENT Int = 1
-const STK_DEC_INT Int = 2
-const STK_HEX_INT Int = 3
-const STK_BIN_INT Int = 4
-const STK_OCT_INT Int = 5
-const STK_FLOAT Int = 6
-const STK_STR Int = 7
-const STK_BYTE_LIT Int = 8
-const STK_LABEL Int = 9
-const STK_PUNCT Int = 10
+const STK_IDENT int = 1
+const STK_DEC_INT int = 2
+const STK_HEX_INT int = 3
+const STK_BIN_INT int = 4
+const STK_OCT_INT int = 5
+const STK_FLOAT int = 6
+const STK_STR int = 7
+const STK_BYTE_LIT int = 8
+const STK_LABEL int = 9
+const STK_PUNCT int = 10
 
 record StyleToken {
-    kind       Int
+    kind       int
     text       Text
-    start      Int
-    end        Int
-    line       Int
-    has_suffix Bool
+    start      int
+    end        int
+    line       int
+    has_suffix bool
 }
 
 record CommentAllow {
-    line        Int
-    target_line Int
-    standalone  Bool
+    line        int
+    target_line int
+    standalone  bool
     rules       List[Text]
 }
 
 record RangeAllow {
-    start Int
-    end   Int
+    start int
+    end   int
     rules List[Text]
 }
 
 record SpanPair {
-    start Int
-    end   Int
+    start int
+    end   int
 }
 
 record LexOutput {
@@ -52,35 +51,35 @@ record LexOutput {
     comment_spans List[SpanPair]
 }
 
-pure fn sl_is_ascii_alpha(b Int) Bool {
+pure fn sl_is_ascii_alpha(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
 }
 
-pure fn sl_is_ascii_upper(b Int) Bool {
+pure fn sl_is_ascii_upper(b int) bool {
     b >= 65 && b <= 90
 }
 
-pure fn sl_is_ascii_digit(b Int) Bool {
+pure fn sl_is_ascii_digit(b int) bool {
     b >= 48 && b <= 57
 }
 
-pure fn sl_is_hex_digit(b Int) Bool {
+pure fn sl_is_hex_digit(b int) bool {
     (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
 }
 
-pure fn sl_is_ident_start(b Int) Bool {
+pure fn sl_is_ident_start(b int) bool {
     sl_is_ascii_alpha(b) || b == 95
 }
 
-pure fn sl_is_ident_byte(b Int) Bool {
+pure fn sl_is_ident_byte(b int) bool {
     sl_is_ascii_alpha(b) || sl_is_ascii_digit(b) || b == 95
 }
 
-pure fn sl_is_int_suffix(s Text) Bool {
+pure fn sl_is_int_suffix(s Text) bool {
     s.match("i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize")
 }
 
-pure fn sl_is_float_suffix(s Text) Bool {
+pure fn sl_is_float_suffix(s Text) bool {
     s.match("f16" | "bf16" | "f32" | "f64")
 }
 
@@ -114,7 +113,7 @@ pure fn sl_parse_csv_rules(raw Text) List[Text] {
     out
 }
 
-pure fn sl_find_matching_comment_paren(comment Text, open_body Int) Int {
+pure fn sl_find_matching_comment_paren(comment Text, open_body int) int {
     let n = comment.len()
     if open_body < 0 || open_body >= n {
         return -1
@@ -138,7 +137,7 @@ pure fn sl_find_matching_comment_paren(comment Text, open_body Int) Int {
     -1
 }
 
-pure fn sl_find_first_colon(s Text) Int {
+pure fn sl_find_first_colon(s Text) int {
     let n = s.len()
     var i = 0
     while i < n && i < 1000000 {
@@ -153,7 +152,7 @@ pure fn sl_find_first_colon(s Text) Int {
 pure fn sl_extract_comment_allows_for_needle(
     comment Text,
     needle Text,
-    require_reason Bool,
+    require_reason bool,
     inout out List[Text],
 ) {
     let n = comment.len()
@@ -203,7 +202,7 @@ pure fn sl_extract_comment_allows(comment Text) List[Text] {
     out
 }
 
-pure fn sl_static_punct_1(b Int) Text {
+pure fn sl_static_punct_1(b int) Text {
     match b {
         40 => "("
         41 => ")"
@@ -235,20 +234,20 @@ pure fn sl_static_punct_1(b Int) Text {
     }
 }
 
-pure fn sl_lex_punct_len(raw Bytes, i Int, n Int) Int
+pure fn sl_lex_punct_len(raw Bytes, i int, n int) int
     ensures result >= 1 && result <= 3
 {
-    let b = raw.get(i).as(Int)
+    let b = raw.get(i).as(int)
     if i + 2 < n {
-        let b1 = raw.get(i + 1).as(Int)
-        let b2 = raw.get(i + 2).as(Int)
+        let b1 = raw.get(i + 1).as(int)
+        let b2 = raw.get(i + 2).as(int)
         if b == 46 && b1 == 46 && (b2 == 46 || b2 == 61) { return 3 }
         if b == 60 && b1 == 60 && b2 == 61 { return 3 }
         if b == 62 && b1 == 62 && b2 == 61 { return 3 }
         if b == 61 && b1 == 61 && b2 == 62 { return 3 }
     }
     if i + 1 < n {
-        let b1 = raw.get(i + 1).as(Int)
+        let b1 = raw.get(i + 1).as(int)
         if b == 46 && b1 == 46 { return 2 }
         if b == 60 && (b1 == 60 || b1 == 61) { return 2 }
         if b == 62 && (b1 == 62 || b1 == 61) { return 2 }
@@ -263,13 +262,13 @@ pure fn sl_lex_punct_len(raw Bytes, i Int, n Int) Int
     1
 }
 
-pure fn sl_lex_punct_text(src Text, raw Bytes, i Int, tok_len Int, n Int) Text {
-    let b = raw.get(i).as(Int)
+pure fn sl_lex_punct_text(src Text, raw Bytes, i int, tok_len int, n int) Text {
+    let b = raw.get(i).as(int)
     if tok_len == 1 {
         let s1 = sl_static_punct_1(b)
         if !s1.is_empty() { return s1 }
     } else if tok_len == 2 && i + 1 < n {
-        let b1 = raw.get(i + 1).as(Int)
+        let b1 = raw.get(i + 1).as(int)
         if b == 46 && b1 == 46 { return ".." }
         if b == 60 && b1 == 60 { return "<<" }
         if b == 62 && b1 == 62 { return ">>" }
@@ -290,7 +289,7 @@ pure fn sl_lex_punct_text(src Text, raw Bytes, i Int, tok_len Int, n Int) Text {
         if b == 124 && b1 == 61 { return "|=" }
         if b == 94 && b1 == 61 { return "^=" }
     } else if tok_len == 3 && i + 2 < n {
-        let b2 = raw.get(i + 2).as(Int)
+        let b2 = raw.get(i + 2).as(int)
         if b == 46 && b2 == 46 { return "..." }
         if b == 46 && b2 == 61 { return "..=" }
         if b == 60 { return "<<=" }
@@ -304,7 +303,7 @@ pure fn sl_lex_punct_text(src Text, raw Bytes, i Int, tok_len Int, n Int) Text {
     }
 }
 
-pure fn sl_peek_suffix_len(src Text, pos Int, allow_int Bool, allow_float Bool) Int {
+pure fn sl_peek_suffix_len(src Text, pos int, allow_int bool, allow_float bool) int {
     let n = src.len()
     if pos < 0 || pos >= n || !sl_is_ident_start(src.byte_at(pos)) {
         return 0
@@ -339,11 +338,11 @@ pure fn sl_lex(src Text) LexOutput {
     while i < n && i < 1000000000
         invariant i >= 0 && line >= 1
     {
-        let b = raw.get(i).as(Int)
+        let b = raw.get(i).as(int)
 
         // Horizontal whitespace (SWAR64 8-byte fast skip via `swar_scan`)
         if b.match(32 | 9 | 13) {
-            i = swar_scan.swar_skip_horiz_ws(raw, i + 1, n)
+            i = swar_skip_horiz_ws(raw, i + 1, n)
             continue
         }
         if b == 10 {
@@ -353,9 +352,9 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Line comment `// ...` (SWAR64 8-byte scan to `\n` via `swar_scan`)
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
             let cs = i
-            i = swar_scan.swar_find_newline(raw, i + 2, n)
+            i = swar_find_newline(raw, i + 2, n)
             if cs >= 0 && i >= cs && i <= n {
                 cspans.push(SpanPair { start = cs, end = i })
                 let ctext = src[cs..i]
@@ -376,17 +375,17 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Block comment `/* ... */` (SWAR64 8-byte scan to `*` or `\n`)
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(Int) == 42 {
+        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 42 {
             let cs = i
             let cline = line
             i += 2
             while i < n && i < 1000000000
                 invariant i >= 0 && line >= 1
             {
-                i = swar_scan.swar_scan_block_comment_safe(raw, i, n)
+                i = swar_scan_block_comment_safe(raw, i, n)
                 if i >= n { break }
-                let c0 = raw.get(i).as(Int)
-                if c0 == 42 && i + 1 < n && raw.get(i + 1).as(Int) == 47 {
+                let c0 = raw.get(i).as(int)
+                if c0 == 42 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
                     i += 2
                     break
                 }
@@ -414,10 +413,31 @@ pure fn sl_lex(src Text) LexOutput {
             continue
         }
 
-        // Raw string literal `r"..."` or `r#"..."#`
+        // Raw string literal `r"..."`, `r"""..."""`, or `r#"..."#`
         if b == 114 && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
             let st = i
             let sline = line
+            if i + 3 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 && src.byte_at(i + 3) == 34 {
+                i += 4
+                while i < n && i < 1000000000
+                    invariant i >= 0 && line >= 1
+                {
+                    let c = src.byte_at(i)
+                    if c == 10 {
+                        if line < 1000000000 { line += 1 }
+                    }
+                    if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                        i += 3
+                        break
+                    }
+                    i += 1
+                }
+                if st >= 0 && i >= st && i <= n {
+                    toks.push(StyleToken { kind = STK_STR, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
+                    last_code_line = sline
+                }
+                continue
+            }
             var p = i + 1
             var hashes = 0
             while p < n && p < 1000000000 && src.byte_at(p) == 35 invariant p >= 0 && hashes >= 0 {
@@ -584,18 +604,18 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Static `c"..."` or `b"..."` literal (SWAR64 8-byte scan to `"`, `\`, `\n`)
-        if (b == 99 || b == 98) && i + 1 < n && raw.get(i + 1).as(Int) == 34 {
+        if (b == 99 || b == 98) && i + 1 < n && raw.get(i + 1).as(int) == 34 {
             let st = i
             let sline = line
             i += 2
             while i < n && i < 1000000000
                 invariant i >= 0 && line >= 1
             {
-                i = swar_scan.swar_scan_string_safe(raw, i, n)
+                i = swar_scan_string_safe(raw, i, n)
                 if i >= n { break }
-                let c = raw.get(i).as(Int)
+                let c = raw.get(i).as(int)
                 if c == 92 && i + 1 < n {
-                    if raw.get(i + 1).as(Int) == 10 && line < 1000000000 { line += 1 }
+                    if raw.get(i + 1).as(int) == 10 && line < 1000000000 { line += 1 }
                     i += 2
                     continue
                 }
@@ -659,11 +679,11 @@ pure fn sl_lex(src Text) LexOutput {
                 while i < n && i < 1000000000
                     invariant i >= 0 && line >= 1
                 {
-                    i = swar_scan.swar_scan_string_safe(raw, i, n)
+                    i = swar_scan_string_safe(raw, i, n)
                     if i >= n { break }
-                    let c = raw.get(i).as(Int)
+                    let c = raw.get(i).as(int)
                     if c == 92 && i + 1 < n {
-                        if raw.get(i + 1).as(Int) == 10 && line < 1000000000 { line += 1 }
+                        if raw.get(i + 1).as(int) == 10 && line < 1000000000 { line += 1 }
                         i += 2
                         continue
                     }
@@ -768,7 +788,7 @@ pure fn sl_lex(src Text) LexOutput {
         if sl_is_ident_start(b) {
             let st = i
             let sline = line
-            i = swar_scan.swar_skip_ident_tail(raw, i + 1, n)
+            i = swar_skip_ident_tail(raw, i + 1, n)
             if st >= 0 && i >= st && i <= n {
                 toks.push(StyleToken { kind = STK_IDENT, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
                 last_code_line = sline
@@ -778,30 +798,30 @@ pure fn sl_lex(src Text) LexOutput {
 
         // Char literal `'a'`, `'\n'`, `'\x41'`, `'\u{...}'`, or loop label `'outer`
         if b == 39 && i + 1 < n {
-            let b1 = raw.get(i + 1).as(Int)
+            let b1 = raw.get(i + 1).as(int)
             // Escaped char literal `'\...'`
             if b1 == 92 {
                 let st = i
                 let sline = line
                 var p = i + 2
                 if p < n {
-                    let esc = raw.get(p).as(Int)
+                    let esc = raw.get(p).as(int)
                     p += 1
                     if esc == 120 && p + 2 <= n {
                         p += 2
-                    } else if esc == 117 && p < n && raw.get(p).as(Int) == 123 {
+                    } else if esc == 117 && p < n && raw.get(p).as(int) == 123 {
                         p += 1
-                        while p < n && p < st + 16 && raw.get(p).as(Int) != 125 && raw.get(p).as(Int) != 10
+                        while p < n && p < st + 16 && raw.get(p).as(int) != 125 && raw.get(p).as(int) != 10
                             invariant p >= 0
                         {
                             p += 1
                         }
-                        if p < n && raw.get(p).as(Int) == 125 {
+                        if p < n && raw.get(p).as(int) == 125 {
                             p += 1
                         }
                     }
                 }
-                if p < n && raw.get(p).as(Int) == 39 {
+                if p < n && raw.get(p).as(int) == 39 {
                     let ed = p + 1
                     if st >= 0 && ed >= st && ed <= n {
                         toks.push(StyleToken { kind = STK_BYTE_LIT, text = src[st..ed], start = st, end = ed, line = sline, has_suffix = false })
@@ -812,7 +832,7 @@ pure fn sl_lex(src Text) LexOutput {
                 }
             }
             // Single-byte ASCII char literal `'x'` (excludes `'`, `\n`, `\r`)
-            if b1 != 39 && b1 != 10 && b1 != 13 && i + 2 < n && raw.get(i + 2).as(Int) == 39 {
+            if b1 != 39 && b1 != 10 && b1 != 13 && i + 2 < n && raw.get(i + 2).as(int) == 39 {
                 let st = i
                 let ed = i + 3
                 let sline = line
@@ -826,10 +846,10 @@ pure fn sl_lex(src Text) LexOutput {
             // Multi-byte UTF-8 char literal `'α'`
             if b1 >= 128 {
                 var p = i + 2
-                while p < n && p < i + 5 && (raw.get(p).as(Int) & 192) == 128 invariant p >= 0 {
+                while p < n && p < i + 5 && (raw.get(p).as(int) & 192) == 128 invariant p >= 0 {
                     p += 1
                 }
-                if p < n && raw.get(p).as(Int) == 39 {
+                if p < n && raw.get(p).as(int) == 39 {
                     let st = i
                     let ed = p + 1
                     let sline = line
@@ -845,7 +865,7 @@ pure fn sl_lex(src Text) LexOutput {
             if sl_is_ident_start(b1) {
                 let st = i
                 let sline = line
-                i = swar_scan.swar_skip_ident_tail(raw, i + 2, n)
+                i = swar_skip_ident_tail(raw, i + 2, n)
                 if st >= 0 && i >= st && i <= n {
                     toks.push(StyleToken { kind = STK_LABEL, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
                     last_code_line = sline
@@ -890,7 +910,7 @@ pure fn sl_lex(src Text) LexOutput {
     LexOutput { tokens = toks, comment_allow = allows, comment_spans = cspans }
 }
 
-pure fn sl_find_matching(toks List[StyleToken], open_idx Int, open_ch Text, close_ch Text) Int
+pure fn sl_find_matching(toks List[StyleToken], open_idx int, open_ch Text, close_ch Text) int
     ensures result >= -1 && result < len(toks)
 {
     let nt = len(toks)
@@ -916,7 +936,7 @@ pure fn sl_find_matching(toks List[StyleToken], open_idx Int, open_ch Text, clos
     -1
 }
 
-pure fn sl_span_in_pairs(start Int, end Int, pairs List[SpanPair]) Bool {
+pure fn sl_span_in_pairs(start int, end int, pairs List[SpanPair]) bool {
     for _, sp in pairs {
         if start < sp.end && end > sp.start {
             return true
@@ -925,7 +945,7 @@ pure fn sl_span_in_pairs(start Int, end Int, pairs List[SpanPair]) Bool {
     false
 }
 
-pure fn sl_slice_tokens_text(src Text, toks List[StyleToken], start Int, end Int) Text {
+pure fn sl_slice_tokens_text(src Text, toks List[StyleToken], start int, end int) Text {
     let nt = len(toks)
     let slen = src.len()
     if start < 0 || end <= start || end > nt {
@@ -940,7 +960,7 @@ pure fn sl_slice_tokens_text(src Text, toks List[StyleToken], start Int, end Int
     }
 }
 
-pure fn sl_line_for_offset(src Text, off Int) Int
+pure fn sl_line_for_offset(src Text, off int) int
     ensures result >= 1
 {
     let n = src.len()

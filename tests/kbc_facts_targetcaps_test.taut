@@ -21,7 +21,7 @@ import kova_kbc
 import kova_sdk
 import std.crypto
 
-pure fn a11_bytes_equal(a Bytes, b Bytes) Bool {
+pure fn a11_bytes_equal(a Bytes, b Bytes) bool {
     if a.len() != b.len() { return false }
     var i = 0
     while i < a.len()
@@ -33,7 +33,7 @@ pure fn a11_bytes_equal(a Bytes, b Bytes) Bool {
     true
 }
 
-pure fn find_fact_tag_offset(buf Bytes) Int {
+pure fn find_fact_tag_offset(buf Bytes) int {
     var i = 0
     while i + 4 <= buf.len()
         invariant i >= 0
@@ -338,8 +338,8 @@ fn test_a11_kbc_v1_backward_compat_and_opt_in_v2() {
     }
     let golden_sha = "2c69444f06c8f6caf230e6b9505c4ec6517312539f15998f44d8c0bbf97bece8"
     assert crypto.crypto_bytes_to_hex(crypto.crypto_sha256_bytes(v1_bytes)) == golden_sha
-    assert (v1_bytes.read_u32_le(4).as(Int)) == kova_sdk.KBC_VER_VAL
-    assert ((v1_bytes.read_u32_le(8).as(Int)) & kova_sdk.KBC_FLAG_HAS_FACTS) == 0
+    assert (v1_bytes.read_u32_le(4).as(int)) == kova_sdk.KBC_VER_VAL
+    assert ((v1_bytes.read_u32_le(8).as(int)) & kova_sdk.KBC_FLAG_HAS_FACTS) == 0
 
     let dec_v1 = match kova_sdk.KbcDecodedModule.decode(v1_bytes) {
         Ok(m) => m
@@ -370,8 +370,8 @@ fn test_a11_kbc_v1_backward_compat_and_opt_in_v2() {
             return
         }
     }
-    assert (v2_empty_bytes.read_u32_le(4).as(Int)) == kova_sdk.KBC_VER_V2_VAL
-    assert (v2_empty_bytes.read_u32_le(8).as(Int)) == kova_sdk.KBC_FLAG_EXT_META
+    assert (v2_empty_bytes.read_u32_le(4).as(int)) == kova_sdk.KBC_VER_V2_VAL
+    assert (v2_empty_bytes.read_u32_le(8).as(int)) == kova_sdk.KBC_FLAG_EXT_META
     let dec_v2_empty = match kova_sdk.KbcDecodedModule.decode(v2_empty_bytes) {
         Ok(m) => m
         Err(_) => {
@@ -379,7 +379,7 @@ fn test_a11_kbc_v1_backward_compat_and_opt_in_v2() {
             return
         }
     }
-    assert dec_v2_empty.version == 2 && dec_v2_empty.funcs[0].fact_count() == 0
+    assert dec_v2_empty.version == 2 && dec_v2_empty.funcs.len() >= 1 && dec_v2_empty.funcs[0].fact_count() == 0
     let dis_v2_empty = match kova_sdk.KbcDisasm.disassemble_module(v2_empty_bytes) {
         Ok(t) => t
         Err(_) => {
@@ -402,10 +402,10 @@ fn test_a11_kbc_v2_facts_wire_parity_roundtrip_and_disasm() {
 
     // 1. Exact header byte-level wire parity with Kova `ceebc90` (`ir/binary.taut`):
     //    [0..4]="KBC\0", [4..8]=2 (KBC_VERSION_V2), [8..12]=129 (EXT_META | HAS_FACTS), [12..16]=2 (fn_count)
-    assert kbc_v2[0] == 0x4Bu8 && kbc_v2[1] == 0x42u8 && kbc_v2[2] == 0x43u8 && kbc_v2[3] == 0x00u8
-    assert (kbc_v2.read_u32_le(4).as(Int)) == 2
-    assert (kbc_v2.read_u32_le(8).as(Int)) == (kova_sdk.KBC_FLAG_EXT_META | kova_sdk.KBC_FLAG_HAS_FACTS)
-    assert (kbc_v2.read_u32_le(12).as(Int)) == 2
+    assert kbc_v2.len() >= 4 && kbc_v2[0] == 0x4Bu8 && kbc_v2[1] == 0x42u8 && kbc_v2[2] == 0x43u8 && kbc_v2[3] == 0x00u8
+    assert (kbc_v2.read_u32_le(4).as(int)) == 2
+    assert (kbc_v2.read_u32_le(8).as(int)) == (kova_sdk.KBC_FLAG_EXT_META | kova_sdk.KBC_FLAG_HAS_FACTS)
+    assert (kbc_v2.read_u32_le(12).as(int)) == 2
 
     match kova_sdk.KbcHeaderInfo.validate(kbc_v2) {
         Ok(hdr) => {
@@ -416,19 +416,19 @@ fn test_a11_kbc_v2_facts_wire_parity_roundtrip_and_disasm() {
 
     // 2. Exact `FACT` trailer binary layout verification (`"FACT"` LE + fn_count=2 + per-fn facts)
     let foff = find_fact_tag_offset(kbc_v2)
-    assert foff > 0
-    assert (kbc_v2.read_u32_le(foff).as(Int)) == kova_sdk.KBC_FACTS_SECTION_TAG
-    assert (kbc_v2.read_u32_le(foff + 4).as(Int)) == 2 // fn_count
-    assert (kbc_v2.read_u32_le(foff + 8).as(Int)) == 5 // fn 0 has 5 facts
+    assert foff > 0 && foff + 48 <= kbc_v2.len()
+    assert (kbc_v2.read_u32_le(foff).as(int)) == kova_sdk.KBC_FACTS_SECTION_TAG
+    assert (kbc_v2.read_u32_le(foff + 4).as(int)) == 2 // fn_count
+    assert (kbc_v2.read_u32_le(foff + 8).as(int)) == 5 // fn 0 has 5 facts
     // First fact of fn 0: SsaVal(0), IntRange(0), FrontendReceipt(0), pad(0), ssa_val=1, mem_reg=-1, mem_ver=0, bb=0
     assert kbc_v2[foff + 12] == 0u8 && kbc_v2[foff + 13] == 0u8 && kbc_v2[foff + 14] == 0u8 && kbc_v2[foff + 15] == 0u8
-    assert (kbc_v2.read_u32_le(foff + 16).as(Int)) == 1
-    assert (kbc_v2.read_u32_le(foff + 20).wrapping_as(Int32).as(Int)) == -1
-    assert (kbc_v2.read_u32_le(foff + 24).as(Int)) == 0
-    assert (kbc_v2.read_u32_le(foff + 28).as(Int)) == 0
+    assert (kbc_v2.read_u32_le(foff + 16).as(int)) == 1
+    assert (kbc_v2.read_u32_le(foff + 20).wrapping_as(i32).as(int)) == -1
+    assert (kbc_v2.read_u32_le(foff + 24).as(int)) == 0
+    assert (kbc_v2.read_u32_le(foff + 28).as(int)) == 0
     // val0 = 0 (8B LE), val1 = 1000 (8B LE)
-    assert (kbc_v2.read_u32_le(foff + 32).as(Int)) == 0 && (kbc_v2.read_u32_le(foff + 36).as(Int)) == 0
-    assert (kbc_v2.read_u32_le(foff + 40).as(Int)) == 1000 && (kbc_v2.read_u32_le(foff + 44).as(Int)) == 0
+    assert (kbc_v2.read_u32_le(foff + 32).as(int)) == 0 && (kbc_v2.read_u32_le(foff + 36).as(int)) == 0
+    assert (kbc_v2.read_u32_le(foff + 40).as(int)) == 1000 && (kbc_v2.read_u32_le(foff + 44).as(int)) == 0
 
     // 3. Full decode & BFS block/SSA remapping check (dead_bb=1 pruned -> body_bb remapped 3 -> 2!)
     let decoded = match kova_sdk.KbcDecodedModule.decode(kbc_v2) {
@@ -440,16 +440,18 @@ fn test_a11_kbc_v2_facts_wire_parity_roundtrip_and_disasm() {
     }
     assert decoded.version == 2 && decoded.funcs.len() == 2
     let f0 = decoded.funcs[0]
-    assert f0.name == "sum_i32_ovf" && f0.blocks.len() == 4 && f0.fact_count() == 5
+    assert f0.name == "sum_i32_ovf" && f0.blocks.len() == 4 && f0.fact_count() == 5 && f0.facts.len() == 5
     // Fact 0: IntRange on %n (%v1) at bb0
     assert f0.facts[0].kind == kova_sdk.ProofFactKind.IntRange && f0.facts[0].ssa_val == 1 && f0.facts[0].valid_bb == 0
     assert f0.facts[0].val0 == 0 && f0.facts[0].val1 == 1000 && f0.facts[0].evidence_tag == "sha256:kbc_v2_n"
     // Fact 1: IntRange on %x in compacted body block bb2 (remapped from builder bb3!)
     assert f0.facts[1].kind == kova_sdk.ProofFactKind.IntRange && f0.facts[1].valid_bb == 2
     assert f0.facts[1].val0 == -1000000 && f0.facts[1].val1 == 1000000
+    assert f0.facts[1].ssa_val >= 0 && f0.facts[1].ssa_val < f0.insts.len()
     assert f0.insts[f0.facts[1].ssa_val].op == kova_sdk.KbcOp.Load
     // Fact 2: NoSignedOverflow on `%nacc` (`add.ovf.i32`) in compacted bb2
     assert f0.facts[2].kind == kova_sdk.ProofFactKind.NoSignedOverflow && f0.facts[2].valid_bb == 2
+    assert f0.facts[2].ssa_val >= 0 && f0.facts[2].ssa_val < f0.insts.len()
     assert f0.insts[f0.facts[2].ssa_val].op == kova_sdk.KbcOp.Add
     // Fact 3: MemIntRange on base `%arr` (%v0), r0@v1
     assert f0.facts[3].kind == kova_sdk.ProofFactKind.MemIntRange && f0.facts[3].ssa_val == 0
@@ -459,7 +461,7 @@ fn test_a11_kbc_v2_facts_wire_parity_roundtrip_and_disasm() {
     assert f0.facts[4].mem_region.as_int() == 0 && f0.facts[4].val0 == 1
 
     let f1 = decoded.funcs[1]
-    assert f1.name == "fp_ptr_facts" && f1.fact_count() == 4
+    assert f1.name == "fp_ptr_facts" && f1.fact_count() == 4 && f1.facts.len() == 4
     assert f1.facts[0].kind == kova_sdk.ProofFactKind.IntRange && f1.facts[0].val0 == 1
     assert f1.facts[1].kind == kova_sdk.ProofFactKind.FiniteFloat
         && f1.facts[1].evidence_tag.starts_with("kbc-cert-sha256:")
@@ -527,7 +529,7 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
         }
     }
     let foff = find_fact_tag_offset(kbc_v2)
-    assert foff > 0
+    assert foff > 0 && foff + 48 <= kbc_v2.len()
 
     // 1. Header version & flag matrix (`kbc_header_valid_versioned`)
     assert !kova_sdk.kbc_header_valid_versioned(0, 0)
@@ -561,6 +563,7 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
 
     // 2. Corrupted `FACT` magic tag ("XACT") -> Err
     var bad_tag = kbc_v2
+    assert foff + 32 <= bad_tag.len()
     bad_tag[foff] = 0x58u8
     match kova_sdk.KbcDecodedModule.decode(bad_tag) {
         Ok(_) => { assert false }
@@ -569,6 +572,7 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
 
     // 3. Mismatched `FACT` function count (`3 != 2`) -> Err
     var bad_fcnt = kbc_v2
+    assert foff + 32 <= bad_fcnt.len()
     bad_fcnt[foff + 4] = 3u8
     match kova_sdk.KbcDecodedModule.decode(bad_fcnt) {
         Ok(_) => { assert false }
@@ -586,6 +590,7 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
 
     // 5. Non-zero reserved pad byte in KbcFact header -> Err
     var bad_pad = kbc_v2
+    assert foff + 32 <= bad_pad.len()
     bad_pad[foff + 15] = 1u8
     match kova_sdk.KbcDecodedModule.decode(bad_pad) {
         Ok(_) => { assert false }
@@ -594,10 +599,12 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
 
     // 6. Invalid `KbcFactTargetKind` (2), invalid `ProofFactKind` (6), invalid `KbcFactEvidenceKind` (4) -> Err
     var bad_tk = kbc_v2
+    assert foff + 32 <= bad_tk.len()
     bad_tk[foff + 12] = 2u8
     assert kova_sdk.KbcDecodedModule.decode(bad_tk).is_err()
 
     var bad_fk = kbc_v2
+    assert foff + 32 <= bad_fk.len()
     bad_fk[foff + 13] = 6u8
     match kova_sdk.KbcDecodedModule.decode(bad_fk) {
         Ok(_) => { assert false }
@@ -605,11 +612,13 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
     }
 
     var bad_ek = kbc_v2
+    assert foff + 32 <= bad_ek.len()
     bad_ek[foff + 14] = 4u8
     assert kova_sdk.KbcDecodedModule.decode(bad_ek).is_err()
 
     // 7. Out-of-range SSA ID (`ssa_val = 999`) & out-of-range block ID (`valid_bb = 99`) -> Err
     var bad_ssa = kbc_v2
+    assert foff + 32 <= bad_ssa.len()
     bad_ssa[foff + 16] = 0xE7u8
     bad_ssa[foff + 17] = 0x03u8
     match kova_sdk.KbcDecodedModule.decode(bad_ssa) {
@@ -618,6 +627,7 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
     }
 
     var bad_bb = kbc_v2
+    assert foff + 32 <= bad_bb.len()
     bad_bb[foff + 28] = 99u8
     match kova_sdk.KbcDecodedModule.decode(bad_bb) {
         Ok(_) => { assert false }
@@ -648,9 +658,10 @@ fn test_a11_kbc_v2_fail_closed_negative_controls() {
         }
         si += 1
     }
-    assert p_pos > foff
+    assert p_pos > foff && p_pos + prefix.len() < kbc_v2.len()
     // Flip 1 hex nibble in the sealed SHA-256 digest!
     var tampered_hex = kbc_v2
+    assert p_pos + prefix.len() < tampered_hex.len()
     let orig_b = tampered_hex[p_pos + prefix.len()]
     tampered_hex[p_pos + prefix.len()] = if orig_b == 48u8 { 49u8 } else { 48u8 }
     match kova_sdk.KbcDecodedModule.decode(tampered_hex) {

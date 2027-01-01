@@ -335,11 +335,12 @@ impl LibKova {
     let f52_a = linter.lint_file_with_path(fid, "kova_sdk/libkova_ffi.taut", libkova_bad)
     assert len(f52_a) == 1 && f52_a[0].rule_id == "S052" && f52_a[0].severity == diag.Severity.Warning
     assert f52_a[0].message.contains("LibKova")
-    assert strict_linter.lint_file_with_path(
+    let f52_s = strict_linter.lint_file_with_path(
         fid,
         "kova_sdk/libkova_ffi.taut",
         libkova_bad
-    )[0].severity == diag.Severity.Error
+    )
+    assert len(f52_s) >= 1 && f52_s[0].severity == diag.Severity.Error
 
     // Positive 2: `HttpConn` (`fd`) + `LinearMemory` (`shared_handle`) without `impl ops.Drop`
     let handles_bad = """pub record HttpConn {

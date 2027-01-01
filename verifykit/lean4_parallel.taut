@@ -14,28 +14,28 @@ import std.sync
 /// Result of statically scanning a single `.lean` file (comment strip, forbidden-token check, declarations).
 pub record LeanFileScanResult {
     pub path         Text
-    pub clean_bytes  Int
+    pub clean_bytes  int
     pub theorems     List[Text]
     pub forbidden    Option[Text]
 }
 
 record LeanFileScanOutcome {
-    idx     Int
-    ok      Bool
+    idx     int
+    ok      bool
     err_msg Text
     res     LeanFileScanResult
 }
 
 record ProdTargetOutcome {
-    idx       Int
-    ok        Bool
+    idx       int
+    ok        bool
     err_msg   Text
-    obs_delta Int
+    obs_delta int
 }
 
 record MetatheoryFileOutcome {
-    idx      Int
-    ok       Bool
+    idx      int
+    ok       bool
     err_msg  Text
     theorems List[Text]
     axioms   List[Text]
@@ -46,24 +46,24 @@ record ProdTargetExecCtx {
     resolved_export    Text
     taut_bin           Text
     targets            List[Text]
-    min_obs            List[Int]
+    min_obs            List[int]
     expected_obs       List[List[Text]]
 }
 
 record MetatheoryExecCtx {
     abs_root           Text
     lean_bin           Text
-    require_all_decls  Bool
+    require_all_decls  bool
     files              List[Text]
 }
 
-pure fn vk_set_slot[T](inout xs List[T], idx Int, val T) {
+pure fn vk_set_slot[T](inout xs List[T], idx int, val T) {
     if idx >= 0 && idx < xs.len() {
         xs[idx] = val
     }
 }
 
-fn scan_one_lean_file(idx Int, path Text) LeanFileScanOutcome
+fn scan_one_lean_file(idx int, path Text) LeanFileScanOutcome
     ensures result.idx == idx
 {
     let raw = match fs.read(path) {
@@ -88,7 +88,7 @@ fn scan_one_lean_file(idx Int, path Text) LeanFileScanOutcome
     }
 }
 
-fn scan_one_lean_file_at(idx Int, paths List[Text]) LeanFileScanOutcome
+fn scan_one_lean_file_at(idx int, paths List[Text]) LeanFileScanOutcome
     ensures result.idx == idx
 {
     if idx < 0 || idx >= paths.len() {
@@ -104,7 +104,7 @@ fn scan_one_lean_file_at(idx Int, paths List[Text]) LeanFileScanOutcome
 
 /// Scans `paths` in parallel across bounded `jobs` workers (`<= 0` = auto, `1` = sequential),
 /// returning results in the EXACT input `paths` order (`1T == NT` deterministic).
-pub fn scan_lean_files_parallel(paths List[Text], jobs Int) Result[List[LeanFileScanResult], Text]
+pub fn scan_lean_files_parallel(paths List[Text], jobs int) Result[List[LeanFileScanResult], Text]
     ensures match result {
     Ok(xs) => xs.len() >= 0
     Err(_) => true
@@ -197,7 +197,7 @@ pub fn scan_lean_files_parallel(paths List[Text], jobs Int) Result[List[LeanFile
 }
 
 fn audit_one_prod_target(
-    pi Int,
+    pi int,
     ctx ProdTargetExecCtx,
 ) ProdTargetOutcome
     ensures result.idx == pi && result.obs_delta >= 0
@@ -287,7 +287,7 @@ fn audit_one_prod_target(
 }
 
 fn audit_one_metatheory_file(
-    mi Int,
+    mi int,
     ctx MetatheoryExecCtx,
 ) MetatheoryFileOutcome
     ensures result.idx == mi
@@ -367,8 +367,8 @@ fn audit_one_metatheory_file(
 
 fn run_prod_targets_parallel(
     ctx ProdTargetExecCtx,
-    allow_parallel Bool,
-    jobs Int,
+    allow_parallel bool,
+    jobs int,
 ) Result[List[ProdTargetOutcome], Text]
     ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
 {
@@ -443,8 +443,8 @@ fn run_prod_targets_parallel(
 
 fn run_metatheory_files_parallel(
     ctx MetatheoryExecCtx,
-    allow_parallel Bool,
-    jobs Int,
+    allow_parallel bool,
+    jobs int,
 ) Result[List[MetatheoryFileOutcome], Text]
     ensures match result { Ok(xs) => xs.len() >= 0, Err(_) => true }
 {

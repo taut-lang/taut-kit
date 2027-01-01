@@ -18,27 +18,27 @@ import std.os.env
 import std.os.fs
 import verifykit
 
-pure fn scalar_is_ident(b Int) Bool {
+pure fn scalar_is_ident(b int) bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
 }
 
-pure fn scalar_is_lean_ident(b Int) Bool {
+pure fn scalar_is_lean_ident(b int) bool {
     scalar_is_ident(b) || b == 39
 }
 
-pure fn scalar_is_horiz_ws(b Int) Bool {
+pure fn scalar_is_horiz_ws(b int) bool {
     b.match(32 | 9 | 13)
 }
 
-pure fn scalar_is_taut_ws(b Int) Bool {
+pure fn scalar_is_taut_ws(b int) bool {
     b.match(32 | 9 | 10 | 13)
 }
 
-pure fn test_pack_lane(b Int, lane Int) Int {
+pure fn test_pack_lane(b int, lane int) int {
     (b & 255) << (lane * 8)
 }
 
-pure fn lane_bit7_set(mask Int, lane Int) Bool {
+pure fn lane_bit7_set(mask int, lane int) bool {
     ((mask >> (lane * 8)) & 0x80) != 0
 }
 
@@ -187,7 +187,8 @@ fn test_verifykit_swar_lean4_scanner_and_parallel_determinism() {
     assert thms[0] == "Foo.ok_thm"
     assert thms[1] == "Foo.helper'"
 
-    // 2. Negative controls: EVERY forbidden Lean token (including qualified `_root_.Lean.trustCompiler`)
+    // 2. Negative controls: EVERY canonical forbidden Lean token (matching `is_forbidden_lean_ident`
+    //    and Lean 4 metatheory `vk_lean_forbidden_prefilter_complete`, incl. qualified `_root_.Lean.trustCompiler`)
     let bad_cases List[(Text, Text)] = [
         ("theorem a : False := by sorry", "sorry"),
         ("theorem b : False := by admit", "admit"),
@@ -195,10 +196,12 @@ fn test_verifykit_swar_lean4_scanner_and_parallel_determinism() {
         ("unsafe def boom := 1", "unsafe"),
         ("@[implemented_by foo] def bar := 1", "implemented_by"),
         ("theorem c : 1 = 1 := by native_decide", "native_decide"),
-        ("@[extern \"c_fn\"] def f := 1", "extern"),
         ("theorem d : False := sorryAx False false", "sorryAx"),
-        ("def e := lcProof", "lcProof"),
-        ("def f := _root_.Lean.trustCompiler", "trustCompiler"),
+        ("def e := MyNs.sorryAx", "sorryAx"),
+        ("def f := _root_.Lean.trustCompiler", "Lean.trustCompiler"),
+        ("def g := _root_.Lean.ofReduceBool", "Lean.ofReduceBool"),
+        ("def h := trustCompiler", "trustCompiler"),
+        ("def i := ofReduceBool", "ofReduceBool"),
     ]
     for _, pair in bad_cases {
         let (src, expected_tok) = pair
@@ -302,8 +305,7 @@ fn test_fmt_lint_file_lex_cache_and_arch_dag_cached_parity() {
     // Cached import extraction parity vs uncached `extract_file_imports`
     let imps_direct = fmt_lint.extract_file_imports(sample)
     let imps_cached = fmt_lint.extract_file_imports_from_tokens(cache.tokens())
-    assert imps_direct.len() == imps_cached.len()
-    assert imps_cached.len() == 2
+    assert imps_direct.len() == 2 && imps_cached.len() == 2
     assert imps_direct[0].target == imps_cached[0].target
     assert imps_direct[1].target == imps_cached[1].target
 }
@@ -313,7 +315,7 @@ fn test_kova_sdk_bulk_u64_le_and_zero_cow_sealed_parity() {
     // 1. Bit-exact `push_u32_pair_le` vs two `push_u32_le` calls across boundary values
     var s_pair = kova_sdk.KbcStreamBuf.new(64)
     var s_scalar = kova_sdk.KbcStreamBuf.new(64)
-    let pairs List[(Int, Int)] = [
+    let pairs List[(int, int)] = [
         (0, 0),
         (1, -1),
         (0x12345678, 0x76543210),

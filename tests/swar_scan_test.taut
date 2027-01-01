@@ -16,7 +16,7 @@ import fmt_lint
 import std.collections
 import swar_scan
 
-pure fn ref_clamp_stop(stop Int, n Int) Int
+pure fn ref_clamp_stop(stop int, n int) int
     requires n >= 0
     ensures result >= 0 && result <= n
 {
@@ -29,7 +29,7 @@ pure fn ref_clamp_stop(stop Int, n Int) Int
     }
 }
 
-pure fn ref_clamp_pos(pos Int, lim Int) Int
+pure fn ref_clamp_pos(pos int, lim int) int
     requires lim >= 0
     ensures result >= 0 && result <= lim
 {
@@ -42,7 +42,7 @@ pure fn ref_clamp_pos(pos Int, lim Int) Int
     }
 }
 
-pure fn ref_find_byte(bs Bytes, pos Int, stop Int, target UInt8) Int {
+pure fn ref_find_byte(bs Bytes, pos int, stop int, target u8) int {
     let n = bs.len()
     let lim = ref_clamp_stop(stop, n)
     var i = ref_clamp_pos(pos, lim)
@@ -55,12 +55,12 @@ pure fn ref_find_byte(bs Bytes, pos Int, stop Int, target UInt8) Int {
     i
 }
 
-pure fn ref_skip_ascii_ws(bs Bytes, pos Int, stop Int) Int {
+pure fn ref_skip_ascii_ws(bs Bytes, pos int, stop int) int {
     let n = bs.len()
     let lim = ref_clamp_stop(stop, n)
     var i = ref_clamp_pos(pos, lim)
     while i < lim invariant i >= 0 && i <= lim {
-        let b = bs.get(i).as(Int) & 0xFF
+        let b = bs.get(i).as(int) & 0xFF
         if b.match(32 | 9 | 10 | 13) {
             i += 1
         } else {
@@ -70,12 +70,12 @@ pure fn ref_skip_ascii_ws(bs Bytes, pos Int, stop Int) Int {
     i
 }
 
-pure fn ref_skip_ident_tail(bs Bytes, pos Int, stop Int) Int {
+pure fn ref_skip_ident_tail(bs Bytes, pos int, stop int) int {
     let n = bs.len()
     let lim = ref_clamp_stop(stop, n)
     var i = ref_clamp_pos(pos, lim)
     while i < lim invariant i >= 0 && i <= lim {
-        let b = bs.get(i).as(Int) & 0xFF
+        let b = bs.get(i).as(int) & 0xFF
         if swar_scan.swar_is_ident_tail_byte(b) {
             i += 1
         } else {
@@ -85,12 +85,12 @@ pure fn ref_skip_ident_tail(bs Bytes, pos Int, stop Int) Int {
     i
 }
 
-pure fn ref_is_ascii_range(bs Bytes, pos Int, stop Int) Bool {
+pure fn ref_is_ascii_range(bs Bytes, pos int, stop int) bool {
     let n = bs.len()
     let lim = ref_clamp_stop(stop, n)
     var i = ref_clamp_pos(pos, lim)
     while i < lim invariant i >= 0 && i <= lim {
-        if (bs.get(i).as(Int) & 0xFF) >= 128 {
+        if (bs.get(i).as(int) & 0xFF) >= 128 {
             return false
         }
         i += 1
@@ -98,13 +98,13 @@ pure fn ref_is_ascii_range(bs Bytes, pos Int, stop Int) Bool {
     true
 }
 
-pure fn ref_count_newlines(bs Bytes, pos Int, stop Int) Int {
+pure fn ref_count_newlines(bs Bytes, pos int, stop int) int {
     let n = bs.len()
     let lim = ref_clamp_stop(stop, n)
     var i = ref_clamp_pos(pos, lim)
     var cnt = 0
     while i < lim invariant i >= 0 && i <= lim && cnt >= 0 {
-        if (bs.get(i).as(Int) & 0xFF) == 10 && cnt < 1000000000 {
+        if (bs.get(i).as(int) & 0xFF) == 10 && cnt < 1000000000 {
             cnt += 1
         }
         i += 1
@@ -139,9 +139,9 @@ fn test_swar_scan_kernels_and_word_predicates_all_256_x_8_lanes() {
     while lane < 8 invariant lane >= 0 {
         var b = 0
         while b < 256 invariant b >= 0 {
-            let shift = (lane * 8).as(UInt64)
+            let shift = (lane * 8).as(u64)
             let clear_m = ~(0xFFu64 << shift)
-            let w = (0x0101010101010101u64 & clear_m) | ((b.as(UInt64) & 0xFFu64) << shift)
+            let w = (0x0101010101010101u64 & clear_m) | ((b.as(u64) & 0xFFu64) << shift)
 
             assert swar_scan.swar_has_zero_byte(w) == (b == 0)
             assert swar_scan.swar_has_byte_eq(w, 0u8) == (b == 0)
@@ -151,9 +151,9 @@ fn test_swar_scan_kernels_and_word_predicates_all_256_x_8_lanes() {
             assert swar_scan.swar_has_high_bit(w) == (b >= 128)
 
             // Exact broadcast word negative/positive controls
-            let rep_w = swar_scan.swar_broadcast_u8(b).wrapping_as(UInt64)
-            assert swar_scan.swar_has_byte_eq(rep_w, b.wrapping_as(UInt8))
-            assert !swar_scan.swar_has_byte_eq(rep_w, ((b + 1) & 255).wrapping_as(UInt8))
+            let rep_w = swar_scan.swar_broadcast_u8(b).wrapping_as(u64)
+            assert swar_scan.swar_has_byte_eq(rep_w, b.wrapping_as(u8))
+            assert !swar_scan.swar_has_byte_eq(rep_w, ((b + 1) & 255).wrapping_as(u8))
             assert swar_scan.swar_has_high_bit(rep_w) == (b >= 128)
             assert swar_scan.swar_has_zero_byte(rep_w) == (b == 0)
             b += 1

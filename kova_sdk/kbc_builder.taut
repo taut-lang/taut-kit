@@ -18,30 +18,30 @@
 /// Encapsulated (`D-63`) single-function `.kbc` v1 binary SSA IR builder.
 pub record KbcBuilder {
     fn_name        Text
-    cc             Int
-    is_extern      Bool
-    sym_flags      Int
-    param_tys      List[Int]
-    ret_tys        List[Int]
-    consts         List[UInt64]
-    pool_vids      List[Int32]
+    cc             int
+    is_extern      bool
+    sym_flags      int
+    param_tys      List[int]
+    ret_tys        List[int]
+    consts         List[u64]
+    pool_vids      List[i32]
     br_descs       List[KbcBr]
     sw_descs       List[KbcSw]
-    sw_vals        List[Int32]
-    sw_bbs         List[Int32]
-    blk_param_tys  List[List[Int]]
-    blk_param_vids List[List[Int]]
+    sw_vals        List[i32]
+    sw_bbs         List[i32]
+    blk_param_tys  List[List[int]]
+    blk_param_vids List[List[int]]
     blk_insts      List[List[KbcInst]]
-    blk_sealed     List[Bool]
+    blk_sealed     List[bool]
     cur_bb         KbcBlockId
     next_vid       KbcVReg
     errors         List[Text]
     facts          List[KbcFact]
-    max_stack_bytes Int
+    max_stack_bytes int
 }
 
 impl KbcBuilder {
-    pub pure fn new(name Text, param_tys List[Int], ret_tys List[Int]) KbcBuilder
+    pub pure fn new(name Text, param_tys List[int], ret_tys List[int]) KbcBuilder
         ensures len(result.blk_insts) == 1 && result.cc == 1
     {
         var b = KbcBuilder {
@@ -81,7 +81,7 @@ impl KbcBuilder {
     }
 
     /// Creates an external C-ABI function declaration (0 blocks, 0 instructions) for symbolic `OP_CALL` / `OP_SYM_ADDR`.
-    pub pure fn new_extern(name Text, param_tys List[Int], ret_tys List[Int]) KbcBuilder {
+    pub pure fn new_extern(name Text, param_tys List[int], ret_tys List[int]) KbcBuilder {
         KbcBuilder {
             fn_name = name,
             cc = K_CC_C,
@@ -107,21 +107,21 @@ impl KbcBuilder {
         }
     }
 
-    pub pure fn with_calling_conv(self, cc Int) KbcBuilder {
+    pub pure fn with_calling_conv(self, cc int) KbcBuilder {
         KbcBuilder { ..self, cc }
     }
 
-    pub pure fn with_sym_flags(self, sym_flags Int) KbcBuilder {
+    pub pure fn with_sym_flags(self, sym_flags int) KbcBuilder {
         KbcBuilder { ..self, sym_flags }
     }
 
     // --- Read-Only Function Signature, Builder State & Canonical SSA View ---
     pub pure fn name(self) Text { self.fn_name }
-    pub pure fn is_extern_decl(self) Bool { self.is_extern }
-    pub pure fn calling_conv(self) Int { self.cc }
-    pub pure fn symbol_flags(self) Int { self.sym_flags }
-    pub pure fn param_types(self) List[Int] { self.param_tys }
-    pub pure fn ret_types(self) List[Int] { self.ret_tys }
+    pub pure fn is_extern_decl(self) bool { self.is_extern }
+    pub pure fn calling_conv(self) int { self.cc }
+    pub pure fn symbol_flags(self) int { self.sym_flags }
+    pub pure fn param_types(self) List[int] { self.param_tys }
+    pub pure fn ret_types(self) List[int] { self.ret_tys }
     pub pure fn cur_block(self) KbcBlockId
         ensures result.raw() >= 0
     {
@@ -129,8 +129,8 @@ impl KbcBuilder {
         if idx < 0 { idx = 0 }
         KbcBlockId.from(idx)
     }
-    pub pure fn block_count(self) Int { len(self.blk_insts) }
-    pub pure fn vreg_count(self) Int { self.next_vid.id() }
+    pub pure fn block_count(self) int { len(self.blk_insts) }
+    pub pure fn vreg_count(self) int { self.next_vid.id() }
     pub pure fn next_vreg(self) KbcVReg
         ensures result.raw() >= 0
     {
@@ -138,10 +138,10 @@ impl KbcBuilder {
         if id < 0 { id = 0 }
         KbcVReg.from(id)
     }
-    pub pure fn has_errors(self) Bool { len(self.errors) > 0 }
+    pub pure fn has_errors(self) bool { len(self.errors) > 0 }
     pub pure fn builder_errors(self) List[Text] { self.errors }
 
-    pub pure fn is_block_sealed(self, bid Int) Bool
+    pub pure fn is_block_sealed(self, bid int) bool
         ensures !result || (bid >= 0 && bid < len(self.blk_sealed))
     {
         var s = false
@@ -152,7 +152,7 @@ impl KbcBuilder {
         s
     }
 
-    pub pure fn param_vid(self, idx Int) Int
+    pub pure fn param_vid(self, idx int) int
         ensures result >= -1
     {
         var out = -1
@@ -163,7 +163,7 @@ impl KbcBuilder {
         out
     }
 
-    pub pure fn block_param_count(self, bid Int) Int
+    pub pure fn block_param_count(self, bid int) int
         ensures result >= 0
     {
         var out = 0
@@ -173,7 +173,7 @@ impl KbcBuilder {
         out
     }
 
-    pub pure fn block_param_vid(self, bid Int, idx Int) Int
+    pub pure fn block_param_vid(self, bid int, idx int) int
         ensures result >= -1
     {
         var out = -1
@@ -184,7 +184,7 @@ impl KbcBuilder {
         out
     }
 
-    pub pure fn block_param_ty(self, bid Int, idx Int) Int
+    pub pure fn block_param_ty(self, bid int, idx int) int
         ensures result >= -1
     {
         var out = -1
@@ -195,27 +195,27 @@ impl KbcBuilder {
         out
     }
 
-    pub pure fn block_param_vids(self, bid Int) List[Int]
+    pub pure fn block_param_vids(self, bid int) List[int]
         ensures len(result) >= 0
     {
-        var out List[Int] = []
+        var out List[int] = []
         if bid >= 0 && bid < len(self.blk_param_vids) {
             out = self.blk_param_vids[bid]
         }
         out
     }
 
-    pub pure fn block_param_tys(self, bid Int) List[Int]
+    pub pure fn block_param_tys(self, bid int) List[int]
         ensures len(result) >= 0
     {
-        var out List[Int] = []
+        var out List[int] = []
         if bid >= 0 && bid < len(self.blk_param_tys) {
             out = self.blk_param_tys[bid]
         }
         out
     }
 
-    pub pure fn block_inst_count(self, bid Int) Int
+    pub pure fn block_inst_count(self, bid int) int
         ensures result >= 0
     {
         var out = 0
@@ -225,7 +225,7 @@ impl KbcBuilder {
         out
     }
 
-    pub pure fn block_inst(self, bid Int, idx Int) Option[KbcInst]
+    pub pure fn block_inst(self, bid int, idx int) Option[KbcInst]
         ensures match result {
         Some(_) => bid >= 0 && bid < len(self.blk_insts)
         None => true
@@ -245,7 +245,7 @@ impl KbcBuilder {
         Some(self.blk_insts[bid][idx])
     }
 
-    pub pure fn block_insts(self, bid Int) List[KbcInst]
+    pub pure fn block_insts(self, bid int) List[KbcInst]
         ensures len(result) >= 0
     {
         var out List[KbcInst] = []
@@ -255,7 +255,7 @@ impl KbcBuilder {
         out
     }
 
-    pub pure fn block_terminator(self, bid Int) Option[KbcInst]
+    pub pure fn block_terminator(self, bid int) Option[KbcInst]
         ensures match result {
         Some(_) => bid >= 0 && bid < len(self.blk_insts)
         None => true
@@ -270,12 +270,12 @@ impl KbcBuilder {
             return None
         }
         let last = self.blk_insts[bid][n - 1]
-        if kbc_is_terminator_op(last.op.as(Int)) { Some(last) } else { None }
+        if kbc_is_terminator_op(last.op.as(int)) { Some(last) } else { None }
     }
 
-    pub pure fn const_count(self) Int { len(self.consts) }
+    pub pure fn const_count(self) int { len(self.consts) }
 
-    pub pure fn const_at(self, idx Int) Option[UInt64]
+    pub pure fn const_at(self, idx int) Option[u64]
         ensures match result {
         Some(_) => idx >= 0 && idx < len(self.consts)
         None => true
@@ -289,26 +289,26 @@ impl KbcBuilder {
         Some(v)
     }
 
-    pub pure fn const_pool(self) List[UInt64] { self.consts }
+    pub pure fn const_pool(self) List[u64] { self.consts }
 
-    pub pure fn pool_len(self) Int { len(self.pool_vids) }
+    pub pure fn pool_len(self) int { len(self.pool_vids) }
 
-    pub pure fn pool_vid(self, idx Int) Int
+    pub pure fn pool_vid(self, idx int) int
         ensures result >= -1
     {
         var out = -1
         if idx >= 0 && idx < len(self.pool_vids) {
-            let v = self.pool_vids[idx].as(Int)
+            let v = self.pool_vids[idx].as(int)
             if v >= 0 { out = v }
         }
         out
     }
 
-    pub pure fn vreg_pool(self) List[Int32] { self.pool_vids }
+    pub pure fn vreg_pool(self) List[i32] { self.pool_vids }
 
-    pub pure fn br_count(self) Int { len(self.br_descs) }
+    pub pure fn br_count(self) int { len(self.br_descs) }
 
-    pub pure fn br_desc(self, idx Int) Option[KbcBr]
+    pub pure fn br_desc(self, idx int) Option[KbcBr]
         ensures match result {
         Some(_) => idx >= 0 && idx < len(self.br_descs)
         None => true
@@ -327,9 +327,9 @@ impl KbcBuilder {
 
     pub pure fn branch_descs(self) List[KbcBr] { self.br_descs }
 
-    pub pure fn switch_count(self) Int { len(self.sw_descs) }
+    pub pure fn switch_count(self) int { len(self.sw_descs) }
 
-    pub pure fn switch_desc(self, idx Int) Option[KbcSw]
+    pub pure fn switch_desc(self, idx int) Option[KbcSw]
         ensures match result {
         Some(_) => idx >= 0 && idx < len(self.sw_descs)
         None => true
@@ -348,11 +348,11 @@ impl KbcBuilder {
 
     pub pure fn switch_descs(self) List[KbcSw] { self.sw_descs }
 
-    pub pure fn switch_vals(self) List[Int32] { self.sw_vals }
+    pub pure fn switch_vals(self) List[i32] { self.sw_vals }
 
-    pub pure fn switch_bbs(self) List[Int32] { self.sw_bbs }
+    pub pure fn switch_bbs(self) List[i32] { self.sw_bbs }
 
-    pub pure fn new_block(inout self) Int
+    pub pure fn new_block(inout self) int
         ensures result >= 0 && len(self.blk_insts) == old(len(self.blk_insts)) + 1
     {
         let bid = len(self.blk_insts)
@@ -363,7 +363,7 @@ impl KbcBuilder {
         bid
     }
 
-    pub pure fn new_block_with_params(inout self, p_tys List[Int]) Int
+    pub pure fn new_block_with_params(inout self, p_tys List[int]) int
         ensures result >= 0
     {
         let bid = self.new_block()
@@ -373,7 +373,7 @@ impl KbcBuilder {
         bid
     }
 
-    pub pure fn add_block_param(inout self, bid Int, ty Int) Int
+    pub pure fn add_block_param(inout self, bid int, ty int) int
         ensures result >= -1
     {
         if bid < 0 || bid >= len(self.blk_param_tys) || bid >= len(self.blk_param_vids) || ty < 0 || ty > 65535 {
@@ -406,7 +406,7 @@ impl KbcBuilder {
         }
     }
 
-    pub pure fn switch_to(inout self, bid Int)
+    pub pure fn switch_to(inout self, bid int)
         ensures self.cur_bb.raw() >= 0
     {
         if bid >= 0 && bid < len(self.blk_insts) {
@@ -416,7 +416,7 @@ impl KbcBuilder {
         }
     }
 
-    pub pure fn is_sealed(self) Bool
+    pub pure fn is_sealed(self) bool
         ensures !result || len(self.blk_sealed) > 0
     {
         var s = false
@@ -428,7 +428,7 @@ impl KbcBuilder {
         s
     }
 
-    pub pure fn add_const(inout self, v UInt64) Int
+    pub pure fn add_const(inout self, v u64) int
         ensures result >= 0 && len(self.consts) == old(len(self.consts)) + 1
     {
         let idx = len(self.consts)
@@ -436,14 +436,14 @@ impl KbcBuilder {
         idx
     }
 
-    pub pure fn push_pool(inout self, vids List[Int]) Int
+    pub pure fn push_pool(inout self, vids List[int]) int
         ensures result >= 0
     {
         let st = len(self.pool_vids)
         for idx, v in vids {
             let vv = v
             if vv >= 0 && vv <= 2147483647 {
-                self.pool_vids.push(vv.as(Int32))
+                self.pool_vids.push(vv.as(i32))
             } else {
                 self.errors.push(
                     f"KBC push_pool failed in `{self.fn_name}`: pool vreg[{idx}]={vv} out of Int32 range"
@@ -456,13 +456,13 @@ impl KbcBuilder {
 
     pure fn validate_emit_op_invariants(
         self,
-        op Int,
-        flags Int,
-        ty Int,
-        extra Int,
-        a0 Int,
-        a1 Int,
-    ) Result[Bool, Text] {
+        op int,
+        flags int,
+        ty int,
+        extra int,
+        a0 int,
+        a1 int,
+    ) Result[bool, Text] {
         if op == K_OP_STACK_SLOT {
             if a0 <= 0 {
                 return Err(f"KBC emit failed in `{self.fn_name}`: stack_slot size {a0} must be > 0")
@@ -526,7 +526,7 @@ impl KbcBuilder {
 
     /// Fail-closed instruction emitter validating opcode-derived operand modes, u16/Int32 field widths,
     /// non-self register references, V128/intrinsic invariants, and rejecting emission into already-sealed blocks.
-    pub pure fn try_emit(inout self, op Int, flags Int, ty Int, extra Int, a0 Int, a1 Int, mk Int) Result[Int, Text]
+    pub pure fn try_emit(inout self, op int, flags int, ty int, extra int, a0 int, a1 int, mk int) Result[int, Text]
         ensures match result {
         Ok(vid) => vid >= 0
         Err(_) => true
@@ -601,8 +601,8 @@ impl KbcBuilder {
                 self.errors.push(msg)
                 return Err(msg)
             }
-            let exp_v = self.pool_vids[a1].as(Int)
-            let des_v = self.pool_vids[a1_next].as(Int)
+            let exp_v = self.pool_vids[a1].as(int)
+            let des_v = self.pool_vids[a1_next].as(int)
             if exp_v == vid || des_v == vid {
                 let msg = f"KBC emit failed in `{self.fn_name}`: self-referential atomic_cas operand (exp=v{exp_v}, des=v{des_v}, self=v{vid})"
                 self.errors.push(msg)
@@ -616,14 +616,14 @@ impl KbcBuilder {
         }
         self.next_vid = self.next_vid.next()
         self.blk_insts[bb].push(KbcInst {
-                vid = vid.as(Int32),
-                op = op.as(Int32),
-                flags = flags.as(Int32),
-                ty = ty.as(Int32),
-                extra = extra.as(Int32),
-                a0 = a0.as(Int32),
-                a1 = a1.as(Int32),
-                mode = canonical_mk.as(Int32),
+                vid = vid.as(i32),
+                op = op.as(i32),
+                flags = flags.as(i32),
+                ty = ty.as(i32),
+                extra = extra.as(i32),
+                a0 = a0.as(i32),
+                a1 = a1.as(i32),
+                mode = canonical_mk.as(i32),
         })
         if kbc_is_terminator_op(op) {
             self.blk_sealed[bb] = true
@@ -633,7 +633,7 @@ impl KbcBuilder {
 
     /// Convenience emitter forwarding to fail-closed `try_emit`; errors are recorded on the builder
     /// and rejected by `encode_module` / `encode_single_fn`.
-    pub pure fn emit(inout self, op Int, flags Int, ty Int, extra Int, a0 Int, a1 Int, mk Int) Int
+    pub pure fn emit(inout self, op int, flags int, ty int, extra int, a0 int, a1 int, mk int) int
         ensures result >= -1
     {
         match self.try_emit(op, flags, ty, extra, a0, a1, mk) {
@@ -644,70 +644,70 @@ impl KbcBuilder {
     }
 
     // --- Typed Constants ---
-    pub pure fn const_int(inout self, ty Int, bits UInt64) Int
+    pub pure fn const_int(inout self, ty int, bits u64) int
         ensures result >= -1
     {
         let ci = self.add_const(bits)
         self.emit(K_OP_CONST_INT, K_FLAG_NONE, ty, 0, ci, 0, MK_RAW)
     }
 
-    pub pure fn const_float(inout self, ty Int, bits UInt64) Int
+    pub pure fn const_float(inout self, ty int, bits u64) int
         ensures result >= -1
     {
         let ci = self.add_const(bits)
         self.emit(K_OP_CONST_FLT, K_FLAG_NONE, ty, 0, ci, 0, MK_RAW)
     }
 
-    pub pure fn const_i64(inout self, v Int) Int
+    pub pure fn const_i64(inout self, v int) int
         ensures result >= -1
     {
-        self.const_int(K_TY_I64, v.wrapping_as(UInt64))
+        self.const_int(K_TY_I64, v.wrapping_as(u64))
     }
 
-    pub pure fn const_i32(inout self, v Int32) Int
+    pub pure fn const_i32(inout self, v i32) int
         ensures result >= -1
     {
-        self.const_int(K_TY_I32, (v.as(Int)).wrapping_as(UInt64) & 0xFFFFFFFFu64)
+        self.const_int(K_TY_I32, (v.as(int)).wrapping_as(u64) & 0xFFFFFFFFu64)
     }
 
-    pub pure fn const_f64(inout self, f Float64) Int
+    pub pure fn const_f64(inout self, f f64) int
         ensures result >= -1
     {
-        self.const_float(K_TY_F64, f.to_bits().wrapping_as(UInt64))
+        self.const_float(K_TY_F64, f.to_bits().wrapping_as(u64))
     }
 
     // --- Scalar / Unary / Binary / Comparisons / Select ---
-    pub pure fn emit_unop(inout self, op Int, ty Int, val_vid Int) Int
+    pub pure fn emit_unop(inout self, op int, ty int, val_vid int) int
         ensures result >= -1
     {
         self.emit(op, K_FLAG_NONE, ty, 0, val_vid, 0, MK_A0_VID)
     }
 
-    pub pure fn emit_binop(inout self, op Int, ty Int, lhs_vid Int, rhs_vid Int) Int
+    pub pure fn emit_binop(inout self, op int, ty int, lhs_vid int, rhs_vid int) int
         ensures result >= -1
     {
         self.emit(op, K_FLAG_NONE, ty, 0, lhs_vid, rhs_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn emit_binop_flags(inout self, op Int, flags Int, ty Int, lhs_vid Int, rhs_vid Int) Int
+    pub pure fn emit_binop_flags(inout self, op int, flags int, ty int, lhs_vid int, rhs_vid int) int
         ensures result >= -1
     {
         self.emit(op, flags, ty, 0, lhs_vid, rhs_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn emit_icmp(inout self, pred Int, lhs_vid Int, rhs_vid Int) Int
+    pub pure fn emit_icmp(inout self, pred int, lhs_vid int, rhs_vid int) int
         ensures result >= -1
     {
         self.emit(K_OP_ICMP, K_FLAG_NONE, K_TY_I1, pred, lhs_vid, rhs_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn emit_fcmp(inout self, pred Int, lhs_vid Int, rhs_vid Int) Int
+    pub pure fn emit_fcmp(inout self, pred int, lhs_vid int, rhs_vid int) int
         ensures result >= -1
     {
         self.emit(K_OP_FCMP, K_FLAG_NONE, K_TY_I1, pred, lhs_vid, rhs_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn emit_select(inout self, ty Int, cond_vid Int, true_vid Int, false_vid Int) Int
+    pub pure fn emit_select(inout self, ty int, cond_vid int, true_vid int, false_vid int) int
         ensures result >= -1
     {
         let st = self.push_pool([cond_vid, true_vid, false_vid])
@@ -715,7 +715,7 @@ impl KbcBuilder {
     }
 
     // --- Memory, Stack Slots & Symbol Addresses ---
-    pub pure fn stack_slot(inout self, size Int, align Int) Int
+    pub pure fn stack_slot(inout self, size int, align int) int
         requires size > 0 && align > 0
         ensures result >= -1
     {
@@ -724,7 +724,7 @@ impl KbcBuilder {
 
     /// Emits `K_OP_STACK_SLOT` with explicit byte `size`, verified power-of-two `align` (`1..=4096`),
     /// and 16-bit instruction `flags` (e.g. `K_FLAG_NOESCAPE` or `K_FLAG_NONE`).
-    pub pure fn emit_stack_slot(inout self, size Int, align Int, flags Int) Int
+    pub pure fn emit_stack_slot(inout self, size int, align int, flags int) int
         requires size > 0 && size <= 2147483647
         requires kbc_is_valid_stack_align(align)
         requires flags >= 0 && flags <= 65535
@@ -734,7 +734,7 @@ impl KbcBuilder {
     }
 
     /// Emits a non-escaping `K_OP_STACK_SLOT` (`K_FLAG_NOESCAPE`) with verified size & alignment.
-    pub pure fn emit_stack_slot_noescape(inout self, size Int, align Int) Int
+    pub pure fn emit_stack_slot_noescape(inout self, size int, align int) int
         requires size > 0 && size <= 2147483647
         requires kbc_is_valid_stack_align(align)
         ensures result >= -1
@@ -742,31 +742,31 @@ impl KbcBuilder {
         self.emit(K_OP_STACK_SLOT, K_FLAG_NOESCAPE, K_TY_PTR, 0, size, align, MK_RAW)
     }
 
-    pub pure fn stack_slot8(inout self) Int
+    pub pure fn stack_slot8(inout self) int
         ensures result >= -1
     {
         self.stack_slot(8, 8)
     }
 
-    pub pure fn load_ty(inout self, ptr_vid Int, ty Int, align Int) Int
+    pub pure fn load_ty(inout self, ptr_vid int, ty int, align int) int
         ensures result >= -1
     {
         self.emit(K_OP_LOAD, K_FLAG_NONE, ty, align, ptr_vid, 0, MK_A0_VID)
     }
 
-    pub pure fn load_ty_flags(inout self, ptr_vid Int, ty Int, align Int, flags Int) Int
+    pub pure fn load_ty_flags(inout self, ptr_vid int, ty int, align int, flags int) int
         ensures result >= -1
     {
         self.emit(K_OP_LOAD, flags, ty, align, ptr_vid, 0, MK_A0_VID)
     }
 
-    pub pure fn store_ty(inout self, ptr_vid Int, val_vid Int, align Int)
+    pub pure fn store_ty(inout self, ptr_vid int, val_vid int, align int)
         ensures len(self.blk_insts) >= 0
     {
         discard self.emit(K_OP_STORE, K_FLAG_NONE, K_TY_VOID, align, ptr_vid, val_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn ptr_add_off(inout self, base_vid Int, off_bytes Int) Int
+    pub pure fn ptr_add_off(inout self, base_vid int, off_bytes int) int
         ensures len(self.blk_insts) >= 0
     {
         if off_bytes == 0 { return base_vid }
@@ -775,14 +775,14 @@ impl KbcBuilder {
     }
 
     /// Emits `OP_SYM_ADDR` yielding the address of static data blob `blob_idx` (lowers to PC-rel / `RelocRel32`).
-    pub pure fn emit_sym_addr_data(inout self, blob_idx Int) Int
+    pub pure fn emit_sym_addr_data(inout self, blob_idx int) int
         ensures result >= -1
     {
         self.emit(K_OP_SYM_ADDR, K_FLAG_NONE, K_TY_PTR, blob_idx, 0, 0, MK_RAW)
     }
 
     /// Emits `OP_SYM_ADDR` yielding the address of function `fn_idx` (for indirect calls / vtables / `RelocRel32`).
-    pub pure fn emit_sym_addr_fn(inout self, fn_idx Int) Int
+    pub pure fn emit_sym_addr_fn(inout self, fn_idx int) int
         ensures result >= -1
     {
         self.emit(K_OP_SYM_ADDR, K_FLAG_NONE, K_TY_PTR, fn_idx, 1, 0, MK_RAW)
@@ -790,7 +790,7 @@ impl KbcBuilder {
 
     // --- Atomic Operations (`OP_ATOMIC_*`, `extra` = `K_ORD_*` 0..=4) ---
     /// Emits `OP_ATOMIC_LOAD` (`atomic_load.<ord>.<ty> ptr`) returning the loaded value.
-    pub pure fn emit_atomic_load(inout self, ord Int, ty Int, ptr_vid Int) Int
+    pub pure fn emit_atomic_load(inout self, ord int, ty int, ptr_vid int) int
         ensures result >= -1
     {
         if !kbc_is_atomic_ord(ord) {
@@ -801,7 +801,7 @@ impl KbcBuilder {
     }
 
     /// Emits `OP_ATOMIC_STORE` (`atomic_store.<ord>.<ty> ptr, val`).
-    pub pure fn emit_atomic_store(inout self, ord Int, ptr_vid Int, val_vid Int)
+    pub pure fn emit_atomic_store(inout self, ord int, ptr_vid int, val_vid int)
         ensures len(self.blk_insts) >= 0
     {
         if !kbc_is_atomic_ord(ord) {
@@ -812,7 +812,7 @@ impl KbcBuilder {
     }
 
     /// Emits `OP_ATOMIC_ADD`/`XCHG`/`AND`/`OR` returning the previous value at `*ptr`.
-    pub pure fn emit_atomic_rmw(inout self, op Int, ord Int, ty Int, ptr_vid Int, val_vid Int) Int
+    pub pure fn emit_atomic_rmw(inout self, op int, ord int, ty int, ptr_vid int, val_vid int) int
         ensures result >= -1
     {
         if !op.match(K_OP_ATOMIC_ADD | K_OP_ATOMIC_XCHG | K_OP_ATOMIC_AND | K_OP_ATOMIC_OR) {
@@ -833,12 +833,12 @@ impl KbcBuilder {
     ///   `arg0 = ptr_vid`, `arg1 = pool_start` with `arg_pool[arg1..+2] = [expected_vid, desired_vid]`.
     pub pure fn emit_atomic_cas(
         inout self,
-        ord Int,
-        ty Int,
-        ptr_vid Int,
-        expected_vid Int,
-        desired_vid Int,
-    ) Int
+        ord int,
+        ty int,
+        ptr_vid int,
+        expected_vid int,
+        desired_vid int,
+    ) int
         ensures result >= -1
     {
         if !kbc_is_atomic_ord(ord) {
@@ -859,11 +859,11 @@ impl KbcBuilder {
     pub pure fn emit_atomic_cas_ord(
         inout self,
         ord KbcMemOrder,
-        ty Int,
-        ptr_vid Int,
-        expected_vid Int,
-        desired_vid Int,
-    ) Int
+        ty int,
+        ptr_vid int,
+        expected_vid int,
+        desired_vid int,
+    ) int
         ensures result >= -1
     {
         self.emit_atomic_cas(ord.wire_ord(), ty, ptr_vid, expected_vid, desired_vid)
@@ -874,11 +874,11 @@ impl KbcBuilder {
     pub pure fn try_emit_atomic_cas(
         inout self,
         ord KbcMemOrder,
-        ty Int,
-        ptr_vid Int,
-        expected_vid Int,
-        desired_vid Int,
-    ) Result[Int, Text]
+        ty int,
+        ptr_vid int,
+        expected_vid int,
+        desired_vid int,
+    ) Result[int, Text]
         ensures match result {
         Ok(vid) => vid >= 0
         Err(_) => true
@@ -898,26 +898,26 @@ impl KbcBuilder {
     }
 
     // --- Intrinsics (`SMULH`, `FMA`, `v128` SIMD, Pinned Context Registers) ---
-    pub pure fn emit_intrin(inout self, intrin_id Int, ret_ty Int, args List[Int]) Int
+    pub pure fn emit_intrin(inout self, intrin_id int, ret_ty int, args List[int]) int
         ensures result >= -1
     {
         let st = self.push_pool(args)
         self.emit(K_OP_INTRIN, K_FLAG_NONE, ret_ty, intrin_id, st, len(args), MK_POOL_A0_A1)
     }
 
-    pub pure fn emit_smulh(inout self, ty Int, lhs_vid Int, rhs_vid Int) Int
+    pub pure fn emit_smulh(inout self, ty int, lhs_vid int, rhs_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_SMULH, ty, [lhs_vid, rhs_vid])
     }
 
-    pub pure fn emit_fma(inout self, ty Int, a_vid Int, b_vid Int, c_vid Int) Int
+    pub pure fn emit_fma(inout self, ty int, a_vid int, b_vid int, c_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_FMA, ty, [a_vid, b_vid, c_vid])
     }
 
-    pub pure fn emit_pinned_get(inout self, slot Int, ty Int) Int
+    pub pure fn emit_pinned_get(inout self, slot int, ty int) int
         ensures result >= -1
     {
         if slot < 0 || slot > 3 {
@@ -927,7 +927,7 @@ impl KbcBuilder {
         self.emit_intrin(K_INTRIN_PINNED_GET + slot, ty, [])
     }
 
-    pub pure fn emit_pinned_set(inout self, slot Int, val_vid Int)
+    pub pure fn emit_pinned_set(inout self, slot int, val_vid int)
         ensures len(self.blk_insts) >= 0
     {
         if slot < 0 || slot > 3 {
@@ -937,73 +937,73 @@ impl KbcBuilder {
         discard self.emit_intrin(K_INTRIN_PINNED_SET + slot, K_TY_VOID, [val_vid])
     }
 
-    pub pure fn emit_v128_load(inout self, ptr_vid Int) Int
+    pub pure fn emit_v128_load(inout self, ptr_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_LOAD, K_TY_V128, [ptr_vid])
     }
 
-    pub pure fn emit_v128_store(inout self, ptr_vid Int, vec_vid Int)
+    pub pure fn emit_v128_store(inout self, ptr_vid int, vec_vid int)
         ensures len(self.blk_insts) >= 0
     {
         discard self.emit_intrin(K_INTRIN_V128_STORE, K_TY_VOID, [ptr_vid, vec_vid])
     }
 
-    pub pure fn emit_v128_splat_f64(inout self, val_vid Int) Int
+    pub pure fn emit_v128_splat_f64(inout self, val_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_SPLAT_F64, K_TY_V128, [val_vid])
     }
 
-    pub pure fn emit_v128_add_f64(inout self, a_vid Int, b_vid Int) Int
+    pub pure fn emit_v128_add_f64(inout self, a_vid int, b_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_ADD_F64, K_TY_V128, [a_vid, b_vid])
     }
 
-    pub pure fn emit_v128_sub_f64(inout self, a_vid Int, b_vid Int) Int
+    pub pure fn emit_v128_sub_f64(inout self, a_vid int, b_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_SUB_F64, K_TY_V128, [a_vid, b_vid])
     }
 
-    pub pure fn emit_v128_mul_f64(inout self, a_vid Int, b_vid Int) Int
+    pub pure fn emit_v128_mul_f64(inout self, a_vid int, b_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_MUL_F64, K_TY_V128, [a_vid, b_vid])
     }
 
-    pub pure fn emit_v128_fma_f64(inout self, a_vid Int, b_vid Int, c_vid Int) Int
+    pub pure fn emit_v128_fma_f64(inout self, a_vid int, b_vid int, c_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_FMA_F64, K_TY_V128, [a_vid, b_vid, c_vid])
     }
 
-    pub pure fn emit_v128_reduce_add_f64(inout self, vec_vid Int) Int
+    pub pure fn emit_v128_reduce_add_f64(inout self, vec_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_REDUCE_ADD_F64, K_TY_F64, [vec_vid])
     }
 
-    pub pure fn emit_v128_splat_i32(inout self, val_vid Int) Int
+    pub pure fn emit_v128_splat_i32(inout self, val_vid int) int
         ensures result >= -1
     {
         self.emit(K_OP_V128_SPLAT_I32, K_FLAG_NONE, K_TY_V128, 0, val_vid, 0, MK_A0_VID)
     }
 
-    pub pure fn emit_v128_add_i32(inout self, a_vid Int, b_vid Int) Int
+    pub pure fn emit_v128_add_i32(inout self, a_vid int, b_vid int) int
         ensures result >= -1
     {
         self.emit(K_OP_V128_ADD_I32, K_FLAG_NONE, K_TY_V128, 0, a_vid, b_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn emit_v128_mul_i32(inout self, a_vid Int, b_vid Int) Int
+    pub pure fn emit_v128_mul_i32(inout self, a_vid int, b_vid int) int
         ensures result >= -1
     {
         self.emit(K_OP_V128_MUL_I32, K_FLAG_NONE, K_TY_V128, 0, a_vid, b_vid, MK_A0_A1_VID)
     }
 
-    pub pure fn emit_v128_extract_i32(inout self, vec_vid Int, lane Int) Int
+    pub pure fn emit_v128_extract_i32(inout self, vec_vid int, lane int) int
         ensures result >= -1
     {
         if lane < 0 || lane > 3 {
@@ -1014,20 +1014,20 @@ impl KbcBuilder {
     }
 
     /// Emits K5 byte-widening SIMD sum `v128_usum_u8_i64(acc: v128[2xi64], bytes: v128[16xu8]) -> v128[2xi64]`.
-    pub pure fn emit_v128_usum_u8_i64(inout self, acc_vid Int, bytes_vid Int) Int
+    pub pure fn emit_v128_usum_u8_i64(inout self, acc_vid int, bytes_vid int) int
         ensures result >= -1
     {
         self.emit_intrin(K_INTRIN_V128_USUM_U8_I64, K_TY_V128, [acc_vid, bytes_vid])
     }
 
     // --- Control Flow, Calls & Bitcasts ---
-    pub pure fn emit_jmp(inout self, target_bb Int)
+    pub pure fn emit_jmp(inout self, target_bb int)
         ensures len(self.blk_insts) >= 0
     {
         discard self.emit(K_OP_JMP, K_FLAG_NONE, K_TY_VOID, target_bb, 0, 0, MK_JMP)
     }
 
-    pub pure fn emit_jmp_args(inout self, target_bb Int, args List[Int])
+    pub pure fn emit_jmp_args(inout self, target_bb int, args List[int])
         ensures len(self.blk_insts) >= 0
     {
         let st = self.push_pool(args)
@@ -1036,12 +1036,12 @@ impl KbcBuilder {
 
     pub pure fn emit_br_args(
         inout self,
-        cond_vid Int,
-        flags Int,
-        tbb Int,
-        targs List[Int],
-        fbb Int,
-        fargs List[Int],
+        cond_vid int,
+        flags int,
+        tbb int,
+        targs List[int],
+        fbb int,
+        fargs List[int],
     )
         ensures len(self.blk_insts) >= 0
     {
@@ -1061,23 +1061,23 @@ impl KbcBuilder {
         }
         let di = len(self.br_descs)
         self.br_descs.push(KbcBr {
-                tbb = tbb.as(Int32),
-                tstart = ts.as(Int32),
-                tcnt = tcnt.as(Int32),
-                fbb = fbb.as(Int32),
-                fstart = fs.as(Int32),
-                fcnt = fcnt.as(Int32),
+                tbb = tbb.as(i32),
+                tstart = ts.as(i32),
+                tcnt = tcnt.as(i32),
+                fbb = fbb.as(i32),
+                fstart = fs.as(i32),
+                fcnt = fcnt.as(i32),
         })
         discard self.emit(K_OP_BR, flags, K_TY_VOID, 0, cond_vid, di, MK_BR)
     }
 
-    pub pure fn emit_br(inout self, cond_vid Int, tbb Int, fbb Int)
+    pub pure fn emit_br(inout self, cond_vid int, tbb int, fbb int)
         ensures len(self.blk_insts) >= 0
     {
         self.emit_br_args(cond_vid, K_FLAG_NONE, tbb, [], fbb, [])
     }
 
-    pub pure fn emit_switch(inout self, scrut_vid Int, def_bb Int, case_vals List[Int], case_bbs List[Int])
+    pub pure fn emit_switch(inout self, scrut_vid int, def_bb int, case_vals List[int], case_bbs List[int])
         ensures len(self.blk_insts) >= 0
     {
         let nc = len(case_vals)
@@ -1100,37 +1100,37 @@ impl KbcBuilder {
                 self.errors.push(f"KBC emit_switch failed in `{self.fn_name}`: case[{i}] out of range (val={cv}, bb={cb})")
                 return
             }
-            self.sw_vals.push(cv.as(Int32))
-            self.sw_bbs.push(cb.as(Int32))
+            self.sw_vals.push(cv.as(i32))
+            self.sw_bbs.push(cb.as(i32))
             i += 1
         }
         let di = len(self.sw_descs)
-        self.sw_descs.push(KbcSw { def_bb = def_bb.as(Int32), start = st.as(Int32), cnt = nc.as(Int32) })
+        self.sw_descs.push(KbcSw { def_bb = def_bb.as(i32), start = st.as(i32), cnt = nc.as(i32) })
         discard self.emit(K_OP_SWITCH, K_FLAG_NONE, K_TY_VOID, nc, scrut_vid, di, MK_SWITCH)
     }
 
-    pub pure fn emit_tailcall(inout self, callee_idx Int, args List[Int])
+    pub pure fn emit_tailcall(inout self, callee_idx int, args List[int])
         ensures len(self.blk_insts) >= 0
     {
         let st = self.push_pool(args)
         discard self.emit(K_OP_TAILCALL, K_FLAG_NONE, K_TY_VOID, callee_idx, st, len(args), MK_POOL_A0_A1)
     }
 
-    pub pure fn emit_tailcall_ind(inout self, fn_ptr_vid Int, args List[Int])
+    pub pure fn emit_tailcall_ind(inout self, fn_ptr_vid int, args List[int])
         ensures len(self.blk_insts) >= 0
     {
         let st = self.push_pool(args)
         discard self.emit(K_OP_TAILCALL_INDIRECT, K_FLAG_NONE, K_TY_VOID, len(args), fn_ptr_vid, st, MK_CALL_IND)
     }
 
-    pub pure fn emit_ret_vals(inout self, vals List[Int])
+    pub pure fn emit_ret_vals(inout self, vals List[int])
         ensures len(self.blk_insts) >= 0
     {
         let st = self.push_pool(vals)
         discard self.emit(K_OP_RET, K_FLAG_NONE, K_TY_VOID, 0, st, len(vals), MK_POOL_A0_A1)
     }
 
-    pub pure fn emit_ret1(inout self, val_vid Int)
+    pub pure fn emit_ret1(inout self, val_vid int)
         ensures len(self.blk_insts) >= 0
     {
         self.emit_ret_vals([val_vid])
@@ -1155,14 +1155,14 @@ impl KbcBuilder {
         discard self.emit(K_OP_UNREACH, K_FLAG_NONE, K_TY_VOID, 0, 0, 0, MK_RAW)
     }
 
-    pub pure fn emit_call_flags(inout self, callee_idx Int, flags Int, ret_ty Int, args List[Int]) Int
+    pub pure fn emit_call_flags(inout self, callee_idx int, flags int, ret_ty int, args List[int]) int
         ensures result >= -1
     {
         let st = self.push_pool(args)
         self.emit(K_OP_CALL, flags, ret_ty, callee_idx, st, len(args), MK_POOL_A0_A1)
     }
 
-    pub pure fn emit_call(inout self, callee_idx Int, ret_ty Int, args List[Int]) Int
+    pub pure fn emit_call(inout self, callee_idx int, ret_ty int, args List[int]) int
         ensures result >= -1
     {
         self.emit_call_flags(callee_idx, K_FLAG_NONE, ret_ty, args)
@@ -1170,43 +1170,43 @@ impl KbcBuilder {
 
     /// Emits a direct K5 `call.swiftself` passing `self_vid` in pinned context register `ctx(0)`
     /// (AArch64 `x20`, x86_64 `r13`) followed by `args`.
-    pub pure fn emit_call_swiftself(inout self, callee_idx Int, ret_ty Int, self_vid Int, args List[Int]) Int
+    pub pure fn emit_call_swiftself(inout self, callee_idx int, ret_ty int, self_vid int, args List[int]) int
         ensures result >= -1
     {
-        var full_args List[Int] = [self_vid]
+        var full_args List[int] = [self_vid]
         for _, a in args { full_args.push(a) }
         self.emit_call_flags(callee_idx, K_FLAG_CALL_SWIFTSELF, ret_ty, full_args)
     }
 
-    pub pure fn emit_call_ind_flags(inout self, fn_ptr_vid Int, flags Int, ret_ty Int, args List[Int]) Int
+    pub pure fn emit_call_ind_flags(inout self, fn_ptr_vid int, flags int, ret_ty int, args List[int]) int
         ensures result >= -1
     {
         let st = self.push_pool(args)
         self.emit(K_OP_CALL_INDIRECT, flags, ret_ty, len(args), fn_ptr_vid, st, MK_CALL_IND)
     }
 
-    pub pure fn emit_call_ind(inout self, fn_ptr_vid Int, ret_ty Int, args List[Int]) Int
+    pub pure fn emit_call_ind(inout self, fn_ptr_vid int, ret_ty int, args List[int]) int
         ensures result >= -1
     {
         self.emit_call_ind_flags(fn_ptr_vid, K_FLAG_NONE, ret_ty, args)
     }
 
     /// Emits an indirect `call_indirect.swiftself` passing `self_vid` in `ctx(0)` followed by `args`.
-    pub pure fn emit_call_ind_swiftself(inout self, fn_ptr_vid Int, ret_ty Int, self_vid Int, args List[Int]) Int
+    pub pure fn emit_call_ind_swiftself(inout self, fn_ptr_vid int, ret_ty int, self_vid int, args List[int]) int
         ensures result >= -1
     {
-        var full_args List[Int] = [self_vid]
+        var full_args List[int] = [self_vid]
         for _, a in args { full_args.push(a) }
         self.emit_call_ind_flags(fn_ptr_vid, K_FLAG_CALL_SWIFTSELF, ret_ty, full_args)
     }
 
-    pub pure fn emit_int_to_ptr(inout self, iv Int) Int
+    pub pure fn emit_int_to_ptr(inout self, iv int) int
         ensures result >= -1
     {
         self.emit(K_OP_BITCAST, K_FLAG_NONE, K_TY_PTR, 0, iv, 0, MK_A0_VID)
     }
 
-    pub pure fn emit_ptr_to_int(inout self, pv Int) Int
+    pub pure fn emit_ptr_to_int(inout self, pv int) int
         ensures result >= -1
     {
         self.emit(K_OP_BITCAST, K_FLAG_NONE, K_TY_I64, 0, pv, 0, MK_A0_VID)
