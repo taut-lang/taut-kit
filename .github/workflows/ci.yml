@@ -22,7 +22,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
-          taut-release-tag: 'v0.9.0-next.2'
+          taut-release-tag: 'v0.9.0-next.3'
           install-taut-lean: 'true'
 
       - name: Restore Taut incremental verification & build cache
@@ -147,7 +147,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
-          taut-release-tag: 'v0.9.0-next.2'
+          taut-release-tag: 'v0.9.0-next.3'
           install-taut-lean: 'true'
 
       - name: Restore Taut incremental verification & build cache
@@ -277,7 +277,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
-          taut-release-tag: 'v0.9.0-next.2'
+          taut-release-tag: 'v0.9.0-next.3'
           install-taut-lean: 'true'
 
       - name: Restore Taut incremental verification & build cache
@@ -359,7 +359,7 @@ jobs:
         id: toolchain
         uses: ./.github/actions/setup-taut-kova
         with:
-          taut-release-tag: 'v0.9.0-next.2'
+          taut-release-tag: 'v0.9.0-next.3'
 
       - name: Restore Taut incremental verification & build cache
         uses: actions/cache@v4
