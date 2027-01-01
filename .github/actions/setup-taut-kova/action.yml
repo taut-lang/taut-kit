@@ -1298,7 +1298,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v7-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v8-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Fast-path download prebuilt Taut release/nightly (Unix, SHA-256 verified)
       id: taut_nightly_unix
@@ -1456,6 +1456,7 @@ runs:
           $targetsDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]targets$" } | Select-Object -First 1
           $skillsDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]skills$" } | Select-Object -First 1
           $packagesDir = Get-ChildItem -Path "$DlDir\unpack" -Directory -Recurse | Where-Object { $_.FullName -match "share[\\/]taut[\\/]packages$" } | Select-Object -First 1
+          $winShimFile = Get-ChildItem -Path "$DlDir\unpack" -Filter "win_spawn_shim.c" -File -Recurse | Select-Object -First 1
           $commitFile = Get-ChildItem -Path "$DlDir\unpack" -Filter "COMMIT_SHA" -Recurse -Depth 2 | Select-Object -First 1
           if (-not $tautBin -or -not $stdDir) {
             Fail-Fallback "Unexpected archive layout in $Archive"
@@ -1489,6 +1490,10 @@ runs:
             Copy-Item -Recurse $packagesDir.FullName "$Prefix\share\taut\packages"
             Write-Host "Preserved bundled share/taut/packages from $ReleaseTag archive."
           }
+          if ($winShimFile) {
+            Copy-Item $winShimFile.FullName "$Prefix\share\taut\win_spawn_shim.c"
+            Write-Host "Preserved bundled share/taut/win_spawn_shim.c from $ReleaseTag archive."
+          }
           Remove-Item -Recurse -Force $DlDir
           & "$Prefix\bin\taut.exe" --version | Out-Null
           if ($LASTEXITCODE -ne 0) {
@@ -1515,7 +1520,7 @@ runs:
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/taut-prefix
-        key: taut-v7-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
+        key: taut-v8-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ steps.taut_meta.outputs.release_tag }}-${{ steps.taut_meta.outputs.nightly_sha_short }}-${{ steps.taut_meta.outputs.nightly_archive_sha256_short }}
 
     - name: Restore cached fallback Taut toolchain (strictly separated from prebuilt cache)
       id: taut_src_cache
