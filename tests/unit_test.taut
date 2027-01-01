@@ -179,7 +179,7 @@ fn test_testkit_diff_doctest_extractor_and_readme_dogfood() {
     discard fs.mkdir_all(tmp_dir)
     let tmp_md = f"{tmp_dir}/sample.md"
     discard fs.write(tmp_md, md)
-    let runner = testkit.DocTestRunner.new(tmp_dir).with_backend("mir")
+    let runner = testkit.DocTestRunner.new(tmp_dir).with_backend("kova")
     let sum = runner.run_files([tmp_md])
     discard fs.remove_dir_all(tmp_dir)
     assert sum.is_ok()
@@ -297,6 +297,8 @@ fn test_coro_kit_4stage_effects_liveness_packing_and_mvs_push() {
     // Per-state GC maps: each state has exactly 1 active pointer at offset 16 (< ptrdata=24).
     assert len(layout.state_gc_maps) == 3
     assert len(layout.state_gc_maps[0].gc_ptr_offsets) == 1
+    assert len(layout.state_gc_maps[1].gc_ptr_offsets) == 1
+    assert len(layout.state_gc_maps[2].gc_ptr_offsets) == 1
     assert layout.state_gc_maps[0].gc_ptr_offsets[0] == 16
     assert layout.state_gc_maps[1].gc_ptr_offsets[0] == 16
     assert layout.state_gc_maps[2].gc_ptr_offsets[0] == 16
@@ -1554,7 +1556,7 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     // P1-16 & P2-09 (testkit): Unreadable/empty DocTest & non-diagnostic compile_fail fail closed; `"<EOF>"` sentinel collision fixed!
     let cwd = env.Env.cwd()
     let dt_dir = f"{cwd}/build/unit_dt_neg"
-    let dt_runner = testkit.DocTestRunner.new(dt_dir).with_backend("mir")
+    let dt_runner = testkit.DocTestRunner.new(dt_dir).with_backend("kova")
     let missing_sum = dt_runner.run_files(["/nonexistent/path/does_not_exist.md"])
     assert !missing_sum.is_ok() && missing_sum.failed >= 1
     let empty_paths List[Text] = []
@@ -2539,6 +2541,7 @@ fn test_coro_kit_obs_state_quotient_resource_conservation_and_witness() {
     // `(F,F)` (state 1) and `(T,T)` (state 4) MUST collapse to the exact same quotient class;
     // `(F,T)` (state 2) and `(T,F)` (state 3) MUST collapse to the exact same quotient class;
     // and all three classes (`closed`, `xor=0`, `xor=1`) are pairwise distinct!
+    assert len(q.state_to_class) == 5
     assert q.state_to_class[1] == q.state_to_class[4]
     assert q.state_to_class[2] == q.state_to_class[3]
     assert q.state_to_class[0] != q.state_to_class[1]
@@ -2554,7 +2557,9 @@ fn test_coro_kit_obs_state_quotient_resource_conservation_and_witness() {
     ]
     let expected_xors = [0, 1, 1, 0]
     var si = 1
-    while si <= 4 {
+    while si <= 4
+        invariant si >= 1 && si <= 5
+    {
         let tr = match q.simulate_trace(si, wake_then_repeat) {
             Ok(t) => t
             Err(_) => {

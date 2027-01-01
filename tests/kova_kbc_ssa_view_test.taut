@@ -92,7 +92,11 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[int, Text] 
             let cnt = sw.cnt.as(int)
             var ci = 0
             while ci < cnt {
-                let cbb = sbbs[st + ci].as(int)
+                let sidx = st + ci
+                if sidx < 0 || sidx >= len(sbbs) {
+                    return Err("switch case table out of bounds")
+                }
+                let cbb = sbbs[sidx].as(int)
                 if cbb < 0 || cbb >= nb {
                     return Err("switch case out of bounds")
                 }
@@ -122,9 +126,11 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
     assert !fb.is_extern_decl()
     assert fb.calling_conv() == kova_kbc.K_CC_FAST
     assert fb.symbol_flags() == kova_kbc.K_SYM_NO_INLINE
-    assert len(fb.param_types()) == 3 && fb.param_types()[0] == kova_kbc.K_TY_PTR
-        && fb.param_types()[1] == kova_kbc.K_TY_I64 && fb.param_types()[2] == kova_kbc.K_TY_F64
-    assert len(fb.ret_types()) == 1 && fb.ret_types()[0] == kova_kbc.K_TY_I64
+    let ptys = fb.param_types()
+    assert len(ptys) == 3 && ptys[0] == kova_kbc.K_TY_PTR
+        && ptys[1] == kova_kbc.K_TY_I64 && ptys[2] == kova_kbc.K_TY_F64
+    let rtys = fb.ret_types()
+    assert len(rtys) == 1 && rtys[0] == kova_kbc.K_TY_I64
     assert fb.cur_block() == kova_kbc.KbcBlockId.entry()
     assert fb.block_count() == 1
     assert fb.vreg_count() == 3 && fb.next_vreg() == kova_kbc.KbcVReg.from(3)
@@ -184,8 +190,10 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
     fb.switch_to(merge_bb)
     fb.emit_switch(merge_phi, def_bb, [0, 42], [case0_bb, case0_bb])
     assert fb.switch_count() == 1 && len(fb.switch_descs()) == 1
-    assert len(fb.switch_vals()) == 2 && (fb.switch_vals()[0].as(int)) == 0 && (fb.switch_vals()[1].as(int)) == 42
-    assert len(fb.switch_bbs()) == 2 && (fb.switch_bbs()[0].as(int)) == case0_bb
+    let sw_vals = fb.switch_vals()
+    assert len(sw_vals) == 2 && (sw_vals[0].as(int)) == 0 && (sw_vals[1].as(int)) == 42
+    let sw_bbs = fb.switch_bbs()
+    assert len(sw_bbs) == 2 && (sw_bbs[0].as(int)) == case0_bb
     match fb.switch_desc(0) {
         Some(sw) => {
             assert (sw.def_bb.as(int)) == def_bb && (sw.start.as(int)) == 0 && (sw.cnt.as(int)) == 2
@@ -226,6 +234,7 @@ fn test_kova_kbc_readonly_ssa_view_and_encapsulation() {
 
     // 4. Value-semantics encapsulation: mutating returned lists MUST NOT desync `fb`!
     var insts_copy = fb.block_insts(0)
+    assert len(insts_copy) >= 1
     let first_inst = insts_copy[0]
     insts_copy.push(first_inst)
     assert len(insts_copy) == 7 && fb.block_inst_count(0) == 6

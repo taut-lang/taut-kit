@@ -109,11 +109,11 @@ fn test_s065_c89_index_while_positives_and_zero_fp_negatives() {
 }
 """
     let fs = linter.lint_file_with_path(fid, "pkg/demo.taut", dirty)
-    assert count_rule(fs, "S065") == 3
+    assert count_rule(fs, "S065") == 3 && fs.len() >= 1
     assert fs[0].severity == diag.Severity.Warning
 
     let sfs = strict_linter.lint_file_with_path(fid, "pkg/demo.taut", dirty)
-    assert count_rule(sfs, "S065") == 3
+    assert count_rule(sfs, "S065") == 3 && sfs.len() >= 1
     assert sfs[0].severity == diag.Severity.Error
 
     // Adversarial negative controls: ALL 9 MUST emit 0 S065 findings!
@@ -239,10 +239,10 @@ fn test_s066_loop_alloc_quadratic_positives_and_zero_fp_negatives() {
 }
 """
     let fs = linter.lint_file_with_path(fid, "pkg/bad.taut", dirty)
-    assert count_rule(fs, "S066") == 5
+    assert count_rule(fs, "S066") == 5 && fs.len() >= 1
     assert fs[0].severity == diag.Severity.Warning
     let sfs = strict_linter.lint_file_with_path(fid, "pkg/bad.taut", dirty)
-    assert count_rule(sfs, "S066") == 5
+    assert count_rule(sfs, "S066") == 5 && sfs.len() >= 1
     assert sfs[0].severity == diag.Severity.Error
 
     // Negative controls: numeric `+`/`+=`, `Map.remove(0)`, non-zero `.remove(idx)`, loop-local `.to_bytes()`,
@@ -331,10 +331,10 @@ fn test_s067_redundant_bounds_and_clamp_positives_and_zero_fp_negatives() {
 }
 """
     let fs = linter.lint_file_with_path(fid, "pkg/bad_guards.taut", dirty)
-    assert count_rule(fs, "S067") == 4
+    assert count_rule(fs, "S067") == 4 && fs.len() >= 1
     assert fs[0].severity == diag.Severity.Warning
     let sfs = strict_linter.lint_file_with_path(fid, "pkg/bad_guards.taut", dirty)
-    assert count_rule(sfs, "S067") == 4
+    assert count_rule(sfs, "S067") == 4 && sfs.len() >= 1
     assert sfs[0].severity == diag.Severity.Error
 
     // Adversarial negative controls: ALL MUST emit 0 S067 findings!

@@ -84,12 +84,14 @@ pure fn build_raw_wire_probe(
     s.push_u32_le(inst_count)
     for pi, pt in param_tys {
         let pt_u16 = if pt >= 0 && pt <= 65535 { pt } else { 0 }
-        s.push_inst_words(
-            kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0),
-            kova_sdk.kbc_pack_u16_pair(pt_u16, 0),
-            pi,
-            0,
-        )
+        if pt_u16 >= 0 && pt_u16 <= 65535 {
+            s.push_inst_words(
+                kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0),
+                kova_sdk.kbc_pack_u16_pair(pt_u16, 0),
+                pi,
+                0,
+            )
+        }
     }
     s.push_inst_words(
         kova_sdk.kbc_pack_u16_pair(op, 0),

@@ -37,9 +37,11 @@ fn assert_kir_passes_live_kova_check(tag Text, kir_text Text) {
     // 1. Live in-process `LibKova.verify_kir` when installed
     match kova_sdk.LibKova.try_load() {
         Some(lib) => {
-            match lib.verify_kir(kir_text) {
+            let vres = lib.verify_kir(kir_text)
+            assert vres.is_ok()
+            match vres {
                 Ok(n_fns) => { assert n_fns >= 1 }
-                Err(_) => { assert false }
+                Err(_) => {}
             }
             lib.close()
         }
@@ -495,14 +497,24 @@ pure fn build_raw_1inst_kbc(
     s.push_u32_le(1) // 1 block: start=0, count=3, params=1
     s.push_block_header(0, 3, 1, 0)
     s.push_u32_le(3) // 3 insts: v0=param, v1=custom, v2=ret
-    s.push_inst_words(kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0), kova_sdk.kbc_pack_u16_pair(K_TY_I64, 0), 0, 0)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_PARAM, 0),
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_I64, 0),
+        0,
+        0,
+    )
     s.push_inst_words(
         kova_sdk.kbc_pack_u16_pair(inst_op, inst_flags),
         kova_sdk.kbc_pack_u16_pair(inst_ty, inst_extra),
         inst_a0,
         inst_a1,
     )
-    s.push_inst_words(kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_RET, 0), kova_sdk.kbc_pack_u16_pair(K_TY_VOID, 0), 0, 1)
+    s.push_inst_words(
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_RET, 0),
+        kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_VOID, 0),
+        0,
+        1,
+    )
     if trailing_byte {
         s.push_u8(0xAAu8)
     }

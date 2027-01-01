@@ -338,9 +338,9 @@ fn test_kbc_v1_k5_swiftself_and_v128_usum_u8_i64_contract() {
     }
     assert kova_sdk.KbcHeaderInfo.validate(kbc_k5).is_ok()
     // Verify packed K5 wire words are preserved verbatim inside `.kbc` binary output
-    let w_usum_te = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_V128, K_INTRIN_V128_USUM_U8_I64)
-    let w_call_of = kova_sdk.kbc_pack_u16_pair(K_OP_CALL, K_FLAG_CALL_SWIFTSELF)
-    let w_cind_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL_INDIRECT, K_FLAG_CALL_SWIFTSELF)
+    let w_usum_te = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_TY_V128, kova_sdk.K_INTRIN_V128_USUM_U8_I64)
+    let w_call_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL, kova_sdk.K_FLAG_CALL_SWIFTSELF)
+    let w_cind_of = kova_sdk.kbc_pack_u16_pair(kova_sdk.K_OP_CALL_INDIRECT, kova_sdk.K_FLAG_CALL_SWIFTSELF)
     assert bytes_contains_u32_le(kbc_k5, w_usum_te)
     assert bytes_contains_u32_le(kbc_k5, w_call_of)
     assert bytes_contains_u32_le(kbc_k5, w_cind_of)

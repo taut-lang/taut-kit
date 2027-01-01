@@ -349,7 +349,7 @@ impl DocTestRunner {
         DocTestRunner {
             taut_bin = verifykit.discover_tool_bin("taut"),
             work_dir,
-            backend = "aot",
+            backend = "kova",
         }
     }
 

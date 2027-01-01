@@ -22,8 +22,10 @@ pub fn verify_s020_model_check_ffi_and_contract_exemptions() {
     let genuine_mirror = "pub record MyType { pub v Int }\nimpl MyType { pub pure fn new(v Int) MyType { MyType { v } } }\npub pure fn foo_bar(s MyType) Int { s.v }\npub pure fn my_type_new(v Int) MyType { MyType.new(v) }\n"
     let f_mirror = linter.lint_file(fid, genuine_mirror)
     assert len(f_mirror) == 2
-    assert f_mirror[0].rule_id == "S020" && f_mirror[0].message.contains("foo_bar")
-    assert f_mirror[1].rule_id == "S020" && f_mirror[1].message.contains("my_type_new")
+    if len(f_mirror) >= 2 {
+        assert f_mirror[0].rule_id == "S020" && f_mirror[0].message.contains("foo_bar")
+        assert f_mirror[1].rule_id == "S020" && f_mirror[1].message.contains("my_type_new")
+    }
 
     // (b) `@verify.model_check(step = my_step, invariants = [inv_ok])` callbacks taking `s MyState`
     // MUST NOT be flagged even when `MyState` ALSO defines an inherent `impl MyState`!

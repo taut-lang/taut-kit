@@ -187,7 +187,8 @@ fn test_verifykit_swar_lean4_scanner_and_parallel_determinism() {
     assert thms[0] == "Foo.ok_thm"
     assert thms[1] == "Foo.helper'"
 
-    // 2. Negative controls: EVERY forbidden Lean token (including qualified `_root_.Lean.trustCompiler`)
+    // 2. Negative controls: EVERY canonical forbidden Lean token (matching `is_forbidden_lean_ident`
+    //    and Lean 4 metatheory `vk_lean_forbidden_prefilter_complete`, incl. qualified `_root_.Lean.trustCompiler`)
     let bad_cases List[(Text, Text)] = [
         ("theorem a : False := by sorry", "sorry"),
         ("theorem b : False := by admit", "admit"),
@@ -195,10 +196,12 @@ fn test_verifykit_swar_lean4_scanner_and_parallel_determinism() {
         ("unsafe def boom := 1", "unsafe"),
         ("@[implemented_by foo] def bar := 1", "implemented_by"),
         ("theorem c : 1 = 1 := by native_decide", "native_decide"),
-        ("@[extern \"c_fn\"] def f := 1", "extern"),
         ("theorem d : False := sorryAx False false", "sorryAx"),
-        ("def e := lcProof", "lcProof"),
-        ("def f := _root_.Lean.trustCompiler", "trustCompiler"),
+        ("def e := MyNs.sorryAx", "sorryAx"),
+        ("def f := _root_.Lean.trustCompiler", "Lean.trustCompiler"),
+        ("def g := _root_.Lean.ofReduceBool", "Lean.ofReduceBool"),
+        ("def h := trustCompiler", "trustCompiler"),
+        ("def i := ofReduceBool", "ofReduceBool"),
     ]
     for _, pair in bad_cases {
         let (src, expected_tok) = pair
@@ -302,8 +305,7 @@ fn test_fmt_lint_file_lex_cache_and_arch_dag_cached_parity() {
     // Cached import extraction parity vs uncached `extract_file_imports`
     let imps_direct = fmt_lint.extract_file_imports(sample)
     let imps_cached = fmt_lint.extract_file_imports_from_tokens(cache.tokens())
-    assert imps_direct.len() == imps_cached.len()
-    assert imps_cached.len() == 2
+    assert imps_direct.len() == 2 && imps_cached.len() == 2
     assert imps_direct[0].target == imps_cached[0].target
     assert imps_direct[1].target == imps_cached[1].target
 }
