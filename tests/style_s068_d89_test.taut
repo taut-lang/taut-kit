@@ -56,15 +56,13 @@ fn test_s068_kernels_and_19_scalar_bijection() {
         ("Byte", "byte"),
         ("Char", "char"),
     ]
-    var idx = 0
-    while idx < pairs.len() {
+    for idx in 0..pairs.len() {
         let legacy = pairs[idx].0
         let canon = pairs[idx].1
         assert fmt_lint.s068_legacy_prim_id(legacy) == idx + 1
         assert fmt_lint.s068_canonical_prim_name(legacy) == canon
         assert fmt_lint.s068_legacy_prim_id(canon) == 0
         assert fmt_lint.s068_canonical_prim_name(canon) == ""
-        idx += 1
     }
 
     // 3. Composite & mathematical types MUST NEVER be in the D-89 primitive table
@@ -304,7 +302,7 @@ pub fn with_spec(v SpecView[Int]) int {
     }
     assert res1.patched_src == expected
     assert res1.applied_fixes == 36
-    assert res1.findings.len() == 0
+    assert res1.findings.is_empty()
 
     // Pass 2: exact byte-identical idempotence!
     let res2 = match only_s68.fix_file(fid, res1.patched_src) {
@@ -316,7 +314,7 @@ pub fn with_spec(v SpecView[Int]) int {
     }
     assert res2.applied_fixes == 0
     assert res2.patched_src == res1.patched_src
-    assert res2.findings.len() == 0
+    assert res2.findings.is_empty()
 
     // Suppressions: `// lint:allow(S068)` and `// @allow(S068: reason)`
     let sup_src = "let x Int = 0 // lint:allow(S068)\n// @allow(S068: legacy ABI mirror)\nlet y UInt8 = 1u8\n"
@@ -527,7 +525,7 @@ pub proof fn multiline_math_int_preserved(a Int, b Int, tag u8)
         }
     }
     assert res1.patched_src == expected
-    assert res1.findings.len() == 0
+    assert res1.findings.is_empty()
 
     // Pass 2: exact byte-identical fixed-point idempotence!
     let res2 = match only_s68.fix_file(fid, res1.patched_src) {
@@ -539,7 +537,7 @@ pub proof fn multiline_math_int_preserved(a Int, b Int, tag u8)
     }
     assert res2.applied_fixes == 0
     assert res2.patched_src == res1.patched_src
-    assert res2.findings.len() == 0
+    assert res2.findings.is_empty()
 
     // Triple-quoted f-string (`f"""..."""`) interpolation vs literal & escaped braces
     let f4_in = "let f4 = f\"\"\"multi={z.as(USize)} literal=Int {{ pub x Int }}\"\"\"\n"

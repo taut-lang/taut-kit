@@ -6,30 +6,33 @@ import std.os.env
 import std.os.io
 import verifykit
 
-pure fn parse_lean4_jobs(raw Text) int
-    ensures result >= -1 && result <= 16
+pure fn parse_lean4_jobs(raw Text) Option[int]
+    ensures match result {
+    Some(v) => v >= 1 && v <= 16
+    None => true
+}
 {
     let s = raw.trim()
     let n = s.len()
     if n == 0 || n > 4 {
-        return -1
+        return None
     }
     var acc = 0
     var i = 0
     while i < n && i < 4 invariant i >= 0 && acc >= 0 && acc <= 9999 {
         let b = s.byte_at(i)
-        if b < 48 || b > 57 || acc > 999 {
-            return -1
+        if b < b'0' || b > b'9' || acc > 999 {
+            return None
         }
-        acc = acc * 10 + (b - 48)
+        acc = acc * 10 + (b - b'0')
         i += 1
     }
     if acc <= 0 {
-        -1
+        None
     } else if acc <= 16 {
-        acc
+        Some(acc)
     } else {
-        16
+        Some(16)
     }
 }
 
@@ -1214,18 +1217,22 @@ pub fn main() int
                 io.eprintln("FAIL: `--jobs` requires a positive integer argument")
                 return 1
             }
-            let parsed = parse_lean4_jobs(argv[ai + 1])
-            if parsed < 1 {
-                io.eprintln(f"FAIL: invalid `--jobs` value `{argv[ai + 1]}`")
-                return 1
+            let parsed = match parse_lean4_jobs(argv[ai + 1]) {
+                Some(v) => v
+                None => {
+                    io.eprintln(f"FAIL: invalid `--jobs` value `{argv[ai + 1]}`")
+                    return 1
+                }
             }
             jobs = parsed
             ai += 1
         } else if a.starts_with("--jobs=") && a.len() > 7 {
-            let parsed = parse_lean4_jobs(a[7..a.len()])
-            if parsed < 1 {
-                io.eprintln(f"FAIL: invalid `--jobs` value `{a}`")
-                return 1
+            let parsed = match parse_lean4_jobs(a[7..a.len()]) {
+                Some(v) => v
+                None => {
+                    io.eprintln(f"FAIL: invalid `--jobs` value `{a}`")
+                    return 1
+                }
             }
             jobs = parsed
         }

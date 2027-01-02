@@ -129,7 +129,9 @@ pure fn disasm_binop_inst(
     a1 int,
     ctx Text,
 ) Result[bool, Text] {
-    if ty.is_void() { return Err(f"binary op `{mnemonic}` cannot have void result type in {ctx}") }
+    if ty.is_void() {
+        return Err(f"binary op `{mnemonic}` cannot have void result type in {ctx}")
+    }
     discard disasm_check_val_ref(f, idx, a0, ctx)?
     discard disasm_check_val_ref(f, idx, a1, ctx)?
     tb.push(mnemonic)
@@ -152,7 +154,9 @@ pure fn disasm_unary_cast_inst(
     a0 int,
     ctx Text,
 ) Result[bool, Text] {
-    if ty.is_void() { return Err(f"unary op `{mnemonic}` cannot have void result type in {ctx}") }
+    if ty.is_void() {
+        return Err(f"unary op `{mnemonic}` cannot have void result type in {ctx}")
+    }
     discard disasm_check_val_ref(f, idx, a0, ctx)?
     tb.push(mnemonic)
     tb.push(".")
@@ -173,11 +177,10 @@ pure fn disasm_atomic_rmw_inst(
     a1 int,
     ctx Text,
 ) Result[bool, Text] {
-    let ord = match KbcMemOrder.from_int(extra) {
-        Some(o) => o
-        None => { return Err(f"invalid atomic memory order {extra} in {ctx}") }
+    let ord = KbcMemOrder.from_int(extra) ?? return Err(f"invalid atomic memory order {extra} in {ctx}")
+    if !ty.is_atomic_cas_ty() {
+        return Err(f"invalid atomic type `{ty.kir_name()}` in {ctx}")
     }
-    if !ty.is_atomic_cas_ty() { return Err(f"invalid atomic type `{ty.kir_name()}` in {ctx}") }
     discard disasm_check_val_ref(f, idx, a0, ctx)?
     discard disasm_check_val_ref(f, idx, a1, ctx)?
     tb.push(mnemonic)
@@ -393,10 +396,7 @@ pure fn disasm_intrin_inst(
     a1 int,
     ctx Text,
 ) Result[bool, Text] {
-    let intr = match KbcIntrin.from_int(extra) {
-        Some(k) => k
-        None => { return Err(f"unknown .kbc intrinsic id {extra} in {ctx}") }
-    }
+    let intr = KbcIntrin.from_int(extra) ?? return Err(f"unknown .kbc intrinsic id {extra} in {ctx}")
     if pinned_reg_count < 0 || pinned_reg_count > 4
         || !kbc_intrin_pinned_slot_in_bounds(extra, pinned_reg_count)
     {
@@ -504,7 +504,9 @@ pure fn disasm_landingpad_inst(
     a1 int,
     ctx Text,
 ) Result[bool, Text] {
-    if ty.is_void() { return Err(f"landingpad cannot have void type in {ctx}") }
+    if ty.is_void() {
+        return Err(f"landingpad cannot have void type in {ctx}")
+    }
     if extra == 1 {
         tb.push("landingpad_sel.")
     } else if extra == 0 {
@@ -796,7 +798,9 @@ pure fn disasm_v128_and_atomic_inst(
             tb.push(Text.from_int(a1))
         }
         .V128ExtractI32 => {
-            if extra < 0 || extra > 3 { return Err(f"v128.extract.i32 lane {extra} outside 0..=3 in {ctx}") }
+            if extra < 0 || extra > 3 {
+                return Err(f"v128.extract.i32 lane {extra} outside 0..=3 in {ctx}")
+            }
             let t0 = disasm_check_val_ref(f, idx, a0, ctx)?
             if !t0.is_v128() || ty != KbcWireType.I32 {
                 return Err(
@@ -809,11 +813,10 @@ pure fn disasm_v128_and_atomic_inst(
             tb.push(Text.from_int(extra))
         }
         .AtomicLoad => {
-            let ord = match KbcMemOrder.from_int(extra) {
-                Some(o) => o
-                None => { return Err(f"invalid atomic_load memory order {extra} in {ctx}") }
+            let ord = KbcMemOrder.from_int(extra) ?? return Err(f"invalid atomic_load memory order {extra} in {ctx}")
+            if !ty.is_atomic_cas_ty() {
+                return Err(f"invalid atomic_load type `{ty.kir_name()}` in {ctx}")
             }
-            if !ty.is_atomic_cas_ty() { return Err(f"invalid atomic_load type `{ty.kir_name()}` in {ctx}") }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             tb.push("atomic_load.")
             tb.push(ord.label())
@@ -823,11 +826,10 @@ pure fn disasm_v128_and_atomic_inst(
             tb.push(Text.from_int(a0))
         }
         .AtomicStore => {
-            let ord = match KbcMemOrder.from_int(extra) {
-                Some(o) => o
-                None => { return Err(f"invalid atomic_store memory order {extra} in {ctx}") }
+            let ord = KbcMemOrder.from_int(extra) ?? return Err(f"invalid atomic_store memory order {extra} in {ctx}")
+            if !ty.is_void() {
+                return Err(f"atomic_store must have void type in {ctx}")
             }
-            if !ty.is_void() { return Err(f"atomic_store must have void type in {ctx}") }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             let vty = disasm_check_val_ref(f, idx, a1, ctx)?
             tb.push("atomic_store.")
@@ -847,11 +849,10 @@ pure fn disasm_v128_and_atomic_inst(
             if a1 < 0 || a1 > 1000000000 {
                 return Err(f"atomic_cas arg_pool offset {a1} out of range in {ctx}")
             }
-            let ord = match KbcMemOrder.from_int(extra) {
-                Some(o) => o
-                None => { return Err(f"invalid atomic_cas memory order {extra} in {ctx}") }
+            let ord = KbcMemOrder.from_int(extra) ?? return Err(f"invalid atomic_cas memory order {extra} in {ctx}")
+            if !ty.is_atomic_cas_ty() {
+                return Err(f"invalid atomic_cas type `{ty.kir_name()}` in {ctx}")
             }
-            if !ty.is_atomic_cas_ty() { return Err(f"invalid atomic_cas type `{ty.kir_name()}` in {ctx}") }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             let exp_v = disasm_pool_at(f, a1, ctx)?
             let des_v = disasm_pool_at(f, a1 + 1, ctx)?
@@ -894,7 +895,9 @@ pure fn disasm_const_cmp_inst(
     let a1 = inst.arg1
     match inst.op {
         .ConstInt | .ConstFloat => {
-            if ty.is_void() { return Err(f"const instruction cannot have void type in {ctx}") }
+            if ty.is_void() {
+                return Err(f"const instruction cannot have void type in {ctx}")
+            }
             if a0 < 0 || a0 >= f.consts.len() {
                 return Err(f"out-of-bounds const pool index {a0} (consts={f.consts.len()}) in {ctx}")
             }
@@ -904,12 +907,16 @@ pure fn disasm_const_cmp_inst(
             tb.push(Text.from_int(f.consts[a0]))
         }
         .Poison => {
-            if ty.is_void() { return Err(f"poison cannot have void type in {ctx}") }
+            if ty.is_void() {
+                return Err(f"poison cannot have void type in {ctx}")
+            }
             tb.push("poison.")
             tb.push(ty.kir_name())
         }
         .Neg => {
-            if ty.is_void() { return Err(f"neg cannot have void type in {ctx}") }
+            if ty.is_void() {
+                return Err(f"neg cannot have void type in {ctx}")
+            }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             tb.push("neg")
             disasm_push_flags(tb, flags)
@@ -919,10 +926,7 @@ pure fn disasm_const_cmp_inst(
             tb.push(Text.from_int(a0))
         }
         .Icmp => {
-            let pred = match KbcIcmpPred.from_int(extra) {
-                Some(p) => p
-                None => { return Err(f"unknown icmp predicate {extra} in {ctx}") }
-            }
+            let pred = KbcIcmpPred.from_int(extra) ?? return Err(f"unknown icmp predicate {extra} in {ctx}")
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             discard disasm_check_val_ref(f, idx, a1, ctx)?
             tb.push("icmp.")
@@ -935,10 +939,7 @@ pure fn disasm_const_cmp_inst(
             tb.push(Text.from_int(a1))
         }
         .Fcmp => {
-            let pred = match KbcFcmpPred.from_int(extra) {
-                Some(p) => p
-                None => { return Err(f"unknown fcmp predicate {extra} in {ctx}") }
-            }
+            let pred = KbcFcmpPred.from_int(extra) ?? return Err(f"unknown fcmp predicate {extra} in {ctx}")
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             discard disasm_check_val_ref(f, idx, a1, ctx)?
             tb.push("fcmp.")
@@ -987,7 +988,9 @@ pure fn disasm_mem_sym_inst(
     let a1 = inst.arg1
     match inst.op {
         .StackSlot => {
-            if a0 <= 0 || a1 <= 0 { return Err(f"invalid stack_slot size={a0}, align={a1} in {ctx}") }
+            if a0 <= 0 || a1 <= 0 {
+                return Err(f"invalid stack_slot size={a0}, align={a1} in {ctx}")
+            }
             tb.push("stack_slot")
             disasm_push_flags(tb, flags)
             tb.push(".")
@@ -1008,7 +1011,9 @@ pure fn disasm_mem_sym_inst(
             tb.push(Text.from_int(a1))
         }
         .Load => {
-            if ty.is_void() { return Err(f"load cannot have void result type in {ctx}") }
+            if ty.is_void() {
+                return Err(f"load cannot have void result type in {ctx}")
+            }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             tb.push("load")
             disasm_push_flags(tb, flags)
@@ -1020,7 +1025,9 @@ pure fn disasm_mem_sym_inst(
             tb.push(Text.from_int(extra))
         }
         .Store => {
-            if !ty.is_void() { return Err(f"store must have void type in {ctx}") }
+            if !ty.is_void() {
+                return Err(f"store must have void type in {ctx}")
+            }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             discard disasm_check_val_ref(f, idx, a1, ctx)?
             tb.push("store")
@@ -1033,10 +1040,7 @@ pure fn disasm_mem_sym_inst(
             tb.push(Text.from_int(extra))
         }
         .Barrier => {
-            let sc = match KbcMemScope.from_int(extra) {
-                Some(s) => s
-                None => { return Err(f"unknown barrier scope {extra} in {ctx}") }
-            }
+            let sc = KbcMemScope.from_int(extra) ?? return Err(f"unknown barrier scope {extra} in {ctx}")
             tb.push("barrier.")
             tb.push(sc.kir_name())
         }
@@ -1059,7 +1063,9 @@ pure fn disasm_mem_sym_inst(
             }
         }
         .RetVal => {
-            if ty.is_void() { return Err(f"ret_val cannot have void type in {ctx}") }
+            if ty.is_void() {
+                return Err(f"ret_val cannot have void type in {ctx}")
+            }
             discard disasm_check_val_ref(f, idx, a0, ctx)?
             tb.push("ret_val.")
             tb.push(ty.kir_name())

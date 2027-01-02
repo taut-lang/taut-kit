@@ -181,12 +181,12 @@ pure fn sl_collect_wrapping_spans(toks List[StyleToken]) List[SpanPair] {
 }
 
 pure fn sl_digit_value(b int) int {
-    if b >= 48 && b <= 57 {
-        b - 48
-    } else if b >= 65 && b <= 70 {
-        b - 55
-    } else if b >= 97 && b <= 102 {
-        b - 87
+    if b >= b'0' && b <= b'9' {
+        b - b'0'
+    } else if b >= b'A' && b <= b'F' {
+        b - b'A' + 10
+    } else if b >= b'a' && b <= b'f' {
+        b - b'a' + 10
     } else {
         -1
     }
@@ -216,7 +216,7 @@ pure fn sl_int_lit_fits_type(kind int, lit Text, ty_name Text) bool {
     var i = start_i
     while i < n && i < 1000000 invariant i >= start_i && digits >= 0 {
         let b = lit.byte_at(i)
-        if b == 95 {
+        if b == b'_' {
             i += 1
             continue
         }
@@ -225,11 +225,11 @@ pure fn sl_int_lit_fits_type(kind int, lit Text, ty_name Text) bool {
             return false
         }
         let du = dv.as(u64)
-        let max_acc = wrapping { (u64_max - du) / radix }
+        let max_acc = u64_max.wrapping_sub(du) / radix
         if acc > max_acc {
             return false
         }
-        acc = wrapping { acc * radix + du }
+        acc = acc.wrapping_mul(radix).wrapping_add(du)
         if digits < 1000000 { digits += 1 }
         i += 1
     }
@@ -376,18 +376,18 @@ pure fn sl_distinct_delete_range(src Text, start int, end int) SpanPair {
         return SpanPair { start = 0, end = 0 }
     }
     var ls = start
-    while ls > 0 && ls <= n && src.byte_at(ls - 1).match(32 | 9) invariant ls >= 0 && ls <= n {
+    while ls > 0 && ls <= n && src.byte_at(ls - 1).match(b' ' | b'\t') invariant ls >= 0 && ls <= n {
         ls -= 1
     }
-    let only_ws_before = ls == 0 || src.byte_at(ls - 1) == 10
+    let only_ws_before = ls == 0 || src.byte_at(ls - 1) == b'\n'
     var re = end
-    while re < n && re < 1000000000 && src.byte_at(re).match(32 | 9) invariant re >= 0 && re <= n {
+    while re < n && re < 1000000000 && src.byte_at(re).match(b' ' | b'\t') invariant re >= 0 && re <= n {
         re += 1
     }
-    if only_ws_before && re < n && src.byte_at(re) == 10 {
+    if only_ws_before && re < n && src.byte_at(re) == b'\n' {
         return SpanPair { start = ls, end = re + 1 }
     }
-    if only_ws_before && re + 1 < n && src.byte_at(re) == 13 && src.byte_at(re + 1) == 10 {
+    if only_ws_before && re + 1 < n && src.byte_at(re) == b'\r' && src.byte_at(re + 1) == b'\n' {
         return SpanPair { start = ls, end = re + 2 }
     }
     if re > end {

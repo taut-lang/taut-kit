@@ -72,22 +72,22 @@ pure fn sl_import_line_delete_edit(
         return None
     }
     var ls = start
-    while ls > 0 && ls <= n && src.byte_at(ls - 1).match(32 | 9) invariant ls >= 0 && ls <= n {
+    while ls > 0 && ls <= n && src.byte_at(ls - 1).match(b' ' | b'\t') invariant ls >= 0 && ls <= n {
         ls -= 1
     }
-    let clean_before = ls == 0 || src.byte_at(ls - 1) == 10
+    let clean_before = ls == 0 || src.byte_at(ls - 1) == b'\n'
     var re = end
-    while re < n && re < 1000000000 && src.byte_at(re).match(32 | 9) invariant re >= 0 && re <= n {
+    while re < n && re < 1000000000 && src.byte_at(re).match(b' ' | b'\t') invariant re >= 0 && re <= n {
         re += 1
     }
     var del_end = re
     var clean_after = false
     if re == n {
         clean_after = true
-    } else if src.byte_at(re) == 10 {
+    } else if src.byte_at(re) == b'\n' {
         clean_after = true
         if re < 1000000000 { del_end = re + 1 }
-    } else if re + 1 < n && src.byte_at(re) == 13 && src.byte_at(re + 1) == 10 {
+    } else if re + 1 < n && src.byte_at(re) == b'\r' && src.byte_at(re + 1) == b'\n' {
         clean_after = true
         if re < 1000000000 - 1 { del_end = re + 2 }
     }
@@ -106,7 +106,7 @@ pure fn sl_import_line_delete_edit(
 
 pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], depth int) {
     let n = raw.len()
-    if depth > 4 || n < 3 || raw.byte_at(0) != 102 || raw.byte_at(1) != 34 {
+    if depth > 4 || n < 3 || raw.byte_at(0) != b'f' || raw.byte_at(1) != b'"' {
         return
     }
     let is_triple = n >= 7 && raw[1..4] == "\"\"\"" && raw[(n - 3)..n] == "\"\"\""
@@ -117,12 +117,12 @@ pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], d
     }
     while p < lim && p < 1000000000 invariant p >= 0 {
         let c = raw.byte_at(p)
-        if c == 92 && p + 1 < lim {
+        if c == b'\\' && p + 1 < lim {
             p += 2
             continue
         }
-        if c == 123 {
-            if p + 1 < lim && raw.byte_at(p + 1) == 123 {
+        if c == b'{' {
+            if p + 1 < lim && raw.byte_at(p + 1) == b'{' {
                 p += 2
                 continue
             }
@@ -133,48 +133,48 @@ pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], d
             while q < lim && q < 1000000000 && bdepth > 0 invariant q >= expr_start && bdepth >= 0 {
                 let ch = raw.byte_at(q)
                 if in_str {
-                    if ch == 92 && q + 1 < lim {
+                    if ch == b'\\' && q + 1 < lim {
                         q += 2
                         continue
                     }
-                    if ch == 34 {
+                    if ch == b'"' {
                         in_str = false
                     }
                     q += 1
                     continue
                 }
-                if ch == 98 && q + 1 < lim && raw.byte_at(q + 1) == 39 {
+                if ch == b'b' && q + 1 < lim && raw.byte_at(q + 1) == b'\'' {
                     q += 2
-                    if q < lim && raw.byte_at(q) == 92 {
+                    if q < lim && raw.byte_at(q) == b'\\' {
                         let esc_i = q + 1
                         q += 2
-                        if esc_i < lim && raw.byte_at(esc_i) == 120 && q + 2 <= lim {
+                        if esc_i < lim && raw.byte_at(esc_i) == b'x' && q + 2 <= lim {
                             q += 2
                         }
-                    } else if q < lim && raw.byte_at(q) != 39 {
+                    } else if q < lim && raw.byte_at(q) != b'\'' {
                         q += 1
                     }
-                    if q < lim && raw.byte_at(q) == 39 {
+                    if q < lim && raw.byte_at(q) == b'\'' {
                         q += 1
                     }
                     continue
                 }
-                if ch == 114 && (q == expr_start || !sl_is_ident_byte(raw.byte_at(q - 1)))
-                    && q + 1 < lim && (raw.byte_at(q + 1) == 34 || raw.byte_at(q + 1) == 35) {
+                if ch == b'r' && (q == expr_start || !sl_is_ident_byte(raw.byte_at(q - 1)))
+                    && q + 1 < lim && (raw.byte_at(q + 1) == b'"' || raw.byte_at(q + 1) == b'#') {
                     var rp = q + 1
                     var rhashes = 0
-                    while rp < lim && rp < 1000000000 && raw.byte_at(rp) == 35 invariant rp >= expr_start
+                    while rp < lim && rp < 1000000000 && raw.byte_at(rp) == b'#' invariant rp >= expr_start
                         && rhashes >= 0 {
                         if rhashes < 64 { rhashes += 1 }
                         rp += 1
                     }
-                    if rp < lim && raw.byte_at(rp) == 34 {
+                    if rp < lim && raw.byte_at(rp) == b'"' {
                         q = rp + 1
                         while q < lim && q < 1000000000 invariant q >= expr_start {
-                            if raw.byte_at(q) == 34 {
+                            if raw.byte_at(q) == b'"' {
                                 var rh = 0
                                 var rq = q + 1
-                                while rh < rhashes && rq < lim && rq < 1000000000 && raw.byte_at(rq) == 35
+                                while rh < rhashes && rq < lim && rq < 1000000000 && raw.byte_at(rq) == b'#'
                                     invariant rh >= 0 && rq >= expr_start {
                                     rh += 1
                                     rq += 1
@@ -189,11 +189,11 @@ pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], d
                         continue
                     }
                 }
-                if ch == 34 {
+                if ch == b'"' {
                     in_str = true
-                } else if ch == 123 {
+                } else if ch == b'{' {
                     if bdepth < 1000000 { bdepth += 1 }
-                } else if ch == 125 {
+                } else if ch == b'}' {
                     bdepth -= 1
                     if bdepth == 0 {
                         break
@@ -215,7 +215,7 @@ pure fn sl_s57_collect_fstr_idents(raw Text, inout used collections.Set[Text], d
             p = q + 1
             continue
         }
-        if c == 125 && p + 1 < lim && raw.byte_at(p + 1) == 125 {
+        if c == b'}' && p + 1 < lim && raw.byte_at(p + 1) == b'}' {
             p += 2
             continue
         }
@@ -711,7 +711,7 @@ pure fn sl_check_s057(
         }
 
         // Selective import `import mod.{A, B as C}`
-        if imp.kind == ImportKind.Selective && !imp.is_pub && imp.items.len() > 0 {
+        if imp.kind == ImportKind.Selective && !imp.is_pub && !imp.items.is_empty() {
             let exempt_unused = sl_s57_is_exempt_selective_mod(imp.mod_path)
             var kept_slices List[Text] = []
             var dup_names List[Text] = []
@@ -735,9 +735,9 @@ pure fn sl_check_s057(
                 }
             }
 
-            if kept_items.len() == 0 {
+            if kept_items.is_empty() {
                 if !sup_line && fid >= 0 && st >= 0 && ed >= st && ed <= slen {
-                    let is_all_dup = unused_names.len() == 0 && dup_names.len() > 0
+                    let is_all_dup = unused_names.is_empty() && !dup_names.is_empty()
                     let msg = if is_all_dup {
                         f"S057 (dup_same_mod_import): duplicate selective import from `{imp.mod_path}`"
                     } else {
@@ -765,10 +765,10 @@ pure fn sl_check_s057(
                 continue
             }
 
-            if dup_names.len() > 0 || unused_names.len() > 0 {
+            if !dup_names.is_empty() || !unused_names.is_empty() {
                 if !sup_line && fid >= 0 && imp.lbrace_start >= 0 && imp.rbrace_end >= imp.lbrace_start
                     && imp.rbrace_end <= slen {
-                    let is_dup_only = unused_names.len() == 0
+                    let is_dup_only = unused_names.is_empty()
                     let msg = if is_dup_only {
                         let dn = text.join_text(dup_names, ", ")
                         f"S057 (dup_same_mod_import): duplicate imported symbol(s) `{dn}` from `{imp.mod_path}`"
@@ -848,7 +848,7 @@ pure fn sl_check_s063(
     inout findings List[LintFinding],
 ) {
     let imports = sl_s57_parse_imports(toks)
-    if imports.len() == 0 {
+    if imports.is_empty() {
         return
     }
     let slen = src.len()

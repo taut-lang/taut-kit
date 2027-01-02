@@ -137,7 +137,7 @@ pure fn unescape_pin_string_tok(tok Text) Option[Text]
 }
 {
     let n = tok.len()
-    if n < 2 || tok.byte_at(0) != 34 || tok.byte_at(n - 1) != 34 {
+    if n < 2 || tok.byte_at(0) != b'"' || tok.byte_at(n - 1) != b'"' {
         return None
     }
     let tb = text.TextBuilder.new()
@@ -146,13 +146,13 @@ pure fn unescape_pin_string_tok(tok Text) Option[Text]
         invariant i >= 1
     {
         let b = tok.byte_at(i)
-        if b == 92 && i + 1 < n - 1 {
+        if b == b'\\' && i + 1 < n - 1 {
             let esc = tok.byte_at(i + 1)
-            if esc == 110 {
+            if esc == b'n' {
                 tb.push("\n")
-            } else if esc == 114 {
+            } else if esc == b'r' {
                 tb.push("\r")
-            } else if esc == 116 {
+            } else if esc == b't' {
                 tb.push("\t")
             } else {
                 tb.push_byte(esc)
@@ -182,7 +182,9 @@ pure fn split_attr_arg_ranges(toks List[Text], start int, end int) List[(int, in
     while i < lim && i < 1000000000
         invariant i >= 0 && dp >= 0 && db >= 0 && dc >= 0
     {
-        if i >= len(toks) { break }
+        if i >= len(toks) {
+            break
+        }
         let tk = toks[i]
         if tk == "(" {
             if dp < 1000000 { dp += 1 }

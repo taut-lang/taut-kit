@@ -1144,7 +1144,7 @@ pure fn kbc_validate_module_data_blobs(module_name Text, blobs List[KbcDataBlob]
                         f"KBC module `{module_name}` BSS blob `{db.name}` size {db.bss_size} out of u32 range 1..=4294967295"
                     )
                 }
-                if db.relocs.len() > 0 {
+                if !db.relocs.is_empty() {
                     return Err(f"KBC module `{module_name}` BSS blob `{db.name}` cannot carry relocations")
                 }
             }
@@ -1162,7 +1162,7 @@ pure fn kbc_validate_module_data_blobs(module_name Text, blobs List[KbcDataBlob]
                             f"KBC module `{module_name}` relocation at offset {dr.offset} (width {rw}) exceeds blob `{db.name}` length {blen}"
                         )
                     }
-                    if dr.kind != KbcRelocKind.Abs64 || dr.base_sym.len() > 0 {
+                    if dr.kind != KbcRelocKind.Abs64 || !dr.base_sym.is_empty() {
                         has_data_reloc_ext = true
                     }
                 }

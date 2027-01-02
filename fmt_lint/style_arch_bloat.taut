@@ -40,19 +40,7 @@ impl FnSpanInfo {
 }
 
 pure fn sl_arch_ascii_lower(s Text) Text {
-    let tb = text.TextBuilder.new()
-    let n = s.len()
-    var i = 0
-    while i < n && i < 1000000 invariant i >= 0 {
-        let b = s.byte_at(i)
-        if b >= 65 && b <= 90 {
-            tb.push_byte(b + 32)
-        } else {
-            tb.push_byte(b)
-        }
-        i += 1
-    }
-    tb.finish()
+    sl_ascii_lower(s)
 }
 
 pure fn sl_arch_basename(file_path Text) Text {
@@ -61,7 +49,7 @@ pure fn sl_arch_basename(file_path Text) Text {
     var last_slash = -1
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 && last_slash >= -1 {
-        if norm.byte_at(i) == 47 {
+        if norm.byte_at(i) == b'/' {
             last_slash = i
         }
         i += 1
@@ -473,14 +461,11 @@ pure fn sl_check_s061(
     comment_allows List[CommentAllow],
     inout findings List[LintFinding],
 ) {
-    let matched_sfx = match match_overflow_filename_suffix(file_path) {
-        Some(sfx) => sfx
-        None => { return }
-    }
+    let matched_sfx = match_overflow_filename_suffix(file_path) ?? return
     if sl_arch_file_header_suppressed("S061", comment_allows) {
         return
     }
-    let end_off = if src.len() > 0 { 1 } else { 0 }
+    let end_off = if !src.is_empty() { 1 } else { 0 }
     if fid < 0 || end_off < 0 {
         return
     }

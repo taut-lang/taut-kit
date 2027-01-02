@@ -26,11 +26,11 @@ record LintToken {
 }
 
 pure fn oop_is_ident_byte(b int) bool {
-    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+    (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'_'
 }
 
 pure fn oop_is_ident_start(b int) bool {
-    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+    (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || b == b'_'
 }
 
 pure fn oop_is_ident_tok(tok Text) bool {
@@ -54,11 +54,11 @@ pure fn oop_to_snake_case(pascal Text) Text {
     var i = 0
     while i < n invariant i >= 0 && i <= n {
         let b = pascal.byte_at(i)
-        if b >= 65 && b <= 90 {
+        if b >= b'A' && b <= b'Z' {
             if i > 0 {
                 let prev = pascal.byte_at(i - 1)
-                let prev_lower = prev >= 97 && prev <= 122
-                let next_lower = i + 1 < n && pascal.byte_at(i + 1) >= 97 && pascal.byte_at(i + 1) <= 122
+                let prev_lower = prev >= b'a' && prev <= b'z'
+                let next_lower = i + 1 < n && pascal.byte_at(i + 1) >= b'a' && pascal.byte_at(i + 1) <= b'z'
                 if prev_lower || next_lower {
                     tb.push("_")
                 }
@@ -79,28 +79,28 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
     var i = 0
     while i < n invariant i >= 0 {
         let b = raw.get(i).as(int)
-        if b.match(32 | 9 | 13) {
+        if b.match(b' ' | b'\t' | b'\r') {
             i = swar_skip_horiz_ws(raw, i + 1, n)
             continue
         }
-        if b == 10 {
+        if b == b'\n' {
             if i < 1000000000 { i += 1 } else { break }
             continue
         }
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
+        if b == b'/' && i + 1 < n && raw.get(i + 1).as(int) == b'/' {
             i = swar_find_newline(raw, i + 2, n)
             continue
         }
-        if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
+        if b == b'/' && i + 1 < n && src.byte_at(i + 1) == b'*' {
             var depth = 1
             if i < 1000000000 { i += 2 } else { break }
             while i < 1000000000 && i + 1 < n && depth > 0 invariant i >= 0 && depth >= 0 {
                 let c0 = src.byte_at(i)
                 let c1 = src.byte_at(i + 1)
-                if c0 == 47 && c1 == 42 {
+                if c0 == b'/' && c1 == b'*' {
                     if depth < 1000000 { depth += 1 }
                     if i < 1000000000 { i += 2 } else { break }
-                } else if c0 == 42 && c1 == 47 {
+                } else if c0 == b'*' && c1 == b'/' {
                     depth -= 1
                     if i < 1000000000 { i += 2 } else { break }
                 } else {
@@ -110,20 +110,20 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
             continue
         }
         // Byte literal `b'...'` (prevents `b'"'` from starting a string scan)
-        if b == 98 && i + 1 < n && src.byte_at(i + 1) == 39 {
+        if b == b'b' && i + 1 < n && src.byte_at(i + 1) == b'\'' {
             let st = i
             if i < 1000000000 { i += 2 } else { break }
-            if i < n && src.byte_at(i) == 92 {
+            if i < n && src.byte_at(i) == b'\\' {
                 if i < 1000000000 { i += 1 }
                 if i < n {
                     let esc = src.byte_at(i)
                     if i < 1000000000 { i += 1 }
-                    if esc == 120 && i + 2 <= n && i < 1000000000 { i += 2 }
+                    if esc == b'x' && i + 2 <= n && i < 1000000000 { i += 2 }
                 }
-            } else if i < n && src.byte_at(i) != 39 {
+            } else if i < n && src.byte_at(i) != b'\'' {
                 if i < 1000000000 { i += 1 }
             }
-            if i < n && src.byte_at(i) == 39 && i < 1000000000 {
+            if i < n && src.byte_at(i) == b'\'' && i < 1000000000 {
                 i += 1
             }
             if st >= 0 && i >= st && i <= n {
@@ -132,21 +132,21 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
             continue
         }
         // Raw string literal `r"..."` or `r#"..."#`
-        if b == 114 && i < 1000000000 && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
+        if b == b'r' && i < 1000000000 && i + 1 < n && (src.byte_at(i + 1) == b'"' || src.byte_at(i + 1) == b'#') {
             let st = i
             var p = i + 1
             var hashes = 0
-            while p < n && p < 1000000000 && src.byte_at(p) == 35 invariant p >= 0 && hashes >= 0 {
+            while p < n && p < 1000000000 && src.byte_at(p) == b'#' invariant p >= 0 && hashes >= 0 {
                 if hashes < 64 { hashes += 1 }
                 p += 1
             }
-            if p < n && src.byte_at(p) == 34 {
+            if p < n && src.byte_at(p) == b'"' {
                 i = p + 1
                 while i < n && i < 1000000000 invariant i >= 0 {
-                    if src.byte_at(i) == 34 {
+                    if src.byte_at(i) == b'"' {
                         var h = 0
                         var q = i + 1
-                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == 35 invariant h >= 0 && q >= 0 {
+                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == b'#' invariant h >= 0 && q >= 0 {
                             h += 1
                             q += 1
                         }
@@ -163,12 +163,12 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
                 continue
             }
         }
-        if b == 34 {
+        if b == b'"' {
             let st = i
-            if i < 1000000000 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+            if i < 1000000000 && i + 2 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' {
                 i += 3
                 while i < n && i < 1000000000 invariant i >= 0 {
-                    if src.byte_at(i) == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                    if src.byte_at(i) == b'"' && i + 2 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' {
                         i += 3
                         break
                     }
@@ -178,12 +178,14 @@ pure fn oop_tokenize_with_spans(src Text) List[LintToken] {
                 if i < 1000000000 { i += 1 } else { break }
                 while i < n invariant i >= 0 {
                     let c = src.byte_at(i)
-                    if c == 92 && i + 1 < n {
+                    if c == b'\\' && i + 1 < n {
                         if i < 1000000000 { i += 2 } else { break }
                         continue
                     }
                     if i < 1000000000 { i += 1 } else { break }
-                    if c == 34 { break }
+                    if c == b'"' {
+                        break
+                    }
                 }
             }
             if st >= 0 && i >= st && i <= n {
@@ -700,18 +702,18 @@ pure fn oop_line_has_allow(src Text, byte_off int) bool {
         return false
     }
     var ls = byte_off
-    while ls > 0 && ls <= n && src.byte_at(ls - 1) != 10 invariant ls >= 0 && ls <= n {
+    while ls > 0 && ls <= n && src.byte_at(ls - 1) != b'\n' invariant ls >= 0 && ls <= n {
         ls -= 1
     }
     var prev_ls = ls
     if prev_ls > 0 {
         prev_ls -= 1
-        while prev_ls > 0 && prev_ls <= n && src.byte_at(prev_ls - 1) != 10 invariant prev_ls >= 0 && prev_ls <= n {
+        while prev_ls > 0 && prev_ls <= n && src.byte_at(prev_ls - 1) != b'\n' invariant prev_ls >= 0 && prev_ls <= n {
             prev_ls -= 1
         }
     }
     var le = byte_off
-    while le < n && src.byte_at(le) != 10 invariant le >= 0 && le <= n {
+    while le < n && src.byte_at(le) != b'\n' invariant le >= 0 && le <= n {
         if le < 1000000000 { le += 1 } else { break }
     }
     let window = if prev_ls >= 0 && le >= prev_ls && le <= n { src[prev_ls..le] } else { "" }

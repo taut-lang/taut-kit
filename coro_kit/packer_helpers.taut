@@ -88,8 +88,12 @@ pure fn candidate_before_ordered(
     b_vid int,
     reverse_tie_break bool,
 ) bool {
-    if a_al != b_al { return a_al > b_al }
-    if a_sz != b_sz { return a_sz > b_sz }
+    if a_al != b_al {
+        return a_al > b_al
+    }
+    if a_sz != b_sz {
+        return a_sz > b_sz
+    }
     if reverse_tie_break { a_vid > b_vid } else { a_vid < b_vid }
 }
 
@@ -183,4 +187,70 @@ pure fn slots_are_offset_sorted(slots List[PackedSlot]) bool {
         i += 1
     }
     true
+}
+
+record FullFramePackResult {
+    ptrdata int
+    total   int
+    slots   List[PackedSlot]
+}
+
+pure fn pack_both_partitions(
+    fn_name Text,
+    safe_hdr int,
+    frame_align int,
+    ptr_vals List[(int, CoroVal, int)],
+    nonptr_vals List[(int, CoroVal, int)],
+    sequential_only bool,
+    preserve_input_order bool,
+    reverse_tie_break bool,
+    label Text,
+) Result[FullFramePackResult, Text] {
+    let ptr_res = pack_partition(
+        fn_name,
+        ptr_vals,
+        safe_hdr,
+        8,
+        true,
+        sequential_only,
+        preserve_input_order,
+        0,
+        reverse_tie_break,
+    )?
+    let ptrdata = if ptr_vals.is_empty() {
+        0
+    } else {
+        if ptr_res.end_off < 0 || ptr_res.end_off > CORO_MAX_FRAME_BYTES - 8 {
+            return Err(f"coroutine `{fn_name}` {label} ptrdata_bytes exceeds {CORO_MAX_FRAME_BYTES}B limit")
+        }
+        coro_align_up(ptr_res.end_off, 8)
+    }
+    let nonptr_start = if ptrdata > safe_hdr { ptrdata } else { safe_hdr }
+    let np_res = pack_partition(
+        fn_name,
+        nonptr_vals,
+        nonptr_start,
+        1,
+        false,
+        sequential_only,
+        preserve_input_order,
+        ptr_res.grp_cnt,
+        reverse_tie_break,
+    )?
+    let np_end = np_res.end_off
+    if np_end < 0 || np_end > CORO_MAX_FRAME_BYTES || np_end > CORO_MAX_FRAME_BYTES - frame_align {
+        return Err(f"coroutine `{fn_name}` {label} total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
+    }
+    var slots List[PackedSlot] = []
+    for _, sl in ptr_res.slots {
+        slots.push(sl)
+    }
+    for _, sl in np_res.slots {
+        slots.push(sl)
+    }
+    Ok(FullFramePackResult {
+            ptrdata,
+            total = coro_align_up_checked(np_end, frame_align),
+            slots,
+    })
 }

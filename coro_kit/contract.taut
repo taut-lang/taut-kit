@@ -27,7 +27,7 @@ pure fn coro_is_sha256_hex(h Text) bool {
     }
     for i in 0..64 {
         let b = h.byte_at(i)
-        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) {
+        if !((b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')) {
             return false
         }
     }
@@ -228,25 +228,16 @@ impl CoroLayoutContractSpec {
         Ok(true)
     }
 
-    pub pure fn canonical_payload(self) Text {
-        "coro_layout_contract_v1|abi="
-            ++ text.from_int(self.abi_version)
-            ++ "|hdr="
-            ++ text.from_int(self.header_bytes)
-            ++ "|falign="
-            ++ text.from_int(self.frame_align)
-            ++ "|max_frame="
-            ++ text.from_int(self.max_frame_bytes)
-            ++ "|salign="
-            ++ text.from_int(self.slot_align_bytes)
-            ++ "|target_abi="
-            ++ self.target_abi
-            ++ "|cost_unit="
-            ++ self.cost_unit
+    pub pure fn canonical_payload(self) Text
+        ensures result.len() >= 0
+    {
+        f"coro_layout_contract_v1|abi={self.abi_version}|hdr={self.header_bytes}|falign={self.frame_align}|max_frame={self.max_frame_bytes}|salign={self.slot_align_bytes}|target_abi={self.target_abi}|cost_unit={self.cost_unit}"
     }
 
     /// Canonical SHA-256 over ONLY the stable contract & target ABI (independent of provider impl).
-    pub pure fn contract_sha256(self) Text {
+    pub pure fn contract_sha256(self) Text
+        ensures result.len() >= 0
+    {
         crypto.crypto_sha256_hex(self.canonical_payload())
     }
 

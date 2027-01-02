@@ -214,12 +214,12 @@ pub pure fn runtime_by_checks(a Int, b Int, x Int) Bool {
         Ok(pass1) => {
             assert pass1.patched_src == expected_clean
             assert pass1.applied_fixes == 32
-            assert pass1.findings.len() == 0
+            assert pass1.findings.is_empty()
             match strict_linter.fix_file(fid, pass1.patched_src) {
                 Ok(pass2) => {
                     assert pass2.patched_src == expected_clean
                     assert pass2.applied_fixes == 0
-                    assert pass2.findings.len() == 0
+                    assert pass2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -236,7 +236,7 @@ pub pure fn runtime_by_checks(a Int, b Int, x Int) Bool {
                 Ok(res) => {
                     assert res.applied_fixes == 2
                     assert res.patched_src == calc_clean
-                    assert res.findings.len() == 0
+                    assert res.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -434,7 +434,7 @@ pub proof fn bad_sup(n Int)
                 Ok(res) => {
                     assert res.applied_fixes == 2
                     assert res.patched_src.contains("intro(n)") && res.patched_src.contains("refl()")
-                    assert res.findings.len() == 0
+                    assert res.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }

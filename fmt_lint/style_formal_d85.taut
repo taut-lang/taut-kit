@@ -506,21 +506,27 @@ pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx int) bool {
 
         if tk == ")" {
             let lp = sl_s56_find_matching_open_back(toks, k, "(", ")")
-            if lp < 0 { return true }
+            if lp < 0 {
+                return true
+            }
             right_tok = toks[lp]
             k = lp - 1
             continue
         }
         if tk == "]" {
             let lb = sl_s56_find_matching_open_back(toks, k, "[", "]")
-            if lb < 0 { return true }
+            if lb < 0 {
+                return true
+            }
             right_tok = toks[lb]
             k = lb - 1
             continue
         }
         if tk == "}" {
             let lb = sl_s56_find_matching_open_back(toks, k, "{", "}")
-            if lb < 0 { return true }
+            if lb < 0 {
+                return true
+            }
             // Check whether `{ ... }` immediately follows `assert` (i.e. `assert { ... } by { ... }` -> standalone!).
             if lb > 0 && toks[lb - 1].kind == STK_IDENT && toks[lb - 1].text == "assert"
                 && toks[lb].line == toks[lb - 1].line {

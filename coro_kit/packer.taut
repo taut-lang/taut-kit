@@ -384,7 +384,7 @@ pure fn compute_partitioned_naive_bytes(
         }
         cursor = off + v.size_bytes
     }
-    let naive_ptr_end = if len(ptr_vals) == 0 {
+    let naive_ptr_end = if ptr_vals.is_empty() {
         safe_hdr
     } else {
         if cursor < 0 || cursor > CORO_MAX_FRAME_BYTES - 8 {
@@ -464,7 +464,7 @@ impl CoroFrameLayout {
             if n_states < 0 || n_states > CORO_MAX_SUSPEND_STATES {
                 return false
             }
-            if len(self.slots) > 0 && n_states == 0 {
+            if !self.slots.is_empty() && n_states == 0 {
                 return false
             }
         }
@@ -667,15 +667,21 @@ impl CoroFrameLayout {
         var rel_sum = 0
         for _, sl in self.slots {
             if ptr_bit != 0 && sl.is_gc_ptr && (sl.state_mask & ptr_bit) != 0 {
-                if ptr_sum > 400000000 - sl.size_bytes { return false }
+                if ptr_sum > 400000000 - sl.size_bytes {
+                    return false
+                }
                 ptr_sum += sl.size_bytes
             }
             if np_bit != 0 && !sl.is_gc_ptr && (sl.state_mask & np_bit) != 0 {
-                if np_sum > 400000000 - sl.size_bytes { return false }
+                if np_sum > 400000000 - sl.size_bytes {
+                    return false
+                }
                 np_sum += sl.size_bytes
             }
             if rel_bit != 0 && (sl.state_mask & rel_bit) != 0 {
-                if rel_sum > 800000000 - sl.size_bytes { return false }
+                if rel_sum > 800000000 - sl.size_bytes {
+                    return false
+                }
                 rel_sum += sl.size_bytes
             }
         }
@@ -801,24 +807,19 @@ impl CoroFrameLayout {
                 if !spilled_set.contains(vi) || stack_set.contains(vi) {
                     return false
                 }
-                match slot_by_vid.get(vi) {
-                    None => { return false }
-                    Some(sl) => {
-                        if sl.size_bytes != v.size_bytes
-                            || sl.is_gc_ptr != v.is_gc_ptr
-                            || sl.state_mask != expected_mask
-                        {
-                            return false
-                        }
-                    }
+                let sl = slot_by_vid.get(vi) ?? return false
+                if sl.size_bytes != v.size_bytes
+                    || sl.is_gc_ptr != v.is_gc_ptr
+                    || sl.state_mask != expected_mask
+                {
+                    return false
                 }
             } else {
                 if spilled_set.contains(vi) || !stack_set.contains(vi) {
                     return false
                 }
-                match slot_by_vid.get(vi) {
-                    Some(_) => { return false }
-                    None => {}
+                if slot_by_vid.get(vi).is_some() {
+                    return false
                 }
             }
         }
@@ -985,92 +986,39 @@ impl CoroMirFn {
         // Canonical baseline `C_0`: partitioned sequential layout in input order.
         let naive_bytes = compute_partitioned_naive_bytes(f.name, safe_hdr, frame_align, ptr_vals, nonptr_vals)?
 
-        // Stage 3a: Pack GC pointer prefix `[safe_hdr, ptrdata_bytes)` (2D byte-interval or fallback sequential).
-        let ptr_res = pack_partition(
+        // Stage 3a+3b: Pack GC pointer prefix `[safe_hdr, ptrdata_bytes)` and non-pointer suffix `[nonptr_start, total_bytes)`.
+        let packed = pack_both_partitions(
             f.name,
-            ptr_vals,
             safe_hdr,
-            8,
-            true,
-            liveness.fallback_sequential,
-            false,
-            0,
-            reverse_tie_break,
-        )?
-        let ptrdata_bytes = if len(ptr_vals) == 0 {
-            0
-        } else {
-            if ptr_res.end_off < 0 || ptr_res.end_off > CORO_MAX_FRAME_BYTES - 8 {
-                return Err(f"coroutine `{f.name}` aligned ptrdata_bytes exceeds {CORO_MAX_FRAME_BYTES}B limit")
-            }
-            coro_align_up(ptr_res.end_off, 8)
-        }
-        let nonptr_start = if ptrdata_bytes > safe_hdr { ptrdata_bytes } else { safe_hdr }
-
-        // Stage 3b: Pack non-pointer suffix `[nonptr_start, total_bytes)` (2D byte-interval or fallback sequential).
-        let np_res = pack_partition(
-            f.name,
+            frame_align,
+            ptr_vals,
             nonptr_vals,
-            nonptr_start,
-            1,
-            false,
             liveness.fallback_sequential,
             false,
-            ptr_res.grp_cnt,
             reverse_tie_break,
+            "aligned",
         )?
-        let np_end = np_res.end_off
-        if np_end < 0 || np_end > CORO_MAX_FRAME_BYTES || np_end > CORO_MAX_FRAME_BYTES - frame_align {
-            return Err(f"coroutine `{f.name}` aligned total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
-        }
-        var final_ptrdata = ptrdata_bytes
-        var final_total = coro_align_up_checked(np_end, frame_align)
-        var slots List[PackedSlot] = []
-        for _, sl in ptr_res.slots {
-            slots.push(sl)
-        }
-        for _, sl in np_res.slots {
-            slots.push(sl)
-        }
+        var final_ptrdata = packed.ptrdata
+        var final_total = packed.total
+        var slots = packed.slots
 
         // Enforce Two-Sided Clamping guarantee `U <= C_0`: if any pathological alignment/DSA case
         // exceeds the partitioned sequential baseline, select the strictly smaller baseline layout!
         if final_total > naive_bytes {
-            let base_ptr = pack_partition(f.name, ptr_vals, safe_hdr, 8, true, true, true, 0, false)?
-            let base_ptrdata = if len(ptr_vals) == 0 {
-                0
-            } else {
-                if base_ptr.end_off < 0 || base_ptr.end_off > CORO_MAX_FRAME_BYTES - 8 {
-                    return Err(f"coroutine `{f.name}` baseline ptrdata_bytes exceeds {CORO_MAX_FRAME_BYTES}B limit")
-                }
-                coro_align_up(base_ptr.end_off, 8)
-            }
-            let base_np_start = if base_ptrdata > safe_hdr { base_ptrdata } else { safe_hdr }
-            let base_np = pack_partition(
+            let base = pack_both_partitions(
                 f.name,
+                safe_hdr,
+                frame_align,
+                ptr_vals,
                 nonptr_vals,
-                base_np_start,
-                1,
-                false,
                 true,
                 true,
-                base_ptr.grp_cnt,
                 false,
+                "baseline",
             )?
-            let base_np_end = base_np.end_off
-            if base_np_end < 0 || base_np_end > CORO_MAX_FRAME_BYTES
-                || base_np_end > CORO_MAX_FRAME_BYTES - frame_align {
-                return Err(f"coroutine `{f.name}` baseline total frame size exceeds {CORO_MAX_FRAME_BYTES}B limit")
-            }
-            final_ptrdata = base_ptrdata
-            final_total = coro_align_up_checked(base_np_end, frame_align)
-            slots = []
-            for _, sl in base_ptr.slots {
-                slots.push(sl)
-            }
-            for _, sl in base_np.slots {
-                slots.push(sl)
-            }
+            final_ptrdata = base.ptrdata
+            final_total = base.total
+            slots = base.slots
         }
         slots = sort_slots_by_offset(slots)
 

@@ -263,7 +263,9 @@ impl TargetFeatureFlags {
     }
 
     pure fn has_core(self, mask int) bool {
-        if mask == 0 { return false }
+        if mask == 0 {
+            return false
+        }
         (self.feat_lo & mask) == mask
     }
 
@@ -272,7 +274,9 @@ impl TargetFeatureFlags {
     }
 
     pure fn has_any_core(self, mask int) bool {
-        if mask == 0 { return false }
+        if mask == 0 {
+            return false
+        }
         (self.feat_lo & mask) != 0
     }
 
@@ -281,7 +285,9 @@ impl TargetFeatureFlags {
     }
 
     pure fn has_hi_core(self, mask int) bool {
-        if mask == 0 { return false }
+        if mask == 0 {
+            return false
+        }
         (self.feat_hi & mask) == mask
     }
 

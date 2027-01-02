@@ -100,10 +100,10 @@ pure fn sl_s54_strip_pkg_prefix(ty Text) Text {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 && last_dot >= -1 && last_dot < n {
         let b = ty.byte_at(i)
-        if b == 91 || b == 40 {
+        if b == b'[' || b == b'(' {
             break
         }
-        if b == 46 {
+        if b == b'.' {
             last_dot = i
         }
         i += 1
@@ -121,7 +121,7 @@ pure fn sl_s54_type_head(ty Text) Text {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 {
         let b = stripped.byte_at(i)
-        if b == 91 || b == 40 {
+        if b == b'[' || b == b'(' {
             return stripped[0..i]
         }
         i += 1
@@ -135,13 +135,13 @@ pure fn sl_s54_inner_generic_arg(ty Text) Text {
     var lb = -1
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 && lb >= -1 && lb < n {
-        if stripped.byte_at(i) == 91 {
+        if stripped.byte_at(i) == b'[' {
             lb = i
             break
         }
         i += 1
     }
-    if lb >= 0 && n > lb + 2 && stripped.byte_at(n - 1) == 93 {
+    if lb >= 0 && n > lb + 2 && stripped.byte_at(n - 1) == b']' {
         stripped[(lb + 1)..(n - 1)]
     } else {
         ""
@@ -199,17 +199,7 @@ pure fn sl_collect_non_runtime_spans(toks List[StyleToken]) List[SpanPair] {
         let tk = toks[i].text
         if depth == 0 && tk == "@" && i + 1 < nt && toks[i + 1].kind == STK_IDENT
             && toks[i + 1].text.match("comptime" | "ghost") {
-            var scan = i + 2
-            while scan < nt && scan < 1000000000
-                && (toks[scan].text == "." || toks[scan].kind == STK_IDENT) invariant scan >= 0 {
-                scan += 1
-            }
-            if scan < nt && toks[scan].text == "(" {
-                let rp = sl_find_matching(toks, scan, "(", ")")
-                if rp > scan {
-                    scan = rp + 1
-                }
-            }
+            let scan = sl_skip_forward_attr(toks, i, nt)
             let body_end = sl_find_item_body_end(toks, scan)
             if body_end >= toks[i].start {
                 out.push(SpanPair { start = toks[i].start, end = body_end })
@@ -333,6 +323,18 @@ pure fn sl_s54_collect_loops(toks List[StyleToken]) List[S54LoopSpan] {
     out
 }
 
+pure fn sl_s54_step_delim(tk Text, inout bd int, inout pd int) {
+    if tk == "[" {
+        if bd < 1000000 { bd += 1 }
+    } else if tk == "]" {
+        if bd > 0 { bd -= 1 }
+    } else if tk == "(" {
+        if pd < 1000000 { pd += 1 }
+    } else if tk == ")" {
+        if pd > 0 { pd -= 1 }
+    }
+}
+
 pure fn sl_s54_collect_pkg_metadata(
     toks List[StyleToken],
     inout list_aliases collections.Set[Text],
@@ -361,16 +363,10 @@ pure fn sl_s54_collect_pkg_metadata(
                     var pd = 0
                     while rhs_e < nt && rhs_e < 1000000000 invariant rhs_e >= rhs_s && bd >= 0 && pd >= 0 {
                         let rt = toks[rhs_e].text
-                        if bd == 0 && pd == 0 && (toks[rhs_e].line != rhs_line || rt.match("where" | ";")) { break }
-                        if rt == "[" {
-                            if bd < 1000000 { bd += 1 }
-                        } else if rt == "]" {
-                            if bd > 0 { bd -= 1 }
-                        } else if rt == "(" {
-                            if pd < 1000000 { pd += 1 }
-                        } else if rt == ")" {
-                            if pd > 0 { pd -= 1 }
+                        if bd == 0 && pd == 0 && (toks[rhs_e].line != rhs_line || rt.match("where" | ";")) {
+                            break
                         }
+                        sl_s54_step_delim(rt, bd, pd)
                         rhs_e += 1
                     }
                     let ty_str = sl_compact_type_text(toks, rhs_s, rhs_e)
@@ -411,22 +407,17 @@ pure fn sl_s54_collect_pkg_metadata(
                         var k = lb + 1
                         while k < rb && k < 1000000000 invariant k >= 0 {
                             if toks[k].text == "@" {
-                                k += 1
-                                while k < rb && k < 1000000000
-                                    && (toks[k].kind == STK_IDENT || toks[k].text == ".") invariant k >= 0 {
-                                    k += 1
-                                }
-                                if k < rb && toks[k].text == "(" {
-                                    let rp = sl_find_matching(toks, k, "(", ")")
-                                    if rp > k { k = rp + 1 } else { k += 1 }
-                                }
+                                let next_k = sl_skip_forward_attr(toks, k, rb)
+                                k = if next_k > k { next_k } else { k + 1 }
                                 continue
                             }
                             if toks[k].text == "," || toks[k].text == ";" {
                                 k += 1
                                 continue
                             }
-                            if toks[k].kind == STK_IDENT && toks[k].text == "where" { break }
+                            if toks[k].kind == STK_IDENT && toks[k].text == "where" {
+                                break
+                            }
                             while k < rb && k < 1000000000 invariant k >= 0 {
                                 if toks[k].kind == STK_IDENT && toks[k].text == "pub" {
                                     k += 1
@@ -452,15 +443,7 @@ pure fn sl_s54_collect_pkg_metadata(
                                         && (toks[ty_e].line != fline || tt.match("," | ";" | "=" | "where" | ":")) {
                                         break
                                     }
-                                    if tt == "[" {
-                                        if bd < 1000000 { bd += 1 }
-                                    } else if tt == "]" {
-                                        if bd > 0 { bd -= 1 }
-                                    } else if tt == "(" {
-                                        if pd < 1000000 { pd += 1 }
-                                    } else if tt == ")" {
-                                        if pd > 0 { pd -= 1 }
-                                    }
+                                    sl_s54_step_delim(tt, bd, pd)
                                     ty_e += 1
                                 }
                                 if ty_e > ty_s {
@@ -495,7 +478,9 @@ pure fn sl_s54_collect_pkg_metadata(
 pure fn sl_s54_lookup_binding(bindings List[S54Binding], name Text) Option[S54Binding] {
     var i = len(bindings) - 1
     while i >= 0 && i < len(bindings) invariant i >= -1 && i < len(bindings) {
-        if bindings[i].name == name { return Some(bindings[i]) }
+        if bindings[i].name == name {
+            return Some(bindings[i])
+        }
         i -= 1
     }
     None
@@ -510,6 +495,22 @@ pure fn sl_s54_pop_depth(inout bindings List[S54Binding], target_depth int) {
             break
         }
     }
+}
+
+pure fn sl_s54_lookup_record_field_kind(
+    base_name Text,
+    field_name Text,
+    bindings List[S54Binding],
+    list_aliases collections.Set[Text],
+    record_names collections.Set[Text],
+    rec_fields collections.Map[Text, Text],
+) Option[(S54VarKind, Text)] {
+    let b = sl_s54_lookup_binding(bindings, base_name) ?? return None
+    if b.kind != S54VarKind.RecordVal || b.rec_name.is_empty() {
+        return None
+    }
+    let fty = rec_fields.get(f"{b.rec_name}.{field_name}") ?? return None
+    Some(sl_s54_classify_type_str(fty, list_aliases, record_names, 0))
 }
 
 pure fn sl_s54_infer_init_kind(
@@ -566,17 +567,15 @@ pure fn sl_s54_infer_init_kind(
 
     // 4. Direct field copy `let y = base.field`
     if rhs_e == rhs_s + 3 && t0.kind == STK_IDENT && toks[rhs_s + 1].text == "." && toks[rhs_s + 2].kind == STK_IDENT {
-        match sl_s54_lookup_binding(bindings, t0.text) {
-            Some(b) => {
-                if b.kind == S54VarKind.RecordVal && !b.rec_name.is_empty() {
-                    match rec_fields.get(f"{b.rec_name}.{toks[rhs_s + 2].text}") {
-                        Some(fty) => {
-                            return sl_s54_classify_type_str(fty, list_aliases, record_names, 0)
-                        }
-                        None => {}
-                    }
-                }
-            }
+        match sl_s54_lookup_record_field_kind(
+            t0.text,
+            toks[rhs_s + 2].text,
+            bindings,
+            list_aliases,
+            record_names,
+            rec_fields,
+        ) {
+            Some(pair) => { return pair }
             None => {}
         }
     }
@@ -649,7 +648,9 @@ pure fn sl_s54_find_stmt_rhs_end(toks List[StyleToken], rhs_s int, limit int) in
 {
     let nt = len(toks)
     let lim = if limit < nt { limit } else { nt }
-    if rhs_s < 0 || rhs_s >= lim { return if rhs_s >= 0 && rhs_s <= nt { rhs_s } else { 0 } }
+    if rhs_s < 0 || rhs_s >= lim {
+        return if rhs_s >= 0 && rhs_s <= nt { rhs_s } else { 0 }
+    }
     var pd = 0
     var bd = 0
     var cd = 0
@@ -700,7 +701,9 @@ pure fn sl_s54_parse_fn_params(
         bindings.push(S54Binding { name = "self", kind = S54VarKind.RecordVal, rec_name = owner_rec, depth = 0 })
     }
     let nt = len(toks)
-    if lp < 0 || rp <= lp || rp > nt { return }
+    if lp < 0 || rp <= lp || rp > nt {
+        return
+    }
     var cur = lp + 1
     while cur < rp && cur < 1000000000 invariant cur >= 0 {
         var end_p = cur
@@ -708,30 +711,16 @@ pure fn sl_s54_parse_fn_params(
         var bd = 0
         while end_p < rp && end_p < 1000000000 invariant end_p >= cur && pd >= 0 && bd >= 0 {
             let t = toks[end_p].text
-            if t == "(" {
-                if pd < 1000000 { pd += 1 }
-            } else if t == ")" {
-                if pd > 0 { pd -= 1 }
-            } else if t == "[" {
-                if bd < 1000000 { bd += 1 }
-            } else if t == "]" {
-                if bd > 0 { bd -= 1 }
-            } else if t == "," && pd == 0 && bd == 0 {
+            if t == "," && pd == 0 && bd == 0 {
                 break
             }
+            sl_s54_step_delim(t, bd, pd)
             end_p += 1
         }
         var ps = cur
         while ps < end_p && ps < nt && ps < 1000000000 && toks[ps].text == "@" invariant ps >= 0 {
-            ps += 1
-            while ps < end_p && ps < nt && ps < 1000000000
-                && (toks[ps].kind == STK_IDENT || toks[ps].text == ".") invariant ps >= 0 {
-                ps += 1
-            }
-            if ps < end_p && ps < nt && toks[ps].text == "(" {
-                let arp = sl_find_matching(toks, ps, "(", ")")
-                if arp >= 0 && arp > ps && arp < end_p { ps = arp + 1 } else { break }
-            }
+            let next_ps = sl_skip_forward_attr(toks, ps, end_p)
+            if next_ps > ps { ps = next_ps } else { break }
         }
         if ps < end_p && ps < nt && toks[ps].kind == STK_IDENT && toks[ps].text.match("inout" | "mut" | "ghost") {
             ps += 1
@@ -744,17 +733,10 @@ pure fn sl_s54_parse_fn_params(
                 var kpd = 0
                 while ty_e < end_p && ty_e < nt && ty_e < 1000000000 invariant ty_e >= 0 && kbd >= 0 && kpd >= 0 {
                     let kt = toks[ty_e].text
-                    if kt == "[" {
-                        if kbd < 1000000 { kbd += 1 }
-                    } else if kt == "]" {
-                        if kbd > 0 { kbd -= 1 }
-                    } else if kt == "(" {
-                        if kpd < 1000000 { kpd += 1 }
-                    } else if kt == ")" {
-                        if kpd > 0 { kpd -= 1 }
-                    } else if kbd == 0 && kpd == 0 && (kt == "where" || kt == "=") {
+                    if kbd == 0 && kpd == 0 && (kt == "where" || kt == "=") {
                         break
                     }
+                    sl_s54_step_delim(kt, kbd, kpd)
                     ty_e += 1
                 }
                 if ty_e > ps + 1 {
@@ -778,7 +760,9 @@ pure fn sl_s54_resolve_recv_for_dot(
     global_list_vars collections.Set[Text],
 ) (S54VarKind, int, Text) {
     let nt = len(toks)
-    if dot_idx <= 0 || dot_idx >= nt { return (S54VarKind.Unknown, dot_idx, "") }
+    if dot_idx <= 0 || dot_idx >= nt {
+        return (S54VarKind.Unknown, dot_idx, "")
+    }
     let prev = toks[dot_idx - 1]
     if prev.text == "]" {
         var bd = 1
@@ -788,7 +772,9 @@ pure fn sl_s54_resolve_recv_for_dot(
                 if bd < 1000000 { bd += 1 }
             } else if toks[p].text == "[" {
                 bd -= 1
-                if bd == 0 { break }
+                if bd == 0 {
+                    break
+                }
             }
             p -= 1
         }
@@ -826,17 +812,17 @@ pure fn sl_s54_resolve_recv_for_dot(
             let base_name = toks[dot_idx - 3].text
             let field_name = prev.text
             if !has_earlier_dot {
-                match sl_s54_lookup_binding(bindings, base_name) {
-                    Some(b) => {
-                        if b.kind == S54VarKind.RecordVal && !b.rec_name.is_empty() {
-                            match rec_fields.get(f"{b.rec_name}.{field_name}") {
-                                Some(fty) => {
-                                    let (fk, _) = sl_s54_classify_type_str(fty, list_aliases, record_names, 0)
-                                    return (fk, dot_idx - 3, f"{base_name}.{field_name}")
-                                }
-                                None => {}
-                            }
-                        }
+                match sl_s54_lookup_record_field_kind(
+                    base_name,
+                    field_name,
+                    bindings,
+                    list_aliases,
+                    record_names,
+                    rec_fields,
+                ) {
+                    Some(pair) => {
+                        let (fk, _) = pair
+                        return (fk, dot_idx - 3, f"{base_name}.{field_name}")
                     }
                     None => {}
                 }
@@ -920,7 +906,9 @@ pure fn sl_s54_scan_fn_body(
     }
 
     let nt = len(toks)
-    if fn_lb < 0 || fn_rb <= fn_lb || fn_rb > nt { return }
+    if fn_lb < 0 || fn_rb <= fn_lb || fn_rb > nt {
+        return
+    }
     var bindings List[S54Binding] = []
     sl_s54_parse_fn_params(toks, fn_lp, fn_rp, owner_rec, list_aliases, record_names, bindings)
 
@@ -949,21 +937,16 @@ pure fn sl_s54_scan_fn_body(
                 var bd = 0
                 while in_idx < fn_rb && in_idx < 1000000000 invariant in_idx >= 0 && pd >= 0 && bd >= 0 {
                     let it = toks[in_idx].text
-                    if it == "(" {
-                        if pd < 1000000 { pd += 1 }
-                    } else if it == ")" {
-                        if pd > 0 { pd -= 1 }
-                    } else if it == "[" {
-                        if bd < 1000000 { bd += 1 }
-                    } else if it == "]" {
-                        if bd > 0 { bd -= 1 }
-                    } else if pd == 0 && bd == 0 {
-                        if toks[in_idx].kind == STK_IDENT && it == "in" { break }
+                    if pd == 0 && bd == 0 {
+                        if toks[in_idx].kind == STK_IDENT && it == "in" {
+                            break
+                        }
                         if it.match("{" | ";") {
                             in_idx = -1
                             break
                         }
                     }
+                    sl_s54_step_delim(it, bd, pd)
                     in_idx += 1
                 }
                 if in_idx > i + 1 && in_idx + 1 < fn_rb {
@@ -999,15 +982,7 @@ pure fn sl_s54_scan_fn_body(
             var pd = 0
             while eq_idx < fn_rb && eq_idx < 1000000000 invariant eq_idx >= 0 && bd >= 0 && pd >= 0 {
                 let et = toks[eq_idx].text
-                if et == "[" {
-                    if bd < 1000000 { bd += 1 }
-                } else if et == "]" {
-                    if bd > 0 { bd -= 1 }
-                } else if et == "(" {
-                    if pd < 1000000 { pd += 1 }
-                } else if et == ")" {
-                    if pd > 0 { pd -= 1 }
-                } else if bd == 0 && pd == 0 {
+                if bd == 0 && pd == 0 {
                     if et == "=" {
                         break
                     }
@@ -1016,6 +991,7 @@ pure fn sl_s54_scan_fn_body(
                         break
                     }
                 }
+                sl_s54_step_delim(et, bd, pd)
                 eq_idx += 1
             }
             if eq_idx >= 0 && eq_idx >= i + 2 && eq_idx < fn_rb && toks[eq_idx].text == "=" {
@@ -1134,7 +1110,9 @@ pure fn sl_s54_scan_block_fns(
     ensures len(findings) >= 0
 {
     let nt = len(toks)
-    if start_idx < 0 || end_idx <= start_idx || end_idx > nt { return }
+    if start_idx < 0 || end_idx <= start_idx || end_idx > nt {
+        return
+    }
     var depth = 0
     var i = start_idx
     while i < end_idx && i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
@@ -1270,7 +1248,7 @@ pure fn sl_check_s054_package(
             let cache = caches[fi]
             let toks = cache.lexed.tokens
             let loops = sl_s54_collect_loops(toks)
-            if loops.len() > 0 {
+            if !loops.is_empty() {
                 let c_allows = cache.lexed.comment_allow
                 let r_allows = cache.range_allows
                 var skip_spans = cache.test_spans

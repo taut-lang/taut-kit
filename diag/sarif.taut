@@ -20,21 +20,21 @@ pub pure fn json_escape(s Text) Text
         invariant i >= 0
     {
         let b = s.byte_at(i)
-        if b == 34 {
+        if b == b'"' {
             tb.push("\\\"")
-        } else if b == 92 {
+        } else if b == b'\\' {
             tb.push("\\\\")
         } else if b == 8 {
             tb.push("\\b")
         } else if b == 12 {
             tb.push("\\f")
-        } else if b == 10 {
+        } else if b == b'\n' {
             tb.push("\\n")
-        } else if b == 13 {
+        } else if b == b'\r' {
             tb.push("\\r")
-        } else if b == 9 {
+        } else if b == b'\t' {
             tb.push("\\t")
-        } else if b >= 0 && b < 32 {
+        } else if b >= 0 && b < b' ' {
             let hi = (b >> 4) & 15
             let lo = b & 15
             tb.push("\\u00")

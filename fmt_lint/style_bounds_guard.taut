@@ -74,17 +74,31 @@ pure fn sl_s67_unwrap_parens(toks List[StyleToken], s_in int, e_in int) (int, in
     (s, e)
 }
 
-// Parses an atomic comparison `[s_raw, e_raw)` into `(kind, var_name, bound_key, bound_dep)`:
-//   1 = NonNeg (`v >= 0`, `0 <= v`, `v > 0`, `0 < v`, `v >= pos_int`)
-//   2 = Neg (`v < 0`, `0 > v`)
-//   3 = UpperLt (`v < B`, `B > v`)
-//   4 = UpperGe (`v >= B`, `B <= v`)
-//   0 = unrecognized
-pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw int, e_raw int) (int, Text, Text, Text) {
+enum S67AtomKind {
+    Unrecognized
+    NonNeg
+    Neg
+    UpperLt
+    UpperGe
+}
+
+record S67ParsedAtom {
+    kind      S67AtomKind
+    var_name  Text
+    bound_key Text
+    bound_dep Text
+}
+
+pure fn s67_atom_none() S67ParsedAtom {
+    S67ParsedAtom { kind = S67AtomKind.Unrecognized, var_name = "", bound_key = "", bound_dep = "" }
+}
+
+// Parses an atomic comparison `[s_raw, e_raw)` into a typed `S67ParsedAtom`.
+pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw int, e_raw int) S67ParsedAtom {
     let nt = toks.len()
     let (s, e) = sl_s67_unwrap_parens(toks, s_raw, e_raw)
     if s < 0 || e <= s + 2 || e > nt || e >= 1000000000 {
-        return (0, "", "", "")
+        return s67_atom_none()
     }
     var op_idx = -1
     var pd = 0
@@ -102,14 +116,14 @@ pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw int, e_raw int) (int, Tex
             if bd > 0 { bd -= 1 }
         } else if pd == 0 && bd == 0 && tk.match("<" | "<=" | ">" | ">=") {
             if op_idx >= 0 {
-                return (0, "", "", "")
+                return s67_atom_none()
             }
             op_idx = k
         }
         k += 1
     }
     if op_idx <= s || op_idx + 1 >= e {
-        return (0, "", "", "")
+        return s67_atom_none()
     }
     let op = toks[op_idx].text
     let lhs_len = op_idx - s
@@ -118,33 +132,49 @@ pure fn sl_s67_parse_atom(toks List[StyleToken], s_raw int, e_raw int) (int, Tex
     if lhs_len == 1 && toks[s].kind == STK_IDENT {
         let v = toks[s].text
         if rhs_len == 1 && sl_ab_is_zero_int_tok(toks[op_idx + 1]) {
-            if op == ">=" || op == ">" { return (1, v, "", "") }
-            if op == "<" { return (2, v, "", "") }
-            return (0, "", "", "")
+            if op == ">=" || op == ">" {
+                return S67ParsedAtom { kind = S67AtomKind.NonNeg, var_name = v, bound_key = "", bound_dep = "" }
+            }
+            if op == "<" {
+                return S67ParsedAtom { kind = S67AtomKind.Neg, var_name = v, bound_key = "", bound_dep = "" }
+            }
+            return s67_atom_none()
         }
         if rhs_len == 1 && sl_ab_is_pos_int_tok(toks[op_idx + 1]) && (op == ">=" || op == ">") {
-            return (1, v, "", "")
+            return S67ParsedAtom { kind = S67AtomKind.NonNeg, var_name = v, bound_key = "", bound_dep = "" }
         }
         let (bk, bdep) = sl_s67_normalize_bound(toks, op_idx + 1, e)
         if !bk.is_empty() && bk != v {
-            if op == "<" { return (3, v, bk, bdep) }
-            if op == ">=" { return (4, v, bk, bdep) }
+            if op == "<" {
+                return S67ParsedAtom { kind = S67AtomKind.UpperLt, var_name = v, bound_key = bk, bound_dep = bdep }
+            }
+            if op == ">=" {
+                return S67ParsedAtom { kind = S67AtomKind.UpperGe, var_name = v, bound_key = bk, bound_dep = bdep }
+            }
         }
     }
     if rhs_len == 1 && toks[op_idx + 1].kind == STK_IDENT {
         let v = toks[op_idx + 1].text
         if lhs_len == 1 && sl_ab_is_zero_int_tok(toks[s]) {
-            if op == "<=" || op == "<" { return (1, v, "", "") }
-            if op == ">" { return (2, v, "", "") }
-            return (0, "", "", "")
+            if op == "<=" || op == "<" {
+                return S67ParsedAtom { kind = S67AtomKind.NonNeg, var_name = v, bound_key = "", bound_dep = "" }
+            }
+            if op == ">" {
+                return S67ParsedAtom { kind = S67AtomKind.Neg, var_name = v, bound_key = "", bound_dep = "" }
+            }
+            return s67_atom_none()
         }
         let (bk, bdep) = sl_s67_normalize_bound(toks, s, op_idx)
         if !bk.is_empty() && bk != v {
-            if op == ">" { return (3, v, bk, bdep) }
-            if op == "<=" { return (4, v, bk, bdep) }
+            if op == ">" {
+                return S67ParsedAtom { kind = S67AtomKind.UpperLt, var_name = v, bound_key = bk, bound_dep = bdep }
+            }
+            if op == "<=" {
+                return S67ParsedAtom { kind = S67AtomKind.UpperGe, var_name = v, bound_key = bk, bound_dep = bdep }
+            }
         }
     }
-    (0, "", "", "")
+    s67_atom_none()
 }
 
 pure fn sl_s67_split_top_bool(toks List[StyleToken], s int, e int, op Text) List[SpanPair] {
@@ -239,7 +269,7 @@ pure fn sl_s67_facts_has_in_range(facts List[S67GuardFact], v Text, bk Text) boo
 }
 
 pure fn sl_s67_invalidate_var(inout facts List[S67GuardFact], name Text) {
-    if name.is_empty() || facts.len() == 0 {
+    if name.is_empty() || facts.is_empty() {
         return
     }
     var hit = false
@@ -262,7 +292,7 @@ pure fn sl_s67_invalidate_var(inout facts List[S67GuardFact], name Text) {
 }
 
 pure fn sl_s67_expire_before(inout facts List[S67GuardFact], cur_idx int) {
-    if facts.len() == 0 {
+    if facts.is_empty() {
         return
     }
     var any_expired = false
@@ -285,7 +315,7 @@ pure fn sl_s67_expire_before(inout facts List[S67GuardFact], cur_idx int) {
 }
 
 pure fn sl_s67_invalidate_loop_mutated_facts(toks List[StyleToken], lb int, rb int, inout facts List[S67GuardFact]) {
-    if facts.len() == 0 || lb < 0 || lb >= 1000000000 {
+    if facts.is_empty() || lb < 0 || lb >= 1000000000 {
         return
     }
     var kept List[S67GuardFact] = []
@@ -313,12 +343,19 @@ pure fn sl_s67_push_cond_facts(
     var nonneg_vars = collections.Set[Text].new()
     var uppers List[S67GuardFact] = []
     for _, sp in parts {
-        let (kind, v, bk, bdep) = sl_s67_parse_atom(toks, sp.start, sp.end)
-        if kind == 1 && !v.is_empty() {
-            nonneg_vars.insert(v)
-            facts.push(S67GuardFact { var_name = v, bound_key = "", bound_dep = "", scope_end })
-        } else if kind == 3 && !v.is_empty() && !bk.is_empty() {
-            uppers.push(S67GuardFact { var_name = v, bound_key = bk, bound_dep = bdep, scope_end })
+        let atom = sl_s67_parse_atom(toks, sp.start, sp.end)
+        if atom.kind == S67AtomKind.NonNeg && !atom.var_name.is_empty() {
+            nonneg_vars.insert(atom.var_name)
+            facts.push(S67GuardFact { var_name = atom.var_name, bound_key = "", bound_dep = "", scope_end })
+        } else if atom.kind == S67AtomKind.UpperLt && !atom.var_name.is_empty() && !atom.bound_key.is_empty() {
+            uppers.push(
+                S67GuardFact {
+                    var_name = atom.var_name,
+                    bound_key = atom.bound_key,
+                    bound_dep = atom.bound_dep,
+                    scope_end,
+                },
+            )
         }
     }
     for _, u in uppers {
@@ -333,26 +370,30 @@ pure fn sl_s67_match_range_cond(toks List[StyleToken], cond_s int, cond_e int) (
     if sl_s67_has_top_op(toks, cond_s, cond_e, "||") && !sl_s67_has_top_op(toks, cond_s, cond_e, "&&") {
         let parts = sl_s67_split_top_bool(toks, cond_s, cond_e, "||")
         if parts.len() == 2 {
-            let (k0, v0, b0, _) = sl_s67_parse_atom(toks, parts[0].start, parts[0].end)
-            let (k1, v1, b1, _) = sl_s67_parse_atom(toks, parts[1].start, parts[1].end)
-            if k0 == 2 && k1 == 4 && v0 == v1 && !b1.is_empty() {
-                return (1, v0, b1)
+            let a0 = sl_s67_parse_atom(toks, parts[0].start, parts[0].end)
+            let a1 = sl_s67_parse_atom(toks, parts[1].start, parts[1].end)
+            if a0.kind == S67AtomKind.Neg && a1.kind == S67AtomKind.UpperGe
+                && a0.var_name == a1.var_name && !a1.bound_key.is_empty() {
+                return (1, a0.var_name, a1.bound_key)
             }
-            if k0 == 4 && k1 == 2 && v0 == v1 && !b0.is_empty() {
-                return (1, v0, b0)
+            if a0.kind == S67AtomKind.UpperGe && a1.kind == S67AtomKind.Neg
+                && a0.var_name == a1.var_name && !a0.bound_key.is_empty() {
+                return (1, a0.var_name, a0.bound_key)
             }
         }
     }
     if sl_s67_has_top_op(toks, cond_s, cond_e, "&&") && !sl_s67_has_top_op(toks, cond_s, cond_e, "||") {
         let parts = sl_s67_split_top_bool(toks, cond_s, cond_e, "&&")
         if parts.len() == 2 {
-            let (k0, v0, b0, _) = sl_s67_parse_atom(toks, parts[0].start, parts[0].end)
-            let (k1, v1, b1, _) = sl_s67_parse_atom(toks, parts[1].start, parts[1].end)
-            if k0 == 1 && k1 == 3 && v0 == v1 && !b1.is_empty() {
-                return (2, v0, b1)
+            let a0 = sl_s67_parse_atom(toks, parts[0].start, parts[0].end)
+            let a1 = sl_s67_parse_atom(toks, parts[1].start, parts[1].end)
+            if a0.kind == S67AtomKind.NonNeg && a1.kind == S67AtomKind.UpperLt
+                && a0.var_name == a1.var_name && !a1.bound_key.is_empty() {
+                return (2, a0.var_name, a1.bound_key)
             }
-            if k0 == 3 && k1 == 1 && v0 == v1 && !b0.is_empty() {
-                return (2, v0, b0)
+            if a0.kind == S67AtomKind.UpperLt && a1.kind == S67AtomKind.NonNeg
+                && a0.var_name == a1.var_name && !a0.bound_key.is_empty() {
+                return (2, a0.var_name, a0.bound_key)
             }
         }
     }
@@ -378,8 +419,10 @@ pure fn sl_s67_match_nonneg_clamp(
     if sl_s67_has_top_op(toks, cond_s, cond_e, "&&") || sl_s67_has_top_op(toks, cond_s, cond_e, "||") {
         return (false, "", then_rb)
     }
-    let (kind, v, _, _) = sl_s67_parse_atom(toks, cond_s, cond_e)
-    if v.is_empty() || (kind != 1 && kind != 2) {
+    let atom = sl_s67_parse_atom(toks, cond_s, cond_e)
+    let kind = atom.kind
+    let v = atom.var_name
+    if v.is_empty() || (kind != S67AtomKind.NonNeg && kind != S67AtomKind.Neg) {
         return (false, "", then_rb)
     }
     let has_else = then_rb + 2 < limit && then_rb + 2 < nt
@@ -394,15 +437,15 @@ pure fn sl_s67_match_nonneg_clamp(
             if then_single && else_single && then_lb + 1 < nt && else_lb + 1 < nt {
                 let t0 = toks[then_lb + 1]
                 let e0 = toks[else_lb + 1]
-                if kind == 2 && sl_ab_is_zero_int_tok(t0) && e0.kind == STK_IDENT && e0.text == v {
+                if kind == S67AtomKind.Neg && sl_ab_is_zero_int_tok(t0) && e0.kind == STK_IDENT && e0.text == v {
                     return (true, v, else_rb)
                 }
-                if kind == 1 && t0.kind == STK_IDENT && t0.text == v && sl_ab_is_zero_int_tok(e0) {
+                if kind == S67AtomKind.NonNeg && t0.kind == STK_IDENT && t0.text == v && sl_ab_is_zero_int_tok(e0) {
                     return (true, v, else_rb)
                 }
             }
         }
-    } else if kind == 2 && then_rb == then_lb + 4 && then_lb + 3 < nt
+    } else if kind == S67AtomKind.Neg && then_rb == then_lb + 4 && then_lb + 3 < nt
         && toks[then_lb + 1].kind == STK_IDENT && toks[then_lb + 1].text == v
         && toks[then_lb + 2].text == "=" && sl_ab_is_zero_int_tok(toks[then_lb + 3]) {
         return (true, v, then_rb)
@@ -483,11 +526,11 @@ pure fn sl_s67_scan_fn_body(
                 k += 1
             }
             if lb > i && lb < fn_rb {
-                let need_loop_scan = facts.len() > 0 || is_while
+                let need_loop_scan = !facts.is_empty() || is_while
                 if need_loop_scan {
                     let rb = sl_find_matching(toks, lb, "{", "}")
                     if rb > lb && rb <= fn_rb {
-                        if facts.len() > 0 {
+                        if !facts.is_empty() {
                             sl_s67_invalidate_loop_mutated_facts(toks, lb, rb, facts)
                         }
                         if is_while && sl_s67_range_has_if(toks, lb + 1, rb) {
@@ -535,7 +578,7 @@ pure fn sl_s67_scan_fn_body(
                 if rb > lb && rb <= fn_rb {
                     var flagged = false
 
-                    if facts.len() > 0 {
+                    if !facts.is_empty() {
                         let (rkind, rv, rb_key) = sl_s67_match_range_cond(toks, i + 1, lb)
                         if rkind > 0 && !rv.is_empty() && !rb_key.is_empty() {
                             let guarded = sl_s67_facts_has_in_range(facts, rv, rb_key)
@@ -616,7 +659,7 @@ pure fn sl_s67_scan_fn_body(
             }
         }
 
-        if facts.len() > 0 && toks[i].kind == STK_IDENT && sl_ab_is_var_mutated_at(toks, i, tk) {
+        if !facts.is_empty() && toks[i].kind == STK_IDENT && sl_ab_is_var_mutated_at(toks, i, tk) {
             sl_s67_invalidate_var(facts, tk)
         }
 

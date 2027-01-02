@@ -32,7 +32,7 @@ pure fn inc_normalize_path(raw Text) Text {
     var cut = n0
     var i = 0
     while i < n0 && i < 1000000 {
-        if s.byte_at(i) == 9 || s.byte_at(i) == 13 {
+        if s.byte_at(i) == b'\t' || s.byte_at(i) == b'\r' {
             cut = i
             break
         }
@@ -64,13 +64,13 @@ pure fn inc_parse_nonneg_int(s Text) Option[int] {
     var i = 0
     while i < n && i < 12 {
         let b = s.byte_at(i)
-        if b < 48 || b > 57 {
+        if b < b'0' || b > b'9' {
             return None
         }
         if acc > 100000000 {
             return None
         }
-        acc = acc * 10 + (b - 48)
+        acc = acc * 10 + (b - b'0')
         i += 1
     }
     Some(acc)
@@ -92,7 +92,7 @@ pub pure fn parse_diff_hunk_range(line Text) Option[LineRange]
     var plus_idx = -1
     var i = 2
     while i + 1 < n && i < 1000000 {
-        if line.byte_at(i) == 32 && line.byte_at(i + 1) == 43 {
+        if line.byte_at(i) == b' ' && line.byte_at(i + 1) == b'+' {
             plus_idx = i + 1
             break
         }
@@ -103,7 +103,7 @@ pub pure fn parse_diff_hunk_range(line Text) Option[LineRange]
     }
     let spec_start = plus_idx + 1
     var spec_end = spec_start
-    while spec_end < n && spec_end < 1000000 && line.byte_at(spec_end) != 32 {
+    while spec_end < n && spec_end < 1000000 && line.byte_at(spec_end) != b' ' {
         spec_end += 1
     }
     if spec_end <= spec_start || spec_end > n {
@@ -115,17 +115,14 @@ pub pure fn parse_diff_hunk_range(line Text) Option[LineRange]
     var k = 0
     let sn = spec.len()
     while k < sn && k < 1000000 {
-        if spec.byte_at(k) == 44 {
+        if spec.byte_at(k) == b',' {
             comma_idx = k
             break
         }
         k += 1
     }
     let start_str = if comma_idx >= 0 { spec[0..comma_idx] } else { spec }
-    let start_val = match inc_parse_nonneg_int(start_str) {
-        Some(v) => v
-        None => { return None }
-    }
+    let start_val = inc_parse_nonneg_int(start_str) ?? return None
     let count_val = if comma_idx >= 0 && comma_idx + 1 <= sn {
         match inc_parse_nonneg_int(spec[(comma_idx + 1)..sn]) {
             Some(v) => v

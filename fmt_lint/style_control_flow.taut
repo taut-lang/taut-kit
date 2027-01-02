@@ -126,12 +126,16 @@ pure fn sl_body_is_simple_default_expr(toks List[StyleToken], start int, end int
             if pd < 1000000 { pd += 1 }
         } else if tk == ")" {
             pd -= 1
-            if pd < 0 { return false }
+            if pd < 0 {
+                return false
+            }
         } else if tk == "[" {
             if bd < 1000000 { bd += 1 }
         } else if tk == "]" {
             bd -= 1
-            if bd < 0 { return false }
+            if bd < 0 {
+                return false
+            }
         } else if tk.match("{" | "}" | ";" | "=" | "+=" | "-=" | "*=" | "/=") {
             return false
         }

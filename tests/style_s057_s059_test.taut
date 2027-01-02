@@ -46,10 +46,10 @@ pub fn use_all(f Foo, b Bar) Bool {
         Ok(res1) => {
             assert res1.patched_src == red_exp
             assert res1.applied_fixes == 3
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match linter.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
-                    assert res2.patched_src == red_exp && res2.applied_fixes == 0 && res2.findings.len() == 0
+                    assert res2.patched_src == red_exp && res2.applied_fixes == 0 && res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -94,7 +94,7 @@ pub fn f() Bool {
         Ok(res1) => {
             assert res1.patched_src == dup_exp
             assert res1.applied_fixes == 4
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
         }
         Err(_) => { assert false }
     }
@@ -148,10 +148,10 @@ pub pure fn f(a UsedA, c UsedC) Int {
         Ok(res1) => {
             assert res1.patched_src == unused_exp
             assert res1.applied_fixes == 4
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match linter.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
-                    assert res2.patched_src == unused_exp && res2.applied_fixes == 0 && res2.findings.len() == 0
+                    assert res2.patched_src == unused_exp && res2.applied_fixes == 0 && res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -250,10 +250,10 @@ fn test_style_s058_prefer_method_push_and_fix() {
         Ok(res1) => {
             assert res1.patched_src == exp_src
             assert res1.applied_fixes == 3
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match linter.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
-                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.len() == 0
+                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -353,10 +353,10 @@ pub fn parse_opts(opt Option[Int], flag Option[Bool], name Option[Text], b Optio
         Ok(res1) => {
             assert res1.patched_src == exp_src
             assert res1.applied_fixes == 12
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match linter.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
-                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.len() == 0
+                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -481,10 +481,10 @@ fn test_style_s059_prefer_method_len_and_fix() {
         Ok(res1) => {
             assert res1.patched_src == exp_src
             assert res1.applied_fixes == 13
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match linter.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
-                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.len() == 0
+                    assert res2.patched_src == exp_src && res2.applied_fixes == 0 && res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -562,12 +562,12 @@ pub fn combo(xs_in List[UInt64], opt Option[UInt64]) UInt64 {
         Ok(res1) => {
             assert res1.patched_src == combined_clean
             assert res1.applied_fixes >= 7
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match linter.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
                     assert res2.patched_src == combined_clean
                     assert res2.applied_fixes == 0
-                    assert res2.findings.len() == 0
+                    assert res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }

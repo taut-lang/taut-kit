@@ -86,7 +86,7 @@ impl KbcDecodedFunc {
     }
 
     pub pure fn has_facts(self) bool {
-        self.facts.len() > 0
+        !self.facts.is_empty()
     }
 
     pub pure fn has_preserve_most(self) bool {
@@ -556,10 +556,7 @@ pure fn decode_func_section(inout r KbcReader, fn_idx int) Result[KbcDecodedFunc
     if (cc_word & (~131071)) != 0 {
         return Err(f"invalid calling-convention word {cc_word} in fn #{fn_idx} `@{fname}`")
     }
-    let cc = match KbcCallConv.from_int(cc_raw) {
-        Some(c) => c
-        None => { return Err(f"unknown calling convention {cc_raw} in fn #{fn_idx} `@{fname}`") }
-    }
+    let cc = KbcCallConv.from_int(cc_raw) ?? return Err(f"unknown calling convention {cc_raw} in fn #{fn_idx} `@{fname}`")
 
     let n_params = r.next_u32_le()?
     if n_params < 0 || n_params > 65535 || n_params * 2 > r.remaining() {
@@ -679,14 +676,8 @@ pure fn decode_func_section(inout r KbcReader, fn_idx int) Result[KbcDecodedFunc
             let ex = ((w0 >> 48u64) & 65535u64).as(int)
             let a0 = (w1 & 0xFFFFFFFFu64).wrapping_as(i32).as(int)
             let a1 = ((w1 >> 32u64) & 0xFFFFFFFFu64).wrapping_as(i32).as(int)
-            let op = match KbcOp.from_int(op_raw) {
-                Some(o) => o
-                None => { return Err(f"unknown .kbc opcode {op_raw} at `@{fname}` inst #{ii}") }
-            }
-            let ty = match KbcWireType.from_int(ty_raw) {
-                Some(t) => t
-                None => { return Err(f"invalid .kbc type tag {ty_raw} in `@{fname}` inst #{ii}") }
-            }
+            let op = KbcOp.from_int(op_raw) ?? return Err(f"unknown .kbc opcode {op_raw} at `@{fname}` inst #{ii}")
+            let ty = KbcWireType.from_int(ty_raw) ?? return Err(f"invalid .kbc type tag {ty_raw} in `@{fname}` inst #{ii}")
             insts.push(KbcDecodedInst { op, flags = fl, ty, extra = ex, arg0 = a0, arg1 = a1 })
             ii += 1
         }
@@ -738,10 +729,7 @@ pure fn decode_data_blobs_section(inout r KbcReader) Result[List[KbcDecodedDataB
         if dalign < 1 || dalign > 65535 {
             return Err(f"invalid alignment {dalign} on data blob `@{dname}`")
         }
-        let dkind = match KbcDataKind.from_int(dkind_raw) {
-            Some(k) => k
-            None => { return Err(f"unknown data blob kind {dkind_raw} on `@{dname}`") }
-        }
+        let dkind = KbcDataKind.from_int(dkind_raw) ?? return Err(f"unknown data blob kind {dkind_raw} on `@{dname}`")
         let dlen = r.next_u32_le()?
         match dkind {
             .Bss => {
@@ -891,10 +879,7 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
             invariant fli >= 0 && fli <= nfl
         {
             let fk_raw = r.read_u8()?
-            let fk = match KbcCabiFieldKind.from_int(fk_raw) {
-                Some(k) => k
-                None => { return Err(f"unknown cabi field kind {fk_raw} in `@{sname}`") }
-            }
+            let fk = KbcCabiFieldKind.from_int(fk_raw) ?? return Err(f"unknown cabi field kind {fk_raw} in `@{sname}`")
             let sid = r.next_i32_le()?
             fields.push(KbcDecodedCabiField { kind = fk, struct_id = sid })
             fli += 1
@@ -913,10 +898,7 @@ pure fn decode_cabi_trailer(inout r KbcReader) Result[KbcCabiDecoded, Text] {
     {
         let gname = r.read_text_lp()?
         let gcc_raw = r.next_u32_le()?
-        let gcc = match KbcCallConv.from_int(gcc_raw) {
-            Some(c) => c
-            None => { return Err(f"unknown cabi_sig calling convention {gcc_raw} in `@{gname}`") }
-        }
+        let gcc = KbcCallConv.from_int(gcc_raw) ?? return Err(f"unknown cabi_sig calling convention {gcc_raw} in `@{gname}`")
         let gfix = r.next_i32_le()?
         let npt = r.next_u32_le()?
         if npt < 0 || npt > 65535 || npt * 2 > r.remaining() {
@@ -1096,10 +1078,7 @@ pure fn decode_optional_trailers(
                 invariant rj >= 0 && rj <= len(db.relocs)
             {
                 let rk_raw = r.read_u8()?
-                let rk = match KbcRelocKind.from_int(rk_raw) {
-                    Some(k) => k
-                    None => { return Err(f"unknown data reloc kind {rk_raw} in `@{db.name}`") }
-                }
+                let rk = KbcRelocKind.from_int(rk_raw) ?? return Err(f"unknown data reloc kind {rk_raw} in `@{db.name}`")
                 let rbase = r.read_text_lp()?
                 let old_r = db.relocs[rj]
                 db.relocs[rj] = KbcDataReloc {

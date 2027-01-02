@@ -247,8 +247,8 @@ pure fn normalize_rel_path(raw Text) Text {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 {
         let b = s.byte_at(i)
-        if b == 92 {
-            tb.push_byte(47)
+        if b == b'\\' {
+            tb.push_byte(b'/')
         } else {
             tb.push_byte(b)
         }
@@ -281,10 +281,10 @@ pure fn parse_positive_int(raw Text) Option[int]
     var i = 0
     while i < n && i < 9 invariant i >= 0 && acc >= 0 {
         let b = s.byte_at(i)
-        if b < 48 || b > 57 {
+        if b < b'0' || b > b'9' {
             return None
         }
-        acc = acc * 10 + (b - 48)
+        acc = acc * 10 + (b - b'0')
         i += 1
     }
     if acc > 0 { Some(acc) } else { None }
@@ -294,7 +294,7 @@ pure fn is_abs_path(p Text) bool {
     if p.starts_with("/") {
         return true
     }
-    p.len() >= 2 && p.byte_at(1) == 58
+    p.len() >= 2 && p.byte_at(1) == b':'
 }
 
 fn resolve_dag_root(cfg_path Text, positionals List[Text]) Text

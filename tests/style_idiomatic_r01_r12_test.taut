@@ -98,7 +98,7 @@ fn test_r01_bounded_while_to_for_positives_negatives_and_idempotence() {
         Ok(res1) => {
             assert res1.patched_src == exp
             assert res1.applied_fixes == 3
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match r01.fix_file(fid, res1.patched_src) {
                 Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }
                 Err(_) => { assert false }
@@ -199,7 +199,7 @@ fn test_r02_result_option_coalesce_positives_negatives_and_idempotence() {
         Ok(res1) => {
             assert res1.patched_src == exp
             assert res1.applied_fixes == 7
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match r02.fix_file(fid, res1.patched_src) {
                 Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }
                 Err(_) => { assert false }
@@ -317,7 +317,7 @@ pub pure fn bounds_safe(xs List[int], ys List[int]) int {
     match r349.fix_file(fid, pos) {
         Ok(res1) => {
             assert res1.patched_src == exp
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match r349.fix_file(fid, res1.patched_src) {
                 Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }
                 Err(_) => { assert false }
@@ -390,12 +390,12 @@ fn test_combined_ind_builder_mutual_snippet_all_rules_and_idempotence() {
         Ok(res1) => {
             assert res1.patched_src == expected
             assert res1.applied_fixes == 6
-            assert res1.findings.len() == 0
+            assert res1.findings.is_empty()
             match idiom.fix_file(fid, res1.patched_src) {
                 Ok(res2) => {
                     assert res2.applied_fixes == 0
                     assert res2.patched_src == expected
-                    assert res2.findings.len() == 0
+                    assert res2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }

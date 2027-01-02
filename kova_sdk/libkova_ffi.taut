@@ -410,12 +410,16 @@ impl KovaTargetId {
 impl TryFrom[TargetTriple] for KovaTargetId {}
 
 fn env_flag_enabled(prefix Text, suffix Text) bool {
-    if prefix.is_empty() { return false }
+    if prefix.is_empty() {
+        return false
+    }
     (env.Env.get(f"{prefix}_{suffix}") ?? "") == "1"
 }
 
 fn env_path_for(prefix Text, suffix Text) Text {
-    if prefix.is_empty() { return "" }
+    if prefix.is_empty() {
+        return ""
+    }
     env.Env.get(f"{prefix}_{suffix}") ?? ""
 }
 
@@ -447,7 +451,9 @@ pure fn read_u32_le_bytes(buf Bytes, off int) int
 
 pure fn read_i64_le_bytes(buf Bytes, off int) int {
     let n = len(buf)
-    if off < 0 || off > 1000000000 || off + 8 > n { return 0 }
+    if off < 0 || off > 1000000000 || off + 8 > n {
+        return 0
+    }
     buf.read_u64_le(off).wrapping_as(int)
 }
 
@@ -476,7 +482,9 @@ fn copy_cstr_ptr_to_text(src Ptr[u8], max_len int) Text {
     var i = 0
     while i < max_len && i < 65536 {
         let b = unsafe { src.add(i).read() }
-        if b == 0u8 { break }
+        if b == 0u8 {
+            break
+        }
         buf.push(b)
         i += 1
     }
@@ -536,7 +544,9 @@ impl LibKova {
 
         var last_err = LibKovaError.new(LibKovaStatus.NotFound, f"libkova.{ext} not found in search paths")
         for _, p in candidates {
-            if p.is_empty() || !fs.exists(p) { continue }
+            if p.is_empty() || !fs.exists(p) {
+                continue
+            }
             let h = os_dlopen(p)
             if h.is_null() {
                 last_err = LibKovaError.new(LibKovaStatus.DlOpenFailed, f"failed to open `{p}`")
@@ -614,7 +624,9 @@ impl LibKova {
 
     /// Queries `kova_supports_target(target_cstr)` if exported by the loaded `libkova`.
     pub fn supports_target_name(self, triple Text) bool {
-        if !self.is_open() || self.fn_supports_target.is_null() { return false }
+        if !self.is_open() || self.fn_supports_target.is_null() {
+            return false
+        }
         let rc = unsafe { c_call_ptr(self.fn_supports_target.addr(), triple.as_cstr_ptr().as(int)) }
         rc != 0
     }
@@ -729,9 +741,9 @@ impl LibKova {
                                 target_triple.as_cstr_ptr().as(int),
                                 opt,
                                 base,
-                                wrapping { base + 8 },
-                                wrapping { base + 16 },
-                                wrapping { base + 24 },
+                                base.wrapping_add(8),
+                                base.wrapping_add(16),
+                                base.wrapping_add(24),
                             )
                         }
                 })
@@ -810,7 +822,7 @@ impl LibKova {
                                 target_triple.as_cstr_ptr().as(int),
                                 opt,
                                 base,
-                                wrapping { base + 8 },
+                                base.wrapping_add(8),
                             )
                         }
                 })

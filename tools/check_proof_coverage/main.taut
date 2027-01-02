@@ -30,13 +30,16 @@ record RatchetManifest {
     allowlist List[Text]
 }
 
-pure fn parse_nonneg_budget(s Text) int
-    ensures result >= -1 && result <= 1000000
+pure fn parse_nonneg_budget(s Text) Option[int]
+    ensures match result {
+    Some(v) => v >= 0 && v <= 1000000
+    None => true
+}
 {
     let t = s.trim()
     let n = t.len()
     if n == 0 || n > 7 {
-        return -1
+        return None
     }
     var acc = 0
     var i = 0
@@ -44,30 +47,34 @@ pure fn parse_nonneg_budget(s Text) int
         invariant 0 <= i && i <= n && acc >= 0 && acc <= 1000000
     {
         let b = t.byte_at(i)
-        if b < 48 || b > 57 {
-            return -1
+        if b < b'0' || b > b'9' {
+            return None
         }
         if acc > 100000 {
-            return -1
+            return None
         }
-        let next = acc * 10 + (b - 48)
+        let next = acc * 10 + (b - b'0')
         if next > 1000000 {
-            return -1
+            return None
         }
         acc = next
         i += 1
     }
-    acc
+    Some(acc)
 }
 
-pure fn parse_ffi_max_field(tok Text) int
-    ensures result >= -1 && result <= 1000000
+pure fn parse_ffi_max_field(tok Text) Option[int]
+    ensures match result {
+    Some(v) => v >= 0 && v <= 1000000
+    None => true
+}
 {
     let n = tok.len()
     if !tok.starts_with("ffi_max=") || n <= 8 {
-        return -1
+        return None
     }
-    parse_nonneg_budget(tok.slice(8, n))
+    let v = parse_nonneg_budget(tok.slice(8, n)) ?? return None
+    if v >= 0 && v <= 1000000 { Some(v) } else { None }
 }
 
 pure fn parse_ratchet_manifest(raw Text) Result[RatchetManifest, Text] {
@@ -79,16 +86,16 @@ pure fn parse_ratchet_manifest(raw Text) Result[RatchetManifest, Text] {
         invariant 0 <= i && i <= lines.len()
     {
         let ln = lines[i].trim()
-        if ln.len() > 0 && !ln.starts_with("#") {
+        if !ln.is_empty() && !ln.starts_with("#") {
             let parts = ln.split(" ")
             if parts.len() == 4 && parts[0] == "LOCKED_100" {
-                let fmax = parse_ffi_max_field(parts[3])
-                if fmax < 0 || parts[1].len() == 0 || parts[2].len() == 0 {
+                let fmax = parse_ffi_max_field(parts[3]) ?? return Err(f"malformed LOCKED_100 entry: `{ln}`")
+                if fmax < 0 || fmax > 1000000 || parts[1].is_empty() || parts[2].is_empty() {
                     return Err(f"malformed LOCKED_100 entry: `{ln}`")
                 }
                 targets.push(CoverageTarget.new(parts[1], parts[2], fmax))
             } else if parts.len() == 3 && parts[0] == "ALLOWLIST" {
-                if parts[1].len() == 0 || parts[2].len() == 0 {
+                if parts[1].is_empty() || parts[2].is_empty() {
                     return Err(f"malformed ALLOWLIST entry: `{ln}`")
                 }
                 allowlist.push(f"{parts[1]}::{parts[2]}")
@@ -101,8 +108,11 @@ pure fn parse_ratchet_manifest(raw Text) Result[RatchetManifest, Text] {
     Ok(RatchetManifest { targets = targets, allowlist = allowlist })
 }
 
-pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) int
-    ensures result >= -1 && result <= 1000000
+pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) Option[int]
+    ensures match result {
+    Some(v) => v >= 0 && v <= 1000000
+    None => true
+}
 {
     var i = 0
     while i < targets.len()
@@ -110,14 +120,11 @@ pure fn find_target_ffi_max(targets List[CoverageTarget], name Text) int
     {
         if targets[i].name == name {
             let b = targets[i].max_ffi_budget
-            if b >= 0 && b <= 1000000 {
-                return b
-            }
-            return 0
+            return Some(if b >= 0 && b <= 1000000 { b } else { 0 })
         }
         i += 1
     }
-    -1
+    None
 }
 
 pure fn allowlist_contains(xs List[Text], key Text) bool {
@@ -146,9 +153,7 @@ pure fn check_ratchet_monotonic(base_raw Text, cur_raw Text) Result[int, Text] {
     {
         let bt = base.targets[bi]
         let cur_fmax = find_target_ffi_max(cur.targets, bt.name)
-        if cur_fmax < 0 {
-            return Err(f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` was removed or downgraded")
-        }
+        ?? return Err(f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` was removed or downgraded")
         if cur_fmax > bt.max_ffi_budget {
             return Err(
                 f"A-12 RATCHET VIOLATION: LOCKED_100 package `{bt.name}` raised ffi_max ({bt.max_ffi_budget} -> {cur_fmax})"
@@ -239,14 +244,30 @@ impl TargetCoverageReport {
             Some(v) => v.as_int() ?? -1
             None => -1
         }
-        if total < 0 { return Err(f"negative total_fns for `{name}`") }
-        if total > 1000000 { return Err(f"total_fns overflow for `{name}`") }
-        if auto_p < 0 { return Err(f"negative auto_proved for `{name}`") }
-        if auto_p > 1000000 { return Err(f"auto_proved overflow for `{name}`") }
-        if ext_l < 0 { return Err(f"negative external_lean for `{name}`") }
-        if ext_l > 1000000 { return Err(f"external_lean overflow for `{name}`") }
-        if needs < 0 { return Err(f"negative needs_proof for `{name}`") }
-        if needs > 1000000 { return Err(f"needs_proof overflow for `{name}`") }
+        if total < 0 {
+            return Err(f"negative total_fns for `{name}`")
+        }
+        if total > 1000000 {
+            return Err(f"total_fns overflow for `{name}`")
+        }
+        if auto_p < 0 {
+            return Err(f"negative auto_proved for `{name}`")
+        }
+        if auto_p > 1000000 {
+            return Err(f"auto_proved overflow for `{name}`")
+        }
+        if ext_l < 0 {
+            return Err(f"negative external_lean for `{name}`")
+        }
+        if ext_l > 1000000 {
+            return Err(f"external_lean overflow for `{name}`")
+        }
+        if needs < 0 {
+            return Err(f"negative needs_proof for `{name}`")
+        }
+        if needs > 1000000 {
+            return Err(f"needs_proof overflow for `{name}`")
+        }
         if !verifykit.verifykit_proof_cov_counts_valid(total, auto_p, ext_l, needs) {
             return Err(
                 f"inconsistent proof-coverage partition for `{name}` ({auto_p}+{ext_l}+{needs} != {total})"
@@ -535,7 +556,7 @@ pub fn main() int
                 return 1
             }
         }
-        if parsed_m.targets.len() == 0 {
+        if parsed_m.targets.is_empty() {
             io.eprintln(f"error[A-12]: manifest `{manifest_path}` has zero LOCKED_100 targets")
             return 1
         }

@@ -135,7 +135,7 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[int] {
     var si = n - 1
     while si >= 0 && si < n invariant si >= -1 && si < n && end >= 0 && end <= n {
         let b = s.byte_at(si)
-        if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) {
+        if sl_is_ascii_alpha(b) {
             end = si
             si -= 1
         } else {
@@ -143,24 +143,18 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[int] {
         }
     }
     // Handle `0x...` hex literal (re-include hex digits `a-f`/`A-F`)
-    if n >= 3 && s.byte_at(0) == 48 && (s.byte_at(1) == 120 || s.byte_at(1) == 88) {
+    if n >= 3 && s.byte_at(0) == b'0' && (s.byte_at(1) == b'x' || s.byte_at(1) == b'X') {
         var acc = 0
         var i = 2
         var saw_digit = false
         while i < n && i < 64 invariant i >= 2 && acc >= 0 {
             let b = s.byte_at(i)
-            if b == 95 {
+            if b == b'_' {
                 i += 1
                 continue
             }
-            var d = -1
-            if b >= 48 && b <= 57 {
-                d = b - 48
-            } else if b >= 65 && b <= 70 {
-                d = b - 55
-            } else if b >= 97 && b <= 102 {
-                d = b - 87
-            } else {
+            let d = sl_digit_value(b)
+            if d < 0 {
                 // Suffix start
                 break
             }
@@ -181,14 +175,14 @@ pure fn sl_s55_parse_uint_lit(raw Text) Option[int] {
     var i = 0
     while i < end && i < 64 invariant i >= 0 && acc >= 0 {
         let b = s.byte_at(i)
-        if b == 95 {
+        if b == b'_' {
             i += 1
             continue
         }
-        if b < 48 || b > 57 {
+        if b < b'0' || b > b'9' {
             return None
         }
-        let d = b - 48
+        let d = b - b'0'
         saw_digit = true
         if acc > (S55_MAX_SIZE - d) / 10 {
             return Some(S55_MAX_SIZE)
@@ -217,7 +211,7 @@ pure fn sl_s55_eval_array_len(raw Text, const_ints collections.Map[Text, int]) O
     var star = -1
     var i = 0
     while i < n && i < 256 invariant i >= 0 && star >= -1 && star < n {
-        if s.byte_at(i) == 42 {
+        if s.byte_at(i) == b'*' {
             star = i
             break
         }
@@ -244,13 +238,13 @@ pure fn sl_s55_split_top_level(s Text, sep_byte int) List[Text] {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 && start >= 0 && start <= n && bd >= 0 && pd >= 0 {
         let b = s.byte_at(i)
-        if b == 91 {
+        if b == b'[' {
             if bd < 1000000 { bd += 1 }
-        } else if b == 93 {
+        } else if b == b']' {
             if bd > 0 { bd -= 1 }
-        } else if b == 40 {
+        } else if b == b'(' {
             if pd < 1000000 { pd += 1 }
-        } else if b == 41 {
+        } else if b == b')' {
             if pd > 0 { pd -= 1 }
         } else if b == sep_byte && bd == 0 && pd == 0 {
             if start <= i && i <= n {
@@ -281,13 +275,13 @@ pure fn sl_s55_find_top_level_byte(s Text, target_byte int) int
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 && bd >= 0 && pd >= 0 {
         let b = s.byte_at(i)
-        if b == 91 {
+        if b == b'[' {
             if bd < 1000000 { bd += 1 }
-        } else if b == 93 {
+        } else if b == b']' {
             if bd > 0 { bd -= 1 }
-        } else if b == 40 {
+        } else if b == b'(' {
             if pd < 1000000 { pd += 1 }
-        } else if b == 41 {
+        } else if b == b')' {
             if pd > 0 { pd -= 1 }
         } else if b == target_byte && bd == 0 && pd == 0 {
             return i
@@ -349,12 +343,12 @@ pure fn sl_s55_estimate_type(
     }
 
     // Tuple `(T1, T2, ...)`
-    if ty.byte_at(0) == 40 && n >= 2 && ty.byte_at(n - 1) == 41 {
+    if ty.byte_at(0) == b'(' && n >= 2 && ty.byte_at(n - 1) == b')' {
         let inner = ty[1..(n - 1)].trim()
         if inner.is_empty() {
             return S55Layout { size = 0, align = 1 }
         }
-        let parts = sl_s55_split_top_level(inner, 44)
+        let parts = sl_s55_split_top_level(inner, b',')
         if len(parts) == 1 {
             return sl_s55_estimate_type(parts[0], cat, visiting, depth + 1)
         }
@@ -362,9 +356,9 @@ pure fn sl_s55_estimate_type(
     }
 
     // Fixed-size array `[ElemTy; N]`
-    if ty.byte_at(0) == 91 && n >= 4 && ty.byte_at(n - 1) == 93 {
+    if ty.byte_at(0) == b'[' && n >= 4 && ty.byte_at(n - 1) == b']' {
         let inner = ty[1..(n - 1)].trim()
-        let semi = sl_s55_find_top_level_byte(inner, 59)
+        let semi = sl_s55_find_top_level_byte(inner, b';')
         if semi > 0 && semi + 1 < inner.len() {
             let elem_ty = inner[0..semi].trim()
             let len_str = inner[(semi + 1)..inner.len()].trim()
@@ -387,15 +381,15 @@ pure fn sl_s55_estimate_type(
     var lb = -1
     var bi = 0
     while bi < sn && bi < 1000000 invariant bi >= 0 && lb >= -1 && lb < sn {
-        if stripped.byte_at(bi) == 91 {
+        if stripped.byte_at(bi) == b'[' {
             lb = bi
             break
         }
         bi += 1
     }
     let head = if lb >= 0 { stripped[0..lb].trim() } else { stripped }
-    let has_args = lb >= 0 && sn > lb + 1 && stripped.byte_at(sn - 1) == 93
-    let targs = if has_args { sl_s55_split_top_level(stripped[(lb + 1)..(sn - 1)], 44) } else { [] }
+    let has_args = lb >= 0 && sn > lb + 1 && stripped.byte_at(sn - 1) == b']'
+    let targs = if has_args { sl_s55_split_top_level(stripped[(lb + 1)..(sn - 1)], b',') } else { [] }
 
     // 1. Primitive scalars & Perceus heap handles (exact Taut 64-bit ABI)
     if head.match("Unit" | "CVoid") {
@@ -541,14 +535,21 @@ pure fn sl_s55_estimate_type(
     S55Layout { size = 8, align = 8 }
 }
 
-pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx int) (bool, bool, bool, Text) {
+record S55DeclAttrs {
+    is_ghost     bool
+    is_packed    bool
+    has_ffi_repr bool
+    ffi_repr_ty  Text
+}
+
+pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx int) S55DeclAttrs {
     var is_ghost = false
     var is_packed = false
     var has_ffi_repr = false
     var ffi_repr_ty = ""
     let nt = len(toks)
     if decl_idx <= 0 || decl_idx > nt {
-        return (is_ghost, is_packed, has_ffi_repr, ffi_repr_ty)
+        return S55DeclAttrs { is_ghost, is_packed, has_ffi_repr, ffi_repr_ty }
     }
 
     var k = decl_idx - 1
@@ -571,58 +572,26 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx int) (bool, bool,
     }
 
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
-        var name_end = k
-        var arg_lp = -1
-        var arg_rp = -1
-        if toks[k].text == ")" {
-            var d = 1
-            var q = k - 1
-            while q >= 0 && q < nt && d > 0
-                invariant q >= -1 && q < nt && d >= 0 && arg_lp >= -1 && arg_lp < nt && arg_rp >= -1 && arg_rp < nt {
-                if toks[q].text == ")" {
-                    if d < 1000000 { d += 1 }
-                } else if toks[q].text == "(" {
-                    d -= 1
-                    if d == 0 {
-                        arg_lp = q
-                        arg_rp = k
-                        break
+        match sl_parse_prefix_attr_back(toks, k) {
+            Some(attr) => {
+                if attr.leaf == "ghost" {
+                    is_ghost = true
+                } else if attr.leaf == "packed" {
+                    is_packed = true
+                } else if attr.leaf == "repr" && (attr.ns == "ffi" || attr.ns.is_empty()) {
+                    has_ffi_repr = true
+                    if attr.lp >= 0 && attr.rp > attr.lp + 1 {
+                        ffi_repr_ty = sl_s55_join_type_tokens(toks, attr.lp + 1, attr.rp)
                     }
                 }
-                q -= 1
+                k = attr.at_idx - 1
             }
-            if arg_lp <= 0 {
+            None => {
                 break
             }
-            name_end = arg_lp - 1
         }
-        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT {
-            break
-        }
-        let leaf = toks[name_end].text
-        var cur = name_end - 1
-        var prefix = ""
-        while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT
-            invariant cur >= -1 && cur < nt {
-            prefix = toks[cur - 1].text
-            cur -= 2
-        }
-        if cur < 0 || cur >= nt || toks[cur].text != "@" {
-            break
-        }
-        if leaf == "ghost" {
-            is_ghost = true
-        } else if leaf == "packed" {
-            is_packed = true
-        } else if leaf == "repr" && (prefix == "ffi" || prefix.is_empty()) {
-            has_ffi_repr = true
-            if arg_lp >= 0 && arg_rp > arg_lp + 1 {
-                ffi_repr_ty = sl_s55_join_type_tokens(toks, arg_lp + 1, arg_rp)
-            }
-        }
-        k = cur - 1
     }
-    (is_ghost, is_packed, has_ffi_repr, ffi_repr_ty)
+    S55DeclAttrs { is_ghost, is_packed, has_ffi_repr, ffi_repr_ty }
 }
 
 pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb int, rb int) List[Text] {
@@ -634,14 +603,8 @@ pure fn sl_s55_parse_record_fields(toks List[StyleToken], lb int, rb int) List[T
     var k = lb + 1
     while k < rb && k < 1000000000 invariant k >= 0 {
         if toks[k].text == "@" {
-            k += 1
-            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") invariant k >= 0 {
-                k += 1
-            }
-            if k < rb && toks[k].text == "(" {
-                let rp = sl_find_matching(toks, k, "(", ")")
-                if rp > k && rp < rb { k = rp + 1 } else { k += 1 }
-            }
+            let next_k = sl_skip_forward_attr(toks, k, rb)
+            k = if next_k > k { next_k } else { k + 1 }
             continue
         }
         if toks[k].text.match("," | ";") {
@@ -739,14 +702,8 @@ pure fn sl_s55_parse_enum_variants(toks List[StyleToken], lb int, rb int) List[S
     var k = lb + 1
     while k < rb && k < 1000000000 invariant k >= 0 {
         if toks[k].text == "@" {
-            k += 1
-            while k < rb && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") invariant k >= 0 {
-                k += 1
-            }
-            if k < rb && toks[k].text == "(" {
-                let rp = sl_find_matching(toks, k, "(", ")")
-                if rp > k && rp < rb { k = rp + 1 } else { k += 1 }
-            }
+            let next_k = sl_skip_forward_attr(toks, k, rb)
+            k = if next_k > k { next_k } else { k + 1 }
             continue
         }
         if toks[k].text.match("," | ";") {
@@ -888,7 +845,7 @@ pure fn sl_s55_collect_file_decls(
             // `record Name { ... }`
             if tk == "record" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
                 let rname = toks[i + 1].text
-                let (is_ghost, is_packed, _, _) = sl_s55_decl_attrs_info(toks, i)
+                let attrs = sl_s55_decl_attrs_info(toks, i)
                 var lb = i + 2
                 while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" invariant lb >= 0 {
                     lb += 1
@@ -899,7 +856,12 @@ pure fn sl_s55_collect_file_decls(
                         let ftys = sl_s55_parse_record_fields(toks, lb, rb)
                         cat.records.set(
                             rname,
-                            S55RecordDecl { name = rname, is_ghost, is_packed, field_tys = ftys },
+                            S55RecordDecl {
+                                name = rname,
+                                is_ghost = attrs.is_ghost,
+                                is_packed = attrs.is_packed,
+                                field_tys = ftys,
+                            },
                         )
                         i = rb + 1
                         continue
@@ -910,7 +872,7 @@ pure fn sl_s55_collect_file_decls(
             // `enum Name { ... }`
             if tk == "enum" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
                 let etok = toks[i + 1]
-                let (is_ghost, _, has_ffi_repr, ffi_repr_ty) = sl_s55_decl_attrs_info(toks, i)
+                let attrs = sl_s55_decl_attrs_info(toks, i)
                 var lb = i + 2
                 while lb < nt && lb < 1000000000 && toks[lb].text != "{" && toks[lb].text != ";" invariant lb >= 0 {
                     lb += 1
@@ -927,13 +889,13 @@ pure fn sl_s55_collect_file_decls(
                             end = etok.end,
                             line = etok.line,
                             decl_line = sl_record_decl_start_line(toks, i),
-                            is_ghost,
-                            has_ffi_repr,
-                            ffi_repr_ty,
+                            is_ghost = attrs.is_ghost,
+                            has_ffi_repr = attrs.has_ffi_repr,
+                            ffi_repr_ty = attrs.ffi_repr_ty,
                             variants,
                         }
                         cat.enums.set(etok.text, decl)
-                        if !is_test_file && !is_ghost && !sl_span_in_pairs(toks[i].start, toks[rb].end, skip_spans) {
+                        if !is_test_file && !attrs.is_ghost && !sl_span_in_pairs(toks[i].start, toks[rb].end, skip_spans) {
                             enum_list.push(decl)
                         }
                         i = rb + 1

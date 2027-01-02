@@ -11,7 +11,7 @@ pure fn sl_ascii_lower(s Text) Text {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 {
         let b = s.byte_at(i)
-        if b >= 65 && b <= 90 {
+        if b >= b'A' && b <= b'Z' {
             tb.push_byte(b + 32)
         } else {
             tb.push_byte(b)
@@ -654,7 +654,9 @@ record PreOopFreeFn {
 
 pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx int) bool {
     let nt = len(toks)
-    if rec_idx <= 0 || rec_idx > nt { return false }
+    if rec_idx <= 0 || rec_idx > nt {
+        return false
+    }
     var k = rec_idx - 1
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
@@ -669,62 +671,35 @@ pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx int) bool {
         break
     }
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
-        var lp = -1
-        var rp = -1
-        var name_end = k
-        if toks[k].text == ")" {
-            var d = 1
-            var q = k - 1
-            while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
-                if toks[q].text == ")" {
-                    if d < 1000000 { d += 1 }
-                } else if toks[q].text == "(" {
-                    d -= 1
-                    if d == 0 {
-                        lp = q
-                        break
-                    }
+        let attr = sl_parse_prefix_attr_back(toks, k) ?? return false
+        if attr.ns == "ffi" && attr.leaf == "packed" {
+            return true
+        }
+        if attr.ns == "ffi" && attr.leaf == "repr" && attr.lp >= 0 && attr.rp > attr.lp && attr.rp < nt {
+            var m = attr.lp + 1
+            while m < attr.rp && m < 1000000 invariant m >= 0 {
+                if toks[m].text.match("C" | "packed" | "transparent") {
+                    return true
                 }
-                q -= 1
-            }
-            if lp <= 0 { return false }
-            rp = k
-            name_end = lp - 1
-        }
-        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT { return false }
-        let leaf = toks[name_end].text
-        var cur = name_end - 1
-        var ns = ""
-        if cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
-            ns = toks[cur - 1].text
-            cur -= 2
-            while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT invariant cur >= -1
-                && cur < nt {
-                cur -= 2
-            }
-        }
-        if cur < 0 || cur >= nt || toks[cur].text != "@" { return false }
-        if ns == "ffi" && leaf == "packed" { return true }
-        if ns == "ffi" && leaf == "repr" && lp >= 0 && rp > lp && rp < nt {
-            var m = lp + 1
-            while m < rp && m < 1000000 invariant m >= 0 {
-                if toks[m].text.match("C" | "packed" | "transparent") { return true }
                 m += 1
             }
         }
-        k = cur - 1
+        k = attr.at_idx - 1
     }
     false
 }
 
 pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx int) bool {
     let nt = len(toks)
-    if fn_idx <= 0 || fn_idx > nt { return false }
+    if fn_idx <= 0 || fn_idx > nt {
+        return false
+    }
     var k = fn_idx - 1
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let tk = toks[k].text
-        if tk == "extern" { return true }
-        if k >= 1 && toks[k].kind == STK_STR && toks[k - 1].text == "extern" { return true }
+        if tk == "extern" || (k >= 1 && toks[k].kind == STK_STR && toks[k - 1].text == "extern") {
+            return true
+        }
         if tk.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline") {
             k -= 1
             continue
@@ -736,56 +711,38 @@ pure fn sl_fn_has_skip_attr_or_extern(toks List[StyleToken], fn_idx int) bool {
         break
     }
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
-        var name_end = k
-        if toks[k].text == ")" {
-            var d = 1
-            var q = k - 1
-            var lp = -1
-            while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
-                if toks[q].text == ")" {
-                    if d < 1000000 { d += 1 }
-                } else if toks[q].text == "(" {
-                    d -= 1
-                    if d == 0 {
-                        lp = q
-                        break
-                    }
-                }
-                q -= 1
-            }
-            if lp <= 0 { return false }
-            name_end = lp - 1
+        let attr = sl_parse_prefix_attr_back(toks, k) ?? return false
+        if attr.leaf == "test" && attr.ns.is_empty() {
+            return true
         }
-        if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT { return false }
-        let leaf = toks[name_end].text
-        var cur = name_end - 1
-        var ns = ""
-        if cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
-            ns = toks[cur - 1].text
-            cur -= 2
-            while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT invariant cur >= -1
-                && cur < nt {
-                cur -= 2
-            }
+        if attr.ns == "ffi" && attr.leaf == "export" {
+            return true
         }
-        if cur < 0 || cur >= nt || toks[cur].text != "@" { return false }
-        if leaf == "test" && ns.is_empty() { return true }
-        if ns == "ffi" && leaf == "export" { return true }
-        if leaf == "model_check" && (ns == "verify" || ns.is_empty()) { return true }
-        k = cur - 1
+        if attr.leaf == "model_check" && (attr.ns == "verify" || attr.ns.is_empty()) {
+            return true
+        }
+        k = attr.at_idx - 1
     }
     false
 }
 
 pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp int) Text {
     let nt = len(toks)
-    if lp < 0 || lp >= nt { return "" }
+    if lp < 0 || lp >= nt {
+        return ""
+    }
     var p = lp + 1
-    if p >= nt || toks[p].text == ")" { return "" }
+    if p >= nt || toks[p].text == ")" {
+        return ""
+    }
     if toks[p].text == "inout" { p += 1 }
-    if p >= nt || toks[p].text == "self" || toks[p].kind != STK_IDENT { return "" }
+    if p >= nt || toks[p].text == "self" || toks[p].kind != STK_IDENT {
+        return ""
+    }
     p += 1
-    if p >= nt || toks[p].kind != STK_IDENT { return "" }
+    if p >= nt || toks[p].kind != STK_IDENT {
+        return ""
+    }
     var last = toks[p].text
     while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT invariant p >= 0 {
         p += 2
@@ -797,11 +754,15 @@ pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp int) Text {
 pure fn sl_extract_ret_type_idents(toks List[StyleToken], rp int) List[Text] {
     var out List[Text] = []
     let nt = len(toks)
-    if rp < 0 || rp >= nt { return out }
+    if rp < 0 || rp >= nt {
+        return out
+    }
     var p = rp + 1
     while p < nt && p < 1000000000 invariant p >= 0 {
         let tk = toks[p].text
-        if tk.match("{" | ";" | "requires" | "ensures" | "where") { break }
+        if tk.match("{" | ";" | "requires" | "ensures" | "where") {
+            break
+        }
         if toks[p].kind == STK_IDENT { out.push(tk) }
         p += 1
     }
@@ -958,29 +919,29 @@ pure fn sl_check_s046_package(
     }
 }
 
-pure fn sl_const_prefix(name Text) Text {
-    let n = name.len()
-    var first_us = -1
-    var i = 0
-    while i < n && i < 256 invariant i >= 0 && first_us >= -1 && first_us < n {
-        if name.byte_at(i) == 95 {
-            first_us = i
-            break
+pure fn sl_find_byte_from(s Text, start int, target int) Option[int] {
+    let n = s.len()
+    var i = if start >= 0 { start } else { 0 }
+    while i < n && i < 256 invariant i >= 0 {
+        if s.byte_at(i) == target {
+            return Some(i)
         }
         i += 1
     }
-    if first_us <= 0 { return "" }
+    None
+}
+
+pure fn sl_const_prefix(name Text) Text {
+    let n = name.len()
+    let first_us = sl_find_byte_from(name, 0, b'_') ?? return ""
+    if first_us <= 0 {
+        return ""
+    }
     if first_us == 1 {
-        var second_us = -1
-        var j = first_us + 1
-        while j < n && j < 256 invariant j >= 0 && second_us >= -1 && second_us < n {
-            if name.byte_at(j) == 95 {
-                second_us = j
-                break
-            }
-            j += 1
+        let second_us = sl_find_byte_from(name, first_us + 1, b'_') ?? -1
+        if second_us > first_us && second_us + 1 <= n {
+            return name[0..(second_us + 1)]
         }
-        if second_us > first_us && second_us + 1 <= n { return name[0..(second_us + 1)] }
     }
     if first_us + 1 <= n { name[0..(first_us + 1)] } else { "" }
 }
@@ -988,50 +949,33 @@ pure fn sl_const_prefix(name Text) Text {
 pure fn sl_parse_simple_int_lit(tok StyleToken, neg bool) Option[int] {
     let raw = tok.text
     let n = raw.len()
-    if n == 0 || n > 24 { return None }
-    if tok.kind == STK_DEC_INT {
-        var acc = 0
-        var i = 0
-        while i < n && i < 24 invariant i >= 0 && acc >= 0 {
-            let b = raw.byte_at(i)
-            if b == 95 {
-                i += 1
-                continue
-            }
-            if b >= 48 && b <= 57 {
-                if acc > 100000000000000 { return None }
-                acc = acc * 10 + (b - 48)
-            } else { break }
-            i += 1
-        }
-        return Some(if neg { -acc } else { acc })
+    if n == 0 || n > 24 {
+        return None
     }
-    if tok.kind == STK_HEX_INT && n >= 3 {
-        var acc = 0
-        var i = 2
-        while i < n && i < 24 invariant i >= 2 && acc >= 0 {
-            let b = raw.byte_at(i)
-            if b == 95 {
-                i += 1
-                continue
-            }
-            var d = -1
-            if b >= 48 && b <= 57 {
-                d = b - 48
-            } else if b >= 65 && b <= 70 {
-                d = b - 55
-            } else if b >= 97 && b <= 102 {
-                d = b - 87
-            } else {
-                break
-            }
-            if acc > 100000000000000 { return None }
-            acc = acc * 16 + d
-            i += 1
-        }
-        return Some(if neg { -acc } else { acc })
+    let is_hex = tok.kind == STK_HEX_INT && n >= 3
+    if tok.kind != STK_DEC_INT && !is_hex {
+        return None
     }
-    None
+    let base = if is_hex { 16 } else { 10 }
+    var acc = 0
+    var i = if is_hex { 2 } else { 0 }
+    while i < n && i < 24 invariant i >= 0 && acc >= 0 {
+        let b = raw.byte_at(i)
+        if b == b'_' {
+            i += 1
+            continue
+        }
+        let d = sl_digit_value(b)
+        if d < 0 || d >= base {
+            break
+        }
+        if acc > 100000000000000 {
+            return None
+        }
+        acc = acc * base + d
+        i += 1
+    }
+    Some(if neg { -acc } else { acc })
 }
 
 pure fn sl_is_pow2_pos(v int) bool {
@@ -1165,34 +1109,24 @@ pure fn sl_check_s047(
                     }
                 }
             }
+            let pfx = if parsed_val.is_some() { sl_const_prefix(cname) } else { "" }
             match parsed_val {
                 Some(v) => {
-                    let pfx = sl_const_prefix(cname)
                     if !pfx.is_empty() {
+                        let item = ConstRunItem {
+                            name = cname,
+                            val = v,
+                            start = name_tok.start,
+                            end = name_tok.end,
+                            line = name_tok.line,
+                            is_layout = sl_is_layout_const_name(cname),
+                        }
                         if pfx == cur_pfx {
-                            cur_run.push(
-                                ConstRunItem {
-                                    name = cname,
-                                    val = v,
-                                    start = name_tok.start,
-                                    end = name_tok.end,
-                                    line = name_tok.line,
-                                    is_layout = sl_is_layout_const_name(cname),
-                                }
-                            )
+                            cur_run.push(item)
                         } else {
                             sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
                             cur_pfx = pfx
-                            cur_run = [
-                                ConstRunItem {
-                                    name = cname,
-                                    val = v,
-                                    start = name_tok.start,
-                                    end = name_tok.end,
-                                    line = name_tok.line,
-                                    is_layout = sl_is_layout_const_name(cname),
-                                }
-                            ]
+                            cur_run = [item]
                         }
                     } else {
                         sl_flush_const_run(fid, cur_pfx, cur_run, strict, comment_allows, range_allows, findings)
