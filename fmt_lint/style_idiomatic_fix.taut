@@ -647,27 +647,13 @@ pure fn sl_r01_l0_needs_while_loop(
     if lb < 0 || rb <= lb + 1 || rb > nt {
         return true
     }
-    if bound.root_ident.is_empty() || bound.is_len_call {
-        return false
-    }
-    // Stage-3 L0 (`v0.9.x`) infers lockstep-push list length `xs.len() == n` on `while i < n`
-    // and propagates `i < n` across multiple `eq_len` containers, whereas `for i in 0..n` only
-    // attaches the first `eq_len` container. Keep `while` when the body pushes or indexes `[loop_var]`.
-    var k = lb + 1
-    var idx_hits = 0
-    while k < rb && k < nt && k < 1000000000 invariant k >= 0 && idx_hits >= 0 {
-        if toks[k].text == "." && k + 2 < rb && k + 2 < nt && toks[k + 1].kind == STK_IDENT
-            && toks[k + 1].text == "push" && toks[k + 2].text == "(" {
-            return true
-        }
-        if toks[k].text == "[" && k + 2 < rb && k + 2 < nt && toks[k + 1].kind == STK_IDENT
-            && toks[k + 1].text == loop_var && toks[k + 2].text == "]" {
-            if idx_hits < 1000000 { idx_hits += 1 }
-            if idx_hits >= 2 {
-                return true
-            }
-        }
-        k += 1
+    // Stage-3 L0 (`v0.9.x`) `eval_for_stmt` only emits the `auto-counted loop` proof badge
+    // (`E0791` coverage gate) and container length bounds when the `for i in 0..B` upper bound
+    // is either a small integer literal (`bound.root_ident.is_empty()`) or a `.len()` call
+    // (`bound.is_len_call`). Arbitrary integer vars (`while i < n`) stay `while` to preserve
+    // 100% proof coverage (`AutoCountedLoop`) and multi-`eq_len` / lockstep-push invariants.
+    if !bound.root_ident.is_empty() && !bound.is_len_call {
+        return true
     }
     false
 }

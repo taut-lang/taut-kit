@@ -64,18 +64,13 @@ fn test_r01_bounded_while_to_for_positives_negatives_and_idempotence() {
         guard = wrapping { guard + 1 }
     }
     var acc = 0
-    var p = 0
-    while p < ginfo.num_params {
-        acc += xs[p]
-        p = wrapping { p + 1 }
-    }
     var i = 0
     while i < xs.len() {
         acc += xs[i]
         i += 1
     }
     var k int = 0
-    while k < n {
+    while k < 16 {
         let msg = f"idx={k}"
         discard msg
         k = k + 1
@@ -89,13 +84,10 @@ fn test_r01_bounded_while_to_for_positives_negatives_and_idempotence() {
         cur = step(cur)
     }
     var acc = 0
-    for p in 0..ginfo.num_params {
-        acc += xs[p]
-    }
     for i in 0..xs.len() {
         acc += xs[i]
     }
-    for k in 0..n {
+    for k in 0..16 {
         let msg = f"idx={k}"
         discard msg
     }
@@ -105,7 +97,7 @@ fn test_r01_bounded_while_to_for_positives_negatives_and_idempotence() {
     match r01.fix_file(fid, pos) {
         Ok(res1) => {
             assert res1.patched_src == exp
-            assert res1.applied_fixes == 4
+            assert res1.applied_fixes == 3
             assert res1.findings.len() == 0
             match r01.fix_file(fid, res1.patched_src) {
                 Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }

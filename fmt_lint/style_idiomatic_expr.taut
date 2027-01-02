@@ -247,6 +247,47 @@ pure fn sl_r02_find_two_arm_match(toks List[StyleToken], i int) R02MatchShape {
     R02MatchShape { matched = true, lb, rb, a1, a2 }
 }
 
+pure fn sl_r02_enclosing_is_uncontracted_pub_pure_fn(toks List[StyleToken], idx int) bool {
+    let nt = toks.len()
+    let fn_start = sl_idiom_enclosing_fn_start(toks, idx)
+    if fn_start < 2 || fn_start >= nt || toks[fn_start].kind != STK_IDENT || toks[fn_start].text != "fn" {
+        return false
+    }
+    let is_pub_pure = (toks[fn_start - 1].kind == STK_IDENT && toks[fn_start - 1].text == "pure"
+            && toks[fn_start - 2].kind == STK_IDENT && toks[fn_start - 2].text == "pub")
+        || (toks[fn_start - 1].kind == STK_IDENT && toks[fn_start - 1].text == "pub"
+            && toks[fn_start - 2].kind == STK_IDENT && toks[fn_start - 2].text == "pure")
+    if !is_pub_pure {
+        return false
+    }
+    var k = fn_start + 1
+    var pd = 0
+    var bd = 0
+    var steps = 0
+    while k < nt && steps < 256 invariant k >= 0 && pd >= 0 && bd >= 0 && steps >= 0 {
+        steps += 1
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if pd == 0 && bd == 0 {
+            if tk == "{" {
+                return true
+            }
+            if toks[k].kind == STK_IDENT && tk == "ensures" {
+                return false
+            }
+        }
+        k += 1
+    }
+    true
+}
+
 pure fn sl_r02_check_match_at(
     fid int,
     src Text,
@@ -325,6 +366,9 @@ pure fn sl_r02_check_match_at(
         return
     }
     if fb.is_diverging && !allow_diverging_multiline && toks[lb].line != toks[rb].line {
+        return
+    }
+    if fb.is_diverging && sl_r02_enclosing_is_uncontracted_pub_pure_fn(toks, i) {
         return
     }
     if is_res && !allow_silent_err_default {
