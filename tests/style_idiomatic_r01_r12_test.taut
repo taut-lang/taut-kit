@@ -1,0 +1,473 @@
+// tests/style_idiomatic_r01_r12_test.taut — Comprehensive Positive, Adversarial Negative,
+// Backwards-Compatibility & Fixed-Point Idempotence Tests for Opt-In Idiomatic Auto-Fixers
+// (`R01`/`S070`, `R02`/`S010` Result+Option coalesce, `R03`/`S071`, `R04`/`S072`, `R09`/`S073`).
+
+import diag
+import fmt_lint
+
+@test
+fn test_idiomatic_opt_in_default_isolation_and_rule_filters() {
+    let fid = diag.FileId.from(0)
+    let def = fmt_lint.StyleLinter.default()
+    assert !def.check_r02 && !def.check_s070 && !def.check_s071 && !def.check_s072 && !def.check_s073
+
+    let idiom = fmt_lint.StyleLinter.idiomatic()
+    assert idiom.check_r02 && idiom.check_s070 && idiom.check_s071 && idiom.check_s072 && idiom.check_s073
+    assert !idiom.check_s001 && !idiom.check_s068
+
+    assert fmt_lint.StyleLinter.from_rule_filter(["S070", "R02", "S071", "S072", "S073"]).is_ok()
+    assert fmt_lint.StyleLinter.from_rule_filter(["R01", "R02", "R03", "R04", "R09"]).is_ok()
+    assert fmt_lint.StyleLinter.from_rule_filter(["idiomatic"]).is_ok()
+    assert def.with_enable(["idiomatic"]).is_ok()
+    assert idiom.with_allow(["R01", "R03", "R04", "R09"]).is_ok()
+
+    // Plain default linter MUST NOT emit S070-S073, while safe default S010 handles non-silent Result match
+    let sample = """pub fn f(xs List[int], r Result[int, Text], cur int) int {
+    var a = 1; var b = 2
+    if xs.len() == 0 { return 0 }
+    let v = match r { Ok(w) => w Err(_) => cur }
+    v + a + b
+}
+"""
+    for _, f in def.lint_file(fid, sample) {
+        assert !f.rule_id.match("S070" | "S071" | "S072" | "S073")
+    }
+    let only_s010 = match fmt_lint.StyleLinter.from_rule_filter(["S010"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            fmt_lint.StyleLinter.none()
+        }
+    }
+    let f_res = only_s010.lint_file(fid, "let v = match ks.whnf(cur) { Ok(w) => w Err(_) => cur }\n")
+    assert f_res.len() == 1 && f_res[0].rule_id == "S010"
+    // Default S010 still defers bare silent defaults (`0`, `[]`, `""`) to S051
+    assert only_s010.lint_file(fid, "let v = match r { Ok(w) => w, Err(_) => 0 }\n").len() == 0
+}
+
+@test
+fn test_r01_bounded_while_to_for_positives_negatives_and_idempotence() {
+    let fid = diag.FileId.from(0)
+    let r01 = match fmt_lint.StyleLinter.from_rule_filter(["R01"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let pos = """pub fn demo(xs List[int], ginfo Info, n int) int {
+    var cur = 0
+    var guard = 0
+    while guard < 64 {
+        cur = step(cur)
+        guard = wrapping { guard + 1 }
+    }
+    var acc = 0
+    var i = 0
+    while i < xs.len() {
+        acc += xs[i]
+        i += 1
+    }
+    var k int = 0
+    while k < 16 {
+        let msg = f"idx={k}"
+        discard msg
+        k = k + 1
+    }
+    cur + acc
+}
+"""
+    let exp = """pub fn demo(xs List[int], ginfo Info, n int) int {
+    var cur = 0
+    for _ in 0..64 {
+        cur = step(cur)
+    }
+    var acc = 0
+    for i in 0..xs.len() {
+        acc += xs[i]
+    }
+    for k in 0..16 {
+        let msg = f"idx={k}"
+        discard msg
+    }
+    cur + acc
+}
+"""
+    match r01.fix_file(fid, pos) {
+        Ok(res1) => {
+            assert res1.patched_src == exp
+            assert res1.applied_fixes == 3
+            assert res1.findings.len() == 0
+            match r01.fix_file(fid, res1.patched_src) {
+                Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // Adversarial negatives: ALL 8 MUST remain untouched!
+    let neg = """pub fn keep_whiles(n int, inout xs List[int]) int {
+    var a = 0
+    while a < n invariant a >= 0 {
+        a += 1
+    }
+    var pending List[int] = [1]
+    var pi = 0
+    while pi < pending.len() {
+        grow_worklist(pending)
+        pi = wrapping { pi + 1 }
+    }
+    var b = 0
+    while b < xs.len() {
+        xs.push(b)
+        b += 1
+    }
+    var c = 0
+    while c < n {
+        if c == 2 {
+            continue
+        }
+        c += 1
+    }
+    var d = 0
+    while d < n {
+        if d == 1 {
+            d += 1
+        }
+        d += 1
+    }
+    var e = 0
+    while e < n {
+        e += 1
+    }
+    var f u32 = 0u32
+    while f < 10u32 {
+        f += 1u32
+    }
+    var g = 0
+    while g < n && g < 10 {
+        g += 1
+    }
+    e
+}
+"""
+    assert r01.lint_file(fid, neg).len() == 0
+}
+
+@test
+fn test_r02_result_option_coalesce_positives_negatives_and_idempotence() {
+    let fid = diag.FileId.from(0)
+    let r02 = match fmt_lint.StyleLinter.from_rule_filter(["R02"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let pos = """pub fn coalesce_all(r Result[int, Text], opt Option[int], cur int) Option[int] {
+    let a = match ks.whnf(cur) { Ok(w) => w Err(_) => cur }
+    let b = match ks.whnf(cur) { Ok(t) => t Err(_) => return None }
+    let c = match opt { Some(v) => v None => 0 }
+    let d = match r { Ok(v) => v, Err(_) => false }
+    let e = (match a ?? b { Ok(v) => v, Err(_) => c })
+    let f = match r { Ok(v) => v, Err(_) => cur } + 1
+    for _ in 0..4 {
+        let g = match ts.current_goal() { Ok(v) => v Err(_) => break }
+        discard g
+    }
+    Some(a + b + c + e + f)
+}
+"""
+    let exp = """pub fn coalesce_all(r Result[int, Text], opt Option[int], cur int) Option[int] {
+    let a = ks.whnf(cur) ?? cur
+    let b = ks.whnf(cur) ?? return None
+    let c = opt ?? 0
+    let d = r ?? false
+    let e = ((a ?? b) ?? c)
+    let f = (r ?? cur) + 1
+    for _ in 0..4 {
+        let g = ts.current_goal() ?? break
+        discard g
+    }
+    Some(a + b + c + e + f)
+}
+"""
+    match r02.fix_file(fid, pos) {
+        Ok(res1) => {
+            assert res1.patched_src == exp
+            assert res1.applied_fixes == 7
+            assert res1.findings.len() == 0
+            match r02.fix_file(fid, res1.patched_src) {
+                Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // Negatives: Err(e) using `e`, f-string using `e`, panic, non-identity arm, strings/comments
+    let neg = """pub fn keep_matches(r Result[int, Text], opt Option[int]) Result[int, Text] {
+    let a = match r { Ok(v) => v, Err(e) => return Err(e) }
+    let b = match r { Ok(v) => v, Err(e) => log_err(e) }
+    let c = match r { Ok(v) => v, Err(e) => return Err(f"fail: {e}") }
+    let d = match opt { Some(v) => v, None => panic("boom") }
+    let e = match r { Ok(v) => v + 1, Err(_) => 0 }
+    let s = "match r { Ok(v) => v Err(_) => 0 }"
+    // match r { Ok(v) => v Err(_) => 0 }
+    Ok(a + b + c + d + e)
+}
+"""
+    assert r02.lint_file(fid, neg).len() == 0
+}
+
+@test
+fn test_r03_r04_r09_positives_negatives_and_idempotence() {
+    let fid = diag.FileId.from(0)
+    let r349 = match fmt_lint.StyleLinter.from_rule_filter(["R03", "R04", "R09"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let pos = """pub fn compact(xs List[int], ys List[int], flag bool) int
+    requires xs.len() >= 0
+    ensures result >= 0
+{
+    var a = 0; var b = 1; var c = 2
+    if xs.len() == 0 { return 0 }
+    for _ in 0..4 {
+        if flag { break }
+        if ys.len() > 0 { continue }
+    }
+    let has_y = ys.len() > 0
+    let empty_x = xs.len() == 0
+    let tern = if flag { 1 } else { 2 }
+    let arr [u8; 4] = [0u8; 4]
+    let lit = "a; b; if x { break } xs.len() == 0"
+    discard has_y
+    discard empty_x
+    discard arr
+    discard lit
+    a + b + c + tern
+}
+
+pub pure fn is_empty(self) bool {
+    self.len() == 0
+}
+
+pub pure fn bounds_safe(xs List[int], ys List[int]) int {
+    if xs.len() > 0 && xs[0] == 1 {
+        return xs[0]
+    }
+    if ys.len() == 0 {
+        return 0
+    }
+    ys[0]
+}
+"""
+    let exp = """pub fn compact(xs List[int], ys List[int], flag bool) int
+    requires xs.len() >= 0
+    ensures result >= 0
+{
+    var a = 0
+    var b = 1
+    var c = 2
+    if xs.is_empty() {
+        return 0
+    }
+    for _ in 0..4 {
+        if flag {
+            break
+        }
+        if !ys.is_empty() {
+            continue
+        }
+    }
+    let has_y = !ys.is_empty()
+    let empty_x = xs.is_empty()
+    let tern = if flag { 1 } else { 2 }
+    let arr [u8; 4] = [0u8; 4]
+    let lit = "a; b; if x { break } xs.len() == 0"
+    discard has_y
+    discard empty_x
+    discard arr
+    discard lit
+    a + b + c + tern
+}
+
+pub pure fn is_empty(self) bool {
+    self.len() == 0
+}
+
+pub pure fn bounds_safe(xs List[int], ys List[int]) int {
+    if xs.len() > 0 && xs[0] == 1 {
+        return xs[0]
+    }
+    if ys.len() == 0 {
+        return 0
+    }
+    ys[0]
+}
+"""
+    match r349.fix_file(fid, pos) {
+        Ok(res1) => {
+            assert res1.patched_src == exp
+            assert res1.findings.len() == 0
+            match r349.fix_file(fid, res1.patched_src) {
+                Ok(res2) => { assert res2.applied_fixes == 0 && res2.patched_src == exp }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_combined_ind_builder_mutual_snippet_all_rules_and_idempotence() {
+    let fid = diag.FileId.from(0)
+    let idiom = fmt_lint.StyleLinter.idiomatic()
+
+    let before = """pub fn analyze(inout ks KernelState, fty ExprId) {
+    var cur = fty
+    var arg_fvs List[FVarId] = []
+    var arg_fves List[ExprId] = []
+    var arg_nms List[NameId] = []
+    var arg_tys List[ExprId] = []
+    var arg_bis List[BinderInfo] = []
+    var guard = 0
+    while guard < 64 {
+        cur = match ks.whnf(cur) { Ok(w) => w Err(_) => cur }
+        let nd = ks.exprs.node(cur)
+        if nd.tag != ForallE { break }
+        let dom = ExprId.from(nd.a.as(int))
+        let fv = ks.lctx.push_decl(dom)
+        let fv_e = ks.exprs.mk_fvar(fv)
+        arg_fvs.push(fv); arg_fves.push(fv_e)
+        arg_nms.push(NameId.from(nd.c.as(int)))
+        arg_tys.push(dom); arg_bis.push(ks.exprs.binder_info(cur))
+        cur = ks.exprs.instantiate1(ExprId.from(nd.b.as(int)), fv_e)
+        guard = wrapping { guard + 1 }
+    }
+    if arg_fvs.len() > 0 {
+        discard cur
+    }
+}
+"""
+    let expected = """pub fn analyze(inout ks KernelState, fty ExprId) {
+    var cur = fty
+    var arg_fvs List[FVarId] = []
+    var arg_fves List[ExprId] = []
+    var arg_nms List[NameId] = []
+    var arg_tys List[ExprId] = []
+    var arg_bis List[BinderInfo] = []
+    for _ in 0..64 {
+        cur = ks.whnf(cur) ?? cur
+        let nd = ks.exprs.node(cur)
+        if nd.tag != ForallE {
+            break
+        }
+        let dom = ExprId.from(nd.a.as(int))
+        let fv = ks.lctx.push_decl(dom)
+        let fv_e = ks.exprs.mk_fvar(fv)
+        arg_fvs.push(fv)
+        arg_fves.push(fv_e)
+        arg_nms.push(NameId.from(nd.c.as(int)))
+        arg_tys.push(dom)
+        arg_bis.push(ks.exprs.binder_info(cur))
+        cur = ks.exprs.instantiate1(ExprId.from(nd.b.as(int)), fv_e)
+    }
+    if !arg_fvs.is_empty() {
+        discard cur
+    }
+}
+"""
+    match idiom.fix_file(fid, before) {
+        Ok(res1) => {
+            assert res1.patched_src == expected
+            assert res1.applied_fixes == 6
+            assert res1.findings.len() == 0
+            match idiom.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.applied_fixes == 0
+                    assert res2.patched_src == expected
+                    assert res2.findings.len() == 0
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_l0_verifier_preservation_guards_r01_and_r09() {
+    let fid = diag.FileId.from(0)
+    let idiom = fmt_lint.StyleLinter.idiomatic()
+
+    // 1. R09 must preserve `.len() == 0` in functions with `.len()` `ensures` contracts
+    let src_ensures = """pure fn ensure_nonempty(inout xs List[int])
+    ensures xs.len() >= 1
+{
+    if xs.len() == 0 {
+        xs.push(0)
+    }
+}
+"""
+    match idiom.fix_file(fid, src_ensures) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_ensures }
+        Err(_) => { assert false }
+    }
+
+    // 2. R09 must preserve `.len() > 0` inside `let` short-circuit guard before `[0]`
+    let src_let_guard = """pure fn check_unit(xs List[int]) bool {
+    let ok = xs.len() > 0 && xs[0] == 0
+    ok
+}
+"""
+    match idiom.fix_file(fid, src_let_guard) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_let_guard }
+        Err(_) => { assert false }
+    }
+
+    // 3. R09 must preserve `if xs.len() == 0 { xs.push(0) }` followed by `xs[0]`
+    let src_push_guard = """pure fn head_or_zero(inout xs List[int]) int {
+    if xs.len() == 0 {
+        xs.push(0)
+    }
+    xs[0]
+}
+"""
+    match idiom.fix_file(fid, src_push_guard) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_push_guard }
+        Err(_) => { assert false }
+    }
+
+    // 4. R01 must preserve `while i < n` when building a lockstep-push list OR indexing `[i]`
+    //    against an identifier bound `n` (preserving Stage-3 L0 `xs.len() == n` & multi-`eq_len`).
+    let src_lockstep = """pure fn build_and_read(a List[int]) int {
+    let n = a.len()
+    var seen List[int] = []
+    var i = 0
+    while i < n {
+        seen.push(0)
+        i = wrapping { i + 1 }
+    }
+    var sum = 0
+    var j = 0
+    while j < n {
+        sum = wrapping { sum + a[j] + seen[j] }
+        j = wrapping { j + 1 }
+    }
+    sum
+}
+"""
+    match idiom.fix_file(fid, src_lockstep) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_lockstep }
+        Err(_) => { assert false }
+    }
+}

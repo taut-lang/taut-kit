@@ -475,6 +475,7 @@ fn collect_sibling_package_files(dir Text, excludes List[Text]) List[Text]
 
 record LintCliConfig {
     fix_mode         bool
+    dry_run          bool
     sarif_mode       bool
     deny_warnings    bool
     strict_mode      bool
@@ -514,6 +515,7 @@ record LintRunStats {
     dag_pkgs_checked     int
     dag_files_checked    int
     dag_violations_count int
+    rule_fix_counts      collections.Map[Text, int]
 }
 
 impl LintRunStats {
@@ -529,6 +531,16 @@ impl LintRunStats {
             dag_pkgs_checked = 0,
             dag_files_checked = 0,
             dag_violations_count = 0,
+            rule_fix_counts = collections.Map[Text, int].new(),
+        }
+    }
+
+    pure fn record_applied_rules(inout self, rule_ids List[Text]) {
+        for _, rid in rule_ids {
+            let prev = self.rule_fix_counts.get(rid) ?? 0
+            if prev >= 0 && prev < 1000000000 {
+                self.rule_fix_counts.set(rid, prev + 1)
+            }
         }
     }
 
@@ -567,12 +579,15 @@ pure fn build_cli_app() cli_kit.CliApp {
         "Unified Pure-Taut Idiomatic Style, OOP, FFI, Formal D-85, Guardrails, Modernization, Architecture Right-Sizing & Anti-Boilerplate Gates (S001-S067), Modular LOC & Arch DAG Linter",
     )
     .with_global_flag(cli_kit.FlagSpec.bool_flag("fix", "", "Apply verified non-overlapping auto-fixes atomically"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("dry-run", "", "Simulate auto-fixes read-only without modifying files and report per-rule fixable hit counts"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046, S049-S055, and S060-S067 warnings to errors and S047 notes to warnings"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S064,S065,S066,S067,S068)"))
-    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("enable", "", "RULE", "Enable opt-in rule ID/slug on top of active rules (repeatable or CSV, e.g. --enable S068)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S064,S065,S066,S067,S068,S070,S071,S072,S073)"))
+    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("enable", "", "RULE", "Enable opt-in rule ID/slug on top of active rules (repeatable or CSV, e.g. --enable S068,S070)"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("migrate-d89", "", "Opt-in D-89 lowercase primitive migration mode (enables S068; pair with --fix for AST-safe auto-migration)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("idiomatic", "", "Opt-in idiomatic refactoring mode (enables R01/S070, R02/S010, R03/S071, R04/S072, R09/S073; pair with --fix or --dry-run)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("r01-r12", "", "Alias for --idiomatic (opt-in R01/R02/R03/R04/R09 deterministic auto-fixers)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
     .with_global_flag(cli_kit.FlagSpec.value_flag("changed-since", "", "REF", "Incremental PR gate: check only lines added/modified since REF"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("changed-files", "", "LIST", "Incremental gate: check listed .taut files (CSV or @list_file)"))
@@ -631,12 +646,24 @@ fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text]
     }
 
     let migrate_d89 = pa.has_flag("migrate-d89")
+    let idiomatic = pa.has_flag("idiomatic") || pa.has_flag("r01-r12")
     var linter = match pa.get_value("rules") {
         Some(csv) => fmt_lint.StyleLinter.from_rule_filter(csv.split(","))?
-        None => if migrate_d89 { fmt_lint.StyleLinter.from_rule_filter(["S068"])? } else { fmt_lint.StyleLinter.new() }
+        None => if migrate_d89 && idiomatic {
+            fmt_lint.StyleLinter.idiomatic().with_migrate_d89(true)
+        } else if migrate_d89 {
+            fmt_lint.StyleLinter.from_rule_filter(["S068"])?
+        } else if idiomatic {
+            fmt_lint.StyleLinter.idiomatic()
+        } else {
+            fmt_lint.StyleLinter.new()
+        }
     }
     if migrate_d89 {
         linter = linter.with_migrate_d89(true)
+    }
+    if idiomatic {
+        linter = linter.with_idiomatic(true)
     }
     let enable_flags = pa.get_values("enable")
     if enable_flags.len() > 0 {
@@ -705,6 +732,7 @@ fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text]
     Ok(
         LintCliConfig {
             fix_mode = pa.has_flag("fix"),
+            dry_run = pa.has_flag("dry-run"),
             sarif_mode = pa.has_flag("sarif"),
             deny_warnings = pa.has_flag("deny-warnings"),
             strict_mode,
@@ -770,7 +798,7 @@ fn resolve_target_files(cfg LintCliConfig) Result[TargetSelection, Text]
     } else {
         let targets = if cfg.positionals.len() == 0 { ["."] } else { cfg.positionals }
         for _, t in targets {
-            discard collect_taut_files(t, cfg.excludes, cfg.fix_mode, 0, raw_files)?
+            discard collect_taut_files(t, cfg.excludes, cfg.fix_mode && !cfg.dry_run, 0, raw_files)?
         }
     }
 
@@ -878,6 +906,35 @@ fn run_arch_dag_scan(
     Ok(0)
 }
 
+pure fn format_rule_fix_label(rid Text) Text {
+    match rid {
+        "S070" => "S070/R01"
+        "S010" => "S010/R02"
+        "S071" => "S071/R03"
+        "S072" => "S072/R04"
+        "S073" => "S073/R09"
+        _ => rid
+    }
+}
+
+pure fn format_rule_fix_breakdown(counts collections.Map[Text, int]) Text {
+    let ordered List[Text] = [
+        "S070", "S010", "S071", "S072", "S073", "S001", "S003", "S004", "S057", "S058", "S059", "S063", "S064", "S068",
+    ]
+    var parts List[Text] = []
+    for _, rid in ordered {
+        let c = counts.get(rid) ?? 0
+        if c > 0 {
+            parts.push(f"{format_rule_fix_label(rid)}={c}")
+        }
+    }
+    if parts.is_empty() {
+        ""
+    } else {
+        f" ({text.join_text(parts, ", ")})"
+    }
+}
+
 fn report_lint_outcome(
     cfg LintCliConfig,
     sel TargetSelection,
@@ -893,8 +950,13 @@ fn report_lint_outcome(
         io.println(sarif.to_json(sm))
         return if failed { 1 } else { 0 }
     }
-    if cfg.fix_mode && stats.total_fixes > 0 {
-        io.println(f"STYLE LINT FIX: applied {stats.total_fixes} fix(es) across {stats.fixed_files} file(s)")
+    let breakdown = format_rule_fix_breakdown(stats.rule_fix_counts)
+    if cfg.dry_run {
+        io.println(
+            f"STYLE LINT DRY-RUN: {stats.total_fixes} fixable hit(s) across {stats.fixed_files}/{stats.total_files} file(s){breakdown}"
+        )
+    } else if cfg.fix_mode && stats.total_fixes > 0 {
+        io.println(f"STYLE LINT FIX: applied {stats.total_fixes} fix(es) across {stats.fixed_files} file(s){breakdown}")
     }
     if cfg.has_dag_cfg {
         if stats.dag_violations_count > 0 {

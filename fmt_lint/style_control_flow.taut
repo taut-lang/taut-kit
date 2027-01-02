@@ -627,7 +627,8 @@ pure fn sl_check_s010_s012(
     fid int,
     src Text,
     toks List[StyleToken],
-    check_s010 bool,
+    check_s010_match bool,
+    check_s010_unwrap bool,
     check_s012 bool,
     comment_allows List[CommentAllow],
     range_allows List[RangeAllow],
@@ -636,9 +637,31 @@ pure fn sl_check_s010_s012(
 ) {
     let nt = len(toks)
     let slen = src.len()
+    let contract_spans = if check_s010_match { sl_collect_contract_spans(toks) } else { [] }
     var i = 0
     while i < nt && i < 1000000000 invariant i >= 0 {
         if toks[i].kind == STK_IDENT && toks[i].text == "match" && (i == 0 || toks[i - 1].text != ".") {
+            if check_s010_match {
+                sl_r02_check_match_at(
+                    fid,
+                    src,
+                    toks,
+                    i,
+                    false,
+                    false,
+                    false,
+                    false,
+                    contract_spans,
+                    comment_allows,
+                    range_allows,
+                    comment_spans,
+                    findings,
+                )
+            }
+            if !check_s012 {
+                i += 1
+                continue
+            }
             // Find opening `{` of match body
             var p = i + 1
             var pd = 0
@@ -729,62 +752,6 @@ pure fn sl_check_s010_s012(
                                             && scrut_e <= slen {
                                             let scrut_src = src[scrut_s..scrut_e].trim()
 
-                                            // S010: `Some(v) => v` + `None => <simple_default>`
-                                            if check_s010
-                                                && ((p1.kind == PAT_SOME && p2.kind == PAT_NONE) || (p1.kind == PAT_NONE && p2.kind == PAT_SOME)) {
-                                                let some_bind = if p1.kind == PAT_SOME { p1.binding } else { p2.binding }
-                                                let some_ok = if p1.kind == PAT_SOME {
-                                                    sl_body_is_single_ident(toks, b1_start, b1_end, some_bind, false)
-                                                } else {
-                                                    sl_body_is_single_ident(toks, b2_start, b2_end, some_bind, false)
-                                                }
-                                                let ns = if p1.kind == PAT_NONE { b1_start } else { b2_start }
-                                                let ne = if p1.kind == PAT_NONE { b1_end } else { b2_end }
-                                                if some_ok && ns >= 0 && ne > ns && ne <= nt
-                                                    && sl_body_is_simple_default_expr(toks, ns, ne) {
-                                                    let ds = toks[ns].start
-                                                    let de = toks[ne - 1].end
-                                                    if ds >= 0 && de >= ds && de <= slen
-                                                        && !sl_is_suppressed(
-                                                        "S010",
-                                                        st,
-                                                        toks[i].line,
-                                                        comment_allows,
-                                                        range_allows
-                                                    ) {
-                                                        let def_src = src[ds..de].trim()
-                                                        let lhs_src = if sl_has_top_level_coalesce(toks, i + 1, lb) {
-                                                            f"({scrut_src})"
-                                                        } else {
-                                                            scrut_src
-                                                        }
-                                                        let rhs_src = if sl_has_top_level_coalesce(toks, ns, ne) {
-                                                            f"({def_src})"
-                                                        } else {
-                                                            def_src
-                                                        }
-                                                        let raw_repl = f"{lhs_src} ?? {rhs_src}"
-                                                        let repl = if sl_match_needs_coalesce_parens(toks, i, rb) {
-                                                            f"({raw_repl})"
-                                                        } else {
-                                                            raw_repl
-                                                        }
-                                                        let base_finding = LintFinding.new(
-                                                            "S010",
-                                                            diag.Severity.Warning,
-                                                            f"prefer null-coalescing `{repl}` over verbose `match` on `Option`",
-                                                            diag.Span.new(fid, st, ed),
-                                                            f"replace with `{repl}`",
-                                                        )
-                                                        if sl_span_in_pairs(st, ed, comment_spans) {
-                                                            findings.push(base_finding)
-                                                        } else {
-                                                            findings.push(base_finding.with_fix(TextEdit.new(st, ed, repl)))
-                                                        }
-                                                    }
-                                                }
-                                            }
-
                                             // S012: `Ok(v) => v` + `Err(e) => return Err(e)`
                                             if check_s012
                                                 && ((p1.kind == PAT_OK && p2.kind == PAT_ERR) || (p1.kind == PAT_ERR && p2.kind == PAT_OK)) {
@@ -830,7 +797,7 @@ pure fn sl_check_s010_s012(
         }
         i += 1
     }
-    if check_s010 {
+    if check_s010_unwrap {
         sl_check_s010_unwrap_or(fid, src, toks, comment_allows, range_allows, comment_spans, findings)
     }
 }
