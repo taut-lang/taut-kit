@@ -17,10 +17,11 @@ record FileLintPrepared {
     err_msg        Text
     fpath          Text
     norm_f         Text
-    src            Text
-    applied_fixes  int
-    was_fixed      bool
-    cache          fmt_lint.FileLexCache
+    src              Text
+    applied_fixes    int
+    was_fixed        bool
+    applied_rule_ids List[Text]
+    cache            fmt_lint.FileLexCache
     dag_imports    List[fmt_lint.ExtractedImport]
     syn_findings   List[fmt_lint.LintFinding]
     loc_finding    Option[fmt_lint.LintFinding]
@@ -94,6 +95,7 @@ pure fn empty_prepared_slot(file_idx int) FileLintPrepared
         src = "",
         applied_fixes = 0,
         was_fixed = false,
+        applied_rule_ids = [],
         cache = fmt_lint.FileLexCache.from_source(""),
         dag_imports = [],
         syn_findings = [],
@@ -125,7 +127,8 @@ fn prepare_single_file(
     let is_changed_target = !cfg.incremental_mode || sel.changed_file_set.contains(norm_f)
     var applied_fixes = 0
     var was_fixed = false
-    if cfg.fix_mode && is_changed_target {
+    var applied_rule_ids List[Text] = []
+    if (cfg.fix_mode || cfg.dry_run) && is_changed_target {
         let fres = match cfg.linter.fix_file(diag.FileId.from(0), src) {
             Ok(r) => r
             Err(msg) => {
@@ -137,19 +140,22 @@ fn prepare_single_file(
             }
         }
         if fres.applied_fixes > 0 && fres.patched_src != src {
-            match atomic_write_text(fpath, fres.patched_src) {
-                Ok(_) => {}
-                Err(msg) => {
-                    var slot = empty_prepared_slot(file_idx)
-                    slot.err_msg = msg
-                    slot.fpath = fpath
-                    slot.norm_f = norm_f
-                    return slot
+            if !cfg.dry_run {
+                match atomic_write_text(fpath, fres.patched_src) {
+                    Ok(_) => {}
+                    Err(msg) => {
+                        var slot = empty_prepared_slot(file_idx)
+                        slot.err_msg = msg
+                        slot.fpath = fpath
+                        slot.norm_f = norm_f
+                        return slot
+                    }
                 }
+                src = fres.patched_src
             }
-            src = fres.patched_src
             applied_fixes = fres.applied_fixes
             was_fixed = true
+            applied_rule_ids = fres.applied_rule_ids
         }
     }
 
@@ -205,6 +211,7 @@ fn prepare_single_file(
         src,
         applied_fixes,
         was_fixed,
+        applied_rule_ids,
         cache,
         dag_imports,
         syn_findings,
@@ -405,6 +412,7 @@ fn execute_lint_all_files(
                     stats.total_fixes += p.applied_fixes
                 }
                 if stats.fixed_files < 1000000000 { stats.fixed_files += 1 }
+                stats.record_applied_rules(p.applied_rule_ids)
             }
             let raw_fid = sm.add_file(p.fpath, p.src)
             loaded_sources.set(p.norm_f, p.src)

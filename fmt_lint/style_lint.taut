@@ -16,6 +16,7 @@
 //   - `style_loop_boilerplate.taut`: `S065` (`c89_index_while`) & `S066` (`loop_alloc_quadratic`)
 //   - `style_bounds_guard.taut`: `S067` (`redundant_bounds_guard`)
 //   - `style_d89_primitives.taut` & `style_d89_contexts.taut`: `S068` (`legacy_uppercase_primitive`, opt-in D-89/D-90 zero-legacy migrator & `--fix`)
+//   - `style_idiomatic_fix.taut`: opt-in `R01`/`S070`, `R02`/`S010` Result+Option coalesce, `R03`/`S071`, `R04`/`S072`, `R09`/`S073` deterministic auto-fixers
 //   - `style_imports.taut`: `S057` (`import_hygiene`: duplicate & unused imports) & `S063` (`redundant_import_alias`)
 //   - `style_modern.taut`: `S058` (`prefer_method_push`) & `S059` (`prefer_method_len`)
 //   - `style_arch_bloat.taut`: `S060` (`max_fn_loc`), `S061` (`no_overflow_filename`), `S062` (`yellow_file_loc`)
@@ -175,7 +176,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S001" => ["s001", "literal_cast", "all", "style"]
         "S003" => ["s003", "prefer_wrapping_as", "all", "style"]
         "S004" => ["s004", "no_legacy_syntax", "redundant_distinct", "legacy_cast", "legacy_await", "w0452", "w0453", "w0454", "all", "style"]
-        "S010" => ["s010", "prefer_coalesce", "all", "style"]
+        "S010" => ["s010", "r02", "prefer_coalesce", "result_coalesce", "all", "style"]
         "S011" => ["s011", "prefer_postfix_match", "all", "style"]
         "S012" => ["s012", "prefer_try_propagate", "all", "style"]
         "S020" => ["s020", "no_oop_procedural_mirror", "procedural_api", "oop001", "oop002", "all", "style"]
@@ -208,6 +209,10 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S066" => ["s066", "loop_alloc_quadratic", "loop_inefficiency", "loop_front_remove", "loop_invariant_alloc", "all", "style"]
         "S067" => ["s067", "redundant_bounds_guard", "tautological_clamp", "redundant_clamp", "all", "style"]
         "S068" => ["s068", "legacy_uppercase_primitive", "d89", "d89_lowercase_primitives", "all", "style"]
+        "S070" => ["s070", "r01", "idiomatic_for_loop", "guarded_while_to_for", "idiomatic", "all", "style"]
+        "S071" => ["s071", "r03", "inline_control_flow_if", "multiline_control_flow_if", "idiomatic", "all", "style"]
+        "S072" => ["s072", "r04", "semicolon_packed_stmts", "split_semicolon_stmts", "idiomatic", "all", "style"]
+        "S073" => ["s073", "r09", "prefer_is_empty", "len_cmp_zero", "idiomatic", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -292,6 +297,11 @@ pub record StyleLinter {
     pub check_s066 bool
     pub check_s067 bool
     pub check_s068 bool
+    pub check_r02  bool
+    pub check_s070 bool
+    pub check_s071 bool
+    pub check_s072 bool
+    pub check_s073 bool
     pub strict     bool
 }
 
@@ -315,7 +325,7 @@ pure fn sl_core_rules() List[LintRule] {
         ),
         LintRule.new(
             "S010",
-            "prefer-coalesce: prefer `<e> ?? <default>` over simple 2-arm `match <e> { Some(v) => v, None => <default> }` or `Option` `<e>.unwrap_or(<default>)` [auto-fix]",
+            "prefer-coalesce: prefer `<e> ?? <default>` over simple 2-arm `match <e>` on `Option`/`Result` or `Option` `<e>.unwrap_or(<default>)` [auto-fix]",
             diag.Severity.Warning,
         ),
         LintRule.new(
@@ -480,12 +490,22 @@ impl StyleLinter {
             check_s066 = true,
             check_s067 = true,
             check_s068 = false,
+            check_r02 = false,
+            check_s070 = false,
+            check_s071 = false,
+            check_s072 = false,
+            check_s073 = false,
             strict = false,
         }
     }
 
     pub pure fn default() StyleLinter {
         StyleLinter.new()
+    }
+
+    /// Returns a focused linter enabling ONLY the 5 opt-in idiomatic refactoring auto-fixers (`R01`/`S070`, `R02`/`S010`, `R03`/`S071`, `R04`/`S072`, `R09`/`S073`).
+    pub pure fn idiomatic() StyleLinter {
+        StyleLinter.none().with_idiomatic(true)
     }
 
     pub pure fn none() StyleLinter {
@@ -526,6 +546,11 @@ impl StyleLinter {
             check_s066 = false,
             check_s067 = false,
             check_s068 = false,
+            check_r02 = false,
+            check_s070 = false,
+            check_s071 = false,
+            check_s072 = false,
+            check_s073 = false,
             strict = false,
         }
     }
@@ -535,6 +560,24 @@ impl StyleLinter {
         ensures result.check_s068 == enable
     {
         StyleLinter { ..self, check_s068 = enable }
+    }
+
+    /// Enables or disables the 5 opt-in idiomatic refactoring rules (`R01`/`S070`, `R02`/`S010`, `R03`/`S071`, `R04`/`S072`, `R09`/`S073`).
+    pub pure fn with_idiomatic(self, enable bool) StyleLinter
+        ensures result.check_r02 == enable
+        ensures result.check_s070 == enable
+        ensures result.check_s071 == enable
+        ensures result.check_s072 == enable
+        ensures result.check_s073 == enable
+    {
+        StyleLinter {
+            ..self,
+            check_r02 = enable,
+            check_s070 = enable,
+            check_s071 = enable,
+            check_s072 = enable,
+            check_s073 = enable,
+        }
     }
 
     /// Enables or disables strict severity promotion (`S043`–`S046`/`S049`–`S055`/`S060`–`S067` Warning -> Error, `S047` Note -> Warning).
@@ -578,6 +621,7 @@ impl StyleLinter {
                 linter.check_s004 = false
             } else if norm == "s010" || norm == "prefer_coalesce" {
                 linter.check_s010 = false
+                linter.check_r02 = false
             } else if norm == "s011" || norm == "prefer_postfix_match" {
                 linter.check_s011 = false
             } else if norm == "s012" || norm == "prefer_try_propagate" {
@@ -644,8 +688,24 @@ impl StyleLinter {
                 linter.check_s067 = false
             } else if norm.match("s068" | "legacy_uppercase_primitive" | "d89" | "d89_lowercase_primitives") {
                 linter.check_s068 = false
+            } else if norm.match("s070" | "r01" | "idiomatic_for_loop" | "guarded_while_to_for") {
+                linter.check_s070 = false
+            } else if norm.match("r02" | "result_coalesce") {
+                linter.check_r02 = false
+            } else if norm.match("s071" | "r03" | "inline_control_flow_if" | "multiline_control_flow_if") {
+                linter.check_s071 = false
+            } else if norm.match("s072" | "r04" | "semicolon_packed_stmts" | "split_semicolon_stmts") {
+                linter.check_s072 = false
+            } else if norm.match("s073" | "r09" | "prefer_is_empty" | "len_cmp_zero") {
+                linter.check_s073 = false
+            } else if norm.match("idiomatic" | "r01_r12") {
+                linter.check_r02 = false
+                linter.check_s070 = false
+                linter.check_s071 = false
+                linter.check_s072 = false
+                linter.check_s073 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S070, S071, S072, S073, R01, R02, R03, R04, R09, idiomatic)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -702,6 +762,11 @@ impl StyleLinter {
                 check_s066 = self.check_s066 || extra.check_s066,
                 check_s067 = self.check_s067 || extra.check_s067,
                 check_s068 = self.check_s068 || extra.check_s068,
+                check_r02 = self.check_r02 || extra.check_r02,
+                check_s070 = self.check_s070 || extra.check_s070,
+                check_s071 = self.check_s071 || extra.check_s071,
+                check_s072 = self.check_s072 || extra.check_s072,
+                check_s073 = self.check_s073 || extra.check_s073,
                 strict = self.strict,
             }
         )
@@ -796,8 +861,24 @@ impl StyleLinter {
                 linter.check_s067 = true
             } else if norm.match("s068" | "legacy_uppercase_primitive" | "d89" | "d89_lowercase_primitives") {
                 linter.check_s068 = true
+            } else if norm.match("s070" | "r01" | "idiomatic_for_loop" | "guarded_while_to_for") {
+                linter.check_s070 = true
+            } else if norm.match("r02" | "result_coalesce") {
+                linter.check_r02 = true
+            } else if norm.match("s071" | "r03" | "inline_control_flow_if" | "multiline_control_flow_if") {
+                linter.check_s071 = true
+            } else if norm.match("s072" | "r04" | "semicolon_packed_stmts" | "split_semicolon_stmts") {
+                linter.check_s072 = true
+            } else if norm.match("s073" | "r09" | "prefer_is_empty" | "len_cmp_zero") {
+                linter.check_s073 = true
+            } else if norm.match("idiomatic" | "r01_r12") {
+                linter.check_r02 = true
+                linter.check_s070 = true
+                linter.check_s071 = true
+                linter.check_s072 = true
+                linter.check_s073 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S070, S071, S072, S073, R01, R02, R03, R04, R09, idiomatic)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -854,6 +935,34 @@ impl StyleLinter {
                 diag.Severity.Warning,
             ).with_enabled(false)
         )
+        out.push(
+            LintRule.new(
+                "S070",
+                "idiomatic-for-loop (R01): opt-in rewrite of safe bounded guard/counter `var g = 0; while g < N { ...; g += 1 }` loops to `for _ in 0..N` or `for g in 0..N` [auto-fix]",
+                diag.Severity.Warning,
+            ).with_enabled(false)
+        )
+        out.push(
+            LintRule.new(
+                "S071",
+                "inline-control-flow-if (R03): opt-in expansion of inline `if <cond> { break | continue | return ... }` (no `else`) into multi-line blocks [auto-fix]",
+                diag.Severity.Warning,
+            ).with_enabled(false)
+        )
+        out.push(
+            LintRule.new(
+                "S072",
+                "semicolon-packed-stmts (R04): opt-in splitter separating `stmt1; stmt2` lines inside statement blocks onto properly indented lines [auto-fix]",
+                diag.Severity.Warning,
+            ).with_enabled(false)
+        )
+        out.push(
+            LintRule.new(
+                "S073",
+                "prefer-is-empty (R09): opt-in rewrite of `<recv>.len() == 0` / `<recv>.len() > 0` to `<recv>.is_empty()` / `!<recv>.is_empty()` outside contracts and bounds guards [auto-fix]",
+                diag.Severity.Warning,
+            ).with_enabled(false)
+        )
         out
     }
 
@@ -885,7 +994,18 @@ impl StyleLinter {
             sl_check_s004(fid, src, toks, c_allows, r_allows, findings)
         }
         if self.check_s010 || self.check_s012 {
-            sl_check_s010_s012(fid, src, toks, self.check_s010, self.check_s012, c_allows, r_allows, c_spans, findings)
+            sl_check_s010_s012(
+                fid,
+                src,
+                toks,
+                self.check_s010 && !self.check_r02,
+                self.check_s010,
+                self.check_s012,
+                c_allows,
+                r_allows,
+                c_spans,
+                findings,
+            )
         }
         if self.check_s011 {
             sl_check_s011(fid, src, toks, c_allows, r_allows, findings)
@@ -990,6 +1110,24 @@ impl StyleLinter {
         }
         if self.check_s068 {
             sl_check_s068(fid, src, toks, self.strict, c_allows, r_allows, c_spans, findings)
+        }
+        if self.check_r02 || self.check_s070 || self.check_s071 || self.check_s072 || self.check_s073 {
+            sl_check_idiomatic_rules(
+                fid,
+                src,
+                toks,
+                self.check_s070,
+                self.check_r02,
+                self.check_s071,
+                self.check_s072,
+                self.check_s073,
+                self.strict,
+                cache.non_runtime_spans,
+                c_allows,
+                r_allows,
+                c_spans,
+                findings,
+            )
         }
         findings
     }

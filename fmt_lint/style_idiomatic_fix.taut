@@ -1,0 +1,843 @@
+// fmt_lint/style_idiomatic_fix.taut — Deterministic Opt-In Idiomatic Refactoring Engine:
+// Shared Structural Helpers, `R01` (`S070`) Bounded `while` -> `for` Auto-Fixer, & Unified Dispatcher.
+//
+// Composes with `fmt_lint/style_idiomatic_expr.taut` (`R02`/`S010`, `R03`/`S071`, `R04`/`S072`, `R09`/`S073`).
+// All new rules (`S070`–`S073`) are strictly opt-in (`default_enabled = false`, activated via
+// `--idiomatic` / `--r01-r12` / `--enable` / `--rules`) so existing CI gates remain 100%
+// backwards-compatible. Every emitted `TextEdit` is bounds-checked, comment-safe, fail-closed,
+// and converges to a strict 0-edit fixed point.
+
+import diag
+import std.text
+
+// ===========================================================================
+// Shared Line, Indentation, F-String & Structural Context Helpers
+// ===========================================================================
+
+pure fn sl_idiom_line_start(src Text, off int) int
+    ensures result >= 0 && result <= src.len()
+{
+    let n = src.len()
+    var p = if off < 0 { 0 } else if off > n { n } else { off }
+    while p > 0 && p <= n invariant p >= 0 && p <= n {
+        if src.byte_at(p - 1) == 10 {
+            return p
+        }
+        p -= 1
+    }
+    0
+}
+
+pure fn sl_idiom_line_indent(src Text, off int) Text {
+    let n = src.len()
+    let ls = sl_idiom_line_start(src, off)
+    var p = ls
+    while p < n && p < 1000000000 invariant p >= ls && p <= n {
+        let b = src.byte_at(p)
+        if b == 32 || b == 9 {
+            p += 1
+        } else {
+            break
+        }
+    }
+    if ls >= 0 && p >= ls && p <= n { src[ls..p] } else { "" }
+}
+
+pure fn sl_idiom_consume_line_end(src Text, off int) int
+    ensures result >= 0 && result <= src.len()
+{
+    let n = src.len()
+    var p = if off < 0 { 0 } else if off > n { n } else { off }
+    while p < n && p < 1000000000 invariant p >= 0 && p <= n && n == src.len() {
+        let b = src.byte_at(p)
+        if b.match(32 | 9 | 13) {
+            p += 1
+        } else if b == 10 {
+            let nxt = p + 1
+            return if nxt <= src.len() { nxt } else { src.len() }
+        } else {
+            return if p <= src.len() { p } else { src.len() }
+        }
+    }
+    if p <= src.len() { p } else { src.len() }
+}
+
+pure fn sl_idiom_line_tail_is_blank(src Text, off int) bool {
+    let n = src.len()
+    var p = if off < 0 { 0 } else if off > n { n } else { off }
+    while p < n && p < 1000000000 invariant p >= 0 && p <= n {
+        let b = src.byte_at(p)
+        if b.match(32 | 9 | 13) {
+            p += 1
+        } else if b == 10 {
+            return true
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+pure fn sl_idiom_fstr_mentions_ident(raw Text, ident Text) bool {
+    let n = raw.len()
+    let ilen = ident.len()
+    if ilen == 0 || n < 4 || raw.byte_at(0) != 102 || raw.byte_at(1) != 34 {
+        return false
+    }
+    var i = if n >= 6 && raw.byte_at(2) == 34 && raw.byte_at(3) == 34 { 4 } else { 2 }
+    var depth = 0
+    while i < n && i < 1000000000 invariant i >= 0 && depth >= 0 {
+        let c = raw.byte_at(i)
+        if depth == 0 {
+            if c == 92 && i + 1 < n {
+                i += 2
+                continue
+            }
+            if c == 123 {
+                if i + 1 < n && raw.byte_at(i + 1) == 123 {
+                    i += 2
+                    continue
+                }
+                depth = 1
+            }
+            i += 1
+            continue
+        }
+        if c == 123 {
+            if depth < 1000000 { depth += 1 }
+            i += 1
+            continue
+        }
+        if c == 125 {
+            depth -= 1
+            i += 1
+            continue
+        }
+        if sl_is_ident_start(c) {
+            let st = i
+            var ed = i + 1
+            while ed < n && ed < 1000000000 && sl_is_ident_byte(raw.byte_at(ed)) invariant ed >= st && ed <= n {
+                ed += 1
+            }
+            let prev_dot = st > 0 && raw.byte_at(st - 1) == 46
+            if !prev_dot && ed - st == ilen && st >= 0 && ed <= n && raw[st..ed] == ident {
+                return true
+            }
+            i = ed
+            continue
+        }
+        i += 1
+    }
+    false
+}
+
+pure fn sl_idiom_is_type_decl_or_match_brace(toks List[StyleToken], open_brace int) bool {
+    let nt = toks.len()
+    if open_brace <= 0 || open_brace >= nt || toks[open_brace].text != "{" {
+        return false
+    }
+    var p = open_brace - 1
+    var pd = 0
+    var bd = 0
+    var steps = 0
+    while p >= 0 && p < nt && steps < 64 invariant p >= -1 && p < nt && pd >= 0 && bd >= 0 && steps >= 0 {
+        steps += 1
+        let tk = toks[p].text
+        if tk == ")" {
+            if pd < 1000000 { pd += 1 }
+            p -= 1
+            continue
+        }
+        if tk == "(" {
+            if pd > 0 { pd -= 1 } else { return false }
+            p -= 1
+            continue
+        }
+        if tk == "]" {
+            if bd < 1000000 { bd += 1 }
+            p -= 1
+            continue
+        }
+        if tk == "[" {
+            if bd > 0 { bd -= 1 } else { return false }
+            p -= 1
+            continue
+        }
+        if pd == 0 && bd == 0 {
+            if tk.match("{" | "}" | ";" | "=>") {
+                return false
+            }
+            if toks[p].kind == STK_IDENT {
+                if tk.match("record" | "struct" | "enum" | "union" | "trait" | "match") {
+                    return true
+                }
+                if tk.match("fn" | "if" | "else" | "while" | "for" | "impl" | "wrapping" | "unsafe" | "proof" | "ghost") {
+                    return false
+                }
+            }
+        }
+        p -= 1
+    }
+    false
+}
+
+pure fn sl_idiom_enclosing_fn_name(toks List[StyleToken], idx int) Text {
+    let nt = toks.len()
+    if idx < 0 || idx >= nt {
+        return ""
+    }
+    var cur = sl_find_enclosing_open_brace(toks, idx)
+    var hops = 0
+    while cur > 0 && cur < nt && hops < 32 invariant cur >= -1 && cur < nt && hops >= 0 {
+        hops += 1
+        var p = cur - 1
+        var pd = 0
+        var bd = 0
+        var steps = 0
+        while p >= 0 && p < nt && steps < 96 invariant p >= -1 && p < nt && pd >= 0 && bd >= 0 && steps >= 0 {
+            steps += 1
+            let tk = toks[p].text
+            if tk == ")" {
+                if pd < 1000000 { pd += 1 }
+            } else if tk == "(" {
+                if pd > 0 { pd -= 1 } else { break }
+            } else if tk == "]" {
+                if bd < 1000000 { bd += 1 }
+            } else if tk == "[" {
+                if bd > 0 { bd -= 1 } else { break }
+            } else if pd == 0 && bd == 0 {
+                if tk.match("{" | "}" | ";") {
+                    break
+                }
+                if toks[p].kind == STK_IDENT && tk == "fn" && p + 1 < nt && toks[p + 1].kind == STK_IDENT {
+                    return toks[p + 1].text
+                }
+            }
+            p -= 1
+        }
+        cur = sl_find_enclosing_open_brace(toks, cur)
+    }
+    ""
+}
+
+pure fn sl_idiom_enclosing_fn_start(toks List[StyleToken], idx int) int
+    ensures result >= 0 && result <= toks.len()
+{
+    let nt = toks.len()
+    if idx < 0 || idx >= nt {
+        return 0
+    }
+    var cur = sl_find_enclosing_open_brace(toks, idx)
+    var hops = 0
+    while cur > 0 && cur < nt && hops < 32 invariant cur >= -1 && cur < nt && hops >= 0 {
+        hops += 1
+        var p = cur - 1
+        var pd = 0
+        var bd = 0
+        var steps = 0
+        while p >= 0 && p < nt && steps < 96 invariant p >= -1 && p < nt && pd >= 0 && bd >= 0 && steps >= 0 {
+            steps += 1
+            let tk = toks[p].text
+            if tk == ")" {
+                if pd < 1000000 { pd += 1 }
+            } else if tk == "(" {
+                if pd > 0 { pd -= 1 } else { break }
+            } else if tk == "]" {
+                if bd < 1000000 { bd += 1 }
+            } else if tk == "[" {
+                if bd > 0 { bd -= 1 } else { break }
+            } else if pd == 0 && bd == 0 {
+                if tk.match("{" | "}" | ";") {
+                    break
+                }
+                if toks[p].kind == STK_IDENT && tk == "fn" {
+                    return p
+                }
+            }
+            p -= 1
+        }
+        cur = sl_find_enclosing_open_brace(toks, cur)
+    }
+    0
+}
+
+// ===========================================================================
+// 1. `R01` (`S070`) — Safe Bounded Guard/Counter `while` -> `for` Auto-Fix
+// ===========================================================================
+
+record R01BoundInfo {
+    valid       bool
+    root_ident  Text
+    is_len_call bool
+}
+
+pure fn sl_r01_analyze_bound(toks List[StyleToken], bs int, be int, loop_var Text) R01BoundInfo {
+    let bad = R01BoundInfo { valid = false, root_ident = "", is_len_call = false }
+    let nt = toks.len()
+    if bs < 0 || be <= bs || be > nt {
+        return bad
+    }
+    if be == bs + 1 && toks[bs].kind == STK_DEC_INT && !toks[bs].has_suffix {
+        return R01BoundInfo { valid = true, root_ident = "", is_len_call = false }
+    }
+    if toks[bs].kind != STK_IDENT {
+        return bad
+    }
+    let root = toks[bs].text
+    if root == loop_var
+        || root.match("true" | "false" | "if" | "match" | "while" | "for" | "in" | "let" | "var" | "return") {
+        return bad
+    }
+    var end_chain = be
+    var is_len = false
+    if be >= bs + 5 && be >= 4 && be <= nt && toks[be - 4].text == "." && toks[be - 3].kind == STK_IDENT
+        && toks[be - 3].text == "len" && toks[be - 2].text == "(" && toks[be - 1].text == ")" {
+        end_chain = be - 4
+        is_len = true
+    }
+    var k = bs + 1
+    while k < end_chain && k < nt && k < 1000000000 invariant k >= bs + 1 {
+        if k + 1 >= end_chain || toks[k].text != "." || toks[k + 1].kind != STK_IDENT {
+            return bad
+        }
+        k += 2
+    }
+    if k != end_chain {
+        return bad
+    }
+    R01BoundInfo { valid = true, root_ident = root, is_len_call = is_len }
+}
+
+pure fn sl_r01_var_is_mutable_in_fn(toks List[StyleToken], fn_start int, loop_idx int, name Text) bool {
+    let nt = toks.len()
+    if name.is_empty() || fn_start < 0 || loop_idx <= fn_start || loop_idx > nt {
+        return true
+    }
+    var k = fn_start
+    while k < loop_idx && k < nt && k < 1000000000 invariant k >= 0 {
+        if toks[k].kind == STK_IDENT && toks[k].text.match("var" | "inout" | "mut")
+            && k + 1 < loop_idx && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == name {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_r01_bound_is_loop_invariant(
+    toks List[StyleToken],
+    fn_start int,
+    while_idx int,
+    lb int,
+    rb int,
+    bound R01BoundInfo,
+) bool {
+    if !bound.valid {
+        return false
+    }
+    if bound.root_ident.is_empty() {
+        return true
+    }
+    let root = bound.root_ident
+    let nt = toks.len()
+    if lb < 0 || rb <= lb + 1 || rb > nt {
+        return false
+    }
+    if sl_ab_var_mutated_in_range(toks, lb + 1, rb, root) {
+        return false
+    }
+    let is_mut = root == "self" || sl_r01_var_is_mutable_in_fn(toks, fn_start, while_idx, root)
+    var k = lb + 1
+    while k < rb && k < nt && k < 1000000000 invariant k >= 0 {
+        if toks[k].kind == STK_IDENT && toks[k].text == root && !(k > lb && toks[k - 1].text == ".") {
+            if k > lb && toks[k - 1].text.match("inout" | "ref") {
+                return false
+            }
+            if is_mut && k > lb && toks[k - 1].text.match("(" | ",")
+                && k + 1 < rb && toks[k + 1].text.match("," | ")") {
+                return false
+            }
+            if bound.is_len_call && root == "self" && k + 3 < rb && toks[k + 1].text == "."
+                && toks[k + 2].kind == STK_IDENT && toks[k + 3].text == "("
+                && !toks[k + 2].text.match("len" | "is_empty" | "get") {
+                return false
+            }
+        }
+        k += 1
+    }
+    true
+}
+
+record R01InitInfo {
+    found    bool
+    var_idx  int
+    zero_idx int
+}
+
+pure fn sl_r01_find_zero_init(toks List[StyleToken], enc_lb int, kw_idx int, loop_var Text) R01InitInfo {
+    let none = R01InitInfo { found = false, var_idx = -1, zero_idx = -1 }
+    let nt = toks.len()
+    if enc_lb < 0 || kw_idx <= enc_lb || kw_idx > nt || enc_lb >= 1000000000 {
+        return none
+    }
+    var found_var = -1
+    var found_zero = -1
+    var cd = 0
+    var k = enc_lb + 1
+    while k < kw_idx && k < nt && k < 1000000000 invariant k >= 0 && cd >= 0 {
+        let tk = toks[k].text
+        if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "}" {
+            if cd > 0 { cd -= 1 }
+            k += 1
+            continue
+        }
+        if cd == 0 && toks[k].kind == STK_IDENT && tk == "var" && k + 3 < kw_idx
+            && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == loop_var {
+            var eq = -1
+            if toks[k + 2].text == "=" {
+                eq = k + 2
+            } else if k + 4 < kw_idx && toks[k + 2].kind == STK_IDENT && toks[k + 2].text.match("int" | "Int")
+                && toks[k + 3].text == "=" {
+                eq = k + 3
+            }
+            if eq > 0 && eq + 1 < kw_idx && toks[eq + 1].kind == STK_DEC_INT
+                && toks[eq + 1].text == "0" && !toks[eq + 1].has_suffix {
+                let first_on_line = k == 0 || toks[k - 1].line < toks[k].line
+                let last_on_line = eq + 2 >= nt || toks[eq + 2].line > toks[eq + 1].line
+                if first_on_line && last_on_line {
+                    found_var = k
+                    found_zero = eq + 1
+                }
+            }
+        }
+        k += 1
+    }
+    if found_var < 0 || found_zero < 0 || found_zero + 1 > kw_idx {
+        return none
+    }
+    var scan = found_zero + 1
+    while scan < kw_idx && scan < nt && scan < 1000000000 invariant scan >= 0 {
+        if toks[scan].kind == STK_IDENT && toks[scan].text == loop_var && !(scan > 0 && toks[scan - 1].text == ".") {
+            return none
+        }
+        if toks[scan].kind == STK_STR && sl_idiom_fstr_mentions_ident(toks[scan].text, loop_var) {
+            return none
+        }
+        scan += 1
+    }
+    R01InitInfo { found = true, var_idx = found_var, zero_idx = found_zero }
+}
+
+record R01BodyInfo {
+    valid       bool
+    inc_start   int
+    inc_end_tok int
+    body_reads  int
+}
+
+pure fn sl_r01_match_tail_inc(toks List[StyleToken], k int, rb int, loop_var Text) int {
+    let nt = toks.len()
+    if k < 0 || rb > nt || k + 2 >= rb {
+        return -1
+    }
+    if toks[k].kind != STK_IDENT || toks[k].text != loop_var {
+        return -1
+    }
+    if k + 2 < nt && toks[k + 1].text == "+=" && toks[k + 2].kind == STK_DEC_INT && toks[k + 2].text == "1"
+        && !toks[k + 2].has_suffix {
+        return k + 2
+    }
+    if k + 4 < rb && k + 4 < nt && toks[k + 1].text == "=" && toks[k + 2].kind == STK_IDENT
+        && toks[k + 2].text == loop_var && toks[k + 3].text == "+" && toks[k + 4].kind == STK_DEC_INT
+        && toks[k + 4].text == "1" && !toks[k + 4].has_suffix {
+        return k + 4
+    }
+    if k + 7 < rb && k + 7 < nt && toks[k + 1].text == "=" && toks[k + 2].kind == STK_IDENT
+        && toks[k + 2].text == "wrapping" && toks[k + 3].text == "{" && toks[k + 4].kind == STK_IDENT
+        && toks[k + 4].text == loop_var && toks[k + 5].text == "+" && toks[k + 6].kind == STK_DEC_INT
+        && toks[k + 6].text == "1" && !toks[k + 6].has_suffix && toks[k + 7].text == "}" {
+        return k + 7
+    }
+    -1
+}
+
+pure fn sl_r01_count_body_reads(toks List[StyleToken], lb int, inc_start int, loop_var Text) int {
+    let nt = toks.len()
+    if lb < 0 || inc_start <= lb || inc_start > nt {
+        return 0
+    }
+    var reads = 0
+    var r = lb + 1
+    while r < inc_start && r < nt && r < 1000000000 invariant r >= 0 && reads >= 0 {
+        if toks[r].kind == STK_IDENT && toks[r].text == loop_var && !(r > lb && toks[r - 1].text == ".") {
+            let is_rec_field = r + 1 < inc_start && toks[r + 1].text == "="
+                && sl_is_record_literal_open(toks, sl_find_enclosing_open_brace(toks, r))
+            if !is_rec_field && reads < 1000000 {
+                reads += 1
+            }
+        } else if toks[r].kind == STK_STR && sl_idiom_fstr_mentions_ident(toks[r].text, loop_var) {
+            if reads < 1000000 { reads += 1 }
+        }
+        r += 1
+    }
+    reads
+}
+
+pure fn sl_r01_analyze_body(toks List[StyleToken], lb int, rb int, loop_var Text) R01BodyInfo {
+    let bad = R01BodyInfo { valid = false, inc_start = -1, inc_end_tok = -1, body_reads = 0 }
+    let nt = toks.len()
+    if lb < 0 || rb <= lb + 1 || rb > nt || lb >= 1000000000 {
+        return bad
+    }
+    var cd = 0
+    var pd = 0
+    var bd = 0
+    var mut_count = 0
+    var inc_start = -1
+    var inc_end_tok = -1
+    var inner_loop_closes List[int] = []
+
+    var k = lb + 1
+    while k < rb && k < nt && k < 1000000000 invariant k >= 0 && cd >= 0 && pd >= 0 && bd >= 0 {
+        while inner_loop_closes.len() > 0 invariant inner_loop_closes.len() >= 0 {
+            if k > inner_loop_closes[inner_loop_closes.len() - 1] {
+                discard inner_loop_closes.pop()
+            } else {
+                break
+            }
+        }
+        let tk = toks[k].text
+        if sl_ab_is_while_or_for_head(toks, k) {
+            var h = k + 1
+            var hpd = 0
+            var hbd = 0
+            while h < rb && h < nt && h < 1000000000 invariant h >= 0 && hpd >= 0 && hbd >= 0 {
+                let ht = toks[h].text
+                if ht == "(" {
+                    if hpd < 1000000 { hpd += 1 }
+                } else if ht == ")" {
+                    if hpd > 0 { hpd -= 1 }
+                } else if ht == "[" {
+                    if hbd < 1000000 { hbd += 1 }
+                } else if ht == "]" {
+                    if hbd > 0 { hbd -= 1 }
+                } else if hpd == 0 && hbd == 0 && ht == "{" {
+                    let irb = sl_find_matching(toks, h, "{", "}")
+                    if irb > h && irb < rb {
+                        inner_loop_closes.push(irb)
+                    }
+                    break
+                } else if hpd == 0 && hbd == 0 && ht.match(";" | "}") {
+                    break
+                }
+                h += 1
+            }
+        }
+
+        if tk == "{" {
+            if cd < 1000000 { cd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "}" {
+            if cd > 0 { cd -= 1 }
+            k += 1
+            continue
+        }
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+            k += 1
+            continue
+        }
+        if tk == ")" {
+            if pd > 0 { pd -= 1 }
+            k += 1
+            continue
+        }
+        if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+            k += 1
+            continue
+        }
+        if tk == "]" {
+            if bd > 0 { bd -= 1 }
+            k += 1
+            continue
+        }
+
+        if toks[k].kind == STK_IDENT && tk == "continue" {
+            if inner_loop_closes.len() == 0 || (k + 1 < rb && toks[k + 1].kind == STK_LABEL) {
+                return bad
+            }
+        }
+
+        if toks[k].kind == STK_IDENT && tk == loop_var && !(k > lb && toks[k - 1].text == ".") {
+            if k > lb && toks[k - 1].text.match("inout" | "ref") {
+                return bad
+            }
+            if k + 3 < rb && k + 3 < nt && toks[k + 1].text == "." && toks[k + 2].kind == STK_IDENT
+                && toks[k + 3].text == "(" && sl_ab_is_mutating_method(toks[k + 2].text) {
+                return bad
+            }
+            if k + 1 < rb && k + 1 < nt && sl_ab_is_assign_op(toks[k + 1].text) {
+                let enc = sl_find_enclosing_open_brace(toks, k)
+                if enc >= 0 && !sl_is_record_literal_open(toks, enc) {
+                    if mut_count < 1000000 { mut_count += 1 }
+                    if cd == 0 && pd == 0 && bd == 0 && k > 0 && toks[k].line > toks[lb].line
+                        && toks[k - 1].line < toks[k].line {
+                        let end_t = sl_r01_match_tail_inc(toks, k, rb, loop_var)
+                        if end_t > k && end_t < rb && end_t < nt && rb < nt && toks[end_t].line < toks[rb].line {
+                            var last_t = end_t
+                            if last_t + 1 < rb && last_t + 1 < nt && toks[last_t + 1].text == ";"
+                                && toks[last_t + 1].line == toks[end_t].line {
+                                last_t += 1
+                            }
+                            if last_t + 1 == rb {
+                                inc_start = k
+                                inc_end_tok = last_t
+                                k = last_t + 1
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        k += 1
+    }
+
+    if mut_count != 1 || inc_start <= lb || inc_end_tok < inc_start || inc_end_tok >= rb {
+        return bad
+    }
+    let reads = sl_r01_count_body_reads(toks, lb, inc_start, loop_var)
+    R01BodyInfo { valid = true, inc_start, inc_end_tok, body_reads = reads }
+}
+
+pure fn sl_r01_used_after_loop(toks List[StyleToken], rb int, enc_rb int, loop_var Text) bool {
+    if sl_s65_used_after_loop(toks, rb, enc_rb, loop_var) {
+        return true
+    }
+    let nt = toks.len()
+    if rb < 0 || enc_rb <= rb + 1 || enc_rb > nt {
+        return false
+    }
+    var k = rb + 1
+    while k < enc_rb && k < nt && k < 1000000000 invariant k >= 0 {
+        if toks[k].kind == STK_STR && sl_idiom_fstr_mentions_ident(toks[k].text, loop_var) {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+pure fn sl_check_s070_r01(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    strict bool,
+    non_runtime_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    if !src.contains("while") || fid < 0 {
+        return
+    }
+    let nt = toks.len()
+    let slen = src.len()
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    var i = 0
+    while i < nt && i < 1000000000 invariant i >= 0 {
+        if toks[i].kind == STK_IDENT && toks[i].text == "while" && sl_ab_is_while_or_for_head(toks, i)
+            && (i == 0 || (i > 0 && toks[i - 1].line < toks[i].line)) {
+            var k = i + 1
+            var pd = 0
+            var bd = 0
+            var has_inv = false
+            var lb = -1
+            while k < nt && k < 1000000000 invariant k >= 0 && pd >= 0 && bd >= 0 {
+                let tk = toks[k].text
+                if tk == "(" {
+                    if pd < 1000000 { pd += 1 }
+                } else if tk == ")" {
+                    if pd > 0 { pd -= 1 } else { break }
+                } else if tk == "[" {
+                    if bd < 1000000 { bd += 1 }
+                } else if tk == "]" {
+                    if bd > 0 { bd -= 1 } else { break }
+                } else if pd == 0 && bd == 0 {
+                    if toks[k].kind == STK_IDENT && tk.match("invariant" | "decreases") {
+                        has_inv = true
+                    } else if tk == "{" {
+                        lb = k
+                        break
+                    } else if tk.match(";" | "}") {
+                        break
+                    }
+                }
+                k += 1
+            }
+            if !has_inv && lb >= 0 && lb > i + 3 && lb < nt && i + 2 < nt && toks[i + 1].kind == STK_IDENT
+                && !toks[i + 1].text.match("true" | "false") && toks[i + 2].text == "<" {
+                let loop_var = toks[i + 1].text
+                let bound = sl_r01_analyze_bound(toks, i + 3, lb, loop_var)
+                let rb = sl_find_matching(toks, lb, "{", "}")
+                let enc_lb = sl_find_enclosing_open_brace(toks, i)
+                let enc_rb = if enc_lb >= 0 { sl_find_matching(toks, enc_lb, "{", "}") } else { -1 }
+                if bound.valid && rb > lb && rb < nt && enc_lb >= 0 && enc_rb > rb {
+                    let fn_start = sl_idiom_enclosing_fn_start(toks, i)
+                    let init_info = sl_r01_find_zero_init(toks, enc_lb, i, loop_var)
+                    let body_info = if init_info.found {
+                        sl_r01_analyze_body(toks, lb, rb, loop_var)
+                    } else {
+                        R01BodyInfo { valid = false, inc_start = -1, inc_end_tok = -1, body_reads = 0 }
+                    }
+                    if init_info.found && body_info.valid
+                        && sl_r01_bound_is_loop_invariant(toks, fn_start, i, lb, rb, bound)
+                        && !sl_r01_used_after_loop(toks, rb, enc_rb, loop_var)
+                        && init_info.var_idx >= 0 && init_info.var_idx < nt
+                        && init_info.zero_idx >= 0 && init_info.zero_idx < nt
+                        && body_info.inc_start >= 0 && body_info.inc_start < nt
+                        && body_info.inc_end_tok >= 0 && body_info.inc_end_tok < nt {
+                        let var_ls = sl_idiom_line_start(src, toks[init_info.var_idx].start)
+                        let var_le = sl_idiom_consume_line_end(src, toks[init_info.zero_idx].end)
+                        let while_ls = sl_idiom_line_start(src, toks[i].start)
+                        let inc_ls = sl_idiom_line_start(src, toks[body_info.inc_start].start)
+                        let inc_le = sl_idiom_consume_line_end(src, toks[body_info.inc_end_tok].end)
+                        let rb_end = toks[rb].end
+                        let lb_end = toks[lb].end
+                        let clean_lines = sl_idiom_line_tail_is_blank(src, toks[init_info.zero_idx].end)
+                            && sl_idiom_line_tail_is_blank(src, toks[body_info.inc_end_tok].end)
+                            && !sl_span_in_pairs(var_ls, var_le, comment_spans)
+                            && !sl_span_in_pairs(toks[i].start, lb_end, comment_spans)
+                            && !sl_span_in_pairs(inc_ls, inc_le, comment_spans)
+                        let suppressed = sl_is_suppressed("S070", toks[i].start, toks[i].line, comment_allows, range_allows)
+                            || sl_is_suppressed(
+                            "S070",
+                            toks[init_info.var_idx].start,
+                            toks[init_info.var_idx].line,
+                            comment_allows,
+                            range_allows,
+                        )
+                            || sl_span_in_pairs(toks[i].start, rb_end, non_runtime_spans)
+                        if clean_lines && !suppressed
+                            && var_ls >= 0 && rb_end >= var_ls && var_le >= var_ls && var_le <= while_ls
+                            && while_ls <= toks[i].start && toks[i].start <= lb_end
+                            && lb_end <= inc_ls && inc_ls <= inc_le && inc_le <= rb_end && rb_end <= slen {
+                            let binder = if body_info.body_reads > 0 { loop_var } else { "_" }
+                            let bound_src = sl_slice_tokens_text(src, toks, i + 3, lb)
+                            let tb = text.TextBuilder.new()
+                            tb.push(src[var_le..while_ls])
+                            tb.push(src[while_ls..toks[i].start])
+                            tb.push("for ")
+                            tb.push(binder)
+                            tb.push(" in 0..")
+                            tb.push(bound_src)
+                            tb.push(" {")
+                            tb.push(src[lb_end..inc_ls])
+                            tb.push(src[inc_le..rb_end])
+                            let repl = tb.finish()
+                            findings.push(
+                                LintFinding.new(
+                                    "S070",
+                                    sev,
+                                    f"R01: rewrite bounded `while {loop_var} < {bound_src}` loop to `for {binder} in 0..{bound_src}`",
+                                    diag.Span.new(fid, var_ls, rb_end),
+                                    f"replace with `for {binder} in 0..{bound_src}`",
+                                )
+                                .with_fix(TextEdit.new(var_ls, rb_end, repl))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+// ===========================================================================
+// Unified Dispatcher & Public Entry Point
+// ===========================================================================
+
+pure fn sl_check_idiomatic_rules(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    check_s070 bool,
+    check_r02 bool,
+    check_s071 bool,
+    check_s072 bool,
+    check_s073 bool,
+    strict bool,
+    non_runtime_spans List[SpanPair],
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let need_contracts = check_s071 || check_s073
+    let contract_spans = if need_contracts { sl_collect_contract_spans(toks) } else { [] }
+    if check_s070 {
+        sl_check_s070_r01(fid, src, toks, strict, non_runtime_spans, comment_allows, range_allows, comment_spans, findings)
+    }
+    if check_r02 {
+        sl_check_r02_coalesce(fid, src, toks, comment_allows, range_allows, comment_spans, findings)
+    }
+    if check_s071 {
+        sl_check_s071_r03(fid, src, toks, strict, contract_spans, comment_allows, range_allows, comment_spans, findings)
+    }
+    if check_s072 {
+        sl_check_s072_r04(fid, src, toks, strict, non_runtime_spans, comment_allows, range_allows, comment_spans, findings)
+    }
+    if check_s073 {
+        sl_check_s073_r09(
+            fid,
+            src,
+            toks,
+            strict,
+            contract_spans,
+            non_runtime_spans,
+            comment_allows,
+            range_allows,
+            comment_spans,
+            findings,
+        )
+    }
+}
+
+/// Public single-file helper running all 5 opt-in idiomatic refactoring rules (`R01`, `R02`, `R03`, `R04`, `R09`).
+pub pure fn check_idiomatic_refactors(
+    file_id diag.FileId,
+    src Text,
+    strict bool,
+) List[LintFinding]
+    ensures result.len() >= 0
+{
+    let cache = FileLexCache.from_source(src)
+    var findings List[LintFinding] = []
+    sl_check_idiomatic_rules(
+        file_id.raw(),
+        src,
+        cache.lexed.tokens,
+        true,
+        true,
+        true,
+        true,
+        true,
+        strict,
+        cache.non_runtime_spans,
+        cache.lexed.comment_allow,
+        cache.range_allows,
+        cache.lexed.comment_spans,
+        findings,
+    )
+    sl_sort_and_disjoint_fixes(findings)
+}
