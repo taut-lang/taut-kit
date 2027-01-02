@@ -1,0 +1,1011 @@
+// fmt_lint/style_v1_callsites.taut — Package/Repo-Wide `V1RefSigIndex` & Call-Site `ref` Insertion (`S075`).
+//
+// Companion to `fmt_lint/style_v1_migrate.taut` (`D-91` / `--migrate-v1`):
+//   - Collects free, associated (`Type.fn`), and instance method `ref`/`inout` parameter positions across
+//     all target `.taut` files (always excluding `self` receiver at index 0).
+//   - Resolves call sites (`foo(x)`, `mod.foo(x)`, `Type.assoc(x)`, `self.m(x)`, `obj.m(x)`) with local
+//     receiver-type disambiguation and stdlib non-ref method collision guards.
+//   - Rewrites unambiguous plain-lvalue arguments (`x`, `a.b`, `a[i]`) to `ref <arg>`, and emits actionable
+//     `warning[S075]` on ambiguous, multi-arity, spread, or non-lvalue call sites with zero silent mis-rewrites.
+
+import diag
+import std.collections
+
+record V1FnSig {
+    min_arity   int
+    max_arity   int
+    ref_pos     List[int]
+    param_names List[Text]
+    is_generic  bool
+}
+
+/// Package/repo-wide callee signature index for Taut V1 (`D-91`) call-site `ref` insertion.
+pub record V1RefSigIndex {
+    pub files_indexed int
+    fn_sigs           collections.Map[Text, List[V1FnSig]]
+    assoc_sigs        collections.Map[Text, List[V1FnSig]]
+    method_sigs       collections.Map[Text, List[V1FnSig]]
+    type_method_sigs  collections.Map[Text, List[V1FnSig]]
+} where files_indexed >= 0
+
+record V1ParsedParam {
+    name      Text
+    start_off int
+    end_off   int
+    mode_text Text
+    has_def   bool
+    base_ty   Text
+}
+
+record V1CallArg {
+    expr_start    int
+    expr_end      int
+    existing_mode Text
+    named_param   Text
+    has_spread    bool
+}
+
+pure fn sl_v1_int_lists_equal(a List[int], b List[int]) bool {
+    if a.len() != b.len() {
+        return false
+    }
+    var i = 0
+    while i < a.len() && i < b.len() && i < 1000000 invariant i >= 0 {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pure fn sl_v1_int_list_contains(xs List[int], target int) bool {
+    for _, v in xs {
+        if v == target {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_v1_sig_push_dedup(
+    inout tbl collections.Map[Text, List[V1FnSig]],
+    key Text,
+    sig V1FnSig,
+) {
+    if key.is_empty() {
+        return
+    }
+    var list = tbl.get(key) ?? []
+    for _, ex in list {
+        if ex.min_arity == sig.min_arity && ex.max_arity == sig.max_arity
+            && sl_v1_int_lists_equal(ex.ref_pos, sig.ref_pos) {
+            return
+        }
+    }
+    list.push(sig)
+    tbl.set(key, list)
+}
+
+pure fn sl_v1_extract_base_type_ident(toks List[StyleToken], lo int, hi int) Text {
+    let nt = toks.len()
+    if lo < 0 || hi <= lo || hi > nt {
+        return ""
+    }
+    var p = lo
+    if toks[p].text == ":" {
+        p += 1
+    }
+    if p >= hi || p >= nt || toks[p].kind != STK_IDENT {
+        return ""
+    }
+    var last = toks[p].text
+    while p + 2 < hi && p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT
+        invariant p >= 0 {
+        p += 2
+        last = toks[p].text
+    }
+    last
+}
+
+pure fn sl_v1_parse_fn_params(toks List[StyleToken], lp int, rp int) List[V1ParsedParam] {
+    var out List[V1ParsedParam] = []
+    let nt = toks.len()
+    if lp < 0 || rp <= lp + 1 || rp >= nt {
+        return out
+    }
+    var cur = lp + 1
+    while cur < rp && cur < 1000000000 invariant cur >= 0 {
+        var end_p = cur
+        var pd = 0
+        var bd = 0
+        var cd = 0
+        while end_p < rp && end_p < nt && end_p < 1000000000 invariant end_p >= cur && pd >= 0 && bd >= 0 && cd >= 0 {
+            let t = toks[end_p].text
+            if t == "(" {
+                if pd < 1000000 { pd += 1 }
+            } else if t == ")" {
+                if pd > 0 { pd -= 1 }
+            } else if t == "[" {
+                if bd < 1000000 { bd += 1 }
+            } else if t == "]" {
+                if bd > 0 { bd -= 1 }
+            } else if t == "{" {
+                if cd < 1000000 { cd += 1 }
+            } else if t == "}" {
+                if cd > 0 { cd -= 1 }
+            } else if t == "," && pd == 0 && bd == 0 && cd == 0 {
+                break
+            }
+            end_p += 1
+        }
+        if end_p > cur && cur < nt {
+            var ps = cur
+            while ps < end_p && ps < nt && ps < 1000000000 && toks[ps].text == "@" invariant ps >= 0 {
+                let nxt = sl_skip_forward_attr(toks, ps, end_p)
+                if nxt > ps { ps = nxt } else { break }
+            }
+            var mode_text = ""
+            if ps < end_p && ps < nt && sl_is_param_mode_at(toks, ps, end_p) {
+                mode_text = toks[ps].text
+                ps += 1
+            }
+            if ps < end_p && ps + 1 < end_p && ps + 1 < nt && toks[ps].kind == STK_IDENT && toks[ps].text == "ghost"
+                && toks[ps + 1].kind == STK_IDENT {
+                ps += 1
+            }
+            if ps < end_p && ps < nt && toks[ps].kind == STK_IDENT {
+                let pname = toks[ps].text
+                let st = toks[ps].start
+                let ed = toks[ps].end
+                var has_def = false
+                var ty_end = end_p
+                var k = ps + 1
+                var kpd = 0
+                var kbd = 0
+                var kcd = 0
+                while k < end_p && k < nt && k < 1000000000 invariant k >= 0 && kpd >= 0 && kbd >= 0 && kcd >= 0 {
+                    let kt = toks[k].text
+                    if kt == "(" {
+                        if kpd < 1000000 { kpd += 1 }
+                    } else if kt == ")" {
+                        if kpd > 0 { kpd -= 1 }
+                    } else if kt == "[" {
+                        if kbd < 1000000 { kbd += 1 }
+                    } else if kt == "]" {
+                        if kbd > 0 { kbd -= 1 }
+                    } else if kt == "{" {
+                        if kcd < 1000000 { kcd += 1 }
+                    } else if kt == "}" {
+                        if kcd > 0 { kcd -= 1 }
+                    } else if kpd == 0 && kbd == 0 && kcd == 0 {
+                        if kt == "=" {
+                            has_def = true
+                            if ty_end == end_p { ty_end = k }
+                        } else if kt == "where" && ty_end == end_p {
+                            ty_end = k
+                        }
+                    }
+                    k += 1
+                }
+                let bty = if ps + 1 < ty_end { sl_v1_extract_base_type_ident(toks, ps + 1, ty_end) } else { "" }
+                out.push(
+                    V1ParsedParam {
+                        name = pname,
+                        start_off = st,
+                        end_off = ed,
+                        mode_text,
+                        has_def,
+                        base_ty = bty,
+                    }
+                )
+            }
+        }
+        cur = end_p + 1
+    }
+    out
+}
+
+pure fn sl_v1_scan_container_header(toks List[StyleToken], kw_idx int) (int, Text) {
+    let nt = toks.len()
+    if kw_idx < 0 || kw_idx >= nt {
+        return (-1, "")
+    }
+    let is_impl = toks[kw_idx].text == "impl"
+    var header List[Text] = []
+    var p = kw_idx + 1
+    var pd = 0
+    var bd = 0
+    while p < nt && p < 1000000000 invariant p >= 0 && pd >= 0 && bd >= 0 {
+        let pt = toks[p].text
+        if pt == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if pt == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if pt == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if pt == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if pd == 0 && bd == 0 && pt == "{" {
+            let target = if is_impl { oop_extract_impl_target(header) } else { "" }
+            return (p, target)
+        } else if pd == 0 && bd == 0 && pt == ";" {
+            return (-1, "")
+        }
+        header.push(pt)
+        p += 1
+    }
+    (-1, "")
+}
+
+impl V1RefSigIndex {
+    pub pure fn new() V1RefSigIndex {
+        V1RefSigIndex {
+            files_indexed = 0,
+            fn_sigs = collections.Map[Text, List[V1FnSig]].new(),
+            assoc_sigs = collections.Map[Text, List[V1FnSig]].new(),
+            method_sigs = collections.Map[Text, List[V1FnSig]].new(),
+            type_method_sigs = collections.Map[Text, List[V1FnSig]].new(),
+        }
+    }
+
+    pure fn collect_tokens(inout self, toks List[StyleToken]) {
+        let nt = toks.len()
+        var depth = 0
+        var owner_depth = -1
+        var owner_type = ""
+        var i = 0
+        while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
+            let tk = toks[i].text
+            if depth == 0 && toks[i].kind == STK_IDENT && tk.match("impl" | "trait") {
+                let (open_p, target) = sl_v1_scan_container_header(toks, i)
+                if open_p > i {
+                    owner_type = target
+                    depth = 1
+                    owner_depth = 1
+                    i = open_p + 1
+                    continue
+                }
+            }
+
+            if (depth == 0 || depth == owner_depth) && toks[i].kind == STK_IDENT && tk == "fn" {
+                let prev_is_dot = i > 0 && toks[i - 1].text == "."
+                if !prev_is_dot && i + 2 < nt && toks[i + 1].kind == STK_IDENT {
+                    let fname = toks[i + 1].text
+                    var p = i + 2
+                    var is_generic = false
+                    if p < nt && toks[p].text == "[" {
+                        let rb = sl_find_matching(toks, p, "[", "]")
+                        if rb > p && rb < nt {
+                            is_generic = true
+                            p = rb + 1
+                        }
+                    }
+                    if p < nt && toks[p].text == "(" {
+                        let rp = sl_find_matching(toks, p, "(", ")")
+                        if rp > p && rp < nt {
+                            let parsed = sl_v1_parse_fn_params(toks, p, rp)
+                            var has_self = false
+                            var min_a = 0
+                            var max_a = 0
+                            var ref_pos List[int] = []
+                            var pnames List[Text] = []
+                            var pi = 0
+                            while pi < parsed.len() && pi < 1000000 invariant pi >= 0 && max_a >= 0 && min_a >= 0 {
+                                let pr = parsed[pi]
+                                if pi == 0 && pr.name == "self" {
+                                    has_self = true
+                                } else {
+                                    let slot = max_a
+                                    if pr.mode_text.match("inout" | "ref") {
+                                        ref_pos.push(slot)
+                                    }
+                                    pnames.push(pr.name)
+                                    if max_a < 1000000 { max_a += 1 }
+                                    if !pr.has_def { min_a = max_a }
+                                }
+                                pi += 1
+                            }
+                            let sig = V1FnSig {
+                                min_arity = min_a,
+                                max_arity = max_a,
+                                ref_pos,
+                                param_names = pnames,
+                                is_generic,
+                            }
+                            if has_self {
+                                sl_v1_sig_push_dedup(self.method_sigs, fname, sig)
+                                if !owner_type.is_empty() {
+                                    sl_v1_sig_push_dedup(self.type_method_sigs, f"{owner_type}.{fname}", sig)
+                                }
+                            } else if depth == owner_depth && !owner_type.is_empty() {
+                                sl_v1_sig_push_dedup(self.assoc_sigs, f"{owner_type}.{fname}", sig)
+                            } else {
+                                sl_v1_sig_push_dedup(self.fn_sigs, fname, sig)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if tk == "{" {
+                if depth < 1000000 { depth += 1 }
+            } else if tk == "}" {
+                if depth == owner_depth {
+                    owner_depth = -1
+                    owner_type = ""
+                }
+                if depth > 0 { depth -= 1 }
+            }
+            i += 1
+        }
+    }
+
+    pub pure fn collect_source(inout self, src Text)
+        ensures self.files_indexed >= 0
+    {
+        let lexed = sl_lex(src)
+        self.collect_tokens(lexed.tokens)
+        if self.files_indexed < 1000000000 {
+            self.files_indexed += 1
+        }
+    }
+
+    pub pure fn from_source(src Text) V1RefSigIndex
+        ensures result.files_indexed >= 0
+    {
+        var idx = V1RefSigIndex.new()
+        idx.collect_source(src)
+        idx
+    }
+
+    pub pure fn from_sources(sources List[Text]) V1RefSigIndex
+        ensures result.files_indexed >= 0
+    {
+        var idx = V1RefSigIndex.new()
+        for _, s in sources {
+            idx.collect_source(s)
+        }
+        idx
+    }
+}
+
+pure fn sl_v1_is_stdlib_type(ty_name Text) bool {
+    ty_name.match(
+        "List" | "Map" | "HashMap" | "OrderedMap" | "Set" | "HashSet" | "OrderedSet" | "Text" | "Bytes"
+            | "TextBuilder" | "Option" | "Result" | "Span" | "MutSpan" | "AtomicInt" | "Mutex" | "Channel"
+            | "TaskScope" | "Frozen" | "int" | "bool" | "float" | "u8" | "u16" | "u32" | "u64" | "usize" | "i8"
+            | "i16" | "i32" | "i64" | "isize" | "f32" | "f64"
+    )
+}
+
+pure fn sl_v1_is_stdlib_non_ref_method(mname Text) bool {
+    mname.match(
+        "get" | "set" | "push" | "push_byte" | "pop" | "len" | "is_empty" | "contains" | "insert" | "remove"
+            | "clear" | "slice" | "split" | "trim" | "starts_with" | "ends_with" | "replace" | "replace_all"
+            | "byte_at" | "finish" | "as" | "wrapping_as" | "match" | "clone" | "eq" | "cmp" | "hash" | "unwrap"
+            | "unwrap_or" | "is_some" | "is_none" | "is_ok" | "is_err" | "map" | "and_then" | "ok" | "err" | "join"
+            | "keys" | "values" | "extend" | "reverse" | "sort" | "find" | "index_of" | "read" | "write" | "close"
+            | "flush" | "send" | "recv" | "spawn" | "join_all" | "fetch_add" | "load" | "store" | "lock" | "unlock"
+            | "raw" | "tag"
+    )
+}
+
+pure fn sl_v1_collect_imported_mods(toks List[StyleToken]) collections.Set[Text] {
+    var mods = collections.Set[Text].new()
+    for _, imp in sl_s57_parse_imports(toks) {
+        if !imp.alias.is_empty() {
+            mods.insert(imp.alias)
+        } else if !imp.leaf.is_empty() {
+            mods.insert(imp.leaf)
+        }
+    }
+    mods
+}
+
+pure fn sl_v1_parse_call_args(toks List[StyleToken], lp int, rp int) List[V1CallArg] {
+    var out List[V1CallArg] = []
+    let nt = toks.len()
+    if lp < 0 || rp <= lp + 1 || rp >= nt {
+        return out
+    }
+    var cur = lp + 1
+    while cur < rp && cur < 1000000000 invariant cur >= 0 {
+        var end_a = cur
+        var pd = 0
+        var bd = 0
+        var cd = 0
+        while end_a < rp && end_a < nt && end_a < 1000000000
+            invariant end_a >= cur && end_a <= nt && pd >= 0 && bd >= 0 && cd >= 0 {
+            let t = toks[end_a].text
+            if t == "(" {
+                if pd < 1000000 { pd += 1 }
+            } else if t == ")" {
+                if pd > 0 { pd -= 1 }
+            } else if t == "[" {
+                if bd < 1000000 { bd += 1 }
+            } else if t == "]" {
+                if bd > 0 { bd -= 1 }
+            } else if t == "{" {
+                if cd < 1000000 { cd += 1 }
+            } else if t == "}" {
+                if cd > 0 { cd -= 1 }
+            } else if t == "," && pd == 0 && bd == 0 && cd == 0 {
+                break
+            }
+            end_a += 1
+        }
+        if end_a > cur && cur < nt && end_a <= nt {
+            var s = cur
+            var mode = ""
+            var named = ""
+            var has_spread = false
+            if s + 1 < end_a && s + 1 < nt && toks[s].kind == STK_IDENT && toks[s].text.match("ref" | "own" | "inout")
+                && toks[s + 1].kind == STK_IDENT {
+                mode = toks[s].text
+                s += 1
+            }
+            if s < end_a && s < nt && toks[s].text == "..." {
+                has_spread = true
+                s += 1
+            }
+            if mode.is_empty() && s + 2 < end_a && s + 2 < nt && toks[s].kind == STK_IDENT && toks[s + 1].text == "=" {
+                named = toks[s].text
+                s += 2
+                if s + 1 < end_a && s + 1 < nt && toks[s].kind == STK_IDENT
+                    && toks[s].text.match("ref" | "own" | "inout") && toks[s + 1].kind == STK_IDENT {
+                    mode = toks[s].text
+                    s += 1
+                }
+            }
+            out.push(V1CallArg { expr_start = s, expr_end = end_a, existing_mode = mode, named_param = named, has_spread })
+        }
+        cur = end_a + 1
+    }
+    out
+}
+
+/// Returns `true` iff `toks[lo..hi)` is a plain addressable lvalue (`x`, `a.b`, `a[i]`, `self.xs[k].val`, `pair.0`).
+pure fn sl_v1_is_plain_lvalue(toks List[StyleToken], lo int, hi int) bool {
+    let nt = toks.len()
+    if lo < 0 || hi <= lo || hi > nt {
+        return false
+    }
+    let first = toks[lo]
+    if first.kind != STK_IDENT {
+        return false
+    }
+    if first.text.match(
+        "true" | "false" | "None" | "if" | "else" | "match" | "while" | "for" | "in" | "return" | "break"
+            | "continue" | "let" | "var" | "ref" | "own" | "inout" | "region" | "unsafe" | "wrapping" | "comptime"
+            | "ghost" | "proof" | "quote" | "fn" | "discard" | "assert"
+    ) {
+        return false
+    }
+    if first.text.len() > 0 && sl_is_ascii_upper(first.text.byte_at(0)) {
+        return false
+    }
+    var p = lo + 1
+    while p < hi && p < nt && p < 1000000000 invariant p >= lo + 1 {
+        let tk = toks[p].text
+        if tk == "." {
+            if p + 1 >= hi || p + 1 >= nt || !(toks[p + 1].kind == STK_IDENT || toks[p + 1].kind == STK_DEC_INT) {
+                return false
+            }
+            p += 2
+            continue
+        }
+        if tk == "[" {
+            let rb = sl_find_matching(toks, p, "[", "]")
+            if rb <= p || rb >= hi {
+                return false
+            }
+            p = rb + 1
+            continue
+        }
+        return false
+    }
+    p == hi
+}
+
+pure fn sl_v1_sig_list_has_any_ref(sigs List[V1FnSig]) bool {
+    for _, s in sigs {
+        if !s.ref_pos.is_empty() {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_v1_sig_list_has_generic(sigs List[V1FnSig]) bool {
+    for _, s in sigs {
+        if s.is_generic {
+            return true
+        }
+    }
+    false
+}
+
+pure fn sl_v1_find_param_slot(sig V1FnSig, named Text) int {
+    var i = 0
+    while i < sig.param_names.len() && i < 1000000 invariant i >= 0 {
+        if sig.param_names[i] == named {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+pure fn sl_v1_record_local_binding_type(
+    toks List[StyleToken],
+    kw_idx int,
+    limit int,
+    inout local_types collections.Map[Text, Text],
+) {
+    let nt = toks.len()
+    let lim = if limit < nt { limit } else { nt }
+    if kw_idx < 0 || kw_idx + 2 >= lim || toks[kw_idx + 1].kind != STK_IDENT {
+        return
+    }
+    let vname = toks[kw_idx + 1].text
+    var eq = kw_idx + 2
+    var pd = 0
+    var bd = 0
+    while eq < lim && eq < 1000000000 invariant eq >= 0 && pd >= 0 && bd >= 0 {
+        let et = toks[eq].text
+        if et == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if et == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if et == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if et == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if pd == 0 && bd == 0 {
+            if et == "=" {
+                break
+            }
+            if et.match(";" | "{" | "}") || toks[eq].line != toks[kw_idx + 1].line {
+                return
+            }
+        }
+        eq += 1
+    }
+    if eq >= lim || eq >= nt || toks[eq].text != "=" {
+        return
+    }
+    if eq > kw_idx + 2 {
+        let bty = sl_v1_extract_base_type_ident(toks, kw_idx + 2, eq)
+        if !bty.is_empty() {
+            local_types.set(vname, bty)
+            return
+        }
+    }
+    let e1 = eq + 1
+    let e2 = eq + 2
+    if e1 >= 0 && e2 >= 0 && e2 < lim && e1 < toks.len() && e2 < toks.len() && toks[e1].kind == STK_IDENT {
+        let r0 = toks[e1].text
+        if r0.len() > 0 && sl_is_ascii_upper(r0.byte_at(0)) && toks[e2].text.match("." | "{" | "[") {
+            local_types.set(vname, r0)
+            return
+        }
+        let e3 = eq + 3
+        let e4 = eq + 4
+        if e3 >= 0 && e4 >= 0 && e4 < lim && e3 < toks.len() && e4 < toks.len()
+            && toks[e2].text == "." && toks[e3].kind == STK_IDENT
+            && toks[e3].text.len() > 0 && sl_is_ascii_upper(toks[e3].text.byte_at(0))
+            && toks[e4].text.match("." | "{" | "[") {
+            local_types.set(vname, toks[e3].text)
+        }
+    }
+}
+
+pure fn sl_v1_emit_ref_call_args(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    callee_name Text,
+    sig V1FnSig,
+    args List[V1CallArg],
+    sev diag.Severity,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    let slen = src.len()
+    if fid < 0 {
+        return
+    }
+    var ai = 0
+    while ai < args.len() && ai < 1000000 invariant ai >= 0 {
+        let arg = args[ai]
+        let slot = if arg.named_param.is_empty() { ai } else { sl_v1_find_param_slot(sig, arg.named_param) }
+        if slot >= 0 && sl_v1_int_list_contains(sig.ref_pos, slot) && arg.existing_mode.is_empty()
+            && arg.expr_start >= 0 && arg.expr_start < arg.expr_end && arg.expr_end <= nt {
+            let ast = toks[arg.expr_start].start
+            let aed = toks[arg.expr_end - 1].end
+            let aline = toks[arg.expr_start].line
+            if ast >= 0 && aed >= ast && aed <= slen
+                && !sl_is_suppressed("S075", ast, aline, comment_allows, range_allows) {
+                if sl_v1_is_plain_lvalue(toks, arg.expr_start, arg.expr_end) {
+                    let arg_txt = src[ast..aed]
+                    let base = LintFinding.new(
+                        "S075",
+                        sev,
+                        f"S075 (v1_syntax_migration): pass `ref {arg_txt}` at call site for `ref` parameter {slot + 1} of `{callee_name}` (`D-91`)",
+                        diag.Span.new(fid, ast, aed),
+                        f"use `ref {arg_txt}`",
+                    )
+                    if sl_span_in_pairs(ast, aed, comment_spans) {
+                        findings.push(base)
+                    } else {
+                        findings.push(base.with_fix(TextEdit.insert(ast, "ref ")))
+                    }
+                } else {
+                    findings.push(
+                        LintFinding.new(
+                            "S075",
+                            sev,
+                            f"S075 (v1_syntax_migration): argument {ai + 1} to `{callee_name}` expects `ref` but is not a plain lvalue; bind to a `var` and pass `ref <var>` (`D-91`)",
+                            diag.Span.new(fid, ast, aed),
+                            "not a plain lvalue for `ref`",
+                        )
+                    )
+                }
+            }
+        }
+        ai += 1
+    }
+}
+
+pure fn sl_v1_check_call_site(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    callee_idx int,
+    lp int,
+    rp int,
+    sigs List[V1FnSig],
+    force_ambiguous bool,
+    sev diag.Severity,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    let slen = src.len()
+    if fid < 0 || callee_idx < 0 || callee_idx >= nt || lp <= callee_idx || rp <= lp || rp >= nt {
+        return
+    }
+    if !sl_v1_sig_list_has_any_ref(sigs) {
+        return
+    }
+    let callee_tok = toks[callee_idx]
+    let callee_name = callee_tok.text
+    let call_st = callee_tok.start
+    let call_ed = toks[rp].end
+    if call_st < 0 || call_ed < call_st || call_ed > slen {
+        return
+    }
+    let args = sl_v1_parse_call_args(toks, lp, rp)
+    let argc = args.len()
+    var has_spread = false
+    for _, a in args {
+        if a.has_spread {
+            has_spread = true
+            break
+        }
+    }
+
+    var matching List[V1FnSig] = []
+    if !has_spread {
+        for _, s in sigs {
+            if argc >= s.min_arity && argc <= s.max_arity {
+                matching.push(s)
+            }
+        }
+    }
+    if matching.len() == 0 {
+        var any_explicit_ref = false
+        for _, a in args {
+            if a.existing_mode.match("ref" | "inout") {
+                any_explicit_ref = true
+                break
+            }
+        }
+        if !any_explicit_ref && !sl_is_suppressed("S075", call_st, callee_tok.line, comment_allows, range_allows) {
+            findings.push(
+                LintFinding.new(
+                    "S075",
+                    sev,
+                    f"S075 (v1_syntax_migration): call `{callee_name}(...)` ({argc} arg(s)) has ambiguous/mismatched arity against known `ref` signature(s); verify `ref` arguments manually (`D-91`)",
+                    diag.Span.new(fid, call_st, call_ed),
+                    "verify `ref` arguments manually",
+                )
+            )
+        }
+        return
+    }
+
+    let first_sig = matching[0]
+    var conflict = force_ambiguous
+    var mi = 1
+    while mi < matching.len() && mi < 1000000 invariant mi >= 1 {
+        if !sl_v1_int_lists_equal(first_sig.ref_pos, matching[mi].ref_pos) {
+            conflict = true
+            break
+        }
+        mi += 1
+    }
+    if conflict {
+        var needs_manual = false
+        for _, ms in matching {
+            for _, pos in ms.ref_pos {
+                if pos >= 0 && pos < args.len() && args[pos].existing_mode.is_empty() {
+                    needs_manual = true
+                    break
+                }
+            }
+            if needs_manual { break }
+        }
+        if needs_manual && !sl_is_suppressed("S075", call_st, callee_tok.line, comment_allows, range_allows) {
+            findings.push(
+                LintFinding.new(
+                    "S075",
+                    sev,
+                    f"S075 (v1_syntax_migration): ambiguous call `{callee_name}(...)` matches multiple signatures with differing `ref` parameter positions; add `ref` manually if required (`D-91`)",
+                    diag.Span.new(fid, call_st, call_ed),
+                    "ambiguous `ref` call site",
+                )
+            )
+        }
+        return
+    }
+    if !first_sig.ref_pos.is_empty() {
+        sl_v1_emit_ref_call_args(
+            fid,
+            src,
+            toks,
+            callee_name,
+            first_sig,
+            args,
+            sev,
+            comment_allows,
+            range_allows,
+            comment_spans,
+            findings,
+        )
+    }
+}
+
+pure fn sl_v1_lookup_call_sigs(
+    toks List[StyleToken],
+    callee_idx int,
+    v1_index V1RefSigIndex,
+    imported_mods collections.Set[Text],
+    cur_impl_type Text,
+    local_types collections.Map[Text, Text],
+) (List[V1FnSig], bool) {
+    let nt = toks.len()
+    if callee_idx < 0 || callee_idx >= nt {
+        return ([], false)
+    }
+    let cname = toks[callee_idx].text
+    if callee_idx >= 2 && toks[callee_idx - 1].text == "." {
+        let rtok = toks[callee_idx - 2]
+        if rtok.kind == STK_IDENT && rtok.text.len() > 0 && sl_is_ascii_upper(rtok.text.byte_at(0)) {
+            let assoc = v1_index.assoc_sigs.get(f"{rtok.text}.{cname}") ?? []
+            return (assoc, false)
+        }
+        let has_prev_dot = callee_idx >= 3 && toks[callee_idx - 3].text == "."
+        if !has_prev_dot && rtok.kind == STK_IDENT && imported_mods.contains(rtok.text) {
+            let mod_fns = v1_index.fn_sigs.get(cname) ?? []
+            return (mod_fns, false)
+        }
+        if !has_prev_dot && rtok.kind == STK_IDENT {
+            if rtok.text == "self" && !cur_impl_type.is_empty() {
+                match v1_index.type_method_sigs.get(f"{cur_impl_type}.{cname}") {
+                    Some(ts) => { return (ts, false) }
+                    None => {}
+                }
+            } else {
+                match local_types.get(rtok.text) {
+                    Some(rty) => {
+                        if sl_v1_is_stdlib_type(rty) {
+                            return ([], false)
+                        }
+                        match v1_index.type_method_sigs.get(f"{rty}.{cname}") {
+                            Some(ts) => { return (ts, false) }
+                            None => {}
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        let msigs = v1_index.method_sigs.get(cname) ?? []
+        let std_collision = sl_v1_is_stdlib_non_ref_method(cname) && sl_v1_sig_list_has_any_ref(msigs)
+        return (msigs, std_collision)
+    }
+    let fsigs = v1_index.fn_sigs.get(cname) ?? []
+    (fsigs, false)
+}
+
+pure fn sl_v1_scan_call_sites(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    v1_index V1RefSigIndex,
+    sev diag.Severity,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    if fid < 0 || nt == 0 {
+        return
+    }
+    let imported_mods = sl_v1_collect_imported_mods(toks)
+    var depth = 0
+    var owner_depth = -1
+    var owner_type = ""
+    var enum_depth = -1
+    var in_fn_scope = false
+    var local_types = collections.Map[Text, Text].new()
+
+    var i = 0
+    while i < nt && i < 1000000000 invariant i >= 0 && depth >= 0 {
+        let tok = toks[i]
+        let tk = tok.text
+
+        if tk == "@" {
+            let nxt = sl_skip_forward_attr(toks, i, nt)
+            i = if nxt > i { nxt } else { i + 1 }
+            continue
+        }
+
+        if depth == 0 && tok.kind == STK_IDENT && tk.match("impl" | "trait") {
+            let (open_p, target) = sl_v1_scan_container_header(toks, i)
+            if open_p > i {
+                owner_type = target
+                depth = 1
+                owner_depth = 1
+                in_fn_scope = false
+                local_types = collections.Map[Text, Text].new()
+                i = open_p + 1
+                continue
+            }
+        }
+
+        if depth == 0 && tok.kind == STK_IDENT && tk == "enum" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+            var p = i + 2
+            while p < nt && p < 1000000000 && !toks[p].text.match("{" | ";") invariant p >= 0 {
+                p += 1
+            }
+            if p < nt && toks[p].text == "{" {
+                depth = 1
+                enum_depth = 1
+                i = p + 1
+                continue
+            }
+        }
+
+        if (depth == 0 || depth == owner_depth) && tok.kind == STK_IDENT && tk == "fn" {
+            let prev_is_dot = i > 0 && toks[i - 1].text == "."
+            if !prev_is_dot && i + 2 < nt && toks[i + 1].kind == STK_IDENT {
+                var p = i + 2
+                if p < nt && toks[p].text == "[" {
+                    let rb = sl_find_matching(toks, p, "[", "]")
+                    if rb > p && rb < nt { p = rb + 1 }
+                }
+                if p < nt && toks[p].text == "(" {
+                    let rp = sl_find_matching(toks, p, "(", ")")
+                    if rp > p && rp < nt {
+                        let fn_params = sl_v1_parse_fn_params(toks, p, rp)
+                        local_types = collections.Map[Text, Text].new()
+                        for _, pr in fn_params {
+                            if pr.name != "self" && !pr.base_ty.is_empty() {
+                                local_types.set(pr.name, pr.base_ty)
+                            }
+                        }
+                        in_fn_scope = true
+                        i = rp + 1
+                        continue
+                    }
+                }
+            }
+        }
+
+        if tk == "{" {
+            if depth < 1000000 { depth += 1 }
+            i += 1
+            continue
+        }
+        if tk == "}" {
+            if depth == enum_depth { enum_depth = -1 }
+            if depth == owner_depth {
+                owner_depth = -1
+                owner_type = ""
+            }
+            if depth > 0 { depth -= 1 }
+            if depth == 0 || depth == owner_depth {
+                in_fn_scope = false
+                local_types = collections.Map[Text, Text].new()
+            }
+            i += 1
+            continue
+        }
+
+        if enum_depth > 0 {
+            i += 1
+            continue
+        }
+
+        if in_fn_scope && depth > owner_depth && depth > 0 && tok.kind == STK_IDENT
+            && (tk.match("let" | "var") || sl_is_ref_binding_at(toks, i, nt)) {
+            sl_v1_record_local_binding_type(toks, i, nt, local_types)
+        }
+
+        if tok.kind == STK_IDENT && i + 1 < nt {
+            let prev_blocks = i > 0
+                && toks[i - 1].text.match("fn" | "record" | "enum" | "trait" | "impl" | "type" | "alias" | "@" | "region")
+            if !prev_blocks && !tk.match("if" | "while" | "for" | "match" | "return" | "fn" | "region") {
+                var lp = -1
+                if toks[i + 1].text == "(" {
+                    lp = i + 1
+                } else if toks[i + 1].text == "[" {
+                    let rb = sl_find_matching(toks, i + 1, "[", "]")
+                    if rb > i + 1 && rb + 1 < nt && toks[rb + 1].text == "(" {
+                        let (probe_sigs, _) = sl_v1_lookup_call_sigs(
+                            toks,
+                            i,
+                            v1_index,
+                            imported_mods,
+                            owner_type,
+                            local_types,
+                        )
+                        if sl_v1_sig_list_has_generic(probe_sigs) {
+                            lp = rb + 1
+                        }
+                    }
+                }
+                if lp > i && lp < nt {
+                    let rp = sl_find_matching(toks, lp, "(", ")")
+                    if rp > lp && rp < nt {
+                        let (sigs, force_ambig) = sl_v1_lookup_call_sigs(
+                            toks,
+                            i,
+                            v1_index,
+                            imported_mods,
+                            owner_type,
+                            local_types,
+                        )
+                        if !sigs.is_empty() {
+                            sl_v1_check_call_site(
+                                fid,
+                                src,
+                                toks,
+                                i,
+                                lp,
+                                rp,
+                                sigs,
+                                force_ambig,
+                                sev,
+                                comment_allows,
+                                range_allows,
+                                comment_spans,
+                                findings,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+}

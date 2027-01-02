@@ -52,8 +52,8 @@ pure fn sl_is_unary_minus_before(toks List[StyleToken], idx int) bool {
         return !prev.text.match(")" | "]" | "}")
     }
     if prev.kind == STK_IDENT {
-        return prev.text.match("return" | "let" | "var" | "if" | "else" | "while" | "match" | "assert" | "discard" |
-            "in" | "requires" | "ensures" | "where" | "invariant")
+        return prev.text.match("return" | "let" | "var" | "ref" | "own" | "if" | "else" | "while" | "match" | "assert"
+                | "discard" | "in" | "requires" | "ensures" | "where" | "invariant")
     }
     false
 }
@@ -83,8 +83,8 @@ pure fn sl_s003_group_no_wrapping_ops(toks List[StyleToken], start int, end int)
             return false
         }
         if toks[k].kind == STK_IDENT
-            && tk.match("let" | "var" | "return" | "while" | "for" | "if" | "match" | "break" | "continue" | "defer" |
-            "unsafe" | "wrapping") {
+            && tk.match("let" | "var" | "ref" | "own" | "region" | "return" | "while" | "for" | "if" | "match" | "break"
+                | "continue" | "defer" | "unsafe" | "wrapping") {
             return false
         }
         k += 1
@@ -111,8 +111,8 @@ pure fn sl_is_s003_single_postfix_expr(toks List[StyleToken], start int, end int
         p = rp + 1
     } else if first.kind.match(STK_IDENT | STK_DEC_INT | STK_HEX_INT | STK_BIN_INT | STK_OCT_INT | STK_BYTE_LIT) {
         if first.kind == STK_IDENT
-            && first.text.match("let" | "var" | "return" | "while" | "for" | "if" | "match" | "break" | "continue" |
-            "defer" | "unsafe" | "wrapping") {
+            && first.text.match("let" | "var" | "ref" | "own" | "region" | "return" | "while" | "for" | "if" | "match"
+                | "break" | "continue" | "defer" | "unsafe" | "wrapping") {
             return false
         }
         p += 1

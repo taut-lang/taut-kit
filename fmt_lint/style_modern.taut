@@ -76,10 +76,10 @@ pure fn sl_s58_is_record_lit_brace(toks List[StyleToken], brace_idx int) bool {
         }
         if toks[k].kind == STK_IDENT {
             if tk.match("fn" | "impl" | "trait" | "record" | "enum" | "union" | "if" | "while" | "for" | "match"
-                    | "requires" | "ensures" | "invariant" | "where" | "decreases") {
+                    | "region" | "requires" | "ensures" | "invariant" | "where" | "decreases") {
                 return false
             }
-            if tk.match("return" | "let" | "var" | "else") {
+            if tk.match("return" | "let" | "var" | "ref" | "else") {
                 return true
             }
         }
@@ -132,9 +132,9 @@ pure fn sl_is_inside_call_or_record_lit(toks List[StyleToken], idx int) bool {
 
 pure fn sl_s58_is_disallowed_lhs_ident(s Text) bool {
     s.match(
-        "let" | "var" | "const" | "fn" | "pub" | "if" | "else" | "while" | "for" | "in" | "match" | "return"
-            | "break" | "continue" | "assert" | "discard" | "record" | "enum" | "trait" | "impl" | "type" | "alias"
-            | "import" | "true" | "false" | "where" | "requires" | "ensures" | "invariant"
+        "let" | "var" | "ref" | "own" | "region" | "const" | "fn" | "pub" | "if" | "else" | "while" | "for" | "in"
+            | "match" | "return" | "break" | "continue" | "assert" | "discard" | "record" | "enum" | "trait" | "impl"
+            | "type" | "alias" | "import" | "true" | "false" | "where" | "requires" | "ensures" | "invariant"
     )
 }
 
@@ -194,8 +194,8 @@ pure fn sl_check_s058(
                     if lhs_valid && lhs_start > 0 {
                         let ptok = toks[lhs_start - 1]
                         if ptok.kind == STK_IDENT
-                            && ptok.text.match("let" | "var" | "const" | "pub" | "inout" | "mut" | "return" | "type" |
-                            "alias") {
+                            && ptok.text.match("let" | "var" | "ref" | "own" | "const" | "pub" | "inout" | "mut"
+                                | "return" | "type" | "alias") {
                             lhs_valid = false
                         } else if ptok.line == toks[lhs_start].line && !ptok.text.match("{" | ";" | "=>" | "}") {
                             lhs_valid = false
@@ -320,7 +320,7 @@ pure fn sl_s59_has_shadowed_len(toks List[StyleToken]) bool {
             if i + 2 < nt && toks[i + 1].kind == STK_IDENT && toks[i + 1].text == "fn" && toks[i + 2].text == "(" {
                 return true
             }
-            if i > 0 && toks[i - 1].kind == STK_IDENT && toks[i - 1].text.match("let" | "var")
+            if i > 0 && toks[i - 1].kind == STK_IDENT && toks[i - 1].text.match("let" | "var" | "ref")
                 && i + 2 < nt && toks[i + 1].text == "=" && toks[i + 2].text == "|" {
                 return true
             }
@@ -412,8 +412,8 @@ pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start int, arg_end int) i
                 return 0
             }
             if toks[k].kind == STK_IDENT
-                && tk.match("let" | "var" | "const" | "return" | "while" | "for" | "break" | "continue" | "defer" |
-                "discard" | "assert") {
+                && tk.match("let" | "var" | "ref" | "own" | "region" | "const" | "return" | "while" | "for" | "break"
+                    | "continue" | "defer" | "discard" | "assert") {
                 return 0
             }
         }
@@ -443,8 +443,8 @@ pure fn sl_s59_classify_arg(toks List[StyleToken], arg_start int, arg_end int) i
         is_postfix = true
     } else if first.kind == STK_IDENT
         && !first.text.match(
-        "if" | "else" | "match" | "while" | "for" | "let" | "var" | "const" | "fn" | "return" | "unsafe" | "wrapping"
-            | "comptime" | "ghost" | "proof"
+        "if" | "else" | "match" | "while" | "for" | "let" | "var" | "ref" | "own" | "region" | "const" | "fn" | "return"
+            | "unsafe" | "wrapping" | "comptime" | "ghost" | "proof"
     ) {
         p += 1
         is_postfix = true
@@ -513,7 +513,7 @@ pure fn sl_check_s059(
     var i = 0
     while i + 2 < nt && i < 1000000000 invariant i >= 0 {
         if toks[i].kind == STK_IDENT && toks[i].text == "len" && toks[i + 1].text == "(" {
-            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const")
+            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn" | "let" | "var" | "ref" | "const")
             if !prev_blocks {
                 let rp = sl_find_matching(toks, i + 1, "(", ")")
                 if rp >= 0 && rp > i + 2 && rp < nt {

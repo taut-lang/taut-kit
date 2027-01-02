@@ -45,6 +45,7 @@ record ParallelExecInput {
     cfg        LintCliConfig
     sel        TargetSelection
     flat_files List[Text]
+    v1_index   fmt_lint.V1RefSigIndex
 }
 
 record DirPassInput {
@@ -106,11 +107,29 @@ pure fn empty_prepared_slot(file_idx int) FileLintPrepared
     }
 }
 
+fn build_repo_v1_sig_index(flat_files List[Text]) Result[fmt_lint.V1RefSigIndex, Text]
+    ensures match result { Ok(idx) => idx.files_indexed >= 0, Err(_) => true }
+{
+    var idx = fmt_lint.V1RefSigIndex.new()
+    var i = 0
+    while i < flat_files.len() && i < 1000000 invariant i >= 0 {
+        let fpath = flat_files[i]
+        let src = match fs.read(fpath) {
+            Ok(s) => s
+            Err(e) => { return Err(f"cannot read `{fpath}` during V1 signature scan: {e.message()}") }
+        }
+        idx.collect_source(src)
+        i += 1
+    }
+    Ok(idx)
+}
+
 fn prepare_single_file(
     file_idx int,
     fpath Text,
     cfg LintCliConfig,
     sel TargetSelection,
+    v1_index fmt_lint.V1RefSigIndex,
 ) FileLintPrepared
     ensures result.file_idx == file_idx && result.applied_fixes >= 0 && result.s060_skipped >= 0
 {
@@ -129,7 +148,11 @@ fn prepare_single_file(
     var was_fixed = false
     var applied_rule_ids List[Text] = []
     if (cfg.fix_mode || cfg.dry_run) && is_changed_target {
-        let fres = match cfg.linter.fix_file(diag.FileId.from(0), src) {
+        let fres = match if cfg.linter.check_s075 {
+            cfg.linter.fix_file_with_v1_index(diag.FileId.from(0), src, v1_index)
+        } else {
+            cfg.linter.fix_file(diag.FileId.from(0), src)
+        } {
             Ok(r) => r
             Err(msg) => {
                 var slot = empty_prepared_slot(file_idx)
@@ -162,7 +185,13 @@ fn prepare_single_file(
     let safe_fid = if file_idx >= 0 { file_idx } else { 0 }
     let fid = diag.FileId.from(safe_fid)
     let cache = fmt_lint.FileLexCache.from_source(src)
-    let syn_findings = cfg.linter.lint_syntax_only_cached(fid, norm_f, src, cache)
+    var syn_findings = cfg.linter.lint_syntax_only_cached(fid, norm_f, src, cache)
+    if cfg.linter.check_s075 {
+        let v1_findings = cfg.linter.lint_s075_cached_with_index(fid, src, cache, v1_index)
+        for _, vf in v1_findings {
+            syn_findings.push(vf)
+        }
+    }
     let dag_imports = if cfg.has_dag_cfg {
         fmt_lint.extract_file_imports_from_tokens(cache.tokens())
     } else {
@@ -270,6 +299,12 @@ fn execute_lint_all_files(
         return Ok(0)
     }
 
+    let v1_index = if cfg.linter.check_s075 {
+        build_repo_v1_sig_index(flat_files)?
+    } else {
+        fmt_lint.V1RefSigIndex.new()
+    }
+
     var prepared List[FileLintPrepared] = []
     var pi = 0
     while pi < nf && pi < 1000000 invariant pi >= 0 && prepared.len() == pi {
@@ -282,7 +317,7 @@ fn execute_lint_all_files(
     if file_workers <= 1 {
         var fi = 0
         while fi < nf && fi < flat_files.len() && fi < prepared.len() && fi < 1000000 invariant fi >= 0 {
-            let res = prepare_single_file(fi, flat_files[fi], cfg, sel)
+            let res = prepare_single_file(fi, flat_files[fi], cfg, sel, v1_index)
             if !res.ok {
                 return Err(res.err_msg)
             }
@@ -290,7 +325,7 @@ fn execute_lint_all_files(
             fi += 1
         }
     } else {
-        let frozen_in = sync.Frozen.new(ParallelExecInput { cfg, sel, flat_files })
+        let frozen_in = sync.Frozen.new(ParallelExecInput { cfg, sel, flat_files, v1_index })
         let next_f = AtomicInt.new(0)
         let done_ch = chan_bounded[List[FileLintPrepared]](file_workers)
         var scope = sync.TaskScope.new()
@@ -303,7 +338,7 @@ fn execute_lint_all_files(
                     while step <= inp.flat_files.len() && step < 1000000 invariant step >= 0 {
                         let k int = next_f.fetch_add(1, sync.ORDER_ACQ_REL)
                         if k >= 0 && k < inp.flat_files.len() {
-                            local_out.push(prepare_single_file(k, inp.flat_files[k], inp.cfg, inp.sel))
+                            local_out.push(prepare_single_file(k, inp.flat_files[k], inp.cfg, inp.sel, inp.v1_index))
                             step += 1
                         } else {
                             break
@@ -341,6 +376,8 @@ fn execute_lint_all_files(
     }
 
     // Phase B: Run cross-file package rules reusing Phase A's `FileLexCache` (parallel across dir groups).
+    // Disable package-scoped `S075` here because Phase A already ran repo-wide `S075` with `v1_index`.
+    let dir_linter = cfg.linter.with_migrate_v1(false)
     let nd = dir_ranges.len()
     var dir_results List[DirGroupResult] = []
     var di0 = 0
@@ -353,11 +390,11 @@ fn execute_lint_all_files(
     if dir_workers <= 1 {
         var di = 0
         while di < nd && di < dir_ranges.len() && di < dir_results.len() && di < 1000000 invariant di >= 0 {
-            dir_results[di] = run_dir_cross_file_pass(cfg.linter, dir_ranges[di], prepared)
+            dir_results[di] = run_dir_cross_file_pass(dir_linter, dir_ranges[di], prepared)
             di += 1
         }
     } else {
-        let frozen_dp = sync.Frozen.new(DirPassInput { linter = cfg.linter, ranges = dir_ranges, prepared })
+        let frozen_dp = sync.Frozen.new(DirPassInput { linter = dir_linter, ranges = dir_ranges, prepared })
         let next_d = AtomicInt.new(0)
         let done_d = chan_bounded[List[DirGroupResult]](dir_workers)
         var dscope = sync.TaskScope.new()

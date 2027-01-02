@@ -404,7 +404,8 @@ pure fn sl_collect_pattern_backwards(toks List[StyleToken], seg_start int, end_e
             if need_connector {
                 break
             }
-            if tok.kind == STK_IDENT && tk.match("if" | "else" | "return" | "let" | "var" | "discard" | "match") {
+            if tok.kind == STK_IDENT
+                && tk.match("if" | "else" | "return" | "let" | "var" | "ref" | "region" | "discard" | "match") {
                 break
             }
             need_connector = true

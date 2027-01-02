@@ -578,7 +578,7 @@ pure fn sl_s55_decl_attrs_info(toks List[StyleToken], decl_idx int) S55DeclAttrs
                     is_ghost = true
                 } else if attr.leaf == "packed" {
                     is_packed = true
-                } else if attr.leaf == "repr" && (attr.ns == "ffi" || attr.ns.is_empty()) {
+                } else if attr.leaf == "repr" && (attr.ns.match("ffi" | "layout") || attr.ns.is_empty()) {
                     has_ffi_repr = true
                     if attr.lp >= 0 && attr.rp > attr.lp + 1 {
                         ffi_repr_ty = sl_s55_join_type_tokens(toks, attr.lp + 1, attr.rp)

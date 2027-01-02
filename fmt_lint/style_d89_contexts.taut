@@ -205,7 +205,7 @@ pure fn sl_s68_mark_quantifier_binders(toks List[StyleToken], kw_idx int, inout 
     }
     if kw_idx > 0 {
         let pt = toks[kw_idx - 1].text
-        if pt.match("." | "pub" | "mut" | "ghost" | "let" | "var" | "const" | "fn") {
+        if pt.match("." | "pub" | "mut" | "ghost" | "let" | "var" | "ref" | "own" | "const" | "fn") {
             return
         }
     }
@@ -296,8 +296,8 @@ pure fn sl_s68_mark_attr_type_args(toks List[StyleToken], at_idx int, inout mark
     if at_idx < 0 || at_idx >= nt || toks[at_idx].text != "@" {
         return
     }
-    // `@ffi.repr(T)`
-    if at_idx + 4 < nt && toks[at_idx + 1].text == "ffi" && toks[at_idx + 2].text == "."
+    // `@ffi.repr(T)` / `@layout.repr(T)`
+    if at_idx + 4 < nt && toks[at_idx + 1].text.match("ffi" | "layout") && toks[at_idx + 2].text == "."
         && toks[at_idx + 3].text == "repr" && toks[at_idx + 4].text == "(" {
         let rp = sl_find_matching(toks, at_idx + 4, "(", ")")
         if rp > at_idx + 4 && rp < nt {
@@ -320,7 +320,7 @@ pure fn sl_s68_mark_attr_type_args(toks List[StyleToken], at_idx int, inout mark
         if rp > at_idx + 2 && rp < nt {
             var q = at_idx + 3
             while q + 3 < rp && q < 1000000000 invariant q >= 0 {
-                if toks[q].text == "ffi" && toks[q + 1].text == "." && toks[q + 2].text == "repr"
+                if toks[q].text.match("ffi" | "layout") && toks[q + 1].text == "." && toks[q + 2].text == "repr"
                     && toks[q + 3].text == "(" {
                     let irp = sl_find_matching(toks, q + 3, "(", ")")
                     if irp > q + 3 && irp < rp {

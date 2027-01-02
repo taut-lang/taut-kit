@@ -1135,3 +1135,67 @@ pure fn sl_skip_forward_attr(toks List[StyleToken], idx int, limit int) int {
     }
     k
 }
+
+/// Returns true iff `toks[p]` starts a parameter passing mode modifier (`inout`, `ref`, `own`)
+/// inside a parameter list `[0, limit)`, matching Taut V1 (`D-91` `v1_surface.taut`) disambiguation
+/// so legacy parameters named `ref` or `own` (e.g. `own bool`) are preserved without false positives.
+pure fn sl_is_param_mode_at(toks List[StyleToken], p int, limit int) bool {
+    let nt = toks.len()
+    let lim = if limit < nt { limit } else { nt }
+    if p < 0 || p + 1 >= lim || toks[p].kind != STK_IDENT {
+        return false
+    }
+    let tk = toks[p].text
+    if tk == "inout" {
+        return true
+    }
+    if !tk.match("ref" | "own") {
+        return false
+    }
+    let n1 = toks[p + 1]
+    if n1.kind != STK_IDENT {
+        return false
+    }
+    if n1.text == "self" {
+        return true
+    }
+    if n1.text == "ghost" && p + 2 < lim && toks[p + 2].kind == STK_IDENT {
+        return true
+    }
+    if p + 2 < lim {
+        let n2 = toks[p + 2]
+        if n2.kind == STK_IDENT || n2.text.match(":" | "(") {
+            return true
+        }
+        if n2.text == "[" && n1.text.len() > 0 && !sl_is_ascii_upper(n1.text.byte_at(0)) {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns true iff `toks[idx]` (`ref`) introduces a local V1 `ref` binding (`ref x = place`,
+/// `ref x T = place`, `ref (a, b) = place`) within `[0, limit)`.
+pure fn sl_is_ref_binding_at(toks List[StyleToken], idx int, limit int) bool {
+    let nt = toks.len()
+    let lim = if limit < nt { limit } else { nt }
+    if idx < 0 || idx + 2 >= lim || toks[idx].kind != STK_IDENT || toks[idx].text != "ref" {
+        return false
+    }
+    if idx > 0 && toks[idx - 1].text == "." {
+        return false
+    }
+    let n1 = toks[idx + 1]
+    if n1.kind == STK_IDENT {
+        let n2 = toks[idx + 2]
+        return n2.text.match("=" | ":" | "(" | "[") || n2.kind == STK_IDENT
+    }
+    if n1.text == "(" {
+        let rp = sl_find_matching(toks, idx + 1, "(", ")")
+        if rp > idx + 1 && rp + 1 < lim {
+            let after = toks[rp + 1]
+            return after.text.match("=" | ":" | "(" | "[") || after.kind == STK_IDENT
+        }
+    }
+    false
+}

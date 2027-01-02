@@ -1,0 +1,801 @@
+// fmt_lint/style_v1_migrate.taut — Taut V1 (`D-91`) Syntax & Annotation Migrator (`S075` / `--migrate-v1`).
+//
+// Strictly opt-in (`default_enabled = false`, activated via `--migrate-v1`, `--enable S075`, or `--rules S075`)
+// so existing `0.9.x` repositories remain 100% unaffected until they opt in.
+//
+// Composes with `fmt_lint/style_v1_callsites.taut` (`V1RefSigIndex` + call-site `ref` insertion):
+//   1. Parameter & call-site `inout` -> `ref` (`inout self`, `inout x T`, `fn(inout T)`, `|inout x|`, `f(inout x)`).
+//   2. Canonical `D-91` annotation migrations (exact `v1_surface.taut::V1AnnotationRegistry.lookup` parity):
+//      - `@linear` -> `@mem.linear`, `@no_heap` -> `@mem.no_heap`, `@view` -> `@mem.view`,
+//        `@borrows` -> `@mem.borrows`, `@thread_local` -> `@mem.thread_local`, `@static_global` -> `@mem.static`
+//      - `@inline` -> `@codegen.inline`, `@noinline` -> `@codegen.noinline`, `@cold` -> `@codegen.cold`,
+//        `@codegen.link_section` -> `@codegen.section`
+//      - `@ffi.repr` -> `@layout.repr`, `@ffi.packed`/`@mem.packed` -> `@layout.packed`,
+//        `@ffi.align`/`@mem.align` -> `@layout.align`
+//      - `@cfg` -> `@target`, `@embed_file`/`@embed_dir` -> `@embed`, `@ddl.*` -> `@db.*`
+//      - `@verify.checkfree` -> `@verify.no_trap`, `@verify.lean`/`@lean_model` -> `@verify.external`
+//      - `@mem.borrow`/`@borrow` -> remove redundant attribute (params are read-only borrows by default in V1)
+//      - `@mem.consume`/`@consume` -> promote unambiguous parameter to `own <param>`, or emit actionable warning
+//      - Non-auto-fixable deprecated/retired `D-91` attributes (`@mem.arena`, `@doc`, `@derive_impl`,
+//        `@comptime*`, `@no_cow`/`@mem.no_cow`/`@mem.no_rc`/`@mem.fip`, `@verify.{lemma,gate_only_raw,trigger}`,
+//        `@proof.inductive`, `@sync.*`) -> actionable `S075` warnings
+//   3. Package/repo-wide call-site `ref` insertion via `V1RefSigIndex`.
+
+import diag
+import std.text
+
+// ===========================================================================
+// 1. Canonical `D-91` Annotation Classification (`v1_surface.taut` Bijection)
+// ===========================================================================
+
+/// Direct 1-to-1 canonical `D-91` attribute renames (exact `v1_surface.taut::V1AnnotationRegistry.lookup` parity).
+pure fn sl_v1_attr_direct_rename(attr_path Text) Text {
+    match attr_path {
+        "linear" => "mem.linear"
+        "no_heap" => "mem.no_heap"
+        "view" => "mem.view"
+        "borrows" => "mem.borrows"
+        "thread_local" => "mem.thread_local"
+        "static_global" => "mem.static"
+        "inline" => "codegen.inline"
+        "noinline" => "codegen.noinline"
+        "cold" => "codegen.cold"
+        "codegen.link_section" => "codegen.section"
+        "ffi.repr" => "layout.repr"
+        "ffi.packed" => "layout.packed"
+        "mem.packed" => "layout.packed"
+        "ffi.align" => "layout.align"
+        "mem.align" => "layout.align"
+        "cfg" => "target"
+        "embed_file" => "embed"
+        "embed_dir" => "embed"
+        "verify.checkfree" => "verify.no_trap"
+        "verify.lean" => "verify.external"
+        "lean_model" => "verify.external"
+        _ => if attr_path.starts_with("ddl.") && attr_path.len() > 4 {
+            f"db.{attr_path[4..attr_path.len()]}"
+        } else {
+            ""
+        }
+    }
+}
+
+/// Non-auto-fixable deprecated/retired `D-91` annotations emitting actionable `S075` warnings.
+pure fn sl_v1_attr_manual_hint(attr_path Text) Text {
+    if attr_path == "mem.arena" {
+        return "replace `@mem.arena` with lexical `region { ... }` block (`D-91` / `E0461`)"
+    }
+    if attr_path == "doc" {
+        return "replace `@doc` with `///` doc comments (`D-91` / `E0463`)"
+    }
+    if attr_path == "derive_impl" {
+        return "replace `@derive_impl` with `comptime` generation (`D-91` / `E0463`)"
+    }
+    if attr_path == "comptime.check" || attr_path == "comptime" {
+        return "replace `@comptime` attribute with `comptime { assert ... }` (`D-91` / `E0463`)"
+    }
+    if attr_path.match("no_cow" | "mem.no_cow" | "mem.no_rc" | "mem.fip") {
+        return f"retired `@{attr_path}` attribute in Taut V1 (`D-91` / `E0461`); remove or express with `ref`/`own`/`region`"
+    }
+    if attr_path.match("verify.lemma" | "verify.gate_only_raw" | "verify.trigger" | "proof.inductive") {
+        return f"retired `@{attr_path}` attribute in Taut V1 (`D-91` / `E0464`); remove or migrate to canonical proof syntax"
+    }
+    if attr_path.match(
+        "sync.axis" | "sync.channel" | "sync.partition" | "sync.reconciled" | "sync.view" | "sync.stream"
+            | "sync.client" | "sync.preemptible" | "sync.subscriber"
+    ) {
+        return f"retired `@{attr_path}` topology attribute in Taut V1 (`D-91` / `E0466`)"
+    }
+    ""
+}
+
+pure fn sl_v1_attr_inline_delete_end(src Text, end_off int) int
+    ensures result >= 0 && result <= src.len()
+{
+    let n = src.len()
+    var p = if end_off < 0 { 0 } else if end_off > n { n } else { end_off }
+    while p < n && p < 1000000000 && src.byte_at(p).match(b' ' | b'\t') invariant p >= 0 && p <= n {
+        p += 1
+    }
+    p
+}
+
+pure fn sl_v1_attr_is_standalone_line(src Text, start_off int, end_off int) bool {
+    let n = src.len()
+    if start_off < 0 || end_off < start_off || end_off > n {
+        return false
+    }
+    var ls = start_off
+    while ls > 0 && ls <= n && src.byte_at(ls - 1).match(b' ' | b'\t') invariant ls >= 0 && ls <= n {
+        ls -= 1
+    }
+    if ls > 0 && src.byte_at(ls - 1) != b'\n' {
+        return false
+    }
+    var re = end_off
+    while re < n && re < 1000000000 && src.byte_at(re).match(b' ' | b'\t') invariant re >= 0 && re <= n {
+        re += 1
+    }
+    re == n || src.byte_at(re) == b'\n' || (re + 1 < n && src.byte_at(re) == b'\r' && src.byte_at(re + 1) == b'\n')
+}
+
+pure fn sl_v1_attr_delete_span(src Text, start_off int, end_off int) SpanPair {
+    if sl_v1_attr_is_standalone_line(src, start_off, end_off) {
+        return sl_distinct_delete_range(src, start_off, end_off)
+    }
+    let ed = sl_v1_attr_inline_delete_end(src, end_off)
+    let st = if start_off >= 0 && start_off <= ed { start_off } else { 0 }
+    SpanPair { start = st, end = ed }
+}
+
+pure fn sl_v1_find_attached_fn(toks List[StyleToken], after_attr_idx int) int
+    ensures result >= -1 && result < toks.len()
+{
+    let nt = toks.len()
+    var k = if after_attr_idx >= 0 { after_attr_idx } else { 0 }
+    while k < nt && k < 1000000000 invariant k >= 0 {
+        let tk = toks[k].text
+        if tk == "@" {
+            let nxt = sl_skip_forward_attr(toks, k, nt)
+            if nxt > k {
+                k = nxt
+                continue
+            }
+            return -1
+        }
+        if tk == "pub" && k + 3 < nt && toks[k + 1].text == "(" && toks[k + 3].text == ")" {
+            k += 4
+            continue
+        }
+        if tk == "extern" {
+            k += if k + 1 < nt && toks[k + 1].kind == STK_STR { 2 } else { 1 }
+            continue
+        }
+        if toks[k].kind == STK_IDENT
+            && tk.match("pub" | "pure" | "async" | "unsafe" | "comptime" | "ghost" | "proof" | "inline") {
+            k += 1
+            continue
+        }
+        if toks[k].kind == STK_IDENT && tk == "fn" {
+            return k
+        }
+        return -1
+    }
+    -1
+}
+
+pure fn sl_v1_is_in_fn_param_list(toks List[StyleToken], idx int) bool {
+    let nt = toks.len()
+    if idx <= 1 || idx >= nt {
+        return false
+    }
+    var pd = 0
+    var bd = 0
+    var cd = 0
+    var k = idx - 1
+    while k >= 0 && k < nt invariant k >= -1 && k < nt && pd >= 0 && bd >= 0 && cd >= 0 {
+        let tk = toks[k].text
+        if tk == ")" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == "(" {
+            if pd > 0 {
+                pd -= 1
+            } else {
+                var prev = k - 1
+                if prev >= 0 && toks[prev].text == "]" {
+                    let lb = sl_s56_find_matching_open_back(toks, prev, "[", "]")
+                    if lb <= 0 {
+                        return false
+                    }
+                    prev = lb - 1
+                }
+                return prev >= 1 && prev < nt && toks[prev].kind == STK_IDENT && toks[prev - 1].kind == STK_IDENT
+                    && toks[prev - 1].text == "fn"
+            }
+        } else if tk == "]" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "[" {
+            if bd > 0 { bd -= 1 } else { return false }
+        } else if tk == "}" {
+            if cd < 1000000 { cd += 1 }
+        } else if tk == "{" {
+            if cd > 0 { cd -= 1 } else { return false }
+        }
+        k -= 1
+    }
+    false
+}
+
+pure fn sl_v1_emit_consume_fn_level(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    fn_idx int,
+    st int,
+    full_end int,
+    path_end_tok int,
+    has_parens bool,
+    attr_rp int,
+    attr_path Text,
+    sev diag.Severity,
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) bool {
+    let nt = toks.len()
+    let slen = src.len()
+    if fid < 0 || st < 0 || full_end < st || full_end > slen || path_end_tok < 0 {
+        return false
+    }
+    if fn_idx < 0 || fn_idx + 2 >= nt || toks[fn_idx + 1].kind != STK_IDENT {
+        return false
+    }
+    let fn_name = toks[fn_idx + 1].text
+    var lp = fn_idx + 2
+    if lp < nt && toks[lp].text == "[" {
+        let rb = sl_find_matching(toks, lp, "[", "]")
+        if rb > lp && rb < nt { lp = rb + 1 }
+    }
+    if lp >= nt || toks[lp].text != "(" {
+        return false
+    }
+    let rp = sl_find_matching(toks, lp, "(", ")")
+    if rp <= lp || rp >= nt {
+        return false
+    }
+    let params = sl_v1_parse_fn_params(toks, lp, rp)
+    var target_idx = -1
+    if has_parens && attr_rp == path_end_tok + 3 && path_end_tok + 2 < nt && toks[path_end_tok + 2].kind == STK_IDENT {
+        let wanted = toks[path_end_tok + 2].text
+        var pi = 0
+        while pi < params.len() && pi < 1000000 invariant pi >= 0 {
+            if params[pi].name == wanted {
+                target_idx = pi
+                break
+            }
+            pi += 1
+        }
+    } else if !has_parens && params.len() == 1 {
+        target_idx = 0
+    }
+    if target_idx >= 0 && target_idx < params.len() {
+        let tp = params[target_idx]
+        let del = sl_v1_attr_delete_span(src, st, full_end)
+        if tp.mode_text == "own" {
+            let base = LintFinding.new(
+                "S075",
+                sev,
+                f"S075 (v1_syntax_migration): remove redundant `@{attr_path}` (parameter `{tp.name}` is already `own`)",
+                diag.Span.new(fid, st, full_end),
+                f"remove `@{attr_path}`",
+            )
+            if del.start >= 0 && del.end >= del.start && del.end <= slen
+                && !sl_span_in_pairs(del.start, del.end, comment_spans) {
+                findings.push(base.with_fix(TextEdit.delete(del.start, del.end)))
+            } else {
+                findings.push(base)
+            }
+            return true
+        }
+        if tp.mode_text.is_empty() && tp.start_off >= del.end && tp.start_off <= slen
+            && tp.end_off >= tp.start_off && del.start >= 0 && del.end >= del.start {
+            let can_fix = !sl_span_in_pairs(del.start, del.end, comment_spans)
+                && !sl_span_in_pairs(tp.start_off, tp.end_off, comment_spans)
+            let f_del = LintFinding.new(
+                "S075",
+                sev,
+                f"S075 (v1_syntax_migration): replace `@{attr_path}` with Taut V1 `own {tp.name}` on `{fn_name}` (`D-91`)",
+                diag.Span.new(fid, st, full_end),
+                f"promote `{tp.name}` to `own {tp.name}`",
+            )
+            if can_fix {
+                findings.push(f_del.with_fix(TextEdit.delete(del.start, del.end)))
+                findings.push(
+                    LintFinding.new(
+                        "S075",
+                        sev,
+                        f"S075 (v1_syntax_migration): add `own` mode to parameter `{tp.name}` of `{fn_name}` (`D-91`)",
+                        diag.Span.new(fid, tp.start_off, tp.end_off),
+                        f"use `own {tp.name}`",
+                    ).with_fix(TextEdit.insert(tp.start_off, "own "))
+                )
+            } else {
+                findings.push(f_del)
+            }
+            return true
+        }
+    }
+    findings.push(
+        LintFinding.new(
+            "S075",
+            sev,
+            f"S075 (v1_syntax_migration): ambiguous `@{attr_path}` on {params.len()}-parameter function `{fn_name}`; remove `@{attr_path}` and mark the consumed parameter with `own <param>` (`D-91`)",
+            diag.Span.new(fid, st, full_end),
+            "mark consumed parameter with `own`",
+        )
+    )
+    true
+}
+
+pure fn sl_v1_emit_consume_attr(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    at_idx int,
+    path_end_tok int,
+    has_parens bool,
+    attr_rp int,
+    attr_path Text,
+    sev diag.Severity,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    let slen = src.len()
+    if fid < 0 || at_idx < 0 || path_end_tok < at_idx || path_end_tok >= nt {
+        return
+    }
+    let at_tok = toks[at_idx]
+    let st = at_tok.start
+    let full_end_tok = if has_parens && attr_rp > path_end_tok && attr_rp < nt { attr_rp } else { path_end_tok }
+    let full_end = toks[full_end_tok].end
+    if st < 0 || full_end < st || full_end > slen
+        || sl_is_suppressed("S075", st, at_tok.line, comment_allows, range_allows) {
+        return
+    }
+
+    let after_tok = full_end_tok + 1
+    if !has_parens && after_tok < nt && toks[after_tok].kind == STK_IDENT && sl_v1_is_in_fn_param_list(toks, at_idx) {
+        let nxt_txt = toks[after_tok].text
+        if nxt_txt == "own" {
+            let del_e = toks[after_tok].start
+            let base = LintFinding.new(
+                "S075",
+                sev,
+                f"S075 (v1_syntax_migration): remove redundant `@{attr_path}` on `own` parameter (`D-91`)",
+                diag.Span.new(fid, st, full_end),
+                f"remove `@{attr_path}`",
+            )
+            if del_e >= st && del_e <= slen && !sl_span_in_pairs(st, del_e, comment_spans) {
+                findings.push(base.with_fix(TextEdit.delete(st, del_e)))
+            } else {
+                findings.push(base)
+            }
+            return
+        }
+        if nxt_txt == "inout" || nxt_txt == "ref" {
+            findings.push(
+                LintFinding.new(
+                    "S075",
+                    sev,
+                    f"S075 (v1_syntax_migration): conflicting `@{attr_path}` on `{nxt_txt}` parameter; choose either `own` or `ref` (`D-91`)",
+                    diag.Span.new(fid, st, full_end),
+                    "resolve `own` vs `ref`",
+                )
+            )
+            return
+        }
+        let repl_end = if toks[after_tok].line == at_tok.line && toks[after_tok].start >= full_end {
+            toks[after_tok].start
+        } else {
+            full_end
+        }
+        let repl_txt = if repl_end > full_end { "own " } else { "own" }
+        let base = LintFinding.new(
+            "S075",
+            sev,
+            f"S075 (v1_syntax_migration): replace `@{attr_path}` parameter attribute with Taut V1 `own {nxt_txt}` (`D-91`)",
+            diag.Span.new(fid, st, full_end),
+            f"use `own {nxt_txt}`",
+        )
+        if repl_end >= st && repl_end <= slen && !sl_span_in_pairs(st, repl_end, comment_spans) {
+            findings.push(base.with_fix(TextEdit.new(st, repl_end, repl_txt)))
+        } else {
+            findings.push(base)
+        }
+        return
+    }
+
+    let fn_idx = sl_v1_find_attached_fn(toks, after_tok)
+    if sl_v1_emit_consume_fn_level(
+        fid,
+        src,
+        toks,
+        fn_idx,
+        st,
+        full_end,
+        path_end_tok,
+        has_parens,
+        attr_rp,
+        attr_path,
+        sev,
+        comment_spans,
+        findings,
+    ) {
+        return
+    }
+    findings.push(
+        LintFinding.new(
+            "S075",
+            sev,
+            f"S075 (v1_syntax_migration): replace `@{attr_path}` with explicit `own <param>` parameter mode (`D-91`)",
+            diag.Span.new(fid, st, full_end),
+            "use `own <param>`",
+        )
+    )
+}
+
+// ===========================================================================
+// 2. Pass 1 (`inout` -> `ref`) & Pass 2 (`D-91` Annotations)
+// ===========================================================================
+
+pure fn sl_v1_scan_inout_and_attrs(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    sev diag.Severity,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let nt = toks.len()
+    let slen = src.len()
+    if fid < 0 {
+        return
+    }
+    var i = 0
+    while i < nt && i < 1000000000 invariant i >= 0 {
+        let tok = toks[i]
+
+        if tok.kind == STK_IDENT && tok.text == "inout" {
+            let prev_is_dot = i > 0 && toks[i - 1].text == "."
+            if !prev_is_dot && tok.start >= 0 && tok.end >= tok.start && tok.end <= slen
+                && !sl_is_suppressed("S075", tok.start, tok.line, comment_allows, range_allows) {
+                let base = LintFinding.new(
+                    "S075",
+                    sev,
+                    "S075 (v1_syntax_migration): replace legacy `inout` with Taut V1 `ref` (`D-91`)",
+                    diag.Span.new(fid, tok.start, tok.end),
+                    "replace with `ref`",
+                )
+                if sl_span_in_pairs(tok.start, tok.end, comment_spans) {
+                    findings.push(base)
+                } else {
+                    findings.push(base.with_fix(TextEdit.new(tok.start, tok.end, "ref")))
+                }
+            }
+            i += 1
+            continue
+        }
+
+        if tok.kind == STK_PUNCT && tok.text == "@" && i + 1 < nt && toks[i + 1].kind == STK_IDENT {
+            var p = i + 1
+            let tb = text.TextBuilder.new()
+            tb.push(toks[p].text)
+            while p + 2 < nt && p < 1000000000 && toks[p + 1].text == "." && toks[p + 2].kind == STK_IDENT
+                invariant p >= 0 && p < nt {
+                tb.push(".")
+                tb.push(toks[p + 2].text)
+                p += 2
+            }
+            let attr_path = tb.finish()
+            let st = tok.start
+            let path_ed = toks[p].end
+            var has_parens = false
+            var attr_rp = -1
+            if p + 1 < nt && toks[p + 1].text == "(" {
+                let rp = sl_find_matching(toks, p + 1, "(", ")")
+                if rp > p + 1 && rp < nt {
+                    has_parens = true
+                    attr_rp = rp
+                }
+            }
+            let full_ed = if has_parens && attr_rp > p && attr_rp < nt { toks[attr_rp].end } else { path_ed }
+            let next_i = if has_parens && attr_rp > p { attr_rp + 1 } else { p + 1 }
+
+            let direct = sl_v1_attr_direct_rename(attr_path)
+            if !direct.is_empty() {
+                if st >= 0 && path_ed >= st && path_ed <= slen
+                    && !sl_is_suppressed("S075", st, tok.line, comment_allows, range_allows) {
+                    let repl = f"@{direct}"
+                    let base = LintFinding.new(
+                        "S075",
+                        sev,
+                        f"S075 (v1_syntax_migration): replace deprecated `@{attr_path}` with canonical Taut V1 `{repl}` (`D-91`)",
+                        diag.Span.new(fid, st, path_ed),
+                        f"replace with `{repl}`",
+                    )
+                    if sl_span_in_pairs(st, path_ed, comment_spans) {
+                        findings.push(base)
+                    } else {
+                        findings.push(base.with_fix(TextEdit.new(st, path_ed, repl)))
+                    }
+                }
+                i = next_i
+                continue
+            }
+
+            if attr_path == "mem.borrow" || attr_path == "borrow" {
+                if st >= 0 && full_ed >= st && full_ed <= slen
+                    && !sl_is_suppressed("S075", st, tok.line, comment_allows, range_allows) {
+                    let del = sl_v1_attr_delete_span(src, st, full_ed)
+                    let base = LintFinding.new(
+                        "S075",
+                        sev,
+                        f"S075 (v1_syntax_migration): remove redundant `@{attr_path}` (parameters are read-only borrows by default in Taut V1, `D-91`)",
+                        diag.Span.new(fid, st, full_ed),
+                        f"remove `@{attr_path}`",
+                    )
+                    if del.start >= 0 && del.end >= del.start && del.end <= slen
+                        && !sl_span_in_pairs(del.start, del.end, comment_spans) {
+                        findings.push(base.with_fix(TextEdit.delete(del.start, del.end)))
+                    } else {
+                        findings.push(base)
+                    }
+                }
+                i = next_i
+                continue
+            }
+
+            if attr_path == "mem.consume" || attr_path == "consume" {
+                sl_v1_emit_consume_attr(
+                    fid,
+                    src,
+                    toks,
+                    i,
+                    p,
+                    has_parens,
+                    attr_rp,
+                    attr_path,
+                    sev,
+                    comment_allows,
+                    range_allows,
+                    comment_spans,
+                    findings,
+                )
+                i = next_i
+                continue
+            }
+
+            let manual_hint = sl_v1_attr_manual_hint(attr_path)
+            if !manual_hint.is_empty() {
+                if st >= 0 && full_ed >= st && full_ed <= slen
+                    && !sl_is_suppressed("S075", st, tok.line, comment_allows, range_allows) {
+                    findings.push(
+                        LintFinding.new(
+                            "S075",
+                            sev,
+                            f"S075 (v1_syntax_migration): {manual_hint}",
+                            diag.Span.new(fid, st, full_ed),
+                            "manual V1 migration required",
+                        )
+                    )
+                }
+                i = next_i
+                continue
+            }
+        }
+
+        i += 1
+    }
+}
+
+// ===========================================================================
+// 3. Public Entry Points & `StyleLinter` Repo-Wide V1 Migration Helpers
+// ===========================================================================
+
+pure fn sl_check_s075(
+    fid int,
+    src Text,
+    toks List[StyleToken],
+    v1_index V1RefSigIndex,
+    strict bool,
+    comment_allows List[CommentAllow],
+    range_allows List[RangeAllow],
+    comment_spans List[SpanPair],
+    inout findings List[LintFinding],
+) {
+    let sev = if strict { diag.Severity.Error } else { diag.Severity.Warning }
+    sl_v1_scan_inout_and_attrs(fid, src, toks, sev, comment_allows, range_allows, comment_spans, findings)
+    sl_v1_scan_call_sites(fid, src, toks, v1_index, sev, comment_allows, range_allows, comment_spans, findings)
+}
+
+pure fn sl_check_s075_package(
+    file_ids List[diag.FileId],
+    sources List[Text],
+    caches List[FileLexCache],
+    n int,
+    strict bool,
+    inout findings List[LintFinding],
+) {
+    var nn = n
+    if file_ids.len() < nn { nn = file_ids.len() }
+    if sources.len() < nn { nn = sources.len() }
+    if caches.len() < nn { nn = caches.len() }
+    var v1_index = V1RefSigIndex.new()
+    var fi = 0
+    while fi < nn && fi < caches.len() && fi < 1000000 invariant fi >= 0 {
+        v1_index.collect_tokens(caches[fi].lexed.tokens)
+        fi += 1
+    }
+    var j = 0
+    while j < nn && j < file_ids.len() && j < sources.len() && j < caches.len() && j < 1000000 invariant j >= 0 {
+        let c = caches[j]
+        sl_check_s075(
+            file_ids[j].raw(),
+            sources[j],
+            c.lexed.tokens,
+            v1_index,
+            strict,
+            c.lexed.comment_allow,
+            c.range_allows,
+            c.lexed.comment_spans,
+            findings,
+        )
+        j += 1
+    }
+}
+
+/// Public entry point for running Taut V1 (`D-91`) syntax & annotation migration (`S075`) on a single file
+/// against an explicit package/repo-wide `V1RefSigIndex`.
+pub pure fn check_v1_syntax_migration(
+    file_id diag.FileId,
+    src Text,
+    v1_index V1RefSigIndex,
+    strict bool,
+) List[LintFinding] {
+    let cache = FileLexCache.from_source(src)
+    var findings List[LintFinding] = []
+    sl_check_s075(
+        file_id.raw(),
+        src,
+        cache.lexed.tokens,
+        v1_index,
+        strict,
+        cache.lexed.comment_allow,
+        cache.range_allows,
+        cache.lexed.comment_spans,
+        findings,
+    )
+    sl_sort_and_disjoint_fixes(findings)
+}
+
+impl StyleLinter {
+    /// Lints a single file using a precomputed repo-wide `V1RefSigIndex` (used by `--migrate-v1` across packages).
+    pub pure fn lint_file_with_v1_index(
+        self,
+        file_id diag.FileId,
+        file_path Text,
+        src Text,
+        v1_index V1RefSigIndex,
+    ) List[LintFinding]
+        ensures result.len() >= 0
+    {
+        let cache = FileLexCache.from_source(src)
+        let base_linter = self.with_migrate_v1(false)
+        let syn_findings = base_linter.lint_syntax_only_cached(file_id, file_path, src, cache)
+        var findings = base_linter.lint_package_cross_file_cached([file_id], [file_path], [src], [cache], syn_findings)
+        if self.check_s075 {
+            sl_check_s075(
+                file_id.raw(),
+                src,
+                cache.lexed.tokens,
+                v1_index,
+                self.strict,
+                cache.lexed.comment_allow,
+                cache.range_allows,
+                cache.lexed.comment_spans,
+                findings,
+            )
+            findings = sl_sort_and_disjoint_fixes(findings)
+        }
+        findings
+    }
+
+    /// Runs ONLY `S075` on a precomputed `FileLexCache` against a repo-wide `V1RefSigIndex`.
+    pub pure fn lint_s075_cached_with_index(
+        self,
+        file_id diag.FileId,
+        src Text,
+        cache FileLexCache,
+        v1_index V1RefSigIndex,
+    ) List[LintFinding]
+        ensures result.len() >= 0
+    {
+        var findings List[LintFinding] = []
+        if self.check_s075 {
+            sl_check_s075(
+                file_id.raw(),
+                src,
+                cache.lexed.tokens,
+                v1_index,
+                self.strict,
+                cache.lexed.comment_allow,
+                cache.range_allows,
+                cache.lexed.comment_spans,
+                findings,
+            )
+        }
+        sl_sort_and_disjoint_fixes(findings)
+    }
+
+    /// Applies verified non-overlapping auto-fixes iteratively (max 8 passes) using a repo-wide `V1RefSigIndex`.
+    pub fn fix_file_with_v1_index(
+        self,
+        file_id diag.FileId,
+        src Text,
+        v1_index V1RefSigIndex,
+    ) Result[StyleFixResult, Text]
+        ensures match result {
+        Ok(res) => res.applied_fixes >= 0 && res.patched_src.len() >= 0
+        Err(_) => true
+    }
+    {
+        if !self.check_s075 {
+            return self.fix_file(file_id, src)
+        }
+        var cur = src
+        var total_applied = 0
+        var applied_rules List[Text] = []
+        var pass = 0
+        while pass < 8
+            invariant pass >= 0 && total_applied >= 0
+        {
+            let findings = self.lint_file_with_v1_index(file_id, "", cur, v1_index)
+            var eng = FixEngine.new()
+            var pass_rules List[Text] = []
+            for _, f in findings {
+                eng.add_finding(f)
+                match f.fix {
+                    Some(_) => {
+                        if f.span.file_id == file_id.raw() {
+                            pass_rules.push(f.rule_id)
+                        }
+                    }
+                    None => {}
+                }
+            }
+            let n_edits = eng.edit_count_for_file(file_id.raw())
+            if n_edits == 0 {
+                return Ok(
+                    StyleFixResult {
+                        patched_src = cur,
+                        findings,
+                        applied_fixes = total_applied,
+                        applied_rule_ids = applied_rules,
+                    }
+                )
+            }
+            let next = eng.apply_for_file(file_id.raw(), cur)?
+            if n_edits > 0 && total_applied <= 1000000000 - n_edits {
+                total_applied += n_edits
+            }
+            for _, rid in pass_rules {
+                applied_rules.push(rid)
+            }
+            if next == cur {
+                return Ok(
+                    StyleFixResult {
+                        patched_src = cur,
+                        findings,
+                        applied_fixes = total_applied,
+                        applied_rule_ids = applied_rules,
+                    }
+                )
+            }
+            cur = next
+            pass += 1
+        }
+        let final_findings = self.lint_file_with_v1_index(file_id, "", cur, v1_index)
+        Ok(
+            StyleFixResult {
+                patched_src = cur,
+                findings = final_findings,
+                applied_fixes = total_applied,
+                applied_rule_ids = applied_rules,
+            }
+        )
+    }
+}

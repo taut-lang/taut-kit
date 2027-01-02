@@ -79,6 +79,9 @@ pure fn sl_s64_is_block_kw_disallowed_prev(tok StyleToken) bool {
             | "return"
             | "let"
             | "var"
+            | "ref"
+            | "own"
+            | "region"
             | "const"
             | "else"
             | "fn"
@@ -218,8 +221,8 @@ pure fn sl_s64_is_assert_by_block_open(toks List[StyleToken], by_idx int) bool {
             if tk == "assert" {
                 return true
             }
-            if tk.match("let" | "var" | "const" | "fn" | "return" | "break" | "continue" | "defer" | "discard"
-                    | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
+            if tk.match("let" | "var" | "ref" | "region" | "const" | "fn" | "return" | "break" | "continue" | "defer"
+                    | "discard" | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
                 return false
             }
             if tk == "if" || tk == "match" {
@@ -287,6 +290,8 @@ pure fn sl_s64_is_normal_stmt_starter(tok StyleToken) bool {
         && tok.text.match(
         "let"
             | "var"
+            | "ref"
+            | "region"
             | "const"
             | "assert"
             | "if"

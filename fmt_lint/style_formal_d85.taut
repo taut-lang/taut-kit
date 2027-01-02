@@ -26,6 +26,9 @@ pure fn sl_s56_is_quant_var_disallowed(s Text) bool {
             | "match"
             | "let"
             | "var"
+            | "ref"
+            | "own"
+            | "region"
             | "const"
             | "fn"
             | "pub"
@@ -182,7 +185,8 @@ pure fn sl_s56_skip_range_dom(toks List[StyleToken], start int) int
                 break
             }
             if p > start && toks[p].line > toks[p - 1].line && toks[p].kind == STK_IDENT
-                && tk.match("requires" | "ensures" | "invariant" | "decreases" | "where" | "let" | "var" | "return") {
+                && tk.match("requires" | "ensures" | "invariant" | "decreases" | "where" | "let" | "var" | "ref"
+                    | "region" | "return") {
                 break
             }
         }
@@ -479,7 +483,8 @@ pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx int) bool {
     // `by` used as a boolean variable/expression operand in `if by {`, `if !by {`, `if a && by {`,
     // `while by {`, `match by {`, `for x in by {`, etc. -> NOT standalone!
     if prev.kind == STK_IDENT
-        && prev.text.match("if" | "while" | "match" | "in" | "return" | "let" | "var" | "const" | "else") {
+        && prev.text.match("if" | "while" | "match" | "in" | "return" | "let" | "var" | "ref" | "own" | "region"
+            | "const" | "else") {
         return false
     }
     if prev.kind == STK_PUNCT
@@ -548,8 +553,8 @@ pure fn sl_s56_is_standalone_by_block(toks List[StyleToken], by_idx int) bool {
             if tk == "assert" {
                 return false
             }
-            if tk.match("let" | "var" | "const" | "fn" | "return" | "break" | "continue" | "defer" | "discard"
-                    | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
+            if tk.match("let" | "var" | "ref" | "region" | "const" | "fn" | "return" | "break" | "continue" | "defer"
+                    | "discard" | "while" | "for" | "proof" | "ghost" | "record" | "enum" | "impl" | "trait") {
                 return true
             }
             if tk == "if" || tk == "match" {

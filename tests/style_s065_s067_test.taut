@@ -69,7 +69,7 @@ fn test_s065_s067_direct_checkfree_kernels_and_catalog() {
     assert fmt_lint.fmt_s065_s067_severity_lsp(true) == 1
 
     // 4. Rule registry & `--allow` / `--rules` filters
-    assert fmt_lint.StyleLinter.rules().len() == 40
+    assert fmt_lint.StyleLinter.rules().len() == 41
     assert fmt_lint.StyleLinter.from_rule_filter(["S065", "S066", "S067"]).is_ok()
     assert fmt_lint.StyleLinter.from_rule_filter(["c89_index_while", "loop_alloc_quadratic", "redundant_bounds_guard"]).is_ok()
     assert fmt_lint.StyleLinter.default().with_allow(["S065", "S066", "S067"]).is_ok()
