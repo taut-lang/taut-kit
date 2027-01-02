@@ -781,8 +781,8 @@ pure fn sl_r09_find_simple_recv_start(toks List[StyleToken], dot_idx int) int
         p -= 2
     }
     if toks[p].text.match(
-        "if" | "else" | "while" | "for" | "in" | "match" | "return" | "let" | "var" | "const" | "true" | "false"
-            | "pub" | "fn" | "pure" | "assert" | "discard"
+        "if" | "else" | "while" | "for" | "in" | "match" | "return" | "let" | "var" | "ref" | "own" | "region" | "const"
+            | "true" | "false" | "pub" | "fn" | "pure" | "assert" | "discard"
     ) {
         return -1
     }

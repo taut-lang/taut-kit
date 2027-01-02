@@ -201,6 +201,7 @@ pure fn fmt_lint_obligations() List[Text] {
         "taut_obl_StyleLinter_with_idiomatic_ensures_3",
         "taut_obl_StyleLinter_with_idiomatic_ensures_4",
         "taut_obl_StyleLinter_with_migrate_d89_ensures_0",
+        "taut_obl_StyleLinter_with_migrate_v1_ensures_0",
         "taut_obl_StyleLinter_with_strict_ensures_0",
     ]
 }
@@ -1266,7 +1267,7 @@ pub fn main() int
         }
     }
     cfg.min_exported_modules = 4
-    cfg.min_exported_obligations = 473
+    cfg.min_exported_obligations = 474
     cfg.min_metatheory_thms = 623
     cfg.require_all_declared_theorems = true
 

@@ -583,9 +583,10 @@ pure fn build_cli_app() cli_kit.CliApp {
     .with_global_flag(cli_kit.FlagSpec.bool_flag("sarif", "", "Emit SARIF v2.1.0 JSON report to stdout"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("deny-warnings", "", "Treat warning-level lint findings as fatal errors"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("strict", "", "Promote S043-S046, S049-S055, and S060-S067 warnings to errors and S047 notes to warnings"))
-    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S064,S065,S066,S067,S068,S070,S071,S072,S073)"))
-    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("enable", "", "RULE", "Enable opt-in rule ID/slug on top of active rules (repeatable or CSV, e.g. --enable S068,S070)"))
+    .with_global_flag(cli_kit.FlagSpec.value_flag("rules", "", "CSV", "Comma-separated rule IDs (e.g. S001,S010,S060,S064,S065,S066,S067,S068,S070,S071,S072,S073,S075)"))
+    .with_global_flag(cli_kit.FlagSpec.repeatable_flag("enable", "", "RULE", "Enable opt-in rule ID/slug on top of active rules (repeatable or CSV, e.g. --enable S068,S070,S075)"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("migrate-d89", "", "Opt-in D-89 lowercase primitive migration mode (enables S068; pair with --fix for AST-safe auto-migration)"))
+    .with_global_flag(cli_kit.FlagSpec.bool_flag("migrate-v1", "", "Opt-in Taut V1 (D-91) syntax & annotation migration mode (enables S075; combinable with --fix, --dry-run, --idiomatic)"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("idiomatic", "", "Opt-in idiomatic refactoring mode (enables R01/S070, R02/S010, R03/S071, R04/S072, R09/S073; pair with --fix or --dry-run)"))
     .with_global_flag(cli_kit.FlagSpec.bool_flag("r01-r12", "", "Alias for --idiomatic (opt-in R01/R02/R03/R04/R09 deterministic auto-fixers)"))
     .with_global_flag(cli_kit.FlagSpec.repeatable_flag("allow", "", "RULE", "Disable rule ID/slug (repeatable or CSV, e.g. --allow S042)"))
@@ -617,6 +618,17 @@ fn parse_optional_pos_flag(pa cli_kit.ParsedArgs, flag_name Text) Result[int, Te
     Ok(out)
 }
 
+pure fn build_mode_linter(migrate_d89 bool, migrate_v1 bool, idiomatic bool) fmt_lint.StyleLinter {
+    if !migrate_d89 && !migrate_v1 && !idiomatic {
+        return fmt_lint.StyleLinter.new()
+    }
+    var focused = fmt_lint.StyleLinter.none()
+    if migrate_d89 { focused = focused.with_migrate_d89(true) }
+    if migrate_v1 { focused = focused.with_migrate_v1(true) }
+    if idiomatic { focused = focused.with_idiomatic(true) }
+    focused
+}
+
 fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text]
     ensures match result { Ok(c) => c.max_file_loc >= 0 && c.max_fn_loc >= 0 && c.yellow_file_loc >= 1, Err(_) => true }
 {
@@ -646,21 +658,17 @@ fn build_cli_config(pa cli_kit.ParsedArgs) Result[LintCliConfig, Text]
     }
 
     let migrate_d89 = pa.has_flag("migrate-d89")
+    let migrate_v1 = pa.has_flag("migrate-v1")
     let idiomatic = pa.has_flag("idiomatic") || pa.has_flag("r01-r12")
     var linter = match pa.get_value("rules") {
         Some(csv) => fmt_lint.StyleLinter.from_rule_filter(csv.split(","))?
-        None => if migrate_d89 && idiomatic {
-            fmt_lint.StyleLinter.idiomatic().with_migrate_d89(true)
-        } else if migrate_d89 {
-            fmt_lint.StyleLinter.from_rule_filter(["S068"])?
-        } else if idiomatic {
-            fmt_lint.StyleLinter.idiomatic()
-        } else {
-            fmt_lint.StyleLinter.new()
-        }
+        None => build_mode_linter(migrate_d89, migrate_v1, idiomatic)
     }
     if migrate_d89 {
         linter = linter.with_migrate_d89(true)
+    }
+    if migrate_v1 {
+        linter = linter.with_migrate_v1(true)
     }
     if idiomatic {
         linter = linter.with_idiomatic(true)
@@ -913,13 +921,15 @@ pure fn format_rule_fix_label(rid Text) Text {
         "S071" => "S071/R03"
         "S072" => "S072/R04"
         "S073" => "S073/R09"
+        "S075" => "S075/V1"
         _ => rid
     }
 }
 
 pure fn format_rule_fix_breakdown(counts collections.Map[Text, int]) Text {
     let ordered List[Text] = [
-        "S070", "S010", "S071", "S072", "S073", "S001", "S003", "S004", "S057", "S058", "S059", "S063", "S064", "S068",
+        "S075", "S070", "S010", "S071", "S072", "S073", "S001", "S003", "S004", "S057", "S058", "S059", "S063", "S064",
+        "S068",
     ]
     var parts List[Text] = []
     for _, rid in ordered {

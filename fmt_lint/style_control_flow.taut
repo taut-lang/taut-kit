@@ -140,8 +140,8 @@ pure fn sl_body_is_simple_default_expr(toks List[StyleToken], start int, end int
             return false
         }
         if toks[k].kind == STK_IDENT
-            && tk.match("return" | "break" | "continue" | "assert" | "if" | "match" | "while" | "for" | "let" | "var" |
-            "discard" | "panic" | "unreachable") {
+            && tk.match("return" | "break" | "continue" | "assert" | "if" | "match" | "while" | "for" | "let" | "var"
+                | "ref" | "region" | "discard" | "panic" | "unreachable") {
             return false
         }
         k += 1
@@ -336,7 +336,7 @@ pure fn sl_s010_collect_type_ctx(toks List[StyleToken]) S010TypeContext {
             }
         }
         // 3. Initializer inference: `let/var x = Ok(...)` / `Err(...)` / `Some(...)` / `None` / `fs.read(...)`
-        if tok.kind == STK_IDENT && tok.text.match("let" | "var") && i + 3 < nt
+        if tok.kind == STK_IDENT && tok.text.match("let" | "var" | "ref") && i + 3 < nt
             && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == "=" {
             let vname = toks[i + 1].text
             let rhs = toks[i + 3]
@@ -379,8 +379,8 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx int) int
                 let before = toks[lp - 1]
                 let can_callee = (before.kind == STK_IDENT
                         && !before.text.match(
-                        "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "in" | "assert"
-                            | "discard" | "pub" | "fn"
+                        "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "ref" | "own" | "region"
+                            | "const" | "in" | "assert" | "discard" | "pub" | "fn"
                 )) || before.text.match("]" | "?" | "!")
                 if can_callee {
                     p = lp - 1
@@ -398,8 +398,8 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx int) int
                 let before = toks[lb - 1]
                 let can_base = (before.kind == STK_IDENT
                         && !before.text.match(
-                        "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "in" | "assert"
-                            | "discard"
+                        "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "ref" | "own" | "region"
+                            | "const" | "in" | "assert" | "discard"
                 )) || before.text.match(")" | "]")
                 if can_base {
                     p = lb - 1
@@ -417,8 +417,8 @@ pure fn sl_s010_find_recv_start(toks List[StyleToken], dot_idx int) int
         }
         if toks[p].kind == STK_IDENT {
             if tk.match(
-                "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "const" | "fn" | "in" | "pub"
-                    | "assert" | "discard"
+                "if" | "else" | "while" | "for" | "match" | "return" | "let" | "var" | "ref" | "own" | "region"
+                    | "const" | "fn" | "in" | "pub" | "assert" | "discard"
             ) {
                 return -1
             }
@@ -815,8 +815,8 @@ pure fn sl_parse_simple_recv(toks List[StyleToken], pos int) int
     }
     let first = toks[pos].text
     if first.match(
-        "if" | "else" | "while" | "for" | "in" | "match" | "return" | "let" | "var" | "true" | "false"
-            | "pub" | "fn" | "pure" | "requires" | "ensures" | "where" | "invariant" | "assert" | "discard"
+        "if" | "else" | "while" | "for" | "in" | "match" | "return" | "let" | "var" | "ref" | "own" | "region" | "true"
+            | "false" | "pub" | "fn" | "pure" | "requires" | "ensures" | "where" | "invariant" | "assert" | "discard"
     ) {
         return -1
     }
@@ -880,7 +880,7 @@ pure fn sl_collect_contract_spans(toks List[StyleToken]) List[SpanPair] {
     var i = 0
     while i < nt && i < 1000000000 invariant i >= 0 {
         let tok = toks[i]
-        let prev_blocks = i > 0 && toks[i - 1].text.match("." | "let" | "var" | "fn")
+        let prev_blocks = i > 0 && toks[i - 1].text.match("." | "let" | "var" | "ref" | "fn")
         if tok.kind == STK_IDENT && !prev_blocks && tok.text.match("requires" | "ensures" | "invariant" | "where") {
             let st = tok.start
             var ed = tok.end
@@ -914,7 +914,8 @@ pure fn sl_collect_contract_spans(toks List[StyleToken]) List[SpanPair] {
                     } else if tk == "@" {
                         break
                     } else if p > i + 1 && toks[p].line > toks[p - 1].line && toks[p].kind == STK_IDENT
-                        && tk.match("let" | "var" | "while" | "for" | "return" | "assert" | "discard") {
+                        && tk.match("let" | "var" | "ref" | "region" | "while" | "for" | "return" | "assert"
+                            | "discard") {
                         break
                     }
                 }

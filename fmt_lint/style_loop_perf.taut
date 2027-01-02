@@ -267,7 +267,9 @@ pure fn sl_s54_collect_loops(toks List[StyleToken]) List[S54LoopSpan] {
         let tok = toks[i]
         if tok.kind == STK_IDENT && (tok.text == "while" || tok.text == "for") {
             let prev_blocks = i > 0
-                && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const" | "pub" | "record" | "enum" | "trait")
+                && toks[i - 1].text.match(
+                "." | "fn" | "let" | "var" | "ref" | "own" | "const" | "pub" | "record" | "enum" | "trait"
+            )
             if !prev_blocks {
                 let is_while = tok.text == "while"
                 let is_for = !is_while
@@ -722,7 +724,8 @@ pure fn sl_s54_parse_fn_params(
             let next_ps = sl_skip_forward_attr(toks, ps, end_p)
             if next_ps > ps { ps = next_ps } else { break }
         }
-        if ps < end_p && ps < nt && toks[ps].kind == STK_IDENT && toks[ps].text.match("inout" | "mut" | "ghost") {
+        if sl_is_param_mode_at(toks, ps, end_p)
+            || (ps < end_p && ps < nt && toks[ps].kind == STK_IDENT && toks[ps].text.match("mut" | "ghost")) {
             ps += 1
         }
         if ps < end_p && ps < nt && toks[ps].kind == STK_IDENT {
@@ -975,7 +978,8 @@ pure fn sl_s54_scan_fn_body(
             }
         }
 
-        if toks[i].kind == STK_IDENT && (tk == "let" || tk == "var") && i + 2 < fn_rb && toks[i + 1].kind == STK_IDENT {
+        if toks[i].kind == STK_IDENT && (tk.match("let" | "var") || sl_is_ref_binding_at(toks, i, fn_rb))
+            && i + 2 < fn_rb && toks[i + 1].kind == STK_IDENT {
             let vname = toks[i + 1].text
             var eq_idx = i + 2
             var bd = 0

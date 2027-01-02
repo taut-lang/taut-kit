@@ -112,7 +112,7 @@ pure fn sl_parse_extern_c_fns(toks List[StyleToken]) List[ExternCFn] {
                             }
                             if end_p > cur {
                                 var ps = cur
-                                if ps < end_p && toks[ps].kind == STK_IDENT && toks[ps].text == "inout" {
+                                if sl_is_param_mode_at(toks, ps, end_p) {
                                     ps += 1
                                 }
                                 if ps + 1 < end_p && toks[ps].kind == STK_IDENT {
@@ -672,10 +672,10 @@ pure fn sl_has_ffi_c_or_packed_attr(toks List[StyleToken], rec_idx int) bool {
     }
     while k >= 0 && k < nt invariant k >= -1 && k < nt {
         let attr = sl_parse_prefix_attr_back(toks, k) ?? return false
-        if attr.ns == "ffi" && attr.leaf == "packed" {
+        if attr.ns.match("ffi" | "layout") && attr.leaf == "packed" {
             return true
         }
-        if attr.ns == "ffi" && attr.leaf == "repr" && attr.lp >= 0 && attr.rp > attr.lp && attr.rp < nt {
+        if attr.ns.match("ffi" | "layout") && attr.leaf == "repr" && attr.lp >= 0 && attr.rp > attr.lp && attr.rp < nt {
             var m = attr.lp + 1
             while m < attr.rp && m < 1000000 invariant m >= 0 {
                 if toks[m].text.match("C" | "packed" | "transparent") {
@@ -735,7 +735,7 @@ pure fn sl_extract_first_param_base_type(toks List[StyleToken], lp int) Text {
     if p >= nt || toks[p].text == ")" {
         return ""
     }
-    if toks[p].text == "inout" { p += 1 }
+    if sl_is_param_mode_at(toks, p, nt) { p += 1 }
     if p >= nt || toks[p].text == "self" || toks[p].kind != STK_IDENT {
         return ""
     }
@@ -1172,6 +1172,9 @@ pure fn sl_is_non_type_pred_kw(tk Text) bool {
             | "fn"
             | "let"
             | "var"
+            | "ref"
+            | "own"
+            | "region"
             | "const"
             | "impl"
             | "match"

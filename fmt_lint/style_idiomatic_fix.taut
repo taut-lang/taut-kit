@@ -285,7 +285,8 @@ pure fn sl_r01_analyze_bound(toks List[StyleToken], bs int, be int, loop_var Tex
     }
     let root = toks[bs].text
     if root == loop_var
-        || root.match("true" | "false" | "if" | "match" | "while" | "for" | "in" | "let" | "var" | "return") {
+        || root.match("true" | "false" | "if" | "match" | "while" | "for" | "in" | "let" | "var" | "ref" | "own"
+            | "region" | "return") {
         return bad
     }
     var end_chain = be
@@ -315,7 +316,7 @@ pure fn sl_r01_var_is_mutable_in_fn(toks List[StyleToken], fn_start int, loop_id
     }
     var k = fn_start
     while k < loop_idx && k < nt && k < 1000000000 invariant k >= 0 {
-        if toks[k].kind == STK_IDENT && toks[k].text.match("var" | "inout" | "mut")
+        if toks[k].kind == STK_IDENT && toks[k].text.match("var" | "inout" | "ref" | "mut")
             && k + 1 < loop_idx && toks[k + 1].kind == STK_IDENT && toks[k + 1].text == name {
             return true
         }

@@ -815,8 +815,9 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[bool] {
             }
         }
 
-        // 9. `let` / `var` / `const` explicit type annotation before `=` (or bare `@embed`/`extern` `const NAME Type`)
-        if !after_dot && cur.kind == STK_IDENT && tk.match("let" | "var" | "const") && i + 1 < nt {
+        // 9. `let` / `var` / `ref` / `const` explicit type annotation before `=` (or bare `@embed`/`extern` `const NAME Type`)
+        if !after_dot && cur.kind == STK_IDENT
+            && (tk.match("let" | "var" | "const") || sl_is_ref_binding_at(toks, i, nt)) && i + 1 < nt {
             var p = i + 1
             if toks[p].kind == STK_IDENT {
                 p += 1

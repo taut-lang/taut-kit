@@ -37,7 +37,9 @@ pure fn sl_check_s041(
         if tok.kind == STK_IDENT && tk == "mutate" && i + 2 < nt
             && toks[i + 1].kind == STK_IDENT && toks[i + 2].text == "{" {
             let prev_blocks = i > 0
-                && toks[i - 1].text.match("." | "fn" | "let" | "var" | "pub" | "record" | "enum" | "type" | "alias")
+                && toks[i - 1].text.match(
+                "." | "fn" | "let" | "var" | "ref" | "own" | "pub" | "record" | "enum" | "type" | "alias"
+            )
             let st = tok.start
             let ed = toks[i + 1].end
             if !prev_blocks && fid >= 0 && st >= 0 && ed >= st
@@ -338,7 +340,7 @@ pure fn sl_s020_first_param_type(toks List[StyleToken], lp_idx int) Text {
     if p >= nt || toks[p].text == ")" {
         return ""
     }
-    if toks[p].text == "inout" {
+    if sl_is_param_mode_at(toks, p, nt) {
         if p < 1000000000 { p += 1 } else { return "" }
     }
     if p >= nt || toks[p].text == "self" || toks[p].kind != STK_IDENT {

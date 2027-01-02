@@ -213,6 +213,7 @@ pure fn sl_rule_aliases(rule_id Text) List[Text] {
         "S071" => ["s071", "r03", "inline_control_flow_if", "multiline_control_flow_if", "idiomatic", "all", "style"]
         "S072" => ["s072", "r04", "semicolon_packed_stmts", "split_semicolon_stmts", "idiomatic", "all", "style"]
         "S073" => ["s073", "r09", "prefer_is_empty", "len_cmp_zero", "idiomatic", "all", "style"]
+        "S075" => ["s075", "v1_syntax_migration", "v1_migrate", "migrate_v1", "v1", "d91", "all", "style"]
         _ => [sl_normalize_rule_token(rule_id), "all", "style"]
     }
 }
@@ -302,6 +303,7 @@ pub record StyleLinter {
     pub check_s071 bool
     pub check_s072 bool
     pub check_s073 bool
+    pub check_s075 bool
     pub strict     bool
 }
 
@@ -495,6 +497,7 @@ impl StyleLinter {
             check_s071 = false,
             check_s072 = false,
             check_s073 = false,
+            check_s075 = false,
             strict = false,
         }
     }
@@ -551,6 +554,7 @@ impl StyleLinter {
             check_s071 = false,
             check_s072 = false,
             check_s073 = false,
+            check_s075 = false,
             strict = false,
         }
     }
@@ -560,6 +564,13 @@ impl StyleLinter {
         ensures result.check_s068 == enable
     {
         StyleLinter { ..self, check_s068 = enable }
+    }
+
+    /// Enables or disables opt-in `S075` (`v1_syntax_migration`, Taut V1 `D-91` syntax & annotation migrator).
+    pub pure fn with_migrate_v1(self, enable bool) StyleLinter
+        ensures result.check_s075 == enable
+    {
+        StyleLinter { ..self, check_s075 = enable }
     }
 
     /// Enables or disables the 5 opt-in idiomatic refactoring rules (`R01`/`S070`, `R02`/`S010`, `R03`/`S071`, `R04`/`S072`, `R09`/`S073`).
@@ -698,6 +709,8 @@ impl StyleLinter {
                 linter.check_s072 = false
             } else if norm.match("s073" | "r09" | "prefer_is_empty" | "len_cmp_zero") {
                 linter.check_s073 = false
+            } else if norm.match("s075" | "v1_syntax_migration" | "v1_migrate" | "migrate_v1" | "v1" | "d91") {
+                linter.check_s075 = false
             } else if norm.match("idiomatic" | "r01_r12") {
                 linter.check_r02 = false
                 linter.check_s070 = false
@@ -705,7 +718,7 @@ impl StyleLinter {
                 linter.check_s072 = false
                 linter.check_s073 = false
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S070, S071, S072, S073, R01, R02, R03, R04, R09, idiomatic)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S070, S071, S072, S073, S075, R01, R02, R03, R04, R09, idiomatic, v1)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -767,6 +780,7 @@ impl StyleLinter {
                 check_s071 = self.check_s071 || extra.check_s071,
                 check_s072 = self.check_s072 || extra.check_s072,
                 check_s073 = self.check_s073 || extra.check_s073,
+                check_s075 = self.check_s075 || extra.check_s075,
                 strict = self.strict,
             }
         )
@@ -871,6 +885,8 @@ impl StyleLinter {
                 linter.check_s072 = true
             } else if norm.match("s073" | "r09" | "prefer_is_empty" | "len_cmp_zero") {
                 linter.check_s073 = true
+            } else if norm.match("s075" | "v1_syntax_migration" | "v1_migrate" | "migrate_v1" | "v1" | "d91") {
+                linter.check_s075 = true
             } else if norm.match("idiomatic" | "r01_r12") {
                 linter.check_r02 = true
                 linter.check_s070 = true
@@ -878,7 +894,7 @@ impl StyleLinter {
                 linter.check_s072 = true
                 linter.check_s073 = true
             } else {
-                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S070, S071, S072, S073, R01, R02, R03, R04, R09, idiomatic)")
+                return Err(f"unknown style lint rule `{raw}` (supported: S001, S003, S004, S010, S011, S012, S020, S040, S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S070, S071, S072, S073, S075, R01, R02, R03, R04, R09, idiomatic, v1)")
             }
         }
         let max_fl = if linter.max_fn_loc < 0 { 0 } else { linter.max_fn_loc }
@@ -960,6 +976,13 @@ impl StyleLinter {
             LintRule.new(
                 "S073",
                 "prefer-is-empty (R09): opt-in rewrite of `<recv>.len() == 0` / `<recv>.len() > 0` to `<recv>.is_empty()` / `!<recv>.is_empty()` outside contracts and bounds guards [auto-fix]",
+                diag.Severity.Warning,
+            ).with_enabled(false)
+        )
+        out.push(
+            LintRule.new(
+                "S075",
+                "v1-syntax-migration (D-91): opt-in Taut V1 migrator (`inout`->`ref`, call-site `ref` insertion, `@linear`->`@mem.linear`, `@mem.borrow` removal, `@mem.consume`->`own`, canonical `D-91` annotations) [auto-fix]",
                 diag.Severity.Warning,
             ).with_enabled(false)
         )
@@ -1165,6 +1188,9 @@ impl StyleLinter {
         }
         if self.check_s055 && n > 0 {
             sl_check_s055_package(file_ids, file_paths, caches, n, self.strict, findings)
+        }
+        if self.check_s075 && n > 0 {
+            sl_check_s075_package(file_ids, sources, caches, n, self.strict, findings)
         }
         sl_sort_and_disjoint_fixes(findings)
     }

@@ -1,0 +1,629 @@
+// tests/style_v1_migrate_test.taut — Comprehensive Positive, Adversarial Negative, Cross-File,
+// String/Comment Safety, Idempotence & Zero-False-Positive V1 Compatibility Tests (`S075` / `--migrate-v1`).
+
+import diag
+import fmt_lint
+
+@test
+fn test_s075_opt_in_default_isolation_and_filters() {
+    let fid = diag.FileId.from(0)
+    let def = fmt_lint.StyleLinter.default()
+    assert !def.check_s075
+
+    let legacy = """@linear
+pub record Handle {
+    fd int
+}
+
+@mem.borrow
+pub fn inspect(inout xs List[int]) int {
+    xs.len()
+}
+"""
+    // Default linter MUST NOT emit S075 (existing 0.9.x repos stay 100% unaffected)
+    for _, f in def.lint_file(fid, legacy) {
+        assert f.rule_id != "S075"
+    }
+
+    // Opt-in activation via `with_migrate_v1`, `from_rule_filter`, `with_enable`, `with_allow`
+    let v1 = def.with_migrate_v1(true)
+    assert v1.check_s075
+    assert fmt_lint.StyleLinter.from_rule_filter(["S075"]).is_ok()
+    assert fmt_lint.StyleLinter.from_rule_filter(["v1_syntax_migration"]).is_ok()
+    assert fmt_lint.StyleLinter.from_rule_filter(["v1"]).is_ok()
+    assert fmt_lint.StyleLinter.from_rule_filter(["d91"]).is_ok()
+    match def.with_enable(["S075"]) {
+        Ok(en) => {
+            assert en.check_s075
+            match en.with_allow(["S075"]) {
+                Ok(dis) => { assert !dis.check_s075 }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // Strict severity promotion (Warning -> Error)
+    let only_v1 = match fmt_lint.StyleLinter.from_rule_filter(["S075"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+    let w_fs = only_v1.lint_file(fid, legacy)
+    assert w_fs.len() == 3
+    for _, f in w_fs {
+        assert f.rule_id == "S075" && f.severity == diag.Severity.Warning
+    }
+    let e_fs = only_v1.with_strict(true).lint_file(fid, legacy)
+    assert e_fs.len() == 3
+    for _, f in e_fs {
+        assert f.rule_id == "S075" && f.severity == diag.Severity.Error
+    }
+}
+
+@test
+fn test_s075_inout_params_call_sites_and_methods() {
+    let fid = diag.FileId.from(0)
+    let only_v1 = match fmt_lint.StyleLinter.from_rule_filter(["S075"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let input = """pub record VecBuf {
+    items List[int]
+}
+
+impl VecBuf {
+    pub fn push(inout self, x int) {
+        self.items.push(x)
+    }
+
+    pub fn drain_into(inout self, inout out List[int]) {
+        for _, v in self.items {
+            out.push(v)
+        }
+        self.items = []
+    }
+
+    pub fn parse_into(inout dst List[int], seed int) {
+        dst.push(seed)
+    }
+}
+
+pub pure fn foo(inout xs List[int]) {
+    xs.push(1)
+}
+
+pub fn swap_pair(inout a int, inout b int) {
+    let t = a
+    a = b
+    b = t
+}
+
+pub fn push_all[T](inout dst List[T], src List[T]) {
+    for _, v in src {
+        dst.push(v)
+    }
+}
+
+pub fn caller(inout obj VecBuf, inout xs List[int], inout out List[int], inout grid List[List[int]]) {
+    var a = 1
+    var b = 2
+    foo(xs)
+    foo(ref xs)
+    foo(obj.items)
+    foo(grid[0])
+    swap_pair(a, b)
+    swap_pair(a = a, b = b)
+    push_all[int](out, xs)
+    VecBuf.parse_into(out, 7)
+    obj.push(42)
+    obj.drain_into(out)
+    obj.drain_into(ref out)
+}
+"""
+
+    let expected = """pub record VecBuf {
+    items List[int]
+}
+
+impl VecBuf {
+    pub fn push(ref self, x int) {
+        self.items.push(x)
+    }
+
+    pub fn drain_into(ref self, ref out List[int]) {
+        for _, v in self.items {
+            out.push(v)
+        }
+        self.items = []
+    }
+
+    pub fn parse_into(ref dst List[int], seed int) {
+        dst.push(seed)
+    }
+}
+
+pub pure fn foo(ref xs List[int]) {
+    xs.push(1)
+}
+
+pub fn swap_pair(ref a int, ref b int) {
+    let t = a
+    a = b
+    b = t
+}
+
+pub fn push_all[T](ref dst List[T], src List[T]) {
+    for _, v in src {
+        dst.push(v)
+    }
+}
+
+pub fn caller(ref obj VecBuf, ref xs List[int], ref out List[int], ref grid List[List[int]]) {
+    var a = 1
+    var b = 2
+    foo(ref xs)
+    foo(ref xs)
+    foo(ref obj.items)
+    foo(ref grid[0])
+    swap_pair(ref a, ref b)
+    swap_pair(a = ref a, b = ref b)
+    push_all[int](ref out, xs)
+    VecBuf.parse_into(ref out, 7)
+    obj.push(42)
+    obj.drain_into(ref out)
+    obj.drain_into(ref out)
+}
+"""
+
+    match only_v1.fix_file(fid, input) {
+        Ok(res1) => {
+            assert res1.patched_src == expected
+            assert res1.applied_fixes > 0
+            assert res1.findings.is_empty()
+            // Strict fixed-point idempotence: pass 2 produces 0 edits and identical source
+            match only_v1.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.applied_fixes == 0
+                    assert res2.patched_src == expected
+                    assert res2.findings.is_empty()
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_s075_d91_canonical_annotations_and_consume_migration() {
+    let fid = diag.FileId.from(0)
+    let only_v1 = match fmt_lint.StyleLinter.from_rule_filter(["S075"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let input = """@linear
+@ffi.packed
+pub record Token {
+    id int
+}
+
+@ffi.repr(u8)
+pub enum Op {
+    Add = 0
+    Sub = 1
+}
+
+@no_heap
+@inline
+@verify.checkfree
+pub pure fn fast_add(a int, b int) int {
+    a + b
+}
+
+@verify.lean("proofs/Demo.lean#thm")
+@noinline
+@cold
+pub pure fn proved_id(x int) int {
+    x
+}
+
+@mem.borrow
+pub fn peek(@mem.borrow xs List[int]) int {
+    xs.len()
+}
+
+@mem.consume
+pub fn close_tok(tok Token) {
+    discard tok.id
+}
+
+@mem.consume(buf)
+pub fn send_buf(tag int, buf Bytes) int {
+    discard buf
+    tag
+}
+
+pub fn take_inline(tag int, @mem.consume buf Bytes) int {
+    discard buf
+    tag
+}
+
+@borrows(src)
+pub pure fn view_slice(src Bytes) int {
+    src.len()
+}
+"""
+
+    let expected = """@mem.linear
+@layout.packed
+pub record Token {
+    id int
+}
+
+@layout.repr(u8)
+pub enum Op {
+    Add = 0
+    Sub = 1
+}
+
+@mem.no_heap
+@codegen.inline
+@verify.no_trap
+pub pure fn fast_add(a int, b int) int {
+    a + b
+}
+
+@verify.external("proofs/Demo.lean#thm")
+@codegen.noinline
+@codegen.cold
+pub pure fn proved_id(x int) int {
+    x
+}
+
+pub fn peek(xs List[int]) int {
+    xs.len()
+}
+
+pub fn close_tok(own tok Token) {
+    discard tok.id
+}
+
+pub fn send_buf(tag int, own buf Bytes) int {
+    discard buf
+    tag
+}
+
+pub fn take_inline(tag int, own buf Bytes) int {
+    discard buf
+    tag
+}
+
+@mem.borrows(src)
+pub pure fn view_slice(src Bytes) int {
+    src.len()
+}
+"""
+
+    match only_v1.fix_file(fid, input) {
+        Ok(res1) => {
+            assert res1.patched_src == expected
+            assert res1.applied_fixes > 0
+            assert res1.findings.is_empty()
+            match only_v1.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.applied_fixes == 0
+                    assert res2.patched_src == expected
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+
+    // Ambiguous bare `@mem.consume` on a multi-parameter function MUST warn without auto-fixing!
+    let ambig_consume = """@mem.consume
+pub fn multi_consume(a Bytes, b Bytes) {
+    discard a
+    discard b
+}
+"""
+    match only_v1.fix_file(fid, ambig_consume) {
+        Ok(res) => {
+            assert res.applied_fixes == 0
+            assert res.patched_src == ambig_consume
+            assert res.findings.len() == 1
+            assert res.findings[0].rule_id == "S075"
+            assert res.findings[0].severity == diag.Severity.Warning
+            assert res.findings[0].message.contains("ambiguous")
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_s075_cross_file_signatures_and_ambiguity_guards() {
+    let fid_a = diag.FileId.from(0)
+    let fid_b = diag.FileId.from(1)
+    let only_v1 = match fmt_lint.StyleLinter.from_rule_filter(["S075"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let file_a = """pub record Counter {
+    val int
+}
+
+impl Counter {
+    pub fn add_into(inout self, inout acc int) {
+        acc += self.val
+    }
+}
+
+pub record MutA {
+    n int
+}
+
+impl MutA {
+    pub fn update(inout self, inout x int) {
+        x += self.n
+    }
+}
+
+pub record MutB {
+    n int
+}
+
+impl MutB {
+    pub fn update(inout self, x int) {
+        self.n += x
+    }
+}
+
+pub fn reset_buf(inout dst List[int]) {
+    dst = []
+}
+"""
+
+    let file_b = """import pkg_a
+
+pub fn run(inout c Counter, inout a MutA, inout b MutB, inout xs List[int], inout acc int) {
+    reset_buf(xs)
+    pkg_a.reset_buf(xs)
+    c.add_into(acc)
+    a.update(acc)
+    b.update(acc)
+}
+"""
+
+    let expected_b = """import pkg_a
+
+pub fn run(ref c Counter, ref a MutA, ref b MutB, ref xs List[int], ref acc int) {
+    reset_buf(ref xs)
+    pkg_a.reset_buf(ref xs)
+    c.add_into(ref acc)
+    a.update(ref acc)
+    b.update(acc)
+}
+"""
+
+    let idx = fmt_lint.V1RefSigIndex.from_sources([file_a, file_b])
+    assert idx.files_indexed == 2
+    match only_v1.fix_file_with_v1_index(fid_b, file_b, idx) {
+        Ok(res) => {
+            assert res.patched_src == expected_b
+            assert res.findings.is_empty()
+        }
+        Err(_) => { assert false }
+    }
+
+    // Ambiguous receiver (`unknown.update(v)`), mismatched arity (`reset_buf(a, b)`), and non-lvalue (`reset_buf(mk())`)
+    // MUST warn with `S075` and perform ZERO silent mis-rewrites!
+    let ambig_src = """pub fn call_ambig(ref acc int) {
+    let x = get_unknown()
+    x.update(acc)
+    reset_buf(acc, acc)
+    reset_buf(make_list())
+}
+"""
+    match only_v1.fix_file_with_v1_index(fid_a, ambig_src, idx) {
+        Ok(res) => {
+            assert res.applied_fixes == 0
+            assert res.patched_src == ambig_src
+            assert res.findings.len() == 3
+            for _, f in res.findings {
+                assert f.rule_id == "S075" && f.severity == diag.Severity.Warning
+            }
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_s075_string_and_comment_non_corruption_and_idempotence() {
+    let fid = diag.FileId.from(0)
+    let only_v1 = match fmt_lint.StyleLinter.from_rule_filter(["S075"]) {
+        Ok(l) => l
+        Err(_) => {
+            assert false
+            return
+        }
+    }
+
+    let input = """// Comment: inout self, @linear, @mem.borrow, @mem.consume, mutate_it(xs)
+/* Block comment: inout xs List[int] @linear mutate_it(xs) */
+pub fn mutate_it(inout xs List[int]) {
+    xs.push(1)
+}
+
+pub fn strings_stay_safe(inout xs List[int]) Text {
+    let s1 = "inout self @linear @mem.borrow @mem.consume mutate_it(xs)"
+    let s2 = f"inout @linear {mutate_it(xs)}"
+    let s3 = c"inout mutate_it(xs)"
+    let s4 = b"inout @linear"
+    let s5 = r"inout @mem.consume mutate_it(xs)"
+    let s6 = r#"inout @linear mutate_it(xs)"#
+    mutate_it(xs)
+    discard s2
+    discard s3
+    discard s4
+    discard s5
+    discard s6
+    s1
+}
+"""
+
+    let expected = """// Comment: inout self, @linear, @mem.borrow, @mem.consume, mutate_it(xs)
+/* Block comment: inout xs List[int] @linear mutate_it(xs) */
+pub fn mutate_it(ref xs List[int]) {
+    xs.push(1)
+}
+
+pub fn strings_stay_safe(ref xs List[int]) Text {
+    let s1 = "inout self @linear @mem.borrow @mem.consume mutate_it(xs)"
+    let s2 = f"inout @linear {mutate_it(xs)}"
+    let s3 = c"inout mutate_it(xs)"
+    let s4 = b"inout @linear"
+    let s5 = r"inout @mem.consume mutate_it(xs)"
+    let s6 = r#"inout @linear mutate_it(xs)"#
+    mutate_it(ref xs)
+    discard s2
+    discard s3
+    discard s4
+    discard s5
+    discard s6
+    s1
+}
+"""
+
+    match only_v1.fix_file(fid, input) {
+        Ok(res1) => {
+            assert res1.patched_src == expected
+            assert res1.applied_fixes == 3
+            assert res1.findings.is_empty()
+            match only_v1.fix_file(fid, res1.patched_src) {
+                Ok(res2) => {
+                    assert res2.applied_fixes == 0
+                    assert res2.patched_src == expected
+                }
+                Err(_) => { assert false }
+            }
+        }
+        Err(_) => { assert false }
+    }
+}
+
+@test
+fn test_v1_syntax_zero_false_positives_across_all_rules() {
+    let fid = diag.FileId.from(0)
+    let full_strict = fmt_lint.StyleLinter.new()
+    .with_strict(true)
+    .with_idiomatic(true)
+    .with_migrate_d89(true)
+    .with_migrate_v1(true)
+
+    let v1_code = """import std.ffi
+
+@layout.repr(u8)
+pub enum Tag {
+    A = 0
+    B = 1
+}
+
+@mem.linear
+@layout.packed
+pub record ArenaHandle {
+    fd   i32
+    data List[int]
+}
+
+impl ArenaHandle {
+    pub pure fn new(fd i32) ArenaHandle {
+        ArenaHandle { fd, data = [] }
+    }
+
+    @mem.no_heap
+    @codegen.inline
+    @verify.no_trap
+    pub pure fn push_val(ref self, v int) {
+        self.data.push(v)
+    }
+
+    @mem.borrows(self)
+    @mem.must_use
+    pub pure fn count(self) int {
+        self.data.len()
+    }
+
+    pub fn close(own self) {
+        discard self.fd
+    }
+}
+
+extern "C" fn fill_out(ref dst i32, count usize) i32
+
+pub fn use_v1_features(own msg List[int], ref h ArenaHandle, buf Bytes) int {
+    ref alias_items = h.data
+    ref typed_alias List[int] = h.data
+    var total = alias_items.len() + typed_alias.len() + msg.len()
+    region {
+        let local_n = h.count()
+        total += local_n
+    }
+    region scratch {
+        h.push_val(1)
+        discard scratch
+    }
+    region pool(buf) {
+        var out_val = 0i32
+        let rc = fill_out(ref out_val, 4usize)
+        total += rc.as(int)
+        discard pool
+    }
+    total
+}
+"""
+
+    let findings = full_strict.lint_file_with_path(fid, "pkg/v1_sample.taut", v1_code)
+    assert findings.is_empty()
+
+    // Positive check: `S020` still recognizes `ref`/`own` first params on procedural mirrors of `impl` types!
+    let v1_s020_bad = """pub record Widget {
+    n int
+}
+
+impl Widget {
+    pub pure fn new(n int) Widget {
+        Widget { n }
+    }
+}
+
+pub fn widget_touch(ref w Widget) int {
+    w.n
+}
+
+pub fn widget_drop(own w Widget) int {
+    w.n
+}
+"""
+    var s020_hits = 0
+    for _, f in full_strict.lint_file_with_path(fid, "pkg/v1_s020.taut", v1_s020_bad) {
+        if f.rule_id == "S020" {
+            s020_hits += 1
+        }
+    }
+    assert s020_hits == 2
+}

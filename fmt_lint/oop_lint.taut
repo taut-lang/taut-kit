@@ -625,6 +625,10 @@ pure fn oop_first_param_type(toks List[LintToken], lp_idx int) Text {
     }
     if toks[p].text == "inout" {
         if p < 1000000000 { p += 1 } else { return "" }
+    } else if toks[p].text.match("ref" | "own") && p + 1 < nt && oop_is_ident_tok(toks[p + 1].text)
+        && (toks[p + 1].text == "self"
+            || (p + 2 < nt && (oop_is_ident_tok(toks[p + 2].text) || toks[p + 2].text.match(":" | "(")))) {
+        if p < 1000000000 { p += 1 } else { return "" }
     }
     if p >= nt || toks[p].text == "self" {
         return ""

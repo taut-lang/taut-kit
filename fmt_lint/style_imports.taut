@@ -241,7 +241,7 @@ pure fn sl_s57_parse_imports(toks List[StyleToken]) List[ParsedImport] {
             continue
         }
         if depth == 0 && toks[i].kind == STK_IDENT && tk == "import" && i + 1 < nt {
-            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const" | ":")
+            let prev_blocks = i > 0 && toks[i - 1].text.match("." | "fn" | "let" | "var" | "ref" | "own" | "const" | ":")
             if !prev_blocks {
                 var is_pub = false
                 var decl_tok_start = i

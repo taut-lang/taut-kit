@@ -27,7 +27,9 @@ pure fn sl_collect_loop_ranges(toks List[StyleToken]) List[LoopRange] {
         let tok = toks[i]
         if tok.kind == STK_IDENT && (tok.text == "while" || tok.text == "for") {
             let prev_blocks = i > 0
-                && toks[i - 1].text.match("." | "fn" | "let" | "var" | "const" | "pub" | "record" | "enum" | "trait")
+                && toks[i - 1].text.match(
+                "." | "fn" | "let" | "var" | "ref" | "own" | "const" | "pub" | "record" | "enum" | "trait"
+            )
             if !prev_blocks {
                 let is_for = tok.text == "for"
                 var k = i + 1
@@ -104,7 +106,9 @@ pure fn sl_is_record_literal_open(toks List[StyleToken], brace_idx int) bool {
         head -= 2
     }
     if head > 0 && toks[head - 1].kind == STK_IDENT
-        && toks[head - 1].text.match("record" | "enum" | "trait" | "impl" | "union" | "for" | "match" | "while" | "if") {
+        && toks[head - 1].text.match(
+        "record" | "enum" | "trait" | "impl" | "union" | "for" | "match" | "while" | "if" | "region"
+    ) {
         return false
     }
     true
@@ -199,7 +203,7 @@ pure fn sl_var_is_quote_builder_in_fn(toks List[StyleToken], eq_idx int, var_nam
     while k < fn_rb && k < nt && k < 1000000000 invariant k >= fn_lb {
         if toks[k].kind == STK_IDENT && toks[k].text == var_name {
             // `var x = quote ...`
-            if k > fn_lb && toks[k - 1].kind == STK_IDENT && toks[k - 1].text.match("var" | "let")
+            if k > fn_lb && toks[k - 1].kind == STK_IDENT && toks[k - 1].text.match("var" | "let" | "ref")
                 && k + 2 < fn_rb && toks[k + 1].text == "="
                 && toks[k + 2].kind == STK_IDENT && toks[k + 2].text == "quote" {
                 return true
@@ -451,7 +455,8 @@ pure fn sl_check_s053(
         // Reject variable declarations (`let x =`, `var x =`, `const x =`, `pub const ...`).
         if lhs_start_idx > 0 {
             let ptok = toks[lhs_start_idx - 1]
-            if ptok.kind == STK_IDENT && ptok.text.match("let" | "var" | "const" | "pub" | "inout" | "mut") {
+            if ptok.kind == STK_IDENT
+                && ptok.text.match("let" | "var" | "ref" | "own" | "const" | "pub" | "inout" | "mut") {
                 i += 1
                 continue
             }
