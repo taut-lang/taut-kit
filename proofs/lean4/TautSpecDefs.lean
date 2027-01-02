@@ -3,7 +3,7 @@
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
 
-namespace coro_kit
+namespace kernels
 
 -- Taut Standard & Ghost Collection Prelude (pure total Lean 4 encodings)
 abbrev Bytes := List UInt8
@@ -1612,4 +1612,4 @@ def candidate_before_ordered (a_al : Int) (a_sz : Int) (a_vid : Int) (b_al : Int
 def derive_cost_verdict_unclipped (lay : CoroFrameLayout) : CoroCostVerdict :=
   (let l_raw := lay.lower_bound_bytes; (let u_actual := lay.total_bytes; (if ((l_raw ≥ 0) ∧ (l_raw > u_actual)) then CoroCostVerdict.Contradiction else (if ((lay.is_fallback_sequential = true) ∨ ((OptimalityState_tag lay.optimality.state) = 4)) then CoroCostVerdict.Unknown else (if (l_raw < 0) then CoroCostVerdict.Unknown else (if ((l_raw = u_actual) ∧ ((FrameOptimalityCert_is_exact_optimal lay.optimality) = true)) then CoroCostVerdict.OptimalWithinZero else (if (u_actual < lay.naive_bytes) then CoroCostVerdict.ProvenImprovement else CoroCostVerdict.BoundedGap)))))))
 
-end coro_kit
+end kernels
