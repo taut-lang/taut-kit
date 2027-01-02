@@ -781,6 +781,131 @@ pure fn sl_r09_recv_indexed_in_range(
     false
 }
 
+pure fn sl_r09_enclosing_fn_has_len_contract(toks List[StyleToken], idx int) bool {
+    let nt = toks.len()
+    let fn_start = sl_idiom_enclosing_fn_start(toks, idx)
+    if fn_start < 0 || fn_start >= nt || toks[fn_start].kind != STK_IDENT || toks[fn_start].text != "fn" {
+        return false
+    }
+    var k = fn_start + 1
+    var pd = 0
+    var bd = 0
+    var in_ensures = false
+    var seen_len = false
+    var steps = 0
+    while k < nt && steps < 256 invariant k >= 0 && pd >= 0 && bd >= 0 && steps >= 0 {
+        steps += 1
+        let tk = toks[k].text
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd > 0 { pd -= 1 }
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd > 0 { bd -= 1 }
+        } else if pd == 0 && bd == 0 {
+            if tk == "{" {
+                break
+            }
+            if toks[k].kind == STK_IDENT && tk == "ensures" {
+                in_ensures = true
+            } else if toks[k].kind == STK_IDENT && tk.match("requires" | "invariant" | "decreases" | "where") {
+                in_ensures = false
+            }
+        }
+        if in_ensures && toks[k].kind == STK_IDENT && tk == "len" {
+            seen_len = true
+        }
+        k += 1
+    }
+    seen_len
+}
+
+pure fn sl_r09_same_expr_indexes_recv(
+    toks List[StyleToken],
+    zero_idx int,
+    recv_s int,
+    dot_idx int,
+) bool {
+    let nt = toks.len()
+    if zero_idx < 0 || zero_idx + 1 >= nt {
+        return false
+    }
+    var p = zero_idx + 1
+    var pd = 0
+    var bd = 0
+    var steps = 0
+    while p < nt && steps < 96 invariant p >= 0 && pd >= 0 && bd >= 0 && steps >= 0 {
+        steps += 1
+        let tk = toks[p].text
+        if pd == 0 && bd == 0 && p > zero_idx + 1 && toks[p].line > toks[p - 1].line {
+            let prev = toks[p - 1].text
+            if !prev.match("&&" | "||" | "(" | "[" | "," | "?" | ":") && !tk.match("&&" | "||" | ".") {
+                break
+            }
+        }
+        if tk == "(" {
+            if pd < 1000000 { pd += 1 }
+        } else if tk == ")" {
+            if pd == 0 { break }
+            pd -= 1
+        } else if tk == "[" {
+            if bd < 1000000 { bd += 1 }
+        } else if tk == "]" {
+            if bd == 0 { break }
+            bd -= 1
+        } else if pd == 0 && bd == 0 && tk.match("{" | "}" | ";") {
+            break
+        }
+        p += 1
+    }
+    if p > zero_idx + 1 && p <= nt {
+        return sl_r09_recv_indexed_in_range(toks, zero_idx + 1, p, recv_s, dot_idx)
+    }
+    false
+}
+
+pure fn sl_r09_body_mutates_recv_len(
+    toks List[StyleToken],
+    scan_s int,
+    scan_e int,
+    recv_s int,
+    recv_e int,
+) bool {
+    let nt = toks.len()
+    let rlen = recv_e - recv_s
+    if rlen <= 0 || recv_s < 0 || recv_e > nt || scan_s < 0 || scan_e <= scan_s || scan_e > nt {
+        return false
+    }
+    var k = scan_s
+    while k + rlen + 1 < scan_e && k + rlen + 1 < nt && k < 1000000000 invariant k >= 0 {
+        if !(k > scan_s && toks[k - 1].text == ".") {
+            var matched = true
+            var j = 0
+            while j < rlen && j < 64 invariant j >= 0 {
+                if toks[k + j].text != toks[recv_s + j].text {
+                    matched = false
+                    break
+                }
+                j += 1
+            }
+            if matched {
+                let nxt = toks[k + rlen].text
+                if nxt == "=" {
+                    return true
+                }
+                if nxt == "." && toks[k + rlen + 1].kind == STK_IDENT
+                    && toks[k + rlen + 1].text.match("push" | "extend" | "insert" | "resize" | "append") {
+                    return true
+                }
+            }
+        }
+        k += 1
+    }
+    false
+}
+
 pure fn sl_r09_guards_bounds_proof(
     toks List[StyleToken],
     recv_s int,
@@ -790,6 +915,12 @@ pure fn sl_r09_guards_bounds_proof(
 ) bool {
     let nt = toks.len()
     if zero_idx < 0 || zero_idx >= nt {
+        return true
+    }
+    if sl_r09_enclosing_fn_has_len_contract(toks, recv_s) {
+        return true
+    }
+    if sl_r09_same_expr_indexes_recv(toks, zero_idx, recv_s, dot_idx) {
         return true
     }
     var h = recv_s - 1
@@ -854,9 +985,9 @@ pure fn sl_r09_guards_bounds_proof(
             return true
         }
     }
-    var has_exit = false
+    var has_exit = sl_r09_body_mutates_recv_len(toks, lb + 1, rb, recv_s, dot_idx)
     var bk = lb + 1
-    while bk < rb && bk < nt && bk < 1000000000 invariant bk >= 0 {
+    while !has_exit && bk < rb && bk < nt && bk < 1000000000 invariant bk >= 0 {
         if toks[bk].kind == STK_IDENT && toks[bk].text.match("return" | "break" | "continue") {
             has_exit = true
             break

@@ -636,6 +636,42 @@ pure fn sl_r01_used_after_loop(toks List[StyleToken], rb int, enc_rb int, loop_v
     false
 }
 
+pure fn sl_r01_l0_needs_while_loop(
+    toks List[StyleToken],
+    lb int,
+    rb int,
+    loop_var Text,
+    bound R01BoundInfo,
+) bool {
+    let nt = toks.len()
+    if lb < 0 || rb <= lb + 1 || rb > nt {
+        return true
+    }
+    if bound.root_ident.is_empty() || bound.is_len_call {
+        return false
+    }
+    // Stage-3 L0 (`v0.9.x`) infers lockstep-push list length `xs.len() == n` on `while i < n`
+    // and propagates `i < n` across multiple `eq_len` containers, whereas `for i in 0..n` only
+    // attaches the first `eq_len` container. Keep `while` when the body pushes or indexes `[loop_var]`.
+    var k = lb + 1
+    var idx_hits = 0
+    while k < rb && k < nt && k < 1000000000 invariant k >= 0 && idx_hits >= 0 {
+        if toks[k].text == "." && k + 2 < rb && k + 2 < nt && toks[k + 1].kind == STK_IDENT
+            && toks[k + 1].text == "push" && toks[k + 2].text == "(" {
+            return true
+        }
+        if toks[k].text == "[" && k + 2 < rb && k + 2 < nt && toks[k + 1].kind == STK_IDENT
+            && toks[k + 1].text == loop_var && toks[k + 2].text == "]" {
+            if idx_hits < 1000000 { idx_hits += 1 }
+            if idx_hits >= 2 {
+                return true
+            }
+        }
+        k += 1
+    }
+    false
+}
+
 pure fn sl_check_s070_r01(
     fid int,
     src Text,
@@ -701,6 +737,7 @@ pure fn sl_check_s070_r01(
                     }
                     if init_info.found && body_info.valid
                         && sl_r01_bound_is_loop_invariant(toks, fn_start, i, lb, rb, bound)
+                        && !sl_r01_l0_needs_while_loop(toks, lb, rb, loop_var, bound)
                         && !sl_r01_used_after_loop(toks, rb, enc_rb, loop_var)
                         && init_info.var_idx >= 0 && init_info.var_idx < nt
                         && init_info.zero_idx >= 0 && init_info.zero_idx < nt

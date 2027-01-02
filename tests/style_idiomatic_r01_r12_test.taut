@@ -411,3 +411,71 @@ fn test_combined_ind_builder_mutual_snippet_all_rules_and_idempotence() {
         Err(_) => { assert false }
     }
 }
+
+@test
+fn test_l0_verifier_preservation_guards_r01_and_r09() {
+    let fid = diag.FileId.from(0)
+    let idiom = fmt_lint.StyleLinter.idiomatic()
+
+    // 1. R09 must preserve `.len() == 0` in functions with `.len()` `ensures` contracts
+    let src_ensures = """pure fn ensure_nonempty(inout xs List[int])
+    ensures xs.len() >= 1
+{
+    if xs.len() == 0 {
+        xs.push(0)
+    }
+}
+"""
+    match idiom.fix_file(fid, src_ensures) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_ensures }
+        Err(_) => { assert false }
+    }
+
+    // 2. R09 must preserve `.len() > 0` inside `let` short-circuit guard before `[0]`
+    let src_let_guard = """pure fn check_unit(xs List[int]) bool {
+    let ok = xs.len() > 0 && xs[0] == 0
+    ok
+}
+"""
+    match idiom.fix_file(fid, src_let_guard) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_let_guard }
+        Err(_) => { assert false }
+    }
+
+    // 3. R09 must preserve `if xs.len() == 0 { xs.push(0) }` followed by `xs[0]`
+    let src_push_guard = """pure fn head_or_zero(inout xs List[int]) int {
+    if xs.len() == 0 {
+        xs.push(0)
+    }
+    xs[0]
+}
+"""
+    match idiom.fix_file(fid, src_push_guard) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_push_guard }
+        Err(_) => { assert false }
+    }
+
+    // 4. R01 must preserve `while i < n` when building a lockstep-push list OR indexing `[i]`
+    //    against an identifier bound `n` (preserving Stage-3 L0 `xs.len() == n` & multi-`eq_len`).
+    let src_lockstep = """pure fn build_and_read(a List[int]) int {
+    let n = a.len()
+    var seen List[int] = []
+    var i = 0
+    while i < n {
+        seen.push(0)
+        i = wrapping { i + 1 }
+    }
+    var sum = 0
+    var j = 0
+    while j < n {
+        sum = wrapping { sum + a[j] + seen[j] }
+        j = wrapping { j + 1 }
+    }
+    sum
+}
+"""
+    match idiom.fix_file(fid, src_lockstep) {
+        Ok(res) => { assert res.applied_fixes == 0 && res.patched_src == src_lockstep }
+        Err(_) => { assert false }
+    }
+}
