@@ -104,7 +104,7 @@ pure fn compute_line_starts(src Text) List[int]
     while i < n && i < 1000000000
         invariant i >= 0 && i <= n && starts.len() >= 1
     {
-        if raw.get(i).as(int) == 10 {
+        if raw.get(i).as(int) == b'\n' {
             starts.push(i + 1)
         }
         i += 1
@@ -186,10 +186,10 @@ impl SourceFile {
         let st = self.line_starts[line_idx]
         let next_idx = line_idx + 1
         var ed = if next_idx >= 0 && next_idx < len(self.line_starts) { self.line_starts[next_idx] } else { total }
-        if ed > st && ed <= total && self.content.byte_at(ed - 1) == 10 {
+        if ed > st && ed <= total && self.content.byte_at(ed - 1) == b'\n' {
             ed -= 1
         }
-        if ed > st && ed <= total && self.content.byte_at(ed - 1) == 13 {
+        if ed > st && ed <= total && self.content.byte_at(ed - 1) == b'\r' {
             ed -= 1
         }
         if ed >= 0 { ed } else { 0 }
@@ -299,10 +299,10 @@ impl SourceFile {
         let next_idx = idx + 1
         var ed = if next_idx >= 0
             && next_idx < len(self.line_starts) { self.line_starts[next_idx] } else { self.content.len() }
-        if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == 10 {
+        if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == b'\n' {
             ed -= 1
         }
-        if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == 13 {
+        if ed > st && ed <= self.content.len() && self.content.byte_at(ed - 1) == b'\r' {
             ed -= 1
         }
         if st >= 0 && ed >= st && ed <= self.content.len() {

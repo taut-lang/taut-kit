@@ -769,7 +769,9 @@ impl KbcBuilder {
     pub pure fn ptr_add_off(inout self, base_vid int, off_bytes int) int
         ensures len(self.blk_insts) >= 0
     {
-        if off_bytes == 0 { return base_vid }
+        if off_bytes == 0 {
+            return base_vid
+        }
         let ov = self.const_i64(off_bytes)
         self.emit(K_OP_PTR_ADD, K_FLAG_NONE, K_TY_PTR, 0, base_vid, ov, MK_A0_A1_VID)
     }

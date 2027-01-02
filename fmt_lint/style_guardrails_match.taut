@@ -14,8 +14,8 @@ pure fn sl_norm_path_slashes(raw Text) Text {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 {
         let b = raw.byte_at(i)
-        if b == 92 {
-            tb.push_byte(47)
+        if b == b'\\' {
+            tb.push_byte(b'/')
         } else {
             tb.push_byte(b)
         }
@@ -120,7 +120,7 @@ pure fn sl_is_pascal_ident(s Text) bool {
     var i = 1
     while i < n && i < 256 invariant i >= 1 {
         let b = s.byte_at(i)
-        if b >= 97 && b <= 122 {
+        if b >= b'a' && b <= b'z' {
             has_lower = true
             break
         }
@@ -138,9 +138,9 @@ pure fn sl_is_all_caps_const(s Text) bool {
     var i = 0
     while i < n && i < 256 invariant i >= 0 {
         let b = s.byte_at(i)
-        if b == 95 {
+        if b == b'_' {
             has_us = true
-        } else if !((b >= 65 && b <= 90) || (b >= 48 && b <= 57)) {
+        } else if !((b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9')) {
             return false
         }
         i += 1
@@ -604,7 +604,7 @@ pure fn sl_collect_package_enums(
                         while k < rb && k < 1000000000 invariant k >= 0 && inner_pd >= 0 && inner_bd >= 0 {
                             let vt = toks[k].text
                             if inner_pd == 0 && inner_bd == 0 && at_variant_pos
-                                && toks[k].kind == STK_IDENT && vt.len() > 0 && sl_is_ascii_upper(vt.byte_at(0))
+                                && toks[k].kind == STK_IDENT && !vt.is_empty() && sl_is_ascii_upper(vt.byte_at(0))
                                 && !vt.match("Some" | "None" | "Ok" | "Err") {
                                 variant_names.insert(vt)
                                 at_variant_pos = false
@@ -649,7 +649,7 @@ pure fn sl_collect_enum_typed_vars(
     while i + 1 < nt && i < 1000000000 invariant i >= 0 {
         if toks[i].kind == STK_IDENT && toks[i].line == toks[i + 1].line {
             let vname = toks[i].text
-            if vname.len() > 0 && !sl_is_non_type_pred_kw(vname) && !sl_is_ascii_upper(vname.byte_at(0)) {
+            if !vname.is_empty() && !sl_is_non_type_pred_kw(vname) && !sl_is_ascii_upper(vname.byte_at(0)) {
                 var ty_idx = i + 1
                 if ty_idx + 2 < nt && toks[ty_idx].kind == STK_IDENT && toks[ty_idx + 1].text == "."
                     && toks[ty_idx + 2].kind == STK_IDENT {
@@ -753,7 +753,7 @@ pure fn sl_classify_match_as_closed_enum(
             // Leading-dot shorthand `.Variant` (excluding `.Some`/`.None`/`.Ok`/`.Err`)
             if tk == "." && k + 1 < arm.pat_end && k + 1 < nt && toks[k + 1].kind == STK_IDENT {
                 let v = toks[k + 1].text
-                if v.len() > 0 && sl_is_ascii_upper(v.byte_at(0)) && !v.match("Some" | "None" | "Ok" | "Err") {
+                if !v.is_empty() && sl_is_ascii_upper(v.byte_at(0)) && !v.match("Some" | "None" | "Ok" | "Err") {
                     has_closed_enum_arm = true
                 }
                 k += 2

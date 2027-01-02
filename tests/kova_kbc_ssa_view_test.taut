@@ -25,10 +25,7 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[int, Text] 
         let insts = fb.block_insts(bb)
         assert len(insts) == fb.block_inst_count(bb)
         inst_total += len(insts)
-        let term = match fb.block_terminator(bb) {
-            Some(t) => t
-            None => { return Err(f"block bb{bb} missing terminator") }
-        }
+        let term = fb.block_terminator(bb) ?? return Err(f"block bb{bb} missing terminator")
         assert term.is_terminator()
         let lop = term.op.as(int)
         if lop == kova_kbc.K_OP_JMP {
@@ -54,10 +51,7 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[int, Text] 
                 bfs.push(tgt)
             }
         } else if lop == kova_kbc.K_OP_BR {
-            let br = match fb.br_desc(term.a1.as(int)) {
-                Some(d) => d
-                None => { return Err("missing branch descriptor") }
-            }
+            let br = fb.br_desc(term.a1.as(int)) ?? return Err("missing branch descriptor")
             let tb = br.tbb.as(int)
             let fbb = br.fbb.as(int)
             if tb < 0 || tb >= nb || fbb < 0 || fbb >= nb {
@@ -75,10 +69,7 @@ pure fn verify_cfg_edges_via_ssa_view(fb kova_kbc.KbcBuilder) Result[int, Text] 
                 bfs.push(fbb)
             }
         } else if lop == kova_kbc.K_OP_SWITCH {
-            let sw = match fb.switch_desc(term.a1.as(int)) {
-                Some(d) => d
-                None => { return Err("missing switch descriptor") }
-            }
+            let sw = fb.switch_desc(term.a1.as(int)) ?? return Err("missing switch descriptor")
             let db = sw.def_bb.as(int)
             if db < 0 || db >= nb {
                 return Err("switch default out of bounds")

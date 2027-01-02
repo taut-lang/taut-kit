@@ -100,11 +100,11 @@ pure fn sl_s68_is_cast_method(name Text) bool {
 }
 
 pure fn sl_s68_is_scalar_assoc_member(name Text) bool {
-    if name.len() == 0 {
+    if name.is_empty() {
         return false
     }
     let b0 = name.byte_at(0)
-    if b0 >= 97 && b0 <= 122 {
+    if b0 >= b'a' && b0 <= b'z' {
         return true
     }
     name.match("MIN" | "MAX" | "BITS" | "ZERO" | "ONE" | "NAN" | "INFINITY" | "NEG_INFINITY" | "EPSILON")
@@ -655,7 +655,7 @@ pure fn sl_s68_collect_type_target_tokens(toks List[StyleToken]) List[bool] {
             if !prev_is_decl {
                 let rb = sl_find_matching(toks, i + 1, "[", "]")
                 if rb > i + 1 && rb < nt {
-                    let is_pascal_ctor = tk.len() > 0 && sl_is_ascii_upper(tk.byte_at(0))
+                    let is_pascal_ctor = !tk.is_empty() && sl_is_ascii_upper(tk.byte_at(0))
                     let followed_by_call_or_dot = rb + 1 < nt && toks[rb + 1].text.match("(" | ".")
                     if is_pascal_ctor || followed_by_call_or_dot {
                         sl_s68_mark_type_slice(toks, i + 2, rb, marks)

@@ -5,11 +5,11 @@ import std.collections
 import std.text
 
 pure fn is_lean_ident_byte(b int) bool {
-    (b >= 65 && b <= 90)
-        || (b >= 97 && b <= 122)
-        || (b >= 48 && b <= 57)
-        || b == 95
-        || b == 39
+    (b >= b'A' && b <= b'Z')
+        || (b >= b'a' && b <= b'z')
+        || (b >= b'0' && b <= b'9')
+        || b == b'_'
+        || b == b'\''
 }
 
 pure fn push_spaces_bulk(out text.TextBuilder, count int) {
@@ -19,7 +19,7 @@ pure fn push_spaces_bulk(out text.TextBuilder, count int) {
         rem -= 16
     }
     while rem > 0 && rem <= 16 invariant rem >= 0 {
-        out.push_byte(32)
+        out.push_byte(b' ')
         rem -= 1
     }
 }
@@ -44,7 +44,7 @@ pub pure fn strip_lean_comments(src Text) Text
             let nl = vk_swar_scan_to_newline(raw, i, n)
             if nl < n {
                 in_line = false
-                out.push_byte(10)
+                out.push_byte(b'\n')
                 if nl < 1000000000 { i = nl + 1 } else { break }
             } else {
                 break
@@ -54,21 +54,23 @@ pub pure fn strip_lean_comments(src Text) Text
         if block_depth > 0 {
             let stop = vk_swar_scan_lean_block_comment(raw, i, n)
             i = stop
-            if i >= n { break }
+            if i >= n {
+                break
+            }
             let b = raw.get(i).as(int)
             let nb = if i + 1 < n { raw.get(i + 1).as(int) } else { 0 }
-            if b == 47 && nb == 45 {
+            if b == b'/' && nb == b'-' {
                 if block_depth < 1000000 { block_depth += 1 }
                 if i < 1000000000 - 1 { i += 2 } else { break }
                 continue
             }
-            if b == 45 && nb == 47 {
+            if b == b'-' && nb == b'/' {
                 block_depth -= 1
-                out.push_byte(32)
+                out.push_byte(b' ')
                 if i < 1000000000 - 1 { i += 2 } else { break }
                 continue
             }
-            if b == 10 { out.push_byte(10) }
+            if b == b'\n' { out.push_byte(b'\n') }
             i += 1
             continue
         }
@@ -78,15 +80,17 @@ pub pure fn strip_lean_comments(src Text) Text
                 push_spaces_bulk(out, stop - i)
                 i = stop
             }
-            if i >= n { break }
+            if i >= n {
+                break
+            }
             let b = raw.get(i).as(int)
-            if b == 92 && i + 1 < n {
+            if b == b'\\' && i + 1 < n {
                 out.push("  ")
                 if i < 1000000000 - 1 { i += 2 } else { break }
                 continue
             }
-            if b == 34 { in_str = false }
-            out.push_byte(32)
+            if b == b'"' { in_str = false }
+            out.push_byte(b' ')
             i += 1
             continue
         }
@@ -97,24 +101,26 @@ pub pure fn strip_lean_comments(src Text) Text
             out.push_slice(src, run_start, stop)
             i = stop
         }
-        if i >= n { break }
+        if i >= n {
+            break
+        }
         let b = raw.get(i).as(int)
         let nb = if i + 1 < n { raw.get(i + 1).as(int) } else { 0 }
-        if b == 47 && nb == 45 {
+        if b == b'/' && nb == b'-' {
             block_depth = 1
-            out.push_byte(32)
+            out.push_byte(b' ')
             if i < 1000000000 - 1 { i += 2 } else { break }
             continue
         }
-        if b == 45 && nb == 45 {
+        if b == b'-' && nb == b'-' {
             in_line = true
-            out.push_byte(32)
+            out.push_byte(b' ')
             if i < 1000000000 - 1 { i += 2 } else { break }
             continue
         }
-        if b == 34 {
+        if b == b'"' {
             in_str = true
-            out.push_byte(32)
+            out.push_byte(b' ')
             i += 1
             continue
         }
@@ -135,7 +141,7 @@ pure fn is_forbidden_simple_candidate(b0 int, tok_len int) bool {
     if tok_len < 5 || tok_len > 14 {
         return false
     }
-    b0.match(115 | 97 | 117 | 110 | 105 | 116 | 111)
+    b0.match(b's' | b'a' | b'u' | b'n' | b'i' | b't' | b'o')
 }
 
 /// Scans comment-stripped Lean 4 source for forbidden tokens using SWAR64 non-ident/ident scanning,
@@ -154,11 +160,13 @@ pub pure fn find_forbidden_lean_token(clean_src Text) Option[Text]
         invariant i >= 0
     {
         i = vk_swar_scan_lean_non_ident(raw, i, n)
-        if i >= n { break }
+        if i >= n {
+            break
+        }
         let start = i
         var has_dot = false
         i = vk_swar_scan_lean_ident_end(raw, i, n)
-        while i + 1 < n && i < 1000000000 && raw.get(i).as(int) == 46
+        while i + 1 < n && i < 1000000000 && raw.get(i).as(int) == b'.'
             && is_lean_ident_byte(raw.get(i + 1).as(int))
             invariant i >= 0
         {
@@ -188,7 +196,7 @@ pub pure fn find_forbidden_lean_token(clean_src Text) Option[Text]
                 var seg_st = start
                 var k = start
                 while k <= i && k < 1000000000 invariant k >= start && seg_st >= start {
-                    if k == i || raw.get(k).as(int) == 46 {
+                    if k == i || raw.get(k).as(int) == b'.' {
                         let slen = k - seg_st
                         if slen >= 5 && slen <= 14 && seg_st < n
                             && is_forbidden_simple_candidate(raw.get(seg_st).as(int), slen) {
@@ -212,7 +220,7 @@ pure fn read_leading_lean_ident(s Text) Text {
     let rn = s.len()
     while end_idx < rn {
         let b = s.byte_at(end_idx)
-        if is_lean_ident_byte(b) || b == 46 {
+        if is_lean_ident_byte(b) || b == b'.' {
             if end_idx < 1000000 { end_idx += 1 } else { break }
         } else {
             break
@@ -246,9 +254,7 @@ pure fn qualify_with_namespaces(scopes List[(bool, Text)], name Text) Text {
 /// (`private`, `protected`, `noncomputable`, `partial`, `local`, `scoped`) from a trimmed line.
 pure fn strip_lean_decl_prefixes(line Text) Text {
     var cur = line.trim()
-    var steps = 0
-    while steps < 64 {
-        steps += 1
+    for _ in 0..64 {
         if cur.starts_with("@[") {
             let n = cur.len()
             var depth = 0
@@ -256,9 +262,9 @@ pure fn strip_lean_decl_prefixes(line Text) Text {
             var close_idx = -1
             while j < n {
                 let b = cur.byte_at(j)
-                if b == 91 {
+                if b == b'[' {
                     if depth < 1000000 { depth += 1 }
-                } else if b == 93 {
+                } else if b == b']' {
                     if depth > 0 { depth -= 1 }
                     if depth == 0 {
                         close_idx = j
@@ -305,7 +311,7 @@ pure fn strip_lean_decl_prefixes(line Text) Text {
 pure fn is_lean_decl_or_scope_lead_byte(b int) bool {
     // Only lines starting with `namespace`, `noncomputable`, `section`, `scoped`, `end`,
     // `theorem`, `lemma`, `local`, `@[...]`, `private`, `protected`, or `partial` can affect scopes/decls.
-    b.match(110 | 115 | 101 | 116 | 108 | 64 | 112)
+    b.match(b'n' | b's' | b'e' | b't' | b'l' | b'@' | b'p')
 }
 
 /// Extracts fully-qualified `theorem`/`lemma` declarations from comment-stripped Lean 4 source,
@@ -324,13 +330,13 @@ pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text]
         let nl_raw = vk_swar_scan_to_newline(raw, pos, n)
         let nl = if nl_raw < pos { pos } else if nl_raw > n { n } else { nl_raw }
         var ls = pos
-        while ls < nl && ls < 1000000000 && raw.get(ls).as(int).match(32 | 9 | 13)
+        while ls < nl && ls < 1000000000 && raw.get(ls).as(int).match(b' ' | b'\t' | b'\r')
             invariant ls >= pos && ls <= nl
         {
             ls += 1
         }
         var le = nl
-        while le > ls && raw.get(le - 1).as(int).match(32 | 9 | 13)
+        while le > ls && raw.get(le - 1).as(int).match(b' ' | b'\t' | b'\r')
             invariant le >= ls && le <= nl
         {
             le -= 1
@@ -346,7 +352,7 @@ pub pure fn extract_declared_lean_theorems(clean_src Text) List[Text]
                 let sec = if ln.len() > 8 { read_leading_lean_ident(ln[8..].trim()) } else { "" }
                 scopes.push((false, sec))
             } else if ln == "end" || ln.starts_with("end ") {
-                if scopes.len() > 0 {
+                if !scopes.is_empty() {
                     discard scopes.pop()
                 }
             } else {
@@ -420,7 +426,7 @@ pub pure fn is_allowed_lean_axiom(ax Text) bool {
 
 pure fn strip_trailing_cr_lean(s Text) Text {
     let n = s.len()
-    if n > 0 && s.byte_at(n - 1) == 13 {
+    if n > 0 && s.byte_at(n - 1) == b'\r' {
         s[0..(n - 1)]
     } else {
         s
@@ -435,7 +441,7 @@ pure fn is_valid_theorem_ident(name Text) bool {
     var i = 0
     while i < n {
         let b = name.byte_at(i)
-        if !(is_lean_ident_byte(b) || b == 46) {
+        if !(is_lean_ident_byte(b) || b == b'.') {
             return false
         }
         if i < 1000000 { i += 1 } else { break }

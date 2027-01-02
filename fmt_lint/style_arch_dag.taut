@@ -26,7 +26,7 @@ pub pure fn count_source_lines(src Text) int
         return 0
     }
     let newlines = swar_count_newlines_prefix(src, n)
-    if src.byte_at(n - 1) == 10 {
+    if src.byte_at(n - 1) == b'\n' {
         newlines
     } else if newlines < 1000000000 {
         newlines + 1
@@ -96,12 +96,12 @@ pure fn dag_is_valid_prefix(s Text) bool {
     var i = 0
     while i < n && i < 256 invariant i >= 0 {
         let b = s.byte_at(i)
-        if b == 46 {
+        if b == b'.' {
             if prev_dot || i + 1 == n {
                 return false
             }
             prev_dot = true
-        } else if sl_is_ident_byte(b) || b == 45 {
+        } else if sl_is_ident_byte(b) || b == b'-' {
             prev_dot = false
         } else {
             return false
@@ -133,7 +133,7 @@ pure fn dag_split_comment(raw_line Text) (Text, Text) {
     let n = raw_line.len()
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 {
-        if raw_line.byte_at(i) == 35 {
+        if raw_line.byte_at(i) == b'#' {
             let head = raw_line[0..i].trim()
             let tail = if i + 1 <= n { raw_line[(i + 1)..n].trim() } else { "" }
             return (head, tail)
@@ -293,8 +293,8 @@ pure fn dag_norm_ident_dashes(s Text) Text {
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 {
         let b = s.byte_at(i)
-        if b == 45 {
-            tb.push_byte(95)
+        if b == b'-' {
+            tb.push_byte(b'_')
         } else {
             tb.push_byte(b)
         }
@@ -319,7 +319,7 @@ pub pure fn module_name_for_path(rel_path Text) Text
     var last_slash = -1
     var i = 0
     while i < n && i < 1000000 invariant i >= 0 && last_slash >= -1 {
-        if s.byte_at(i) == 47 {
+        if s.byte_at(i) == b'/' {
             last_slash = i
         }
         i += 1
@@ -333,8 +333,8 @@ pub pure fn module_name_for_path(rel_path Text) Text
     var k = 0
     while k < dn && k < 1000000 invariant k >= 0 {
         let b = dir_part.byte_at(k)
-        if b == 47 {
-            tb.push_byte(46)
+        if b == b'/' {
+            tb.push_byte(b'.')
         } else {
             tb.push_byte(b)
         }
@@ -490,7 +490,7 @@ pure fn dag_resolve_local_pkg_idx(imp_target Text, node_index collections.Map[Te
     let nlen = norm.len()
     var cut = nlen - 1
     while cut > 0 && cut < nlen invariant cut >= -1 && cut < nlen {
-        if norm.byte_at(cut) == 46 {
+        if norm.byte_at(cut) == b'.' {
             let pref = norm[0..cut]
             match node_index.get(pref) {
                 Some(idx) => { return idx }

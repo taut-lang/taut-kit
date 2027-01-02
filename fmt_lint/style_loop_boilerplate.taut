@@ -61,7 +61,7 @@ pure fn sl_ab_is_pos_int_tok(tok StyleToken) bool {
         return false
     }
     let b0 = tok.text.byte_at(0)
-    b0 >= 49 && b0 <= 57
+    b0 >= b'1' && b0 <= b'9'
 }
 
 pure fn sl_ab_is_stmt_start(toks List[StyleToken], idx int) bool {
@@ -315,7 +315,7 @@ pure fn sl_s65_analyze_body(toks List[StyleToken], lb int, rb int, loop_var Text
             continue
         }
 
-        if toks[k].kind == STK_IDENT && tk == "continue" && inner_loop_closes.len() == 0 {
+        if toks[k].kind == STK_IDENT && tk == "continue" && inner_loop_closes.is_empty() {
             has_cont = true
         }
 
@@ -797,7 +797,7 @@ pure fn sl_s66_scan_fn_body(
             fn_loops.push(lp)
         }
     }
-    if fn_loops.len() == 0 {
+    if fn_loops.is_empty() {
         return
     }
     let nt = toks.len()
@@ -829,7 +829,9 @@ pure fn sl_s66_scan_fn_body(
         if toks[i].kind == STK_IDENT && tk == "for" && sl_ab_is_while_or_for_head(toks, i) {
             var in_idx = i + 1
             while in_idx < fn_rb && in_idx < 1000000000 invariant in_idx >= 0 {
-                if toks[in_idx].kind == STK_IDENT && toks[in_idx].text == "in" { break }
+                if toks[in_idx].kind == STK_IDENT && toks[in_idx].text == "in" {
+                    break
+                }
                 if toks[in_idx].text.match("{" | ";") {
                     in_idx = -1
                     break
@@ -1237,7 +1239,7 @@ pure fn sl_check_s066(
         return
     }
     let loops = sl_s54_collect_loops(toks)
-    if loops.len() == 0 {
+    if loops.is_empty() {
         return
     }
     let sev = if fmt_s065_s067_severity_lsp(strict) == 1 { diag.Severity.Error } else { diag.Severity.Warning }

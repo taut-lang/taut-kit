@@ -52,27 +52,27 @@ record LexOutput {
 }
 
 pure fn sl_is_ascii_alpha(b int) bool {
-    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+    (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z')
 }
 
 pure fn sl_is_ascii_upper(b int) bool {
-    b >= 65 && b <= 90
+    b >= b'A' && b <= b'Z'
 }
 
 pure fn sl_is_ascii_digit(b int) bool {
-    b >= 48 && b <= 57
+    b >= b'0' && b <= b'9'
 }
 
 pure fn sl_is_hex_digit(b int) bool {
-    (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+    (b >= b'0' && b <= b'9') || (b >= b'A' && b <= b'F') || (b >= b'a' && b <= b'f')
 }
 
 pure fn sl_is_ident_start(b int) bool {
-    sl_is_ascii_alpha(b) || b == 95
+    sl_is_ascii_alpha(b) || b == b'_'
 }
 
 pure fn sl_is_ident_byte(b int) bool {
-    sl_is_ascii_alpha(b) || sl_is_ascii_digit(b) || b == 95
+    sl_is_ascii_alpha(b) || sl_is_ascii_digit(b) || b == b'_'
 }
 
 pure fn sl_is_int_suffix(s Text) bool {
@@ -90,10 +90,10 @@ pure fn sl_normalize_rule_token(raw Text) Text {
     var i = 0
     while i < n && i < 1000 {
         let b = trimmed.byte_at(i)
-        if b >= 65 && b <= 90 {
+        if b >= b'A' && b <= b'Z' {
             tb.push_byte(b + 32)
-        } else if b == 45 {
-            tb.push_byte(95)
+        } else if b == b'-' {
+            tb.push_byte(b'_')
         } else {
             tb.push_byte(b)
         }
@@ -124,9 +124,9 @@ pure fn sl_find_matching_comment_paren(comment Text, open_body int) int {
         invariant j >= 0 && depth >= 1
     {
         let b = comment.byte_at(j)
-        if b == 40 {
+        if b == b'(' {
             if depth < 1000000 { depth += 1 }
-        } else if b == 41 {
+        } else if b == b')' {
             depth -= 1
             if depth == 0 {
                 return j
@@ -141,7 +141,7 @@ pure fn sl_find_first_colon(s Text) int {
     let n = s.len()
     var i = 0
     while i < n && i < 1000000 {
-        if s.byte_at(i) == 58 {
+        if s.byte_at(i) == b':' {
             return i
         }
         i += 1
@@ -241,23 +241,51 @@ pure fn sl_lex_punct_len(raw Bytes, i int, n int) int
     if i + 2 < n {
         let b1 = raw.get(i + 1).as(int)
         let b2 = raw.get(i + 2).as(int)
-        if b == 46 && b1 == 46 && (b2 == 46 || b2 == 61) { return 3 }
-        if b == 60 && b1 == 60 && b2 == 61 { return 3 }
-        if b == 62 && b1 == 62 && b2 == 61 { return 3 }
-        if b == 61 && b1 == 61 && b2 == 62 { return 3 }
+        if b == b'.' && b1 == b'.' && (b2 == b'.' || b2 == b'=') {
+            return 3
+        }
+        if b == b'<' && b1 == b'<' && b2 == b'=' {
+            return 3
+        }
+        if b == b'>' && b1 == b'>' && b2 == b'=' {
+            return 3
+        }
+        if b == b'=' && b1 == b'=' && b2 == b'>' {
+            return 3
+        }
     }
     if i + 1 < n {
         let b1 = raw.get(i + 1).as(int)
-        if b == 46 && b1 == 46 { return 2 }
-        if b == 60 && (b1 == 60 || b1 == 61) { return 2 }
-        if b == 62 && (b1 == 62 || b1 == 61) { return 2 }
-        if b == 63 && b1 == 63 { return 2 }
-        if b == 61 && (b1 == 61 || b1 == 62) { return 2 }
-        if b == 33 && b1 == 61 { return 2 }
-        if b == 38 && (b1 == 38 || b1 == 61) { return 2 }
-        if b == 124 && (b1 == 124 || b1 == 61) { return 2 }
-        if b == 43 && (b1 == 43 || b1 == 61) { return 2 }
-        if b.match(45 | 42 | 47 | 94) && b1 == 61 { return 2 }
+        if b == b'.' && b1 == b'.' {
+            return 2
+        }
+        if b == b'<' && (b1 == b'<' || b1 == b'=') {
+            return 2
+        }
+        if b == b'>' && (b1 == b'>' || b1 == b'=') {
+            return 2
+        }
+        if b == b'?' && b1 == b'?' {
+            return 2
+        }
+        if b == b'=' && (b1 == b'=' || b1 == b'>') {
+            return 2
+        }
+        if b == b'!' && b1 == b'=' {
+            return 2
+        }
+        if b == b'&' && (b1 == b'&' || b1 == b'=') {
+            return 2
+        }
+        if b == b'|' && (b1 == b'|' || b1 == b'=') {
+            return 2
+        }
+        if b == b'+' && (b1 == b'+' || b1 == b'=') {
+            return 2
+        }
+        if b.match(b'-' | b'*' | b'/' | b'^') && b1 == b'=' {
+            return 2
+        }
     }
     1
 }
@@ -266,35 +294,85 @@ pure fn sl_lex_punct_text(src Text, raw Bytes, i int, tok_len int, n int) Text {
     let b = raw.get(i).as(int)
     if tok_len == 1 {
         let s1 = sl_static_punct_1(b)
-        if !s1.is_empty() { return s1 }
+        if !s1.is_empty() {
+            return s1
+        }
     } else if tok_len == 2 && i + 1 < n {
         let b1 = raw.get(i + 1).as(int)
-        if b == 46 && b1 == 46 { return ".." }
-        if b == 60 && b1 == 60 { return "<<" }
-        if b == 62 && b1 == 62 { return ">>" }
-        if b == 63 && b1 == 63 { return "??" }
-        if b == 61 && b1 == 61 { return "==" }
-        if b == 33 && b1 == 61 { return "!=" }
-        if b == 60 && b1 == 61 { return "<=" }
-        if b == 62 && b1 == 61 { return ">=" }
-        if b == 38 && b1 == 38 { return "&&" }
-        if b == 124 && b1 == 124 { return "||" }
-        if b == 61 && b1 == 62 { return "=>" }
-        if b == 43 && b1 == 43 { return "++" }
-        if b == 43 && b1 == 61 { return "+=" }
-        if b == 45 && b1 == 61 { return "-=" }
-        if b == 42 && b1 == 61 { return "*=" }
-        if b == 47 && b1 == 61 { return "/=" }
-        if b == 38 && b1 == 61 { return "&=" }
-        if b == 124 && b1 == 61 { return "|=" }
-        if b == 94 && b1 == 61 { return "^=" }
+        if b == b'.' && b1 == b'.' {
+            return ".."
+        }
+        if b == b'<' && b1 == b'<' {
+            return "<<"
+        }
+        if b == b'>' && b1 == b'>' {
+            return ">>"
+        }
+        if b == b'?' && b1 == b'?' {
+            return "??"
+        }
+        if b == b'=' && b1 == b'=' {
+            return "=="
+        }
+        if b == b'!' && b1 == b'=' {
+            return "!="
+        }
+        if b == b'<' && b1 == b'=' {
+            return "<="
+        }
+        if b == b'>' && b1 == b'=' {
+            return ">="
+        }
+        if b == b'&' && b1 == b'&' {
+            return "&&"
+        }
+        if b == b'|' && b1 == b'|' {
+            return "||"
+        }
+        if b == b'=' && b1 == b'>' {
+            return "=>"
+        }
+        if b == b'+' && b1 == b'+' {
+            return "++"
+        }
+        if b == b'+' && b1 == b'=' {
+            return "+="
+        }
+        if b == b'-' && b1 == b'=' {
+            return "-="
+        }
+        if b == b'*' && b1 == b'=' {
+            return "*="
+        }
+        if b == b'/' && b1 == b'=' {
+            return "/="
+        }
+        if b == b'&' && b1 == b'=' {
+            return "&="
+        }
+        if b == b'|' && b1 == b'=' {
+            return "|="
+        }
+        if b == b'^' && b1 == b'=' {
+            return "^="
+        }
     } else if tok_len == 3 && i + 2 < n {
         let b2 = raw.get(i + 2).as(int)
-        if b == 46 && b2 == 46 { return "..." }
-        if b == 46 && b2 == 61 { return "..=" }
-        if b == 60 { return "<<=" }
-        if b == 62 { return ">>=" }
-        if b == 61 { return "==>" }
+        if b == b'.' && b2 == b'.' {
+            return "..."
+        }
+        if b == b'.' && b2 == b'=' {
+            return "..="
+        }
+        if b == b'<' {
+            return "<<="
+        }
+        if b == b'>' {
+            return ">>="
+        }
+        if b == b'=' {
+            return "==>"
+        }
     }
     if i >= 0 && tok_len >= 1 && i <= n - tok_len {
         src[i..(i + tok_len)]
@@ -341,25 +419,25 @@ pure fn sl_lex(src Text) LexOutput {
         let b = raw.get(i).as(int)
 
         // Horizontal whitespace (SWAR64 8-byte fast skip via `swar_scan`)
-        if b.match(32 | 9 | 13) {
+        if b.match(b' ' | b'\t' | b'\r') {
             i = swar_skip_horiz_ws(raw, i + 1, n)
             continue
         }
-        if b == 10 {
+        if b == b'\n' {
             if line < 1000000000 { line += 1 }
             i += 1
             continue
         }
 
         // Line comment `// ...` (SWAR64 8-byte scan to `\n` via `swar_scan`)
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
+        if b == b'/' && i + 1 < n && raw.get(i + 1).as(int) == b'/' {
             let cs = i
             i = swar_find_newline(raw, i + 2, n)
             if cs >= 0 && i >= cs && i <= n {
                 cspans.push(SpanPair { start = cs, end = i })
                 let ctext = src[cs..i]
                 let found = sl_extract_comment_allows(ctext)
-                if found.len() > 0 {
+                if !found.is_empty() {
                     let is_stand = last_code_line != line
                     allows.push(
                         CommentAllow {
@@ -375,7 +453,7 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Block comment `/* ... */` (SWAR64 8-byte scan to `*` or `\n`)
-        if b == 47 && i + 1 < n && raw.get(i + 1).as(int) == 42 {
+        if b == b'/' && i + 1 < n && raw.get(i + 1).as(int) == b'*' {
             let cs = i
             let cline = line
             i += 2
@@ -383,13 +461,15 @@ pure fn sl_lex(src Text) LexOutput {
                 invariant i >= 0 && line >= 1
             {
                 i = swar_scan_block_comment_safe(raw, i, n)
-                if i >= n { break }
+                if i >= n {
+                    break
+                }
                 let c0 = raw.get(i).as(int)
-                if c0 == 42 && i + 1 < n && raw.get(i + 1).as(int) == 47 {
+                if c0 == b'*' && i + 1 < n && raw.get(i + 1).as(int) == b'/' {
                     i += 2
                     break
                 }
-                if c0 == 10 {
+                if c0 == b'\n' {
                     if line < 1000000000 { line += 1 }
                 }
                 i += 1
@@ -398,7 +478,7 @@ pure fn sl_lex(src Text) LexOutput {
                 cspans.push(SpanPair { start = cs, end = i })
                 let ctext = src[cs..i]
                 let found = sl_extract_comment_allows(ctext)
-                if found.len() > 0 {
+                if !found.is_empty() {
                     let is_stand = last_code_line != cline
                     allows.push(
                         CommentAllow {
@@ -414,19 +494,19 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Raw string literal `r"..."`, `r"""..."""`, or `r#"..."#`
-        if b == 114 && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
+        if b == b'r' && i + 1 < n && (src.byte_at(i + 1) == b'"' || src.byte_at(i + 1) == b'#') {
             let st = i
             let sline = line
-            if i + 3 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 && src.byte_at(i + 3) == 34 {
+            if i + 3 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' && src.byte_at(i + 3) == b'"' {
                 i += 4
                 while i < n && i < 1000000000
                     invariant i >= 0 && line >= 1
                 {
                     let c = src.byte_at(i)
-                    if c == 10 {
+                    if c == b'\n' {
                         if line < 1000000000 { line += 1 }
                     }
-                    if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                    if c == b'"' && i + 2 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' {
                         i += 3
                         break
                     }
@@ -440,23 +520,23 @@ pure fn sl_lex(src Text) LexOutput {
             }
             var p = i + 1
             var hashes = 0
-            while p < n && p < 1000000000 && src.byte_at(p) == 35 invariant p >= 0 && hashes >= 0 {
+            while p < n && p < 1000000000 && src.byte_at(p) == b'#' invariant p >= 0 && hashes >= 0 {
                 if hashes < 64 { hashes += 1 }
                 p += 1
             }
-            if p < n && src.byte_at(p) == 34 {
+            if p < n && src.byte_at(p) == b'"' {
                 i = p + 1
                 while i < n && i < 1000000000
                     invariant i >= 0 && line >= 1
                 {
                     let c = src.byte_at(i)
-                    if c == 10 {
+                    if c == b'\n' {
                         if line < 1000000000 { line += 1 }
                     }
-                    if c == 34 {
+                    if c == b'"' {
                         var h = 0
                         var q = i + 1
-                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == 35 invariant h >= 0 && q >= 0 {
+                        while h < hashes && q < n && q < 1000000000 && src.byte_at(q) == b'#' invariant h >= 0 && q >= 0 {
                             h += 1
                             q += 1
                         }
@@ -476,10 +556,10 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Interpolated string `f"..."` or `f"""..."""`
-        if b == 102 && i + 1 < n && src.byte_at(i + 1) == 34 {
+        if b == b'f' && i + 1 < n && src.byte_at(i + 1) == b'"' {
             let st = i
             let sline = line
-            let is_triple = i + 3 < n && src.byte_at(i + 2) == 34 && src.byte_at(i + 3) == 34
+            let is_triple = i + 3 < n && src.byte_at(i + 2) == b'"' && src.byte_at(i + 3) == b'"'
             if is_triple {
                 i += 4
             } else {
@@ -493,54 +573,54 @@ pure fn sl_lex(src Text) LexOutput {
                 let c = src.byte_at(i)
                 if brace_depth > 0 {
                     if in_expr_str {
-                        if c == 92 && i + 1 < n {
-                            if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
+                        if c == b'\\' && i + 1 < n {
+                            if src.byte_at(i + 1) == b'\n' && line < 1000000000 { line += 1 }
                             i += 2
                             continue
                         }
-                        if c == 34 {
+                        if c == b'"' {
                             in_expr_str = false
-                        } else if c == 10 && line < 1000000000 {
+                        } else if c == b'\n' && line < 1000000000 {
                             line += 1
                         }
                         i += 1
                         continue
                     }
-                    if c == 98 && i + 1 < n && src.byte_at(i + 1) == 39 {
+                    if c == b'b' && i + 1 < n && src.byte_at(i + 1) == b'\'' {
                         i += 2
-                        if i < n && src.byte_at(i) == 92 {
+                        if i < n && src.byte_at(i) == b'\\' {
                             i += 2
-                            if i - 1 < n && src.byte_at(i - 1) == 120 && i + 2 <= n {
+                            if i - 1 < n && src.byte_at(i - 1) == b'x' && i + 2 <= n {
                                 i += 2
                             }
-                        } else if i < n && src.byte_at(i) != 39 {
+                        } else if i < n && src.byte_at(i) != b'\'' {
                             i += 1
                         }
-                        if i < n && src.byte_at(i) == 39 {
+                        if i < n && src.byte_at(i) == b'\'' {
                             i += 1
                         }
                         continue
                     }
-                    if c == 114 && (i == st || !sl_is_ident_byte(src.byte_at(i - 1)))
-                        && i + 1 < n && (src.byte_at(i + 1) == 34 || src.byte_at(i + 1) == 35) {
+                    if c == b'r' && (i == st || !sl_is_ident_byte(src.byte_at(i - 1)))
+                        && i + 1 < n && (src.byte_at(i + 1) == b'"' || src.byte_at(i + 1) == b'#') {
                         var rp = i + 1
                         var rhashes = 0
-                        while rp < n && rp < 1000000000 && src.byte_at(rp) == 35 invariant rp >= 0 && rhashes >= 0 {
+                        while rp < n && rp < 1000000000 && src.byte_at(rp) == b'#' invariant rp >= 0 && rhashes >= 0 {
                             if rhashes < 64 { rhashes += 1 }
                             rp += 1
                         }
-                        if rp < n && src.byte_at(rp) == 34 {
+                        if rp < n && src.byte_at(rp) == b'"' {
                             i = rp + 1
                             while i < n && i < 1000000000
                                 invariant i >= 0 && line >= 1
                             {
                                 let rc = src.byte_at(i)
-                                if rc == 10 && line < 1000000000 { line += 1 }
-                                if rc == 34 {
+                                if rc == b'\n' && line < 1000000000 { line += 1 }
+                                if rc == b'"' {
                                     var rh = 0
                                     var rq = i + 1
                                     while rh < rhashes && rq < n && rq < 1000000000
-                                        && src.byte_at(rq) == 35 invariant rh >= 0 && rq >= 0 {
+                                        && src.byte_at(rq) == b'#' invariant rh >= 0 && rq >= 0 {
                                         rh += 1
                                         rq += 1
                                     }
@@ -554,31 +634,31 @@ pure fn sl_lex(src Text) LexOutput {
                             continue
                         }
                     }
-                    if c == 34 {
+                    if c == b'"' {
                         in_expr_str = true
-                    } else if c == 123 {
+                    } else if c == b'{' {
                         if brace_depth < 1000000 { brace_depth += 1 }
-                    } else if c == 125 {
+                    } else if c == b'}' {
                         brace_depth -= 1
-                    } else if c == 10 && line < 1000000000 {
+                    } else if c == b'\n' && line < 1000000000 {
                         line += 1
                     }
                     i += 1
                     continue
                 }
                 if is_triple {
-                    if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                    if c == b'"' && i + 2 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' {
                         i += 3
                         break
                     }
                 } else {
-                    if c == 34 {
+                    if c == b'"' {
                         i += 1
                         break
                     }
                 }
-                if c == 123 {
-                    if i + 1 < n && src.byte_at(i + 1) == 123 {
+                if c == b'{' {
+                    if i + 1 < n && src.byte_at(i + 1) == b'{' {
                         i += 2
                         continue
                     }
@@ -586,12 +666,12 @@ pure fn sl_lex(src Text) LexOutput {
                     i += 1
                     continue
                 }
-                if c == 92 && i + 1 < n {
-                    if src.byte_at(i + 1) == 10 && line < 1000000000 { line += 1 }
+                if c == b'\\' && i + 1 < n {
+                    if src.byte_at(i + 1) == b'\n' && line < 1000000000 { line += 1 }
                     i += 2
                     continue
                 }
-                if c == 10 && line < 1000000000 {
+                if c == b'\n' && line < 1000000000 {
                     line += 1
                 }
                 i += 1
@@ -604,7 +684,7 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Static `c"..."` or `b"..."` literal (SWAR64 8-byte scan to `"`, `\`, `\n`)
-        if (b == 99 || b == 98) && i + 1 < n && raw.get(i + 1).as(int) == 34 {
+        if (b == b'c' || b == b'b') && i + 1 < n && raw.get(i + 1).as(int) == b'"' {
             let st = i
             let sline = line
             i += 2
@@ -612,16 +692,20 @@ pure fn sl_lex(src Text) LexOutput {
                 invariant i >= 0 && line >= 1
             {
                 i = swar_scan_string_safe(raw, i, n)
-                if i >= n { break }
+                if i >= n {
+                    break
+                }
                 let c = raw.get(i).as(int)
-                if c == 92 && i + 1 < n {
-                    if raw.get(i + 1).as(int) == 10 && line < 1000000000 { line += 1 }
+                if c == b'\\' && i + 1 < n {
+                    if raw.get(i + 1).as(int) == b'\n' && line < 1000000000 { line += 1 }
                     i += 2
                     continue
                 }
-                if c == 10 && line < 1000000000 { line += 1 }
+                if c == b'\n' && line < 1000000000 { line += 1 }
                 i += 1
-                if c == 34 { break }
+                if c == b'"' {
+                    break
+                }
             }
             if st >= 0 && i >= st && i <= n {
                 toks.push(StyleToken { kind = STK_STR, text = src[st..i], start = st, end = i, line = sline, has_suffix = false })
@@ -631,23 +715,23 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Byte literal `b'...'`
-        if b == 98 && i + 1 < n && src.byte_at(i + 1) == 39 {
+        if b == b'b' && i + 1 < n && src.byte_at(i + 1) == b'\'' {
             let st = i
             let sline = line
             i += 2
-            if i < n && src.byte_at(i) == 92 {
+            if i < n && src.byte_at(i) == b'\\' {
                 i += 1
                 if i < n {
                     let esc = src.byte_at(i)
                     i += 1
-                    if esc == 120 && i + 2 <= n {
+                    if esc == b'x' && i + 2 <= n {
                         i += 2
                     }
                 }
-            } else if i < n && src.byte_at(i) != 39 {
+            } else if i < n && src.byte_at(i) != b'\'' {
                 i += 1
             }
-            if i < n && src.byte_at(i) == 39 {
+            if i < n && src.byte_at(i) == b'\'' {
                 i += 1
             }
             if st >= 0 && i >= st && i <= n {
@@ -658,20 +742,20 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Normal `"..."` or triple `"""..."""` string literal
-        if b == 34 {
+        if b == b'"' {
             let st = i
             let sline = line
-            if i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+            if i + 2 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' {
                 i += 3
                 while i < n && i < 1000000000
                     invariant i >= 0 && line >= 1
                 {
                     let c = src.byte_at(i)
-                    if c == 34 && i + 2 < n && src.byte_at(i + 1) == 34 && src.byte_at(i + 2) == 34 {
+                    if c == b'"' && i + 2 < n && src.byte_at(i + 1) == b'"' && src.byte_at(i + 2) == b'"' {
                         i += 3
                         break
                     }
-                    if c == 10 && line < 1000000000 { line += 1 }
+                    if c == b'\n' && line < 1000000000 { line += 1 }
                     i += 1
                 }
             } else {
@@ -680,16 +764,20 @@ pure fn sl_lex(src Text) LexOutput {
                     invariant i >= 0 && line >= 1
                 {
                     i = swar_scan_string_safe(raw, i, n)
-                    if i >= n { break }
+                    if i >= n {
+                        break
+                    }
                     let c = raw.get(i).as(int)
-                    if c == 92 && i + 1 < n {
-                        if raw.get(i + 1).as(int) == 10 && line < 1000000000 { line += 1 }
+                    if c == b'\\' && i + 1 < n {
+                        if raw.get(i + 1).as(int) == b'\n' && line < 1000000000 { line += 1 }
                         i += 2
                         continue
                     }
-                    if c == 10 && line < 1000000000 { line += 1 }
+                    if c == b'\n' && line < 1000000000 { line += 1 }
                     i += 1
-                    if c == 34 { break }
+                    if c == b'"' {
+                        break
+                    }
                 }
             }
             if st >= 0 && i >= st && i <= n {
@@ -703,11 +791,11 @@ pure fn sl_lex(src Text) LexOutput {
         if sl_is_ascii_digit(b) {
             let st = i
             let sline = line
-            if b == 48 && i + 1 < n && src.byte_at(i + 1).match(120 | 88 | 98 | 66 | 111 | 79) {
+            if b == b'0' && i + 1 < n && src.byte_at(i + 1).match(b'x' | b'X' | b'b' | b'B' | b'o' | b'O') {
                 let rad_ch = src.byte_at(i + 1)
-                let kind = if rad_ch == 120 || rad_ch == 88 {
+                let kind = if rad_ch == b'x' || rad_ch == b'X' {
                     STK_HEX_INT
-                } else if rad_ch == 98 || rad_ch == 66 {
+                } else if rad_ch == b'b' || rad_ch == b'B' {
                     STK_BIN_INT
                 } else {
                     STK_OCT_INT
@@ -717,14 +805,14 @@ pure fn sl_lex(src Text) LexOutput {
                     invariant i >= 0 && line >= 1
                 {
                     let c = src.byte_at(i)
-                    let ok_digit = if c == 95 {
+                    let ok_digit = if c == b'_' {
                         true
                     } else if kind == STK_HEX_INT {
                         sl_is_hex_digit(c)
                     } else if kind == STK_BIN_INT {
-                        c == 48 || c == 49
+                        c == b'0' || c == b'1'
                     } else {
-                        c >= 48 && c <= 55
+                        c >= b'0' && c <= b'7'
                     }
                     if ok_digit {
                         i += 1
@@ -746,27 +834,27 @@ pure fn sl_lex(src Text) LexOutput {
 
             var is_float = false
             while i < n && i < 1000000000
-                && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) invariant i >= 0 {
+                && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == b'_') invariant i >= 0 {
                 i += 1
             }
-            if i + 1 < n && src.byte_at(i) == 46 && sl_is_ascii_digit(src.byte_at(i + 1)) {
+            if i + 1 < n && src.byte_at(i) == b'.' && sl_is_ascii_digit(src.byte_at(i + 1)) {
                 is_float = true
                 i += 1
                 while i < n && i < 1000000000
-                    && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) invariant i >= 0 {
+                    && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == b'_') invariant i >= 0 {
                     i += 1
                 }
             }
-            if i < n && (src.byte_at(i) == 101 || src.byte_at(i) == 69) {
+            if i < n && (src.byte_at(i) == b'e' || src.byte_at(i) == b'E') {
                 var look = i + 1
-                if look < n && (src.byte_at(look) == 43 || src.byte_at(look) == 45) {
+                if look < n && (src.byte_at(look) == b'+' || src.byte_at(look) == b'-') {
                     look += 1
                 }
                 if look < n && sl_is_ascii_digit(src.byte_at(look)) {
                     is_float = true
                     i = look
                     while i < n && i < 1000000000
-                        && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == 95) invariant i >= 0 {
+                        && (sl_is_ascii_digit(src.byte_at(i)) || src.byte_at(i) == b'_') invariant i >= 0 {
                         i += 1
                     }
                 }
@@ -797,31 +885,31 @@ pure fn sl_lex(src Text) LexOutput {
         }
 
         // Char literal `'a'`, `'\n'`, `'\x41'`, `'\u{...}'`, or loop label `'outer`
-        if b == 39 && i + 1 < n {
+        if b == b'\'' && i + 1 < n {
             let b1 = raw.get(i + 1).as(int)
             // Escaped char literal `'\...'`
-            if b1 == 92 {
+            if b1 == b'\\' {
                 let st = i
                 let sline = line
                 var p = i + 2
                 if p < n {
                     let esc = raw.get(p).as(int)
                     p += 1
-                    if esc == 120 && p + 2 <= n {
+                    if esc == b'x' && p + 2 <= n {
                         p += 2
-                    } else if esc == 117 && p < n && raw.get(p).as(int) == 123 {
+                    } else if esc == b'u' && p < n && raw.get(p).as(int) == b'{' {
                         p += 1
-                        while p < n && p < st + 16 && raw.get(p).as(int) != 125 && raw.get(p).as(int) != 10
+                        while p < n && p < st + 16 && raw.get(p).as(int) != b'}' && raw.get(p).as(int) != b'\n'
                             invariant p >= 0
                         {
                             p += 1
                         }
-                        if p < n && raw.get(p).as(int) == 125 {
+                        if p < n && raw.get(p).as(int) == b'}' {
                             p += 1
                         }
                     }
                 }
-                if p < n && raw.get(p).as(int) == 39 {
+                if p < n && raw.get(p).as(int) == b'\'' {
                     let ed = p + 1
                     if st >= 0 && ed >= st && ed <= n {
                         toks.push(StyleToken { kind = STK_BYTE_LIT, text = src[st..ed], start = st, end = ed, line = sline, has_suffix = false })
@@ -832,7 +920,7 @@ pure fn sl_lex(src Text) LexOutput {
                 }
             }
             // Single-byte ASCII char literal `'x'` (excludes `'`, `\n`, `\r`)
-            if b1 != 39 && b1 != 10 && b1 != 13 && i + 2 < n && raw.get(i + 2).as(int) == 39 {
+            if b1 != b'\'' && b1 != b'\n' && b1 != b'\r' && i + 2 < n && raw.get(i + 2).as(int) == b'\'' {
                 let st = i
                 let ed = i + 3
                 let sline = line
@@ -849,7 +937,7 @@ pure fn sl_lex(src Text) LexOutput {
                 while p < n && p < i + 5 && (raw.get(p).as(int) & 192) == 128 invariant p >= 0 {
                     p += 1
                 }
-                if p < n && raw.get(p).as(int) == 39 {
+                if p < n && raw.get(p).as(int) == b'\'' {
                     let st = i
                     let ed = p + 1
                     let sline = line
@@ -967,4 +1055,83 @@ pure fn sl_line_for_offset(src Text, off int) int
     let lim = if off < 0 { 0 } else if off > n { n } else { off }
     let nls = swar_count_newlines_prefix(src, lim)
     if nls >= 0 && nls < 1000000000 { 1 + nls } else { 1 }
+}
+
+record ParsedPrefixAttr {
+    at_idx int
+    ns     Text
+    leaf   Text
+    lp     int
+    rp     int
+}
+
+/// Parses a single `@ns.leaf` or `@ns.leaf(...)` prefix attribute ending at token index `end_idx`.
+pure fn sl_parse_prefix_attr_back(toks List[StyleToken], end_idx int) Option[ParsedPrefixAttr] {
+    let nt = len(toks)
+    if end_idx < 0 || end_idx >= nt {
+        return None
+    }
+    var lp = -1
+    var rp = -1
+    var name_end = end_idx
+    if toks[end_idx].text == ")" {
+        var d = 1
+        var q = end_idx - 1
+        while q >= 0 && q < nt && d > 0 invariant q >= -1 && q < nt && d >= 0 && lp >= -1 && lp < nt {
+            if toks[q].text == ")" {
+                if d < 1000000 { d += 1 }
+            } else if toks[q].text == "(" {
+                d -= 1
+                if d == 0 {
+                    lp = q
+                    break
+                }
+            }
+            q -= 1
+        }
+        if lp <= 0 {
+            return None
+        }
+        rp = end_idx
+        name_end = lp - 1
+    }
+    if name_end < 0 || name_end >= nt || toks[name_end].kind != STK_IDENT {
+        return None
+    }
+    let leaf = toks[name_end].text
+    var cur = name_end - 1
+    var ns = ""
+    if cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT {
+        ns = toks[cur - 1].text
+        cur -= 2
+        while cur >= 1 && cur < nt && toks[cur].text == "." && toks[cur - 1].kind == STK_IDENT
+            invariant cur >= -1 && cur < nt {
+            cur -= 2
+        }
+    }
+    if cur < 0 || cur >= nt || toks[cur].text != "@" {
+        return None
+    }
+    Some(ParsedPrefixAttr { at_idx = cur, ns, leaf, lp, rp })
+}
+
+/// Advances past a single `@attr` or `@ns.attr(...)` starting at `idx` within `[0, limit)`.
+pure fn sl_skip_forward_attr(toks List[StyleToken], idx int, limit int) int {
+    let nt = len(toks)
+    let lim = if limit < nt { limit } else { nt }
+    if idx < 0 || idx >= lim || toks[idx].text != "@" {
+        return idx
+    }
+    var k = idx + 1
+    while k < lim && k < 1000000000 && (toks[k].kind == STK_IDENT || toks[k].text == ".") invariant k >= 0 {
+        k += 1
+    }
+    if k < lim && toks[k].text == "(" {
+        let rp = sl_find_matching(toks, k, "(", ")")
+        if rp > k && rp < lim {
+            return rp + 1
+        }
+        return k + 1
+    }
+    k
 }

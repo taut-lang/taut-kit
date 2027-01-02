@@ -369,17 +369,17 @@ record ParsedUint {
 } where val >= 0 && next_idx >= 0
 
 pure fn is_ascii_space_or_tab(b int) bool {
-    b == 32 || b == 9
+    b == b' ' || b == b'\t'
 }
 
 pure fn is_z3_version_terminator(b int) bool {
-    b.match(32 | 9 | 10 | 13 | 45 | 43 | 44)
+    b.match(b' ' | b'\t' | b'\n' | b'\r' | b'-' | b'+' | b',')
 }
 
 pure fn ascii_lower_byte(b int) int
     ensures result >= b && result <= b + 32
 {
-    if b >= 65 && b <= 90 { b + 32 } else { b }
+    if b >= b'A' && b <= b'Z' { b + 32 } else { b }
 }
 
 pure fn matches_ascii_word_ci(s Text, start int, word Text) bool
@@ -420,8 +420,8 @@ pure fn parse_decimal_segment(s Text, start int) Option[ParsedUint]
         invariant i >= start && i <= n && val >= 0 && val <= 999999999 && digits >= 0 && digits <= 9
     {
         let b = s.byte_at(i)
-        if b >= 48 && b <= 57 {
-            let d = b - 48
+        if b >= b'0' && b <= b'9' {
+            let d = b - b'0'
             if val <= 99999999 {
                 val = val * 10 + d
             } else {
@@ -438,7 +438,7 @@ pure fn parse_decimal_segment(s Text, start int) Option[ParsedUint]
     }
     if i < n {
         let next_b = s.byte_at(i)
-        if next_b >= 48 && next_b <= 57 {
+        if next_b >= b'0' && next_b <= b'9' {
             return None
         }
     }
@@ -481,7 +481,7 @@ impl Z3Version {
         }
         let b0 = ascii_lower_byte(trimmed.byte_at(0))
         let b1 = trimmed.byte_at(1)
-        if b0 != 122 || b1 != 51 {
+        if b0 != b'z' || b1 != b'3' {
             return None
         }
         if !is_ascii_space_or_tab(trimmed.byte_at(2)) {
@@ -502,11 +502,11 @@ impl Z3Version {
             return None
         }
         let pu1 = parse_decimal_segment(trimmed, idx) ?? return None
-        if pu1.val < 0 || pu1.next_idx < 0 || pu1.next_idx >= n || trimmed.byte_at(pu1.next_idx) != 46 {
+        if pu1.val < 0 || pu1.next_idx < 0 || pu1.next_idx >= n || trimmed.byte_at(pu1.next_idx) != b'.' {
             return None
         }
         let pu2 = parse_decimal_segment(trimmed, pu1.next_idx + 1) ?? return None
-        if pu2.val < 0 || pu2.next_idx < 0 || pu2.next_idx >= n || trimmed.byte_at(pu2.next_idx) != 46 {
+        if pu2.val < 0 || pu2.next_idx < 0 || pu2.next_idx >= n || trimmed.byte_at(pu2.next_idx) != b'.' {
             return None
         }
         let pu3 = parse_decimal_segment(trimmed, pu2.next_idx + 1) ?? return None
@@ -514,7 +514,7 @@ impl Z3Version {
             return None
         }
         var end_idx = pu3.next_idx
-        if end_idx < n && trimmed.byte_at(end_idx) == 46 {
+        if end_idx < n && trimmed.byte_at(end_idx) == b'.' {
             let pu4 = parse_decimal_segment(trimmed, end_idx + 1) ?? return None
             if pu4.next_idx < 0 {
                 return None

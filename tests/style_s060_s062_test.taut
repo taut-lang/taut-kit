@@ -80,10 +80,8 @@ fn test_style_s060_max_fn_loc_positive_negative_and_incremental() {
     let tb_impl = text.TextBuilder.new()
     tb_impl.push("pub record Engine { pub x Int }\nimpl Engine {\n")
     tb_impl.push("    pub pure fn run_big(self) Int {\n")
-    var li = 0
-    while li < 155 {
+    for li in 0..155 {
         tb_impl.push(f"        let _a{li} = self.x + {li}\n")
-        li += 1
     }
     tb_impl.push("        self.x\n    }\n}\n")
     let f_impl = fmt_lint.check_max_fn_loc(fid, "pkg/engine.taut", tb_impl.finish(), 150, true)

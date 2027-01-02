@@ -21,10 +21,14 @@ import kova_sdk
 import std.crypto
 
 pure fn bytes_equal(a Bytes, b Bytes) bool {
-    if len(a) != len(b) { return false }
+    if len(a) != len(b) {
+        return false
+    }
     var i = 0
     while i < len(a) && i < 1000000 {
-        if a[i] != b[i] { return false }
+        if a[i] != b[i] {
+            return false
+        }
         i += 1
     }
     true

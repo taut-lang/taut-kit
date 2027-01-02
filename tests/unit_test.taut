@@ -1300,13 +1300,11 @@ fn test_coro_kit_adversarial_fail_closed_regressions() {
 fn test_kova_sdk_and_tooling_adversarial_regressions() {
     // P1-10 & P2-03 (KIR): Checked stack overflow + post-terminator rejection!
     var kfb = kova_sdk.KirFuncBuilder.new("big_stack", [], kova_sdk.KirType.Void)
-    var s_idx = 0
-    while s_idx < 1024 {
+    for _ in 0..1024 {
         match kfb.alloc_stack_slot("chunk", 1048576, 8) {
             Ok(_) => {}
             Err(_) => { break }
         }
-        s_idx += 1
     }
     // Next allocation MUST fail closed (exceeds 1 GiB) rather than duplicating offsets!
     match kfb.alloc_stack_slot("overflow_slot", 1048576, 8) {
@@ -1503,21 +1501,17 @@ fn test_kova_sdk_and_tooling_adversarial_regressions() {
     // P2-05: FIFO queue preserves exact order across > 1100 items with head-index compaction!
     let p_fifo = kova_sdk.TieredJitPolicy.default().with_thresholds(1, 2, 100)
     var qsc = kova_sdk.TieredJitScheduler.new(kova_sdk.TargetTriple.linux_x86_64(), p_fifo)
-    var qi = 0
-    while qi < 1100 {
+    for qi in 0..1100 {
         let fid = qsc.register_fn(f"fn_{qi}", f"hash_{qi}")
         discard qsc.record_call(fid)
         discard qsc.record_call(fid)
-        qi += 1
     }
     assert qsc.queue_len() == 1100
-    var popped = 0
-    while popped < 1100 {
+    for popped in 0..1100 {
         match qsc.pop_tier2_queue() {
             Some(got_id) => { assert got_id == popped }
             None => { assert false }
         }
-        popped += 1
     }
     assert qsc.queue_len() == 0
 
@@ -2159,10 +2153,8 @@ fn test_coro_kit_2d_packing_witnesses_entry_state_fallback_and_tamper() {
 
     // 6. >60 suspend states fail-closed fallback (65 states -> Unknown + valid sequential non-overlapping layout!)
     var cm_many = coro_kit.CoroMirFn.new("many_65_states", true)
-    var si = 0
-    while si < 65 {
+    for si in 0..65 {
         discard cm_many.add_segment(coro_kit.CfgSegment.new(si, true, si).with_succ(si + 1))
-        si += 1
     }
     discard cm_many.add_segment(coro_kit.CfgSegment.new(65, false, -1))
     discard cm_many.add_val(coro_kit.CoroVal.new(0, "ptr0", 8, 8, true, 0).with_use(1))
@@ -2942,12 +2934,12 @@ pub fn use_all(f Foo, b Bar) Bool {
         Ok(pass1) => {
             assert pass1.patched_src == expected_clean
             assert pass1.applied_fixes == 6
-            assert pass1.findings.len() == 0
+            assert pass1.findings.is_empty()
             match linter.fix_file(fid, pass1.patched_src) {
                 Ok(pass2) => {
                     assert pass2.patched_src == expected_clean
                     assert pass2.applied_fixes == 0
-                    assert pass2.findings.len() == 0
+                    assert pass2.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }
@@ -3010,7 +3002,7 @@ import std.time as time
                 Ok(res) => {
                     assert res.applied_fixes == 2
                     assert res.patched_src == "import std.os.fs // cmt\nimport std.time\n"
-                    assert res.findings.len() == 0
+                    assert res.findings.is_empty()
                 }
                 Err(_) => { assert false }
             }

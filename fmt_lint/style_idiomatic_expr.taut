@@ -560,17 +560,23 @@ pure fn sl_r03_body_is_control_flow(toks List[StyleToken], lb int, rb int) bool 
         if tk == "(" {
             if pd < 1000000 { pd += 1 }
         } else if tk == ")" {
-            if pd == 0 { return false }
+            if pd == 0 {
+                return false
+            }
             pd -= 1
         } else if tk == "[" {
             if bd < 1000000 { bd += 1 }
         } else if tk == "]" {
-            if bd == 0 { return false }
+            if bd == 0 {
+                return false
+            }
             bd -= 1
         } else if tk == "{" {
             if cd < 1000000 { cd += 1 }
         } else if tk == "}" {
-            if cd == 0 { return false }
+            if cd == 0 {
+                return false
+            }
             cd -= 1
         } else if tk == ";" && pd == 0 && bd == 0 && cd == 0 {
             return false
@@ -729,7 +735,7 @@ pure fn sl_check_s072_r04(
                 && !sl_idiom_is_type_decl_or_match_brace(toks, enc_lb) {
                 let ls = sl_idiom_line_start(src, toks[i].start)
                 var st = toks[i].start
-                while st > ls && st <= slen && src.byte_at(st - 1) == 32 invariant st >= ls && st <= slen {
+                while st > ls && st <= slen && src.byte_at(st - 1) == b' ' invariant st >= ls && st <= slen {
                     st -= 1
                 }
                 let ed = toks[i + 1].start
@@ -892,12 +898,16 @@ pure fn sl_r09_same_expr_indexes_recv(
         if tk == "(" {
             if pd < 1000000 { pd += 1 }
         } else if tk == ")" {
-            if pd == 0 { break }
+            if pd == 0 {
+                break
+            }
             pd -= 1
         } else if tk == "[" {
             if bd < 1000000 { bd += 1 }
         } else if tk == "]" {
-            if bd == 0 { break }
+            if bd == 0 {
+                break
+            }
             bd -= 1
         } else if pd == 0 && bd == 0 && tk.match("{" | "}" | ";") {
             break

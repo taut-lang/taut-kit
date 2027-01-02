@@ -87,8 +87,8 @@ pure fn is_abs_path(path Text) bool {
         let b0 = path.byte_at(0)
         let b1 = path.byte_at(1)
         let b2 = path.byte_at(2)
-        let is_alpha = (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122)
-        if is_alpha && b1 == 58 && (b2 == 47 || b2 == 92) {
+        let is_alpha = (b0 >= b'A' && b0 <= b'Z') || (b0 >= b'a' && b0 <= b'z')
+        if is_alpha && b1 == b':' && (b2 == b'/' || b2 == b'\\') {
             return true
         }
     }
@@ -215,7 +215,7 @@ pub fn spawn_capture_in_dir(
 }
 
 pure fn is_hex_lower_or_digit(b int) bool {
-    (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
 }
 
 pure fn is_valid_sha256_digest(s Text) bool {

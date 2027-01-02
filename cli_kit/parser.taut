@@ -244,7 +244,7 @@ pure fn split_eq(s Text) Option[(Text, Text)] {
     let n = s.len()
     var i = 0
     while i < n {
-        if s.byte_at(i) == 61 {
+        if s.byte_at(i) == b'=' {
             if i + 1 <= n {
                 return Some((s[0..i], s[(i + 1)..n]))
             }

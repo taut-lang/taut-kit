@@ -55,8 +55,7 @@ fn test_watchdog_nominal_types_and_closed_enums() {
     assert verifykit.SmtOutcome.SmtRlimit.display() == "rlimit"
 
     assert verifykit.SlowCauseKind.COUNT == 8
-    var idx = 0
-    while idx < 8 {
+    for idx in 0..8 {
         match verifykit.SlowCauseKind.from_index(idx) {
             Some(c) => {
                 assert c.index() == idx
@@ -70,7 +69,6 @@ fn test_watchdog_nominal_types_and_closed_enums() {
             }
             None => { assert false }
         }
-        idx += 1
     }
     assert verifykit.SlowCauseKind.from_index(-1).is_none()
     assert verifykit.SlowCauseKind.from_index(8).is_none()
@@ -516,10 +514,8 @@ fn test_watchdog_top_n_sorting_determinism_and_format_report() {
     let top1 = wd1.top_slow_samples(10)
     let top2 = wd2.top_slow_samples(10)
     assert len(top1) == 5 && len(top2) == 5
-    var i = 0
-    while i < 5 {
+    for i in 0..5 {
         assert top1[i].unit_name == top2[i].unit_name
-        i += 1
     }
     assert top1[0].unit_name == "slowest_monolith"
     assert top1[1].unit_name == "mid_timeout"

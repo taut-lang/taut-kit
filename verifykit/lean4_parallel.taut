@@ -244,7 +244,7 @@ fn audit_one_prod_target(
             obs_delta = 0,
         }
     }
-    if expected_obs_inv.len() > 0 {
+    if !expected_obs_inv.is_empty() {
         match verify_exact_theorem_set(obs_names, expected_obs_inv, f"exported Lean 4 manifest for `{tgt}`") {
             Ok(_) => {}
             Err(e) => { return ProdTargetOutcome { idx = pi, ok = false, err_msg = e, obs_delta = 0 } }

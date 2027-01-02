@@ -186,7 +186,7 @@ impl DocTestBlock {
         {
             let trimmed = strip_trailing_cr(lines[i]).trim()
             if trimmed.starts_with("///") {
-                let body = if trimmed.len() >= 4 && trimmed.byte_at(3) == 32 {
+                let body = if trimmed.len() >= 4 && trimmed.byte_at(3) == b' ' {
                     trimmed[4..]
                 } else {
                     trimmed[3..]
@@ -255,7 +255,7 @@ pub pure fn wrap_doctest_snippet(code Text) Text
 }
 
 pure fn is_path_token_boundary(b int) bool {
-    b.match(47 | 92 | 32 | 9 | 39 | 34 | 96)
+    b.match(b'/' | b'\\' | b' ' | b'\t' | b'\'' | b'"' | b'`')
 }
 
 pure fn contains_path_bounded_loc(haystack Text, loc_needle Text) bool {
@@ -568,7 +568,7 @@ impl DocTestRunner {
 
 pure fn strip_trailing_cr(line Text) Text {
     let n = line.len()
-    if n > 0 && line.byte_at(n - 1) == 13 {
+    if n > 0 && line.byte_at(n - 1) == b'\r' {
         line[..n - 1]
     } else {
         line

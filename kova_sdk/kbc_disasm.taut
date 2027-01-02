@@ -28,17 +28,17 @@ pure fn disasm_push_escaped_bytes(tb text.TextBuilder, raw Bytes) {
         invariant i >= 0 && i <= n
     {
         let b = raw[i].as(int)
-        if b == 10 {
+        if b == b'\n' {
             tb.push("\\n")
-        } else if b == 13 {
+        } else if b == b'\r' {
             tb.push("\\r")
-        } else if b == 9 {
+        } else if b == b'\t' {
             tb.push("\\t")
-        } else if b == 34 {
+        } else if b == b'"' {
             tb.push("\\\"")
-        } else if b == 92 {
+        } else if b == b'\\' {
             tb.push("\\\\")
-        } else if b >= 32 && b <= 126 {
+        } else if b >= b' ' && b <= b'~' {
             tb.push_byte(b)
         } else {
             tb.push("\\x")
@@ -60,7 +60,9 @@ pure fn disasm_push_param_attr(tb text.TextBuilder, m KbcDecodedModule, pa int, 
     }
     if (pa & K_PATTR_BYVAL) != 0 {
         let sz = (pa >> K_PATTR_BYVAL_SHIFT) & 65535
-        if sz < 1 { return Err(f"invalid byval(0) parameter attribute in {ctx}") }
+        if sz < 1 {
+            return Err(f"invalid byval(0) parameter attribute in {ctx}")
+        }
         tb.push("byval(")
         tb.push(Text.from_int(sz))
         tb.push(") ")
@@ -281,7 +283,7 @@ pure fn disasm_format_func_blocks(
             p += 1
         }
         tb.push("):\n")
-        if f.dbg_vars.len() > 0 {
+        if !f.dbg_vars.is_empty() {
             var pdv = 0
             while pdv < pc
                 invariant pdv >= 0 && pdv <= pc
@@ -299,7 +301,7 @@ pure fn disasm_format_func_blocks(
                 return Err(f"inst slot {idx} out of bounds in `@{f.name}`")
             }
             discard disasm_instruction(tb, m, f, idx, f.insts[idx])?
-            if f.dbg_vars.len() > 0 { disasm_push_dbg_vars(tb, f, idx) }
+            if !f.dbg_vars.is_empty() { disasm_push_dbg_vars(tb, f, idx) }
             k += 1
         }
         b += 1
@@ -358,7 +360,7 @@ pure fn disasm_format_cabi_decls(tb text.TextBuilder, m KbcDecodedModule) Result
             pi += 1
         }
         if sig.is_variadic() {
-            if sig.param_tys.len() > 0 { tb.push(", ") }
+            if !sig.param_tys.is_empty() { tb.push(", ") }
             tb.push("...")
         }
         tb.push(") -> (")
@@ -389,7 +391,7 @@ pure fn disasm_format_data_blobs(tb text.TextBuilder, m KbcDecodedModule) Result
         if (db.sym_flags & K_SYM_VIS_HIDDEN) != 0 { tb.push("hidden ") }
         if (db.sym_flags & K_SYM_LINK_COMMON) != 0 { tb.push("common ") }
         if (db.sym_flags & K_SYM_USED) != 0 { tb.push("used ") }
-        if db.section_name.len() > 0 {
+        if !db.section_name.is_empty() {
             tb.push("section ")
             disasm_push_escaped_bytes(tb, db.section_name.to_bytes())
             tb.push(" ")
@@ -416,7 +418,7 @@ pure fn disasm_format_data_blobs(tb text.TextBuilder, m KbcDecodedModule) Result
                 tb.push("\n")
             }
             .Bss => {
-                if db.relocs.len() > 0 {
+                if !db.relocs.is_empty() {
                     return Err(f"BSS data blob `@{db.name}` cannot carry relocations")
                 }
                 tb.push("bss @")

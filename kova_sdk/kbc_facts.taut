@@ -150,7 +150,7 @@ pub record KbcFact {
 }
 
 pure fn kbc_fact_is_lower_hex_char(b int) bool {
-    (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
 }
 
 pure fn kbc_fact_compute_cert_hex(fn_name Text, fact KbcFact, origin Text) Text
@@ -556,7 +556,7 @@ impl KbcBuilder {
 
     pub pure fn facts(self) List[KbcFact] { self.facts }
     pub pure fn fact_count(self) int { self.facts.len() }
-    pub pure fn has_facts(self) bool { self.facts.len() > 0 }
+    pub pure fn has_facts(self) bool { !self.facts.is_empty() }
     pub pure fn clear_facts(inout self)
         ensures len(self.facts) == 0
     { self.facts = [] }
